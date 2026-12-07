@@ -1564,8 +1564,8 @@ export default function App() {
 
               <section className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
                 <Card className="gap-0 overflow-hidden py-0 shadow-none xl:col-span-8">
-                  <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-                    <div className="flex items-center gap-3">
+                  <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <CardTitle className="text-base font-bold">
                         {timeWindow === "Live" ? "节点实时快照" : `节点窗口均值 (${timeWindow})`}
                       </CardTitle>
@@ -1592,10 +1592,10 @@ export default function App() {
                     </div>
                     <Button
                       type="button"
-                      variant="link"
+                      variant="ghost"
                       size="xs"
                       onClick={() => setDomain("fleet")}
-                      className="px-0"
+                      className="shrink-0 whitespace-nowrap text-primary hover:bg-primary/10"
                     >
                       批量管理 →
                     </Button>
@@ -3320,7 +3320,10 @@ export default function App() {
           audits={audits}
           onClose={() => setSelectedNodeId(null)}
           onToggleMute={handleToggleMute}
-          onEditNode={(id) => setEditingNodeId(id)}
+          onEditNode={(id) => {
+            setSelectedNodeId(null);
+            setEditingNodeId(id);
+          }}
           onDeleteNode={handleDeleteNode}
         />
       </Suspense>

@@ -277,7 +277,7 @@ type StreamNodePatch struct {
 type StreamMessage struct {
 	Type  string            `json:"type"` // snapshot | alert | audit
 	TS    int64             `json:"ts,omitempty"`
-	Nodes []StreamNodePatch `json:"nodes,omitempty"`
+	Nodes []StreamNodePatch `json:"nodes"`
 	Event *AlertEvent       `json:"event,omitempty"`
 	Item  *AuditLogItem     `json:"item,omitempty"`
 }

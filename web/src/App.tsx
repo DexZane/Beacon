@@ -314,16 +314,17 @@ export default function App() {
     const disconnect = connectStream((msg) => {
       if (msg.type === "snapshot") {
         if (pauseSnapshotRef.current) return;
+        const incomingNodes = Array.isArray(msg.nodes) ? msg.nodes : [];
         let hasUnknownNode = false;
         setNodes((prev) => {
-          const byId = new Map(msg.nodes.map((n) => [n.id, n]));
+          const byId = new Map(incomingNodes.map((n) => [n.id, n]));
           const prevIds = new Set(prev.map((n) => n.id));
-          for (const incoming of msg.nodes) {
+          for (const incoming of incomingNodes) {
             if (!prevIds.has(incoming.id)) {
               hasUnknownNode = true;
             }
           }
-          if (prev.length === 0 && msg.nodes.length > 0) {
+          if (prev.length === 0 && incomingNodes.length > 0) {
             hasUnknownNode = true;
             return prev;
           }

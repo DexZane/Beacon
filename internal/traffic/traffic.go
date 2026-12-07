@@ -40,9 +40,10 @@ func PeriodKey(now time.Time, resetDay int) string {
 }
 
 // Advance 更新节点月度流量账本：
-// 1. 首次建立基线或跨越重置日进入新周期时，重置周期累计值并以当前网卡计数为新基线；
-// 2. 同周期内若 raw >= lastRaw，累加增量 raw - lastRaw；
-// 3. 若机器重启或网卡计数归零导致 raw < lastRaw，自动将 raw 作为重启后增量做单调累加补偿，防止已用流量倒退。
+// 1. 首次接入建立账本时，直接继承系统网卡自开机以来的累计流量（rawIn / rawOut），便于直接预估流量配额消耗；
+// 2. 跨越每月重置日进入新计费周期时，重置周期累计值为 0 并以当前网卡计数为新基线；
+// 3. 同周期内若 raw >= lastRaw，累加增量 raw - lastRaw；
+// 4. 若机器重启或网卡计数归零导致 raw < lastRaw，自动将 raw 作为重启后增量做单调累加补偿，防止已用流量倒退。
 func Advance(prev Ledger, rawIn, rawOut int64, resetDay int, now time.Time) Ledger {
 	if rawIn < 0 {
 		rawIn = 0
@@ -51,7 +52,17 @@ func Advance(prev Ledger, rawIn, rawOut int64, resetDay int, now time.Time) Ledg
 		rawOut = 0
 	}
 	pk := PeriodKey(now, resetDay)
-	if !prev.Initialized || prev.PeriodKey != pk {
+	if !prev.Initialized {
+		return Ledger{
+			PeriodKey:   pk,
+			AccIn:       rawIn,
+			AccOut:      rawOut,
+			LastRawIn:   rawIn,
+			LastRawOut:  rawOut,
+			Initialized: true,
+		}
+	}
+	if prev.PeriodKey != pk {
 		return Ledger{
 			PeriodKey:   pk,
 			AccIn:       0,

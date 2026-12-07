@@ -221,7 +221,7 @@ func TestSetupOriginSecurityRateLimitAndAgentEnrollment(t *testing.T) {
 		}
 	}
 
-	// 公开访客请求 GET /api/v1/nodes 应看到脱敏 IP (203.xx.xx.42) 与精确累计流量 (1500 + 2000 = 3500)
+	// 公开访客请求 GET /api/v1/nodes 应看到脱敏 IP (203.xx.xx.42) 与开机累计流量 (2500 + 4000 = 6500)
 	pubNodesResp, err := client.Get(httpSrv.URL + "/api/v1/nodes")
 	if err != nil {
 		t.Fatalf("public list nodes: %v", err)
@@ -235,8 +235,8 @@ func TestSetupOriginSecurityRateLimitAndAgentEnrollment(t *testing.T) {
 	if pubNodes.Data[0].IPv4 != "203.xx.xx.42" {
 		t.Fatalf("expected masked IP 203.xx.xx.42, got %s", pubNodes.Data[0].IPv4)
 	}
-	if pubNodes.Data[0].QuotaUsed != 3500 {
-		t.Fatalf("expected monthly ledger QuotaUsed=3500, got %d", pubNodes.Data[0].QuotaUsed)
+	if pubNodes.Data[0].QuotaUsed != 6500 {
+		t.Fatalf("expected monthly ledger QuotaUsed=6500, got %d", pubNodes.Data[0].QuotaUsed)
 	}
 
 	// 6. 登录防爆破限流验证：连续 5 次错误密码后第 6 次必须返回 429

@@ -126,6 +126,7 @@ export interface NodePatch {
   traffic_limit?: number;
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;
+  traffic_used?: number;
   billing_cycle?: number;
   price?: number;
   currency?: string;

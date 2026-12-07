@@ -994,6 +994,7 @@ type NodePatch struct {
 	TrafficLimit     *int64    `json:"traffic_limit,omitempty"`
 	TrafficLimitType *string   `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int      `json:"traffic_reset_day,omitempty"`
+	TrafficUsed      *int64    `json:"traffic_used,omitempty"`
 	BillingCycle     *int      `json:"billing_cycle,omitempty"`
 	Price            *float64  `json:"price,omitempty"`
 	Currency         *string   `json:"currency,omitempty"`

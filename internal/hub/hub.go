@@ -214,6 +214,53 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	}
 }
 
+// CalibrateTraffic 手动校准节点当前计费周期的已用流量基线（单位：字节），用于对齐服务商面板已用流量。
+func (h *Hub) CalibrateTraffic(nodeID string, usedBytes int64, limitType string, resetDay int) error {
+	if usedBytes < 0 {
+		usedBytes = 0
+	}
+	nowTime := time.Now()
+	pk := traffic.PeriodKey(nowTime, resetDay)
+
+	h.mu.Lock()
+	prev := h.ledgers[nodeID]
+	lastRawIn := prev.LastRawIn
+	lastRawOut := prev.LastRawOut
+	if !prev.Initialized {
+		if hn, ok := h.hot[nodeID]; ok {
+			lastRawIn = hn.live.NetTotalIn
+			lastRawOut = hn.live.NetTotalOut
+		}
+	}
+
+	var accIn, accOut int64
+	switch limitType {
+	case "up":
+		accOut = usedBytes
+	case "down":
+		accIn = usedBytes
+	case "max", "min":
+		accIn = usedBytes
+		accOut = usedBytes
+	default: // "sum"
+		accIn = usedBytes / 2
+		accOut = usedBytes - accIn
+	}
+
+	next := traffic.Ledger{
+		PeriodKey:   pk,
+		AccIn:       accIn,
+		AccOut:      accOut,
+		LastRawIn:   lastRawIn,
+		LastRawOut:  lastRawOut,
+		Initialized: true,
+	}
+	h.ledgers[nodeID] = next
+	h.mu.Unlock()
+
+	return h.core.SaveTrafficLedger(nodeID, next)
+}
+
 // PushConfigToNode 向指定在线 Agent 推送当前匹配的探测任务与上报频率。
 func (h *Hub) PushConfigToNode(nodeID string) error {
 	h.mu.RLock()

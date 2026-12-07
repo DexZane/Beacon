@@ -20,6 +20,7 @@ interface NodeEditModalProps {
   onSave: (nodeId: string, patch: NodePatch) => Promise<void>;
 }
 
+const MB_BYTES = 1024 * 1024;
 const GB_BYTES = 1024 * 1024 * 1024;
 
 function unixToDateInput(ts?: number): string {
@@ -51,6 +52,8 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
   const [customTagInput, setCustomTagInput] = useState("");
 
   const [quotaGb, setQuotaGb] = useState("0");
+  const [usedMb, setUsedMb] = useState("0");
+  const [usedMbDirty, setUsedMbDirty] = useState(false);
   const [limitType, setLimitType] = useState<TrafficLimitType>("sum");
   const [resetDay, setResetDay] = useState("1");
 
@@ -77,6 +80,12 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
         ? String(Math.round((node.traffic_limit / GB_BYTES) * 100) / 100)
         : "0",
     );
+    setUsedMb(
+      node.quota_used > 0
+        ? String(Math.round((node.quota_used / MB_BYTES) * 100) / 100)
+        : "0",
+    );
+    setUsedMbDirty(false);
     setLimitType(node.traffic_limit_type || "sum");
     setResetDay(String(node.traffic_reset_day || 1));
 
@@ -134,6 +143,9 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
         traffic_limit: Math.round(gbVal * GB_BYTES),
         traffic_limit_type: limitType,
         traffic_reset_day: resetVal,
+        ...(usedMbDirty
+          ? { traffic_used: Math.round(Math.max(0, Number(usedMb) || 0) * MB_BYTES) }
+          : {}),
         price: priceVal,
         currency,
         billing_cycle: cycleVal,
@@ -337,7 +349,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                 <Network className="size-3.5 text-primary" />
                 <span>总流量配额与统计口径</span>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
                   <span className="text-text-secondary">月流量总额 (GB, 0=不限)</span>
                   <Input
@@ -346,6 +358,20 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                     step="any"
                     value={quotaGb}
                     onChange={(e) => setQuotaGb(e.target.value)}
+                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-text-secondary">当前已用校准 (MB, 对齐面板)</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={usedMb}
+                    onChange={(e) => {
+                      setUsedMb(e.target.value);
+                      setUsedMbDirty(true);
+                    }}
                     className="h-8 bg-surface font-mono-num text-xs shadow-none"
                   />
                 </label>

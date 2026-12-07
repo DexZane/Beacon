@@ -655,6 +655,9 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
 	}
+	if patch.TrafficUsed != nil && *patch.TrafficUsed >= 0 {
+		_ = s.hub.CalibrateTraffic(id, *patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
+	}
 	if configChanged {
 		_ = s.hub.PushConfigToNode(id)
 	}

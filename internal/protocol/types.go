@@ -51,17 +51,36 @@ type SetupRequest struct {
 	PublicViewMode string `json:"public_view_mode"`
 }
 
+type NICStat struct {
+	Name    string `json:"name"`
+	RxBps   int64  `json:"rx_bps"`
+	TxBps   int64  `json:"tx_bps"`
+	TotalRx int64  `json:"total_rx"`
+	TotalTx int64  `json:"total_tx"`
+}
+
+type DiskStat struct {
+	Mount  string  `json:"mount"`
+	Device string  `json:"device,omitempty"`
+	FS     string  `json:"fs,omitempty"`
+	Total  int64   `json:"total"`
+	Used   int64   `json:"used"`
+	Pct    float64 `json:"pct"`
+}
+
 type LiveSnapshot struct {
-	TS          int64   `json:"ts"`
-	CPU         float64 `json:"cpu"`
-	RAMUsed     int64   `json:"ram_used"`
-	DiskUsed    int64   `json:"disk_used"`
-	NetInBps    int64   `json:"net_in_bps"`
-	NetOutBps   int64   `json:"net_out_bps"`
-	NetTotalIn  int64   `json:"net_total_in"`
-	NetTotalOut int64   `json:"net_total_out"`
-	Load1       float64 `json:"load1"`
-	Uptime      int64   `json:"uptime"`
+	TS          int64      `json:"ts"`
+	CPU         float64    `json:"cpu"`
+	RAMUsed     int64      `json:"ram_used"`
+	DiskUsed    int64      `json:"disk_used"`
+	NetInBps    int64      `json:"net_in_bps"`
+	NetOutBps   int64      `json:"net_out_bps"`
+	NetTotalIn  int64      `json:"net_total_in"`
+	NetTotalOut int64      `json:"net_total_out"`
+	Load1       float64    `json:"load1"`
+	Uptime      int64      `json:"uptime"`
+	NICs        []NICStat  `json:"nics,omitempty"`
+	Disks       []DiskStat `json:"disks,omitempty"`
 }
 
 type NodeItem struct {
@@ -97,6 +116,7 @@ type NodeItem struct {
 	SyncedVersion    int          `json:"synced_version"`
 	MutedUntil       int64        `json:"muted_until"`
 	LastSeenAt       int64        `json:"last_seen_at"`
+	AgentVersion     string       `json:"agent_version,omitempty"`
 	Live             LiveSnapshot `json:"live"`
 }
 
@@ -141,15 +161,27 @@ type ProbeSeries struct {
 	Points  []ProbeSeriesPoint `json:"points"`
 }
 
+type ProbeMatrixItem struct {
+	NodeID      string             `json:"node_id"`
+	NodeName    string             `json:"node_name"`
+	Group       string             `json:"group"`
+	Status      string             `json:"status"`
+	AvgMs       float64            `json:"avg_ms"`
+	LossPct     float64            `json:"loss_pct"`
+	SampleCount int                `json:"sample_count"`
+	Points      []ProbeSeriesPoint `json:"points"`
+}
+
 type AlertRule struct {
 	ID             string       `json:"id"`
 	Name           string       `json:"name"`
-	Metric         string       `json:"metric"`   // offline | cpu | ram | disk | traffic_pct | ping_loss | ping_ms
+	Metric         string       `json:"metric"`   // offline | cpu | ram | disk | traffic_pct | ping_loss | ping_ms | expire_days
 	Operator       string       `json:"operator"` // gt | gte | lt | lte
 	Threshold      float64      `json:"threshold"`
 	DurationSec    int          `json:"duration_sec"`
 	Selector       SelectorRule `json:"selector"`
 	ChannelIDs     []string     `json:"channel_ids"`
+	ProbeTaskID    string       `json:"probe_task_id,omitempty"`
 	NotifyRecovery bool         `json:"notify_recovery"`
 	Enabled        bool         `json:"enabled"`
 }
@@ -201,6 +233,12 @@ type AuditLogItem struct {
 	CreatedAt  int64  `json:"created_at"`
 }
 
+type AuditLogPage struct {
+	Items      []AuditLogItem `json:"items"`
+	NextCursor int64          `json:"next_cursor"`
+	HasMore    bool           `json:"has_more"`
+}
+
 type TimelineItem struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"` // alert | audit
@@ -249,6 +287,14 @@ type ConfigSyncMessage struct {
 	ConfigVersion    int              `json:"config_version"`
 	ReportIntervalMs int              `json:"report_interval_ms"`
 	Probes           []AgentProbeSpec `json:"probes"`
+}
+
+type AgentUpgradeMessage struct {
+	Type      string `json:"type"` // "agent.upgrade"
+	Version   string `json:"version"`
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	Signature string `json:"signature,omitempty"`
 }
 
 type AgentProbeResult struct {

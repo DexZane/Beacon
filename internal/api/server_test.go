@@ -40,6 +40,7 @@ func newTestControlPlane(t *testing.T) (*Server, *httptest.Server, func()) {
 
 	cleanup := func() {
 		httpSrv.Close()
+		apiSrv.Close()
 		h.Close()
 		_ = tsStore.Close()
 		_ = cs.Close()
@@ -255,5 +256,333 @@ func TestSetupOriginSecurityRateLimitAndAgentEnrollment(t *testing.T) {
 	_ = lockedResp.Body.Close()
 	if lockedResp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 after 5 failed logins, got %d", lockedResp.StatusCode)
+	}
+}
+
+func TestTrustedProxiesClientIPAndHTTPS(t *testing.T) {
+	apiSrv, _, cleanup := newTestControlPlane(t)
+	defer cleanup()
+
+	// Without trusted proxies, spoofed XFF / X-Forwarded-Proto are ignored
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req.RemoteAddr = "198.51.100.2:4321"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	req.Header.Set("X-Real-IP", "5.6.7.8")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	if got := apiSrv.clientIP(req); got != "198.51.100.2" {
+		t.Fatalf("expected RemoteAddr when untrusted, got %s", got)
+	}
+	if apiSrv.isHTTPSRequest(req) {
+		t.Fatalf("expected X-Forwarded-Proto ignored when untrusted")
+	}
+
+	// Configure trusted proxies CIDR
+	if err := apiSrv.SetTrustedProxies([]string{"10.0.0.0/8", "127.0.0.1"}); err != nil {
+		t.Fatalf("SetTrustedProxies: %v", err)
+	}
+	if err := apiSrv.SetTrustedProxies([]string{"invalid-cidr"}); err == nil {
+		t.Fatalf("expected error on invalid trusted proxy")
+	}
+	_ = apiSrv.SetTrustedProxies([]string{"10.0.0.0/8", "127.0.0.1/32"})
+
+	// Request from trusted proxy extracts real client IP (skipping trusted hops from right) and honors X-Forwarded-Proto
+	req2 := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req2.RemoteAddr = "10.0.0.5:9999"
+	req2.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.2")
+	req2.Header.Set("X-Forwarded-Proto", "https")
+	if got := apiSrv.clientIP(req2); got != "203.0.113.9" {
+		t.Fatalf("expected 203.0.113.9 from XFF, got %s", got)
+	}
+	if !apiSrv.isHTTPSRequest(req2) {
+		t.Fatalf("expected HTTPS=true from trusted proxy")
+	}
+
+	// X-Real-IP fallback from trusted proxy
+	req3 := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req3.RemoteAddr = "127.0.0.1:8080"
+	req3.Header.Set("X-Real-IP", "198.51.100.77")
+	if got := apiSrv.clientIP(req3); got != "198.51.100.77" {
+		t.Fatalf("expected X-Real-IP 198.51.100.77, got %s", got)
+	}
+
+	// Untrusted source still ignored even after configuring trustedProxies
+	req4 := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req4.RemoteAddr = "203.0.113.200:1234"
+	req4.Header.Set("X-Forwarded-For", "1.1.1.1")
+	req4.Header.Set("X-Forwarded-Proto", "https")
+	if got := apiSrv.clientIP(req4); got != "203.0.113.200" {
+		t.Fatalf("expected spoofed XFF ignored from untrusted IP, got %s", got)
+	}
+	if apiSrv.isHTTPSRequest(req4) {
+		t.Fatalf("expected spoofed X-Forwarded-Proto ignored from untrusted IP")
+	}
+}
+
+func TestLoginRateLimiterEvictionAndCap(t *testing.T) {
+	limiter := newLoginRateLimiter(50)
+	base := time.Now()
+	for i := 0; i < 200; i++ {
+		ip := "192.0.2." + string(rune('a'+(i%26))) + string(rune('0'+(i/26)))
+		limiter.recordFailure(ip, base.Add(time.Duration(i)*time.Millisecond))
+	}
+	if sz := limiter.size(); sz > 50 {
+		t.Fatalf("expected limiter size <= 50, got %d", sz)
+	}
+	removed := limiter.evictExpired(base.Add(2 * time.Minute))
+	if removed == 0 || limiter.size() != 0 {
+		t.Fatalf("expected all expired entries evicted, removed=%d size=%d", removed, limiter.size())
+	}
+}
+
+func TestStreamDisconnectOnLogoutAndM5M6APIs(t *testing.T) {
+	apiSrv, httpSrv, cleanup := newTestControlPlane(t)
+	defer cleanup()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// Setup
+	setupBody, _ := json.Marshal(protocol.SetupRequest{
+		Username: "admin",
+		Password: "StrongPass2026!",
+		SiteName: "Beacon M6",
+	})
+	setupResp, err := client.Post(httpSrv.URL+"/api/v1/setup", "application/json", bytes.NewReader(setupBody))
+	if err != nil || setupResp.StatusCode != http.StatusCreated {
+		t.Fatalf("setup failed: resp=%v err=%v", setupResp, err)
+	}
+	var setupEnv protocol.ApiResponse[struct {
+		EnrollToken string `json:"enroll_token"`
+	}]
+	_ = json.NewDecoder(setupResp.Body).Decode(&setupEnv)
+	cookies := setupResp.Cookies()
+	_ = setupResp.Body.Close()
+
+	doAuthReq := func(method, path string, body any) *http.Response {
+		t.Helper()
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, httpSrv.URL+path, rdr)
+		req.Header.Set("Origin", httpSrv.URL)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookies[0])
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// M5 E4: GET /install.sh (valid flags, release asset naming, and Host header sanitization)
+	instResp, err := client.Get(httpSrv.URL + "/install.sh")
+	if err != nil || instResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /install.sh failed: %v", err)
+	}
+	var instBuf bytes.Buffer
+	_, _ = instBuf.ReadFrom(instResp.Body)
+	_ = instResp.Body.Close()
+	scriptText := instBuf.String()
+	if !strings.Contains(scriptText, "#!/bin/sh") ||
+		!strings.Contains(scriptText, `ASSET_NAME="beacon-agent-${OS}-${ARCH}"`) ||
+		!strings.Contains(scriptText, `-token ${TOKEN}`) ||
+		!strings.Contains(scriptText, `-state ${DATA_DIR}/agent.json`) {
+		t.Fatalf("unexpected /install.sh content")
+	}
+	// Crafted Host header must not inject shell metacharacters into SERVER="..."
+	badHostReq := httptest.NewRequest(http.MethodGet, "http://example.com/install.sh", nil)
+	badHostReq.Host = `evil.com";id;#`
+	badHostRec := httptest.NewRecorder()
+	apiSrv.Handler().ServeHTTP(badHostRec, badHostReq)
+	if !strings.Contains(badHostRec.Body.String(), `SERVER=""`) {
+		t.Fatalf("expected crafted Host header to be sanitized to empty SERVER, got: %s", badHostRec.Body.String()[:120])
+	}
+
+	// Connect an agent with version "v1.1.0"
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+	agentWS, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+	if err != nil {
+		t.Fatalf("dial agent ws: %v", err)
+	}
+	defer agentWS.Close()
+	_ = agentWS.WriteJSON(protocol.AgentHello{
+		Type:        "agent.hello",
+		EnrollToken: setupEnv.Data.EnrollToken,
+		Name:        "edge-sg-1",
+		Group:       "prod",
+		Region:      "SG",
+		Version:     "v1.1.0",
+	})
+	var welcome protocol.AgentWelcome
+	_ = agentWS.ReadJSON(&welcome)
+	var syncMsg protocol.ConfigSyncMessage
+	_ = agentWS.ReadJSON(&syncMsg)
+
+	// Verify agent_version appears in GET /api/v1/nodes
+	nodesResp := doAuthReq(http.MethodGet, "/api/v1/nodes", nil)
+	var nodesEnv protocol.ApiResponse[[]protocol.NodeItem]
+	_ = json.NewDecoder(nodesResp.Body).Decode(&nodesEnv)
+	_ = nodesResp.Body.Close()
+	if len(nodesEnv.Data) != 1 || nodesEnv.Data[0].AgentVersion != "v1.1.0" {
+		t.Fatalf("expected AgentVersion=v1.1.0, got %+v", nodesEnv.Data)
+	}
+	nodeID := welcome.NodeID
+
+	// M6 F1: PUT /api/v1/nodes/{id}
+	putNodeResp := doAuthReq(http.MethodPut, "/api/v1/nodes/"+nodeID, map[string]any{
+		"name":              "edge-sg-renamed",
+		"region":            "SG-1",
+		"price":             19.9,
+		"currency":          "USD",
+		"billing_cycle":     30,
+		"expired_at":        time.Now().Add(15 * 24 * time.Hour).Unix(),
+		"traffic_limit":     1073741824,
+		"traffic_limit_type": "sum",
+		"traffic_reset_day": 10,
+	})
+	if putNodeResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/v1/nodes/{id} status=%d", putNodeResp.StatusCode)
+	}
+	_ = putNodeResp.Body.Close()
+
+	// M4 P4 + M6 F4: Create probe, PUT probe, enqueue probe point, GET /api/v1/probes/{id}/matrix
+	createProbeResp := doAuthReq(http.MethodPost, "/api/v1/probes", map[string]any{
+		"name": "SG TCP", "kind": "tcp", "target": "1.1.1.1:443", "interval_sec": 30, "timeout_ms": 2000,
+		"selector": map[string]any{"groups": []string{"prod"}, "tags": []string{}},
+	})
+	var createdProbe protocol.ApiResponse[protocol.ProbeTask]
+	_ = json.NewDecoder(createProbeResp.Body).Decode(&createdProbe)
+	_ = createProbeResp.Body.Close()
+	probeID := createdProbe.Data.ID
+
+	putProbeResp := doAuthReq(http.MethodPut, "/api/v1/probes/"+probeID, map[string]any{
+		"name": "SG TCP v2", "kind": "tcp", "target": "8.8.8.8:443", "interval_sec": 45, "timeout_ms": 2500,
+		"selector": map[string]any{"groups": []string{"prod"}, "tags": []string{}}, "enabled": true,
+	})
+	if putProbeResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/v1/probes/{id} status=%d", putProbeResp.StatusCode)
+	}
+	_ = putProbeResp.Body.Close()
+
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: nodeID, TaskID: probeID, TS: time.Now().Unix(), LatencyMs: 18.5})
+	matrixResp := doAuthReq(http.MethodGet, "/api/v1/probes/"+probeID+"/matrix", nil)
+	var matrixEnv protocol.ApiResponse[[]protocol.ProbeMatrixItem]
+	_ = json.NewDecoder(matrixResp.Body).Decode(&matrixEnv)
+	_ = matrixResp.Body.Close()
+	if len(matrixEnv.Data) != 1 || matrixEnv.Data[0].NodeID != nodeID || matrixEnv.Data[0].AvgMs != 18.5 {
+		t.Fatalf("unexpected probe matrix: %+v", matrixEnv.Data)
+	}
+
+	// M6 F2/F3/F4: Create + PUT alert rule with expire_days & probe_task_id
+	createRuleResp := doAuthReq(http.MethodPost, "/api/v1/alerts/rules", map[string]any{
+		"name": "Expiry", "metric": "expire_days", "operator": "lte", "threshold": 7, "duration_sec": 0,
+		"selector": map[string]any{"groups": []string{"prod"}, "tags": []string{}}, "channel_ids": []string{},
+	})
+	if createRuleResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST alert rule status=%d", createRuleResp.StatusCode)
+	}
+	var createdRule protocol.ApiResponse[protocol.AlertRule]
+	_ = json.NewDecoder(createRuleResp.Body).Decode(&createdRule)
+	_ = createRuleResp.Body.Close()
+
+	putRuleResp := doAuthReq(http.MethodPut, "/api/v1/alerts/rules/"+createdRule.Data.ID, map[string]any{
+		"name": "Expiry v2", "metric": "expire_days", "operator": "lte", "threshold": 14, "duration_sec": 0,
+		"selector": map[string]any{"groups": []string{"prod"}, "tags": []string{}}, "channel_ids": []string{"ch-1"},
+		"probe_task_id": probeID, "notify_recovery": true, "enabled": true,
+	})
+	if putRuleResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT alert rule status=%d", putRuleResp.StatusCode)
+	}
+	_ = putRuleResp.Body.Close()
+
+	// M6 F6: Create + PUT channel (blank secret keeps existing)
+	createChResp := doAuthReq(http.MethodPost, "/api/v1/alerts/channels", map[string]any{
+		"name": "Hook", "kind": "webhook",
+		"config": map[string]any{"webhook_url": "https://example.com/hook", "webhook_secret": "keep-me"},
+	})
+	var createdCh protocol.ApiResponse[protocol.NotificationChannel]
+	_ = json.NewDecoder(createChResp.Body).Decode(&createdCh)
+	_ = createChResp.Body.Close()
+
+	putChResp := doAuthReq(http.MethodPut, "/api/v1/alerts/channels/"+createdCh.Data.ID, map[string]any{
+		"name": "Hook v2",
+		"config": map[string]any{"webhook_url": "https://example.com/hook2", "webhook_secret": ""},
+	})
+	if putChResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT channel status=%d", putChResp.StatusCode)
+	}
+	_ = putChResp.Body.Close()
+	rec, _ := apiSrv.core.GetChannelWithConfig(createdCh.Data.ID)
+	if rec == nil || rec.Config.WebhookSecret != "keep-me" {
+		t.Fatalf("expected blank secret to preserve keep-me, got %+v", rec)
+	}
+
+	// M6 A2: POST /api/v1/nodes/{id}/upgrade sends agent.upgrade frame to connected agent
+	upgResp := doAuthReq(http.MethodPost, "/api/v1/nodes/"+nodeID+"/upgrade", map[string]any{
+		"version": "v1.2.0", "url": "https://example.com/beacon-agent", "sha256": "deadbeef",
+	})
+	if upgResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST upgrade status=%d", upgResp.StatusCode)
+	}
+	_ = upgResp.Body.Close()
+
+	_ = agentWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var gotUpgrade bool
+	for i := 0; i < 6; i++ {
+		var upgMsg protocol.AgentUpgradeMessage
+		if err := agentWS.ReadJSON(&upgMsg); err != nil {
+			t.Fatalf("read agent ws frame %d: %v", i, err)
+		}
+		if upgMsg.Type == "agent.upgrade" {
+			if upgMsg.Version != "v1.2.0" || upgMsg.SHA256 != "deadbeef" {
+				t.Fatalf("unexpected agent.upgrade payload: %+v", upgMsg)
+			}
+			gotUpgrade = true
+			break
+		}
+	}
+	if !gotUpgrade {
+		t.Fatalf("did not receive agent.upgrade over WS")
+	}
+
+	// M6 F7: GET /api/v1/audit-logs cursor pagination + CSV export
+	auditResp := doAuthReq(http.MethodGet, "/api/v1/audit-logs?limit=2&actor=admin", nil)
+	var auditPage protocol.ApiResponse[protocol.AuditLogPage]
+	_ = json.NewDecoder(auditResp.Body).Decode(&auditPage)
+	_ = auditResp.Body.Close()
+	if len(auditPage.Data.Items) != 2 || !auditPage.Data.HasMore || auditPage.Data.NextCursor == 0 {
+		t.Fatalf("unexpected audit page: %+v", auditPage.Data)
+	}
+	csvResp := doAuthReq(http.MethodGet, "/api/v1/audit-logs?format=csv", nil)
+	var csvBuf bytes.Buffer
+	_, _ = csvBuf.ReadFrom(csvResp.Body)
+	_ = csvResp.Body.Close()
+	if csvResp.StatusCode != http.StatusOK || !strings.Contains(csvResp.Header.Get("Content-Type"), "text/csv") || !strings.Contains(csvBuf.String(), "id,created_at,actor,action") {
+		t.Fatalf("unexpected CSV response: status=%d ct=%s", csvResp.StatusCode, csvResp.Header.Get("Content-Type"))
+	}
+
+	// M4 S6: Logout closes matching /ws/stream connection
+	streamWS, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/stream", http.Header{
+		"Origin": []string{httpSrv.URL},
+		"Cookie": []string{cookies[0].Name + "=" + cookies[0].Value},
+	})
+	if err != nil {
+		t.Fatalf("dial admin stream: %v", err)
+	}
+	defer streamWS.Close()
+	time.Sleep(30 * time.Millisecond)
+
+	logoutResp := doAuthReq(http.MethodPost, "/api/v1/auth/logout", nil)
+	_ = logoutResp.Body.Close()
+	if logoutResp.StatusCode != http.StatusOK {
+		t.Fatalf("logout status=%d", logoutResp.StatusCode)
+	}
+
+	_ = streamWS.SetReadDeadline(time.Now().Add(1 * time.Second))
+	if _, _, err := streamWS.ReadMessage(); err == nil {
+		t.Fatalf("expected /ws/stream to be closed on logout")
 	}
 }

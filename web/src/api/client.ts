@@ -5,6 +5,8 @@ import type {
   AlertRule,
   ApiResponse,
   AuditLogItem,
+  AuditLogPage,
+  AuditLogQuery,
   BootstrapPayload,
   ChannelConfig,
   ChannelKind,
@@ -13,6 +15,7 @@ import type {
   NodePatch,
   NotificationChannel,
   ProbeKind,
+  ProbeMatrixItem,
   ProbeSeries,
   ProbeTask,
   SelectorRule,
@@ -128,6 +131,23 @@ export function patchNode(nodeId: string, patch: NodePatch): Promise<NodeItem> {
   });
 }
 
+export function putNode(nodeId: string, patch: NodePatch): Promise<NodeItem> {
+  return apiFetch<NodeItem>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+    method: "PUT",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function upgradeNodeAgent(
+  nodeId: string,
+  input: { version: string; url: string; sha256?: string; signature?: string },
+): Promise<{ node_id: string; version: string; status: string }> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}/upgrade`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export function batchPatchNodes(patch: {
   ids: string[];
   group?: string;
@@ -188,6 +208,34 @@ export function toggleProbe(
   });
 }
 
+export function updateProbe(
+  id: string,
+  input: {
+    name: string;
+    kind: ProbeKind;
+    target: string;
+    interval_sec: number;
+    timeout_ms: number;
+    selector: SelectorRule;
+    enabled: boolean;
+  },
+): Promise<ProbeTask> {
+  return apiFetch<ProbeTask>(`/api/v1/probes/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function fetchProbeMatrix(
+  id: string,
+  fromTS: number,
+  toTS: number,
+): Promise<ProbeMatrixItem[]> {
+  return apiFetch<ProbeMatrixItem[]>(
+    `/api/v1/probes/${encodeURIComponent(id)}/matrix?from=${fromTS}&to=${toTS}`,
+  );
+}
+
 export function deleteProbe(id: string): Promise<{ deleted: string }> {
   return apiFetch(`/api/v1/probes/${encodeURIComponent(id)}`, {
     method: "DELETE",
@@ -206,10 +254,32 @@ export function createAlertRule(input: {
   duration_sec: number;
   selector: SelectorRule;
   channel_ids?: string[];
+  probe_task_id?: string;
   notify_recovery: boolean;
 }): Promise<AlertRule> {
   return apiFetch<AlertRule>("/api/v1/alerts/rules", {
     method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAlertRule(
+  id: string,
+  input: {
+    name: string;
+    metric: AlertMetric;
+    operator: AlertOperator;
+    threshold: number;
+    duration_sec: number;
+    selector: SelectorRule;
+    channel_ids: string[];
+    probe_task_id?: string;
+    notify_recovery: boolean;
+    enabled: boolean;
+  },
+): Promise<AlertRule> {
+  return apiFetch<AlertRule>(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, {
+    method: "PUT",
     body: JSON.stringify(input),
   });
 }
@@ -255,6 +325,21 @@ export function toggleAlertChannel(
   });
 }
 
+export function updateAlertChannel(
+  id: string,
+  input: {
+    name: string;
+    kind?: ChannelKind;
+    enabled?: boolean;
+    config: ChannelConfig;
+  },
+): Promise<NotificationChannel> {
+  return apiFetch<NotificationChannel>(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
 export function deleteAlertChannel(id: string): Promise<{ deleted: string }> {
   return apiFetch(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
     method: "DELETE",
@@ -277,8 +362,40 @@ export function resolveAlertEvent(id: string): Promise<{ id: string; status: str
   });
 }
 
-export function fetchAuditLogs(limit = 100): Promise<AuditLogItem[]> {
-  return apiFetch<AuditLogItem[]>(`/api/v1/audit-logs?limit=${limit}`);
+function buildAuditQueryString(query?: AuditLogQuery, extra?: Record<string, string>): string {
+  const params = new URLSearchParams();
+  if (query?.limit && query.limit > 0) params.set("limit", String(query.limit));
+  if (query?.cursor && query.cursor > 0) params.set("cursor", String(query.cursor));
+  if (query?.actor?.trim()) params.set("actor", query.actor.trim());
+  if (query?.action?.trim()) params.set("action", query.action.trim());
+  if (query?.from && query.from > 0) params.set("from", String(query.from));
+  if (query?.to && query.to > 0) params.set("to", String(query.to));
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      params.set(k, v);
+    }
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export async function fetchAuditLogs(query: AuditLogQuery | number = 50): Promise<AuditLogPage> {
+  const q: AuditLogQuery = typeof query === "number" ? { limit: query } : query;
+  const raw = await apiFetch<AuditLogPage | AuditLogItem[]>(
+    `/api/v1/audit-logs${buildAuditQueryString(q)}`,
+  );
+  if (Array.isArray(raw)) {
+    return { items: raw, next_cursor: 0, has_more: false };
+  }
+  return {
+    items: Array.isArray(raw?.items) ? raw.items : [],
+    next_cursor: raw?.next_cursor ?? 0,
+    has_more: Boolean(raw?.has_more),
+  };
+}
+
+export function buildAuditLogsCsvUrl(query?: AuditLogQuery): string {
+  return `/api/v1/audit-logs${buildAuditQueryString(query, { format: "csv" })}`;
 }
 
 export function patchSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {

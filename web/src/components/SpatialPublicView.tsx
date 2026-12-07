@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Activity, ArrowDown, ArrowUp, LayoutDashboard, Moon, Sun } from "lucide-react";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { AnimatedGroup } from "@/components/ui/animated-group";
@@ -13,11 +14,16 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { PublicFilterBar } from "./PublicFilterBar";
 
 interface SpatialPublicViewProps {
   site: SiteSettings;
   nodes: NodeItem[];
   dark: boolean;
+  selectedGroup: string;
+  onSelectGroup: (group: string) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
   onToggleDark: () => void;
   onSwitchViewMode: (mode: "minimal" | "spatial") => void;
   onSelectNode: (id: string) => void;
@@ -28,11 +34,32 @@ export function SpatialPublicView({
   site,
   nodes,
   dark,
+  selectedGroup,
+  onSelectGroup,
+  searchQuery,
+  onSearchChange,
   onToggleDark,
   onSwitchViewMode,
   onSelectNode,
   onOpenConsole,
 }: SpatialPublicViewProps) {
+  const groups = useMemo(
+    () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))),
+    [nodes],
+  );
+  const filteredNodes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return nodes.filter((n) => {
+      if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
+      if (!q) return true;
+      return (
+        n.name.toLowerCase().includes(q) ||
+        n.group.toLowerCase().includes(q) ||
+        n.region.toLowerCase().includes(q) ||
+        n.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [nodes, selectedGroup, searchQuery]);
   const onlineCount = nodes.filter(
     (n) => n.status === "online" || n.status === "muted",
   ).length;
@@ -151,6 +178,21 @@ export function SpatialPublicView({
           </div>
         </BlurFade>
 
+        {nodes.length > 0 && (
+          <BlurFade delay={0.05} duration={0.3} offset={6}>
+            <PublicFilterBar
+              variant="spatial"
+              groups={groups}
+              selectedGroup={selectedGroup}
+              onSelectGroup={onSelectGroup}
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
+              totalCount={nodes.length}
+              filteredCount={filteredNodes.length}
+            />
+          </BlurFade>
+        )}
+
         {nodes.length === 0 ? (
           <div className="spatial-glass rounded-2xl px-6 py-14 text-center">
             <div className="text-sm font-semibold text-white">暂无已接入节点</div>
@@ -158,12 +200,26 @@ export function SpatialPublicView({
               控制面已就绪，运行 <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono-num">beacon-agent enroll</code> 后节点将实时出现在此看板。
             </p>
           </div>
+        ) : filteredNodes.length === 0 ? (
+          <div className="spatial-glass rounded-2xl px-6 py-12 text-center text-xs text-white/75">
+            <div>当前筛选条件下没有匹配的节点</div>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectGroup("__all__");
+                onSearchChange("");
+              }}
+              className="mt-3 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-white hover:bg-white/20"
+            >
+              清空筛选
+            </button>
+          </div>
         ) : (
         <AnimatedGroup
           preset="blur-slide"
           className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
         >
-          {nodes.map((node) => {
+          {filteredNodes.map((node) => {
             const ramPct =
               node.mem_total > 0
                 ? (node.live.ram_used / node.mem_total) * 100

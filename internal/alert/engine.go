@@ -24,11 +24,13 @@ type state struct {
 }
 
 type Engine struct {
-	core     *core.Store
-	notifier *Notifier
-	onEvent  func(protocol.AlertEvent)
-	mu       sync.Mutex
-	states   map[key]*state
+	core        *core.Store
+	notifier    *Notifier
+	onEvent     func(protocol.AlertEvent)
+	mu          sync.Mutex
+	states      map[key]*state
+	rulesCache  []protocol.AlertRule
+	rulesLoaded bool
 }
 
 func NewEngine(c *core.Store, onEvent func(protocol.AlertEvent)) *Engine {
@@ -54,6 +56,34 @@ func NewEngine(c *core.Store, onEvent func(protocol.AlertEvent)) *Engine {
 
 func (e *Engine) Notifier() *Notifier {
 	return e.notifier
+}
+
+// InvalidateRulesCache clears the in-memory alert rules cache so the next evaluation reloads from SQLite.
+func (e *Engine) InvalidateRulesCache() {
+	e.mu.Lock()
+	e.rulesLoaded = false
+	e.rulesCache = nil
+	e.mu.Unlock()
+}
+
+func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
+	e.mu.Lock()
+	if e.rulesLoaded {
+		cp := append([]protocol.AlertRule(nil), e.rulesCache...)
+		e.mu.Unlock()
+		return cp, nil
+	}
+	e.mu.Unlock()
+
+	rules, err := e.core.ListAlertRules()
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	e.rulesCache = append([]protocol.AlertRule(nil), rules...)
+	e.rulesLoaded = true
+	e.mu.Unlock()
+	return rules, nil
 }
 
 // AcknowledgeManualResolve 在管理员人工点击“标记恢复”时同步清理内存告警态。
@@ -94,8 +124,14 @@ func opSymbol(op string) string {
 	}
 }
 
-func extractMetric(n protocol.NodeItem, metric string, probeStats map[string]ts.NodeProbeWindowStat) (float64, bool) {
-	switch metric {
+func extractMetric(
+	n protocol.NodeItem,
+	rule protocol.AlertRule,
+	now int64,
+	probeStats map[string]ts.NodeProbeWindowStat,
+	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
+) (float64, bool) {
+	switch rule.Metric {
 	case "offline":
 		if n.Status == "offline" {
 			return 1, true
@@ -121,14 +157,19 @@ func extractMetric(n protocol.NodeItem, metric string, probeStats map[string]ts.
 			return 0, false
 		}
 		return n.QuotaPct, true
+	case "expire_days":
+		if n.ExpiredAt <= 0 {
+			return 0, false
+		}
+		return float64(n.ExpiredAt-now) / 86400.0, true
 	case "ping_loss":
-		st, ok := probeStats[n.ID]
+		st, ok := lookupProbeStat(n.ID, rule.ProbeTaskID, probeStats, taskStats)
 		if !ok || st.SampleCount == 0 {
 			return 0, false
 		}
 		return st.LossPct, true
 	case "ping_ms":
-		st, ok := probeStats[n.ID]
+		st, ok := lookupProbeStat(n.ID, rule.ProbeTaskID, probeStats, taskStats)
 		if !ok || st.SampleCount == 0 {
 			return 0, false
 		}
@@ -136,6 +177,19 @@ func extractMetric(n protocol.NodeItem, metric string, probeStats map[string]ts.
 	default:
 		return 0, false
 	}
+}
+
+func lookupProbeStat(
+	nodeID, taskID string,
+	probeStats map[string]ts.NodeProbeWindowStat,
+	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
+) (ts.NodeProbeWindowStat, bool) {
+	if taskID != "" {
+		st, ok := taskStats[ts.NodeTaskKey{NodeID: nodeID, TaskID: taskID}]
+		return st, ok
+	}
+	st, ok := probeStats[nodeID]
+	return st, ok
 }
 
 func (e *Engine) dispatchNotifications(rule protocol.AlertRule, ev protocol.AlertEvent) {
@@ -170,8 +224,18 @@ func (e *Engine) dispatchNotifications(rule protocol.AlertRule, ev protocol.Aler
 }
 
 // Evaluate 对当前全部节点快照执行一次防抖告警评估（Pending -> Firing -> Resolved）。
+// 策略说明（M4 L4）：节点处于维护静默期（MutedUntil > now）内恢复告警时，仅将状态更新为 resolved 并刷新前端面板，不向外部渠道发送恢复通知，静默结束后也不补发。
 func (e *Engine) Evaluate(nodes []protocol.NodeItem, probeStats map[string]ts.NodeProbeWindowStat) {
-	rules, err := e.core.ListAlertRules()
+	e.EvaluateWithTasks(nodes, probeStats, nil)
+}
+
+// EvaluateWithTasks evaluates all enabled alert rules with both node-level and per-(node, task) probe stats.
+func (e *Engine) EvaluateWithTasks(
+	nodes []protocol.NodeItem,
+	probeStats map[string]ts.NodeProbeWindowStat,
+	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
+) {
+	rules, err := e.loadRules()
 	if err != nil {
 		return
 	}
@@ -192,7 +256,7 @@ func (e *Engine) Evaluate(nodes []protocol.NodeItem, probeStats map[string]ts.No
 			if !matcher.Matches(node.Group, node.Tags, rule.Selector) {
 				continue
 			}
-			val, ok := extractMetric(node, rule.Metric, probeStats)
+			val, ok := extractMetric(node, rule, now, probeStats, taskStats)
 			if !ok {
 				continue
 			}

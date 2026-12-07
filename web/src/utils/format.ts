@@ -182,3 +182,24 @@ export function matchesSelector(
     !hasTagFilter || selector.tags.some((t) => node.tags.includes(t));
   return groupOk && tagOk;
 }
+
+function parseSemver(v?: string): [number, number, number] | null {
+  if (!v) return null;
+  const clean = v.trim().replace(/^v/i, "").split(/[-+]/)[0];
+  const parts = clean.split(".").map((x) => Number(x));
+  if (parts.length < 2 || parts.some((n) => !Number.isFinite(n) || n < 0)) {
+    return null;
+  }
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+}
+
+export function isAgentOutdated(agentVersion?: string, serverVersion?: string): boolean {
+  const a = parseSemver(agentVersion);
+  const s = parseSemver(serverVersion);
+  if (!a || !s) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] < s[i]) return true;
+    if (a[i] > s[i]) return false;
+  }
+  return false;
+}

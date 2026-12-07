@@ -34,7 +34,8 @@ export type AlertMetric =
   | "disk"
   | "traffic_pct"
   | "ping_loss"
-  | "ping_ms";
+  | "ping_ms"
+  | "expire_days";
 
 export interface SiteSettings {
   site_name: string;
@@ -69,6 +70,23 @@ export interface SetupResult {
   site: SiteSettings;
 }
 
+export interface NICStat {
+  name: string;
+  rx_bps: number;
+  tx_bps: number;
+  total_rx: number;
+  total_tx: number;
+}
+
+export interface DiskStat {
+  mount: string;
+  device?: string;
+  fs?: string;
+  total: number;
+  used: number;
+  pct: number;
+}
+
 export interface LiveSnapshot {
   ts: number; // Unix 秒
   cpu: number; // 0-100
@@ -80,6 +98,8 @@ export interface LiveSnapshot {
   net_total_out: number; // 字节
   load1: number;
   uptime: number; // 秒
+  nics?: NICStat[];
+  disks?: DiskStat[];
 }
 
 export interface NodeItem {
@@ -111,6 +131,7 @@ export interface NodeItem {
   remark?: string;
   sort_order?: number;
   status: NodeStatus;
+  agent_version?: string;
   config_version: number;
   synced_version: number;
   muted_until: number; // Unix 秒，0 表示未静默
@@ -179,6 +200,17 @@ export interface ProbeSeries {
   points: ProbeSeriesPoint[];
 }
 
+export interface ProbeMatrixItem {
+  node_id: string;
+  node_name: string;
+  group: string;
+  status: NodeStatus;
+  avg_ms: number;
+  loss_pct: number;
+  sample_count: number;
+  points?: ProbeSeriesPoint[];
+}
+
 export interface AlertRule {
   id: string;
   name: string;
@@ -188,6 +220,7 @@ export interface AlertRule {
   duration_sec: number;
   selector: SelectorRule;
   channel_ids: string[];
+  probe_task_id?: string;
   notify_recovery: boolean;
   enabled: boolean;
 }
@@ -234,6 +267,21 @@ export interface AuditLogItem {
   target_id: string;
   summary: string;
   created_at: number;
+}
+
+export interface AuditLogPage {
+  items: AuditLogItem[];
+  next_cursor: number;
+  has_more: boolean;
+}
+
+export interface AuditLogQuery {
+  limit?: number;
+  cursor?: number;
+  actor?: string;
+  action?: string;
+  from?: number;
+  to?: number;
 }
 
 export interface TimelineItem {

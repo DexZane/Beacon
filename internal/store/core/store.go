@@ -33,8 +33,11 @@ type ChannelRecord struct {
 }
 
 type Store struct {
-	db      *sql.DB
-	writeMu sync.Mutex
+	db        *sql.DB
+	writeMu   sync.Mutex
+	secretKey []byte
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
 }
 
 func sqliteDSN(dbPath string) string {
@@ -45,6 +48,11 @@ func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, err
 	}
+	keyPath := filepath.Join(filepath.Dir(dbPath), "secret.key")
+	secretKey, err := loadOrCreateSecretKey(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("load secret key: %w", err)
+	}
 	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
 	if err != nil {
 		return nil, err
@@ -52,7 +60,11 @@ func Open(dbPath string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
 
-	s := &Store{db: db}
+	s := &Store{
+		db:        db,
+		secretKey: secretKey,
+		stopCh:    make(chan struct{}),
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -61,11 +73,60 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	s.startMaintenance()
 	return s, nil
 }
 
+func (s *Store) startMaintenance() {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				_, _ = s.CleanupExpiredSessions()
+			case <-s.stopCh:
+				return
+			}
+		}
+	}()
+}
+
 func (s *Store) Close() error {
+	close(s.stopCh)
+	s.wg.Wait()
 	return s.db.Close()
+}
+
+// Backup exports a consistent snapshot of core.db to outPath using SQLite VACUUM INTO.
+func (s *Store) Backup(outPath string) error {
+	if strings.TrimSpace(outPath) == "" {
+		return fmt.Errorf("backup output path is required")
+	}
+	absOut, err := filepath.Abs(outPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
+		return err
+	}
+	tmpPath := absOut + ".tmp." + RandomHex(4)
+	_ = os.Remove(tmpPath)
+
+	s.writeMu.Lock()
+	_, err = s.db.Exec(`VACUUM INTO ?`, filepath.ToSlash(tmpPath))
+	s.writeMu.Unlock()
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, absOut); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) migrate() error {
@@ -199,13 +260,17 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id, id DESC);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	return s.ensureNodeColumnsLocked()
+	if err := s.ensureNodeColumnsLocked(); err != nil {
+		return err
+	}
+	return s.ensureAlertRuleColumnsLocked()
 }
 
 func (s *Store) ensureNodeColumnsLocked() error {
@@ -237,12 +302,41 @@ func (s *Store) ensureNodeColumnsLocked() error {
 		{"provider", `ALTER TABLE nodes ADD COLUMN provider TEXT NOT NULL DEFAULT ''`},
 		{"remark", `ALTER TABLE nodes ADD COLUMN remark TEXT NOT NULL DEFAULT ''`},
 		{"sort_order", `ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`},
+		{"agent_version", `ALTER TABLE nodes ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''`},
 	}
 	for _, m := range migrations {
 		if !existing[m.col] {
 			if _, err := s.db.Exec(m.ddl); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) ensureAlertRuleColumnsLocked() error {
+	rows, err := s.db.Query(`PRAGMA table_info(alert_rules)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !existing["probe_task_id"] {
+		if _, err := s.db.Exec(`ALTER TABLE alert_rules ADD COLUMN probe_task_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -564,19 +658,46 @@ func (s *Store) CreateSession(username string, ttl time.Duration) (string, error
 }
 
 func (s *Store) ValidateSession(rawToken string) (string, bool) {
+	username, _, ok := s.ValidateAndTouchSession(rawToken, 0)
+	return username, ok
+}
+
+// ValidateAndTouchSession verifies the session token and optionally extends its expiry (sliding TTL).
+func (s *Store) ValidateAndTouchSession(rawToken string, slidingTTL time.Duration) (string, string, bool) {
 	if rawToken == "" {
-		return "", false
+		return "", "", false
 	}
+	tokenHash := HashToken(rawToken)
 	var username string
 	var expiresAt int64
 	err := s.db.QueryRow(
 		`SELECT username, expires_at FROM sessions WHERE token_hash = ?`,
-		HashToken(rawToken),
+		tokenHash,
 	).Scan(&username, &expiresAt)
-	if err != nil || expiresAt < time.Now().Unix() {
-		return "", false
+	now := time.Now().Unix()
+	if err != nil || expiresAt < now {
+		return "", "", false
 	}
-	return username, true
+	if slidingTTL > 0 {
+		newExp := now + int64(slidingTTL.Seconds())
+		// Throttle writes: only update when remaining TTL dropped by at least 1 hour.
+		if newExp-expiresAt >= 3600 {
+			s.writeMu.Lock()
+			_, _ = s.db.Exec(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, newExp, tokenHash)
+			s.writeMu.Unlock()
+		}
+	}
+	return username, tokenHash, true
+}
+
+func (s *Store) CleanupExpiredSessions() (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (s *Store) DeleteSession(rawToken string) error {
@@ -679,7 +800,7 @@ const nodeSelectCols = `
 	id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
 	ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
 	billing_cycle, price, currency, expired_at, auto_renew, provider, remark, sort_order,
-	config_version, synced_version, muted_until, last_seen_at
+	config_version, synced_version, muted_until, last_seen_at, agent_version
 `
 
 func (s *Store) ListNodes() ([]protocol.NodeItem, error) {
@@ -749,7 +870,7 @@ func scanNode(sc scanner) (protocol.NodeItem, error) {
 		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6,
 		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay,
 		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt, &autoRenew, &n.Provider, &n.Remark, &n.SortOrder,
-		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt,
+		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt, &n.AgentVersion,
 	)
 	if err != nil {
 		return n, err
@@ -794,12 +915,12 @@ func (s *Store) EnrollNode(hello protocol.AgentHello, remoteIP string) (protocol
 		INSERT INTO nodes(
 			id, name, token_hash, group_name, tags_json, region, os, arch,
 			cpu_cores, mem_total, disk_total, ipv4, ipv6,
-			config_version, synced_version, last_seen_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)
+			config_version, synced_version, last_seen_at, agent_version, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
 	`,
 		nodeID, name, HashToken(rawToken), group, string(tagsJSON), region,
 		hello.OS, hello.Arch, hello.CPUCores, hello.MemTotal, hello.DiskTotal,
-		ipv4, hello.IPv6, now, now, now,
+		ipv4, hello.IPv6, now, strings.TrimSpace(hello.Version), now, now,
 	)
 	s.writeMu.Unlock()
 	if err != nil {
@@ -828,13 +949,76 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 		    mem_total = CASE WHEN ? > 0 THEN ? ELSE mem_total END,
 		    disk_total = CASE WHEN ? > 0 THEN ? ELSE disk_total END,
 		    ipv4 = COALESCE(NULLIF(?, ''), ipv4),
+		    ipv6 = COALESCE(NULLIF(?, ''), ipv6),
+		    agent_version = COALESCE(NULLIF(?, ''), agent_version),
 		    last_seen_at = ?,
 		    updated_at = ?
 		WHERE id = ?
 	`, hello.OS, hello.Arch, hello.CPUCores, hello.CPUCores,
 		hello.MemTotal, hello.MemTotal, hello.DiskTotal, hello.DiskTotal,
-		ipv4, now, now, nodeID)
+		ipv4, hello.IPv6, strings.TrimSpace(hello.Version), now, now, nodeID)
 	return err
+}
+
+type NodeSyncState struct {
+	SyncedVersion int
+	LastSeenAt    int64
+}
+
+// BatchFlushNodeStates persists dirty node sync versions, last_seen_at, and traffic ledgers in one transaction.
+func (s *Store) BatchFlushNodeStates(syncs map[string]NodeSyncState, ledgers map[string]traffic.Ledger) error {
+	if len(syncs) == 0 && len(ledgers) == 0 {
+		return nil
+	}
+	now := time.Now().Unix()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if len(syncs) > 0 {
+		stmt, err := tx.Prepare(`UPDATE nodes SET synced_version = ?, last_seen_at = ? WHERE id = ?`)
+		if err != nil {
+			return err
+		}
+		for nid, st := range syncs {
+			if _, err := stmt.Exec(st.SyncedVersion, st.LastSeenAt, nid); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		_ = stmt.Close()
+	}
+
+	if len(ledgers) > 0 {
+		stmt, err := tx.Prepare(`
+			INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, last_raw_in, last_raw_out, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(node_id) DO UPDATE SET
+				period_key = excluded.period_key,
+				acc_in = excluded.acc_in,
+				acc_out = excluded.acc_out,
+				last_raw_in = excluded.last_raw_in,
+				last_raw_out = excluded.last_raw_out,
+				updated_at = excluded.updated_at
+		`)
+		if err != nil {
+			return err
+		}
+		for nid, l := range ledgers {
+			if _, err := stmt.Exec(nid, l.PeriodKey, l.AccIn, l.AccOut, l.LastRawIn, l.LastRawOut, now); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		_ = stmt.Close()
+	}
+
+	return tx.Commit()
 }
 
 func (s *Store) UpdateNodeSync(nodeID string, syncedVersion int, lastSeen int64) error {
@@ -1242,6 +1426,59 @@ func (s *Store) CreateProbe(p protocol.ProbeTask) error {
 	return err
 }
 
+func (s *Store) GetProbe(id string) (*protocol.ProbeTask, error) {
+	var p protocol.ProbeTask
+	var selJSON string
+	var enabled int
+	err := s.db.QueryRow(`
+		SELECT id, name, kind, target, interval_sec, timeout_ms, selector_json, enabled, created_at
+		FROM probe_tasks WHERE id = ?
+	`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(selJSON), &p.Selector)
+	if p.Selector.Groups == nil {
+		p.Selector.Groups = []string{}
+	}
+	if p.Selector.Tags == nil {
+		p.Selector.Tags = []string{}
+	}
+	p.Enabled = enabled == 1
+	return &p, nil
+}
+
+func (s *Store) UpdateProbe(p protocol.ProbeTask) (bool, error) {
+	if p.IntervalSec <= 0 {
+		p.IntervalSec = 60
+	}
+	if p.TimeoutMs <= 0 {
+		p.TimeoutMs = 3000
+	}
+	if p.Selector.Groups == nil {
+		p.Selector.Groups = []string{}
+	}
+	if p.Selector.Tags == nil {
+		p.Selector.Tags = []string{}
+	}
+	selJSON, _ := json.Marshal(p.Selector)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`
+		UPDATE probe_tasks
+		SET name = ?, kind = ?, target = ?, interval_sec = ?, timeout_ms = ?, selector_json = ?, enabled = ?, updated_at = ?
+		WHERE id = ?
+	`, p.Name, p.Kind, p.Target, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), time.Now().Unix(), p.ID)
+	if err != nil {
+		return false, err
+	}
+	aff, _ := res.RowsAffected()
+	return aff > 0, nil
+}
+
 func (s *Store) SetProbeEnabled(id string, enabled bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -1260,7 +1497,7 @@ func (s *Store) DeleteProbe(id string) error {
 
 func (s *Store) ListAlertRules() ([]protocol.AlertRule, error) {
 	rows, err := s.db.Query(`
-		SELECT id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, notify_recovery, enabled
+		SELECT id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, probe_task_id, notify_recovery, enabled
 		FROM alert_rules ORDER BY created_at ASC
 	`)
 	if err != nil {
@@ -1272,7 +1509,7 @@ func (s *Store) ListAlertRules() ([]protocol.AlertRule, error) {
 		var r protocol.AlertRule
 		var selJSON, chJSON string
 		var notifyRec, enabled int
-		if err := rows.Scan(&r.ID, &r.Name, &r.Metric, &r.Operator, &r.Threshold, &r.DurationSec, &selJSON, &chJSON, &notifyRec, &enabled); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &r.Metric, &r.Operator, &r.Threshold, &r.DurationSec, &selJSON, &chJSON, &r.ProbeTaskID, &notifyRec, &enabled); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(selJSON), &r.Selector)
@@ -1319,11 +1556,46 @@ func (s *Store) CreateAlertRule(r protocol.AlertRule) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(
-		`INSERT INTO alert_rules(id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, notify_recovery, enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.Name, r.Metric, r.Operator, r.Threshold, r.DurationSec, string(selJSON), string(chJSON), boolInt(r.NotifyRecovery), boolInt(r.Enabled), now, now,
+		`INSERT INTO alert_rules(id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, probe_task_id, notify_recovery, enabled, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.Name, r.Metric, r.Operator, r.Threshold, r.DurationSec, string(selJSON), string(chJSON), strings.TrimSpace(r.ProbeTaskID), boolInt(r.NotifyRecovery), boolInt(r.Enabled), now, now,
 	)
 	return err
+}
+
+func (s *Store) UpdateAlertRule(r protocol.AlertRule) (bool, error) {
+	if r.Operator == "" {
+		r.Operator = "gte"
+	}
+	if r.DurationSec < 0 {
+		r.DurationSec = 0
+	}
+	if r.Selector.Groups == nil {
+		r.Selector.Groups = []string{}
+	}
+	if r.Selector.Tags == nil {
+		r.Selector.Tags = []string{}
+	}
+	if r.ChannelIDs == nil {
+		r.ChannelIDs = []string{}
+	}
+	selJSON, _ := json.Marshal(r.Selector)
+	chJSON, _ := json.Marshal(r.ChannelIDs)
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`
+		UPDATE alert_rules
+		SET name = ?, metric = ?, operator = ?, threshold = ?, duration_sec = ?,
+		    selector_json = ?, channel_ids_json = ?, probe_task_id = ?, notify_recovery = ?, enabled = ?, updated_at = ?
+		WHERE id = ?
+	`, r.Name, r.Metric, r.Operator, r.Threshold, r.DurationSec,
+		string(selJSON), string(chJSON), strings.TrimSpace(r.ProbeTaskID), boolInt(r.NotifyRecovery), boolInt(r.Enabled), time.Now().Unix(), r.ID)
+	if err != nil {
+		return false, err
+	}
+	aff, _ := res.RowsAffected()
+	return aff > 0, nil
 }
 
 func (s *Store) SetAlertRuleEnabled(id string, enabled bool) error {
@@ -1393,7 +1665,13 @@ func (s *Store) ListChannelsWithConfig() ([]ChannelRecord, error) {
 		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Kind, &rec.TargetHint, &cfgJSON, &enabled); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(cfgJSON), &rec.Config)
+		var rawCfg protocol.ChannelConfig
+		_ = json.Unmarshal([]byte(cfgJSON), &rawCfg)
+		decCfg, err := s.decryptChannelConfig(rawCfg)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt channel %s config: %w", rec.ID, err)
+		}
+		rec.Config = decCfg
 		rec.Enabled = enabled == 1
 		out = append(out, rec)
 	}
@@ -1414,7 +1692,13 @@ func (s *Store) GetChannelWithConfig(id string) (*ChannelRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal([]byte(cfgJSON), &rec.Config)
+	var rawCfg protocol.ChannelConfig
+	_ = json.Unmarshal([]byte(cfgJSON), &rawCfg)
+	decCfg, err := s.decryptChannelConfig(rawCfg)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt channel %s config: %w", rec.ID, err)
+	}
+	rec.Config = decCfg
 	rec.Enabled = enabled == 1
 	return &rec, nil
 }
@@ -1422,11 +1706,15 @@ func (s *Store) GetChannelWithConfig(id string) (*ChannelRecord, error) {
 func (s *Store) CreateChannel(name, kind string, cfg protocol.ChannelConfig) (protocol.NotificationChannel, error) {
 	id := "ch-" + RandomHex(5)
 	hint := DeriveChannelHint(kind, cfg)
-	cfgRaw, _ := json.Marshal(cfg)
+	encCfg, err := s.encryptChannelConfig(cfg)
+	if err != nil {
+		return protocol.NotificationChannel{}, err
+	}
+	cfgRaw, _ := json.Marshal(encCfg)
 	now := time.Now().Unix()
 
 	s.writeMu.Lock()
-	_, err := s.db.Exec(
+	_, err = s.db.Exec(
 		`INSERT INTO notification_channels(id, name, kind, target_hint, config_json, enabled, created_at)
 		 VALUES (?, ?, ?, ?, ?, 1, ?)`,
 		id, name, kind, hint, string(cfgRaw), now,
@@ -1441,6 +1729,63 @@ func (s *Store) CreateChannel(name, kind string, cfg protocol.ChannelConfig) (pr
 		Kind:       kind,
 		TargetHint: hint,
 		Enabled:    true,
+	}, nil
+}
+
+// UpdateChannel updates an existing notification channel. Blank secret fields preserve existing stored secrets.
+func (s *Store) UpdateChannel(id, name, kind string, enabled *bool, cfg protocol.ChannelConfig) (*protocol.NotificationChannel, error) {
+	existing, err := s.GetChannelWithConfig(id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, nil
+	}
+
+	if strings.TrimSpace(name) == "" {
+		name = existing.Name
+	}
+	if strings.TrimSpace(kind) == "" {
+		kind = existing.Kind
+	}
+	en := existing.Enabled
+	if enabled != nil {
+		en = *enabled
+	}
+
+	merged := cfg
+	if strings.TrimSpace(merged.WebhookSecret) == "" {
+		merged.WebhookSecret = existing.Config.WebhookSecret
+	}
+	if strings.TrimSpace(merged.BotToken) == "" {
+		merged.BotToken = existing.Config.BotToken
+	}
+	if strings.TrimSpace(merged.SMTPPass) == "" {
+		merged.SMTPPass = existing.Config.SMTPPass
+	}
+
+	hint := DeriveChannelHint(kind, merged)
+	encCfg, err := s.encryptChannelConfig(merged)
+	if err != nil {
+		return nil, err
+	}
+	cfgRaw, _ := json.Marshal(encCfg)
+
+	s.writeMu.Lock()
+	_, err = s.db.Exec(
+		`UPDATE notification_channels SET name = ?, kind = ?, target_hint = ?, config_json = ?, enabled = ? WHERE id = ?`,
+		name, kind, hint, string(cfgRaw), boolInt(en), id,
+	)
+	s.writeMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.NotificationChannel{
+		ID:         id,
+		Name:       name,
+		Kind:       kind,
+		TargetHint: hint,
+		Enabled:    en,
 	}, nil
 }
 
@@ -1466,6 +1811,29 @@ func (s *Store) ListAlertEvents(limit int) ([]protocol.AlertEvent, error) {
 		SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at
 		FROM alert_events ORDER BY started_at DESC LIMIT ?
 	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []protocol.AlertEvent{}
+	for rows.Next() {
+		var e protocol.AlertEvent
+		if err := rows.Scan(&e.ID, &e.RuleID, &e.RuleName, &e.NodeID, &e.NodeName, &e.Status, &e.Value, &e.Message, &e.StartedAt, &e.ResolvedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAlertEventsByNode(nodeID string, limit int) ([]protocol.AlertEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at
+		FROM alert_events WHERE node_id = ? ORDER BY started_at DESC LIMIT ?
+	`, nodeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1567,4 +1935,120 @@ func (s *Store) ListAuditLogs(limit int) ([]protocol.AuditLogItem, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListAuditLogsByTarget(targetID, nodeName string, limit int) ([]protocol.AuditLogItem, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(nodeName) != "" {
+		rows, err = s.db.Query(`
+			SELECT id, actor, action, target_type, target_id, summary, created_at
+			FROM audit_logs
+			WHERE target_id = ? OR instr(summary, ?) > 0
+			ORDER BY id DESC LIMIT ?
+		`, targetID, nodeName, limit)
+	} else {
+		rows, err = s.db.Query(`
+			SELECT id, actor, action, target_type, target_id, summary, created_at
+			FROM audit_logs
+			WHERE target_id = ?
+			ORDER BY id DESC LIMIT ?
+		`, targetID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []protocol.AuditLogItem{}
+	for rows.Next() {
+		var a protocol.AuditLogItem
+		if err := rows.Scan(&a.ID, &a.Actor, &a.Action, &a.TargetType, &a.TargetID, &a.Summary, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+type AuditLogFilter struct {
+	Limit    int
+	BeforeID int64
+	Actor    string
+	Action   string
+	FromTS   int64
+	ToTS     int64
+}
+
+func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	var conds []string
+	var args []any
+	if f.BeforeID > 0 {
+		conds = append(conds, "id < ?")
+		args = append(args, f.BeforeID)
+	}
+	if actor := strings.TrimSpace(f.Actor); actor != "" {
+		conds = append(conds, "LOWER(actor) LIKE ?")
+		args = append(args, "%"+strings.ToLower(actor)+"%")
+	}
+	if action := strings.TrimSpace(f.Action); action != "" {
+		conds = append(conds, "LOWER(action) LIKE ?")
+		args = append(args, "%"+strings.ToLower(action)+"%")
+	}
+	if f.FromTS > 0 {
+		conds = append(conds, "created_at >= ?")
+		args = append(args, f.FromTS)
+	}
+	if f.ToTS > 0 {
+		conds = append(conds, "created_at <= ?")
+		args = append(args, f.ToTS)
+	}
+
+	query := `SELECT id, actor, action, target_type, target_id, summary, created_at FROM audit_logs`
+	if len(conds) > 0 {
+		query += " WHERE " + strings.Join(conds, " AND ")
+	}
+	query += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit+1)
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return protocol.AuditLogPage{}, err
+	}
+	defer rows.Close()
+
+	items := []protocol.AuditLogItem{}
+	for rows.Next() {
+		var a protocol.AuditLogItem
+		if err := rows.Scan(&a.ID, &a.Actor, &a.Action, &a.TargetType, &a.TargetID, &a.Summary, &a.CreatedAt); err != nil {
+			return protocol.AuditLogPage{}, err
+		}
+		items = append(items, a)
+	}
+	if err := rows.Err(); err != nil {
+		return protocol.AuditLogPage{}, err
+	}
+
+	hasMore := false
+	var nextCursor int64
+	if len(items) > limit {
+		hasMore = true
+		items = items[:limit]
+		nextCursor = items[len(items)-1].ID
+	}
+	return protocol.AuditLogPage{
+		Items:      items,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }

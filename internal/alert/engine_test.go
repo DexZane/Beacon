@@ -114,3 +114,129 @@ func TestAlertDebounceWebhookAndRecovery(t *testing.T) {
 		t.Fatalf("expected recovery webhook notification, hits=%d", atomic.LoadInt32(&webhookHits))
 	}
 }
+
+func TestAlertPerTaskProbeMutedRecoveryExpireDaysAndCache(t *testing.T) {
+	var webhookHits int32
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&webhookHits, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hookSrv.Close()
+
+	cs, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+
+	existing, _ := cs.ListAlertRules()
+	for _, r := range existing {
+		_ = cs.DeleteAlertRule(r.ID)
+	}
+	ch, err := cs.CreateChannel("Hook", "webhook", protocol.ChannelConfig{WebhookURL: hookSrv.URL})
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+
+	// M4 L2: two probe-task-scoped rules (task-good vs task-bad)
+	_ = cs.CreateAlertRule(protocol.AlertRule{
+		ID: "rule-good", Name: "Good Task Loss", Metric: "ping_loss", Operator: "gte", Threshold: 50,
+		DurationSec: 0, ProbeTaskID: "task-good", ChannelIDs: []string{ch.ID}, NotifyRecovery: true, Enabled: true,
+	})
+	_ = cs.CreateAlertRule(protocol.AlertRule{
+		ID: "rule-bad", Name: "Bad Task Loss", Metric: "ping_loss", Operator: "gte", Threshold: 50,
+		DurationSec: 0, ProbeTaskID: "task-bad", ChannelIDs: []string{ch.ID}, NotifyRecovery: true, Enabled: true,
+	})
+	// M6 F2: expire_days rule
+	_ = cs.CreateAlertRule(protocol.AlertRule{
+		ID: "rule-exp", Name: "Expiring Soon", Metric: "expire_days", Operator: "lte", Threshold: 7,
+		DurationSec: 0, ChannelIDs: []string{ch.ID}, NotifyRecovery: true, Enabled: true,
+	})
+
+	var events []protocol.AlertEvent
+	eng := NewEngine(cs, func(ev protocol.AlertEvent) {
+		events = append(events, ev)
+	})
+
+	now := time.Now().Unix()
+	node := protocol.NodeItem{
+		ID:        "node-1",
+		Name:      "n1",
+		Group:     "prod",
+		Status:    "online",
+		ExpiredAt: now + 3*86400, // expires in 3 days -> triggers rule-exp
+	}
+	taskStats := map[ts.NodeTaskKey]ts.NodeProbeWindowStat{
+		{NodeID: "node-1", TaskID: "task-good"}: {AvgLatencyMs: 10, LossPct: 0, SampleCount: 5},
+		{NodeID: "node-1", TaskID: "task-bad"}:  {AvgLatencyMs: 0, LossPct: 100, SampleCount: 5},
+	}
+	aggStats := map[string]ts.NodeProbeWindowStat{
+		"node-1": {AvgLatencyMs: 10, LossPct: 50, SampleCount: 10},
+	}
+
+	eng.EvaluateWithTasks([]protocol.NodeItem{node}, aggStats, taskStats)
+
+	// Expect rule-bad and rule-exp to fire, NOT rule-good
+	firedRules := map[string]bool{}
+	for _, ev := range events {
+		if ev.Status == "firing" {
+			firedRules[ev.RuleID] = true
+		}
+	}
+	if !firedRules["rule-bad"] || !firedRules["rule-exp"] || firedRules["rule-good"] {
+		t.Fatalf("unexpected fired rules: %+v", firedRules)
+	}
+
+	// Wait for 2 firing webhooks
+	deadline := time.Now().Add(2 * time.Second)
+	for atomic.LoadInt32(&webhookHits) < 2 && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if atomic.LoadInt32(&webhookHits) != 2 {
+		t.Fatalf("expected 2 firing webhooks, got %d", atomic.LoadInt32(&webhookHits))
+	}
+
+	// M4 L4: Recovery while node is muted updates status to resolved & emits onEvent, but sends NO webhook
+	mutedNode := node
+	mutedNode.MutedUntil = now + 3600
+	mutedNode.ExpiredAt = now + 30*86400 // renewed
+	taskStats[ts.NodeTaskKey{NodeID: "node-1", TaskID: "task-bad"}] = ts.NodeProbeWindowStat{AvgLatencyMs: 12, LossPct: 0, SampleCount: 5}
+
+	eventsBefore := len(events)
+	eng.EvaluateWithTasks([]protocol.NodeItem{mutedNode}, aggStats, taskStats)
+	time.Sleep(60 * time.Millisecond)
+
+	if len(events) != eventsBefore+2 {
+		t.Fatalf("expected 2 resolved onEvent callbacks during mute, got %d", len(events)-eventsBefore)
+	}
+	if atomic.LoadInt32(&webhookHits) != 2 {
+		t.Fatalf("muted recovery must NOT send external webhook, hits=%d", atomic.LoadInt32(&webhookHits))
+	}
+
+	// After mute ends, no duplicate/deferred recovery notification is sent
+	unmutedNode := mutedNode
+	unmutedNode.MutedUntil = 0
+	eng.EvaluateWithTasks([]protocol.NodeItem{unmutedNode}, aggStats, taskStats)
+	time.Sleep(60 * time.Millisecond)
+	if atomic.LoadInt32(&webhookHits) != 2 {
+		t.Fatalf("post-mute should not retroactively send recovery webhook, hits=%d", atomic.LoadInt32(&webhookHits))
+	}
+
+	// M4 P3: Rules cache invalidation
+	_ = cs.CreateAlertRule(protocol.AlertRule{
+		ID: "rule-cpu-new", Name: "CPU", Metric: "cpu", Operator: "gte", Threshold: 10,
+		DurationSec: 0, Enabled: true,
+	})
+	unmutedNode.Live.CPU = 50
+	eventsBefore = len(events)
+	// Without invalidating cache, new rule is not seen yet
+	eng.EvaluateWithTasks([]protocol.NodeItem{unmutedNode}, aggStats, taskStats)
+	if len(events) != eventsBefore {
+		t.Fatalf("expected cached rules to skip newly inserted rule before invalidation")
+	}
+	eng.InvalidateRulesCache()
+	eng.EvaluateWithTasks([]protocol.NodeItem{unmutedNode}, aggStats, taskStats)
+	if len(events) != eventsBefore+1 || events[len(events)-1].RuleID != "rule-cpu-new" {
+		t.Fatalf("expected new rule to fire after InvalidateRulesCache, events=%+v", events[eventsBefore:])
+	}
+}

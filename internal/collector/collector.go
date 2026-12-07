@@ -3,7 +3,9 @@ package collector
 import (
 	"math"
 	"os"
+	"path"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,14 +28,38 @@ type StaticSpec struct {
 	DiskTotal int64
 }
 
+// Options configures NIC and disk filtering for the host collector.
+type Options struct {
+	NICInclude  []string
+	NICExclude  []string
+	DiskExclude []string
+}
+
+type nicCounter struct {
+	inBytes  uint64
+	outBytes uint64
+}
+
 type Collector struct {
-	mu         sync.Mutex
-	rootPath   string
-	cores      int
+	mu          sync.Mutex
+	rootPath    string
+	cores       int
+	nicInclude  []string
+	nicExclude  []string
+	diskExclude []string
+
 	lastNetIn  uint64
 	lastNetOut uint64
+	lastNICs   map[string]nicCounter
 	lastNetAt  time.Time
 	primedNet  bool
+
+	// Injectable hooks for deterministic unit tests.
+	nowFn          func() time.Time
+	readNICs       func() ([]gnet.IOCountersStat, error)
+	readAllNIC     func() ([]gnet.IOCountersStat, error)
+	readPartitions func() ([]disk.PartitionStat, error)
+	readDiskUsage  func(path string) (*disk.UsageStat, error)
 }
 
 func defaultDiskRoot() string {
@@ -47,7 +73,24 @@ func defaultDiskRoot() string {
 	return "/"
 }
 
+func normalizePatterns(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func New() *Collector {
+	return NewWithOptions(Options{})
+}
+
+func NewWithOptions(opts Options) *Collector {
 	cores := runtime.NumCPU()
 	if c, err := cpu.Counts(true); err == nil && c > 0 {
 		cores = c
@@ -59,17 +102,42 @@ func New() *Collector {
 	_, _ = cpu.Percent(0, false)
 
 	c := &Collector{
-		rootPath: defaultDiskRoot(),
-		cores:    cores,
+		rootPath:    defaultDiskRoot(),
+		cores:       cores,
+		nicInclude:  normalizePatterns(opts.NICInclude),
+		nicExclude:  normalizePatterns(opts.NICExclude),
+		diskExclude: normalizePatterns(opts.DiskExclude),
+		lastNICs:    make(map[string]nicCounter),
+		nowFn:       time.Now,
+		readNICs: func() ([]gnet.IOCountersStat, error) {
+			return gnet.IOCounters(true)
+		},
+		readAllNIC: func() ([]gnet.IOCountersStat, error) {
+			return gnet.IOCounters(false)
+		},
+		readPartitions: func() ([]disk.PartitionStat, error) {
+			return disk.Partitions(false)
+		},
+		readDiskUsage: disk.Usage,
 	}
-	inBytes, outBytes, ok := readExternalNICBytes()
-	if ok {
-		c.lastNetIn = inBytes
-		c.lastNetOut = outBytes
-		c.lastNetAt = time.Now()
-		c.primedNet = true
-	}
+
+	c.primeNICs()
 	return c
+}
+
+func (c *Collector) primeNICs() {
+	now := c.nowFn()
+	inBytes, outBytes, perNIC, ok := c.collectNICCounters()
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	c.lastNetIn = inBytes
+	c.lastNetOut = outBytes
+	c.lastNICs = perNIC
+	c.lastNetAt = now
+	c.primedNet = true
+	c.mu.Unlock()
 }
 
 func (c *Collector) Static() StaticSpec {
@@ -78,7 +146,7 @@ func (c *Collector) Static() StaticSpec {
 		memTotal = int64(vm.Total)
 	}
 	var diskTotal int64
-	if du, err := disk.Usage(c.rootPath); err == nil && du != nil {
+	if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
 		diskTotal = int64(du.Total)
 	}
 	osName := runtime.GOOS
@@ -98,7 +166,7 @@ func (c *Collector) Static() StaticSpec {
 }
 
 func (c *Collector) Snapshot() protocol.LiveSnapshot {
-	now := time.Now()
+	now := c.nowFn()
 
 	// 1. 真实 CPU 时间片占用率
 	var cpuPct float64
@@ -122,37 +190,17 @@ func (c *Collector) Snapshot() protocol.LiveSnapshot {
 
 	// 4. 真实根分区磁盘已用字节
 	var diskUsed int64
-	if du, err := disk.Usage(c.rootPath); err == nil && du != nil {
+	if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
 		diskUsed = int64(du.Used)
 	}
 
-	// 5. 真实网卡累计字节与区间实时速率（排除回环网卡 lo / lo0）
-	var netInBps, netOutBps int64
-	var totalIn, totalOut int64
-	if inBytes, outBytes, ok := readExternalNICBytes(); ok {
-		totalIn = int64(inBytes)
-		totalOut = int64(outBytes)
+	// 5. 真实网卡累计字节、区间实时速率与按网卡明细
+	netInBps, netOutBps, totalIn, totalOut, nics := c.snapshotNICs(now)
 
-		c.mu.Lock()
-		if c.primedNet {
-			elapsed := now.Sub(c.lastNetAt).Seconds()
-			if elapsed >= 0.2 {
-				if inBytes >= c.lastNetIn {
-					netInBps = int64(float64(inBytes-c.lastNetIn) / elapsed)
-				}
-				if outBytes >= c.lastNetOut {
-					netOutBps = int64(float64(outBytes-c.lastNetOut) / elapsed)
-				}
-			}
-		}
-		c.lastNetIn = inBytes
-		c.lastNetOut = outBytes
-		c.lastNetAt = now
-		c.primedNet = true
-		c.mu.Unlock()
-	}
+	// 6. 按挂载点磁盘明细
+	disks := c.snapshotDisks()
 
-	// 6. 真实操作系统运行时长
+	// 7. 真实操作系统运行时长
 	var uptimeSec int64
 	if up, err := host.Uptime(); err == nil {
 		uptimeSec = int64(up)
@@ -169,7 +217,180 @@ func (c *Collector) Snapshot() protocol.LiveSnapshot {
 		NetTotalOut: totalOut,
 		Load1:       load1,
 		Uptime:      uptimeSec,
+		NICs:        nics,
+		Disks:       disks,
 	}
+}
+
+func (c *Collector) snapshotNICs(now time.Time) (netInBps, netOutBps, totalIn, totalOut int64, stats []protocol.NICStat) {
+	inBytes, outBytes, perNIC, ok := c.collectNICCounters()
+	if !ok {
+		return 0, 0, 0, 0, nil
+	}
+	totalIn = int64(inBytes)
+	totalOut = int64(outBytes)
+
+	names := make([]string, 0, len(perNIC))
+	for name := range perNIC {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	c.mu.Lock()
+	var elapsed float64
+	if c.primedNet {
+		elapsed = now.Sub(c.lastNetAt).Seconds()
+	}
+	if c.primedNet && elapsed >= 0.2 {
+		if inBytes >= c.lastNetIn {
+			netInBps = int64(float64(inBytes-c.lastNetIn) / elapsed)
+		}
+		if outBytes >= c.lastNetOut {
+			netOutBps = int64(float64(outBytes-c.lastNetOut) / elapsed)
+		}
+	}
+
+	if len(names) > 0 {
+		stats = make([]protocol.NICStat, 0, len(names))
+		for _, name := range names {
+			cur := perNIC[name]
+			var rxBps, txBps int64
+			if c.primedNet && elapsed >= 0.2 {
+				if prev, exists := c.lastNICs[name]; exists {
+					if cur.inBytes >= prev.inBytes {
+						rxBps = int64(float64(cur.inBytes-prev.inBytes) / elapsed)
+					}
+					if cur.outBytes >= prev.outBytes {
+						txBps = int64(float64(cur.outBytes-prev.outBytes) / elapsed)
+					}
+				}
+			}
+			stats = append(stats, protocol.NICStat{
+				Name:    name,
+				RxBps:   rxBps,
+				TxBps:   txBps,
+				TotalRx: int64(cur.inBytes),
+				TotalTx: int64(cur.outBytes),
+			})
+		}
+	}
+
+	c.lastNetIn = inBytes
+	c.lastNetOut = outBytes
+	c.lastNICs = perNIC
+	c.lastNetAt = now
+	c.primedNet = true
+	c.mu.Unlock()
+
+	return netInBps, netOutBps, totalIn, totalOut, stats
+}
+
+func (c *Collector) snapshotDisks() []protocol.DiskStat {
+	parts, err := c.readPartitions()
+	if err != nil || len(parts) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]protocol.DiskStat, 0, len(parts))
+	for _, p := range parts {
+		mount := strings.TrimSpace(p.Mountpoint)
+		if mount == "" {
+			continue
+		}
+		if _, dup := seen[mount]; dup {
+			continue
+		}
+		if isPseudoFS(p.Fstype) || isVirtualMount(mount) {
+			continue
+		}
+		if c.shouldExcludeDisk(mount, p.Fstype) {
+			continue
+		}
+		seen[mount] = struct{}{}
+
+		du, err := c.readDiskUsage(mount)
+		if err != nil || du == nil || du.Total == 0 {
+			continue
+		}
+		pct := du.UsedPercent
+		if pct == 0 && du.Used > 0 {
+			pct = (float64(du.Used) / float64(du.Total)) * 100
+		}
+		pct = math.Max(0, math.Min(100, math.Round(pct*10)/10))
+
+		out = append(out, protocol.DiskStat{
+			Mount:  mount,
+			Device: p.Device,
+			FS:     p.Fstype,
+			Total:  int64(du.Total),
+			Used:   int64(du.Used),
+			Pct:    pct,
+		})
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Mount == c.rootPath && out[j].Mount != c.rootPath {
+			return true
+		}
+		if out[j].Mount == c.rootPath && out[i].Mount != c.rootPath {
+			return false
+		}
+		return out[i].Mount < out[j].Mount
+	})
+	return out
+}
+
+func (c *Collector) shouldIncludeNIC(name string) bool {
+	if len(c.nicInclude) > 0 {
+		if !matchesAny(c.nicInclude, name) {
+			return false
+		}
+	} else if isLoopbackNIC(name) {
+		return false
+	}
+	if matchesAny(c.nicExclude, name) {
+		return false
+	}
+	return true
+}
+
+func (c *Collector) shouldExcludeDisk(mount, fstype string) bool {
+	if len(c.diskExclude) == 0 {
+		return false
+	}
+	return matchesAny(c.diskExclude, mount) || (fstype != "" && matchesAny(c.diskExclude, fstype))
+}
+
+func (c *Collector) collectNICCounters() (inBytes, outBytes uint64, perNIC map[string]nicCounter, ok bool) {
+	counters, err := c.readNICs()
+	if err == nil && len(counters) > 0 {
+		perNIC = make(map[string]nicCounter, len(counters))
+		var matched int
+		for _, nic := range counters {
+			if !c.shouldIncludeNIC(nic.Name) {
+				continue
+			}
+			inBytes += nic.BytesRecv
+			outBytes += nic.BytesSent
+			existing := perNIC[nic.Name]
+			existing.inBytes += nic.BytesRecv
+			existing.outBytes += nic.BytesSent
+			perNIC[nic.Name] = existing
+			matched++
+		}
+		if matched > 0 {
+			return inBytes, outBytes, perNIC, true
+		}
+		// Explicit filters matched nothing; do not fall back to unfiltered aggregate.
+		if len(c.nicInclude) > 0 || len(c.nicExclude) > 0 {
+			return 0, 0, perNIC, false
+		}
+	}
+	if all, err := c.readAllNIC(); err == nil && len(all) > 0 {
+		return all[0].BytesRecv, all[0].BytesSent, map[string]nicCounter{}, true
+	}
+	return 0, 0, nil, false
 }
 
 func isLoopbackNIC(name string) bool {
@@ -177,24 +398,49 @@ func isLoopbackNIC(name string) bool {
 	return n == "lo" || strings.HasPrefix(n, "lo0") || strings.Contains(n, "loopback")
 }
 
-func readExternalNICBytes() (inBytes, outBytes uint64, ok bool) {
-	counters, err := gnet.IOCounters(true)
-	if err == nil && len(counters) > 0 {
-		var matched int
-		for _, nic := range counters {
-			if isLoopbackNIC(nic.Name) {
-				continue
-			}
-			inBytes += nic.BytesRecv
-			outBytes += nic.BytesSent
-			matched++
-		}
-		if matched > 0 {
-			return inBytes, outBytes, true
+func isPseudoFS(fstype string) bool {
+	switch strings.ToLower(strings.TrimSpace(fstype)) {
+	case "tmpfs", "devtmpfs", "devfs", "proc", "sysfs", "cgroup", "cgroup2",
+		"overlay", "squashfs", "autofs", "debugfs", "tracefs", "fusectl",
+		"mqueue", "hugetlbfs", "pstore", "securityfs", "configfs", "efivarfs",
+		"nsfs", "rpc_pipefs", "ramfs", "nullfs", "fdescfs", "binfmt_misc":
+		return true
+	default:
+		return false
+	}
+}
+
+func isVirtualMount(mount string) bool {
+	m := strings.TrimSpace(mount)
+	for _, prefix := range []string{"/proc", "/sys", "/dev", "/run"} {
+		if m == prefix || strings.HasPrefix(m, prefix+"/") {
+			return true
 		}
 	}
-	if all, err := gnet.IOCounters(false); err == nil && len(all) > 0 {
-		return all[0].BytesRecv, all[0].BytesSent, true
+	return false
+}
+
+func matchesAny(patterns []string, value string) bool {
+	for _, p := range patterns {
+		if matchPattern(p, value) {
+			return true
+		}
 	}
-	return 0, 0, false
+	return false
+}
+
+func matchPattern(pattern, value string) bool {
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return false
+	}
+	if p == value {
+		return true
+	}
+	// Support prefix wildcard (e.g. "/snap*" matching "/snap/core/123" across slashes).
+	if strings.HasSuffix(p, "*") && !strings.ContainsAny(p[:len(p)-1], "*?[") {
+		return strings.HasPrefix(value, p[:len(p)-1])
+	}
+	matched, err := path.Match(p, value)
+	return err == nil && matched
 }

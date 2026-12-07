@@ -1,0 +1,539 @@
+package core
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"beacon/internal/protocol"
+	"beacon/internal/traffic"
+)
+
+func openTestStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "core.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open core.db: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st, dir
+}
+
+func TestSetupAuthSessionsAndSlidingTTL(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	initOK, err := st.IsInitialized()
+	if err != nil || initOK {
+		t.Fatalf("expected uninitialized store, got init=%v err=%v", initOK, err)
+	}
+
+	// Password too short must fail
+	if _, _, _, err := st.SetupInitialSystem(protocol.SetupRequest{
+		Username: "admin",
+		Password: "123",
+	}, 30*24*time.Hour); err == nil {
+		t.Fatalf("expected error for short password")
+	}
+
+	sess1, enrollTok, site, err := st.SetupInitialSystem(protocol.SetupRequest{
+		Username:       "admin",
+		Password:       "StrongPass2026!",
+		SiteName:       "My Beacon",
+		Description:    "Prod Monitor",
+		PublicViewMode: "spatial",
+	}, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("SetupInitialSystem: %v", err)
+	}
+	if sess1 == "" || enrollTok == "" || site.SiteName != "My Beacon" || site.PublicViewMode != "spatial" {
+		t.Fatalf("unexpected setup outputs: sess=%q tok=%q site=%+v", sess1, enrollTok, site)
+	}
+
+	initOK, _ = st.IsInitialized()
+	if !initOK {
+		t.Fatalf("expected initialized=true after setup")
+	}
+
+	// Duplicate setup must return ErrAlreadyInitialized
+	if _, _, _, err := st.SetupInitialSystem(protocol.SetupRequest{
+		Username: "admin2",
+		Password: "StrongPass2026!",
+	}, 30*24*time.Hour); err != ErrAlreadyInitialized {
+		t.Fatalf("expected ErrAlreadyInitialized, got %v", err)
+	}
+
+	// VerifyLogin
+	if ok, err := st.VerifyLogin("admin", "StrongPass2026!"); err != nil || !ok {
+		t.Fatalf("VerifyLogin valid: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.VerifyLogin("admin", "wrong"); err != nil || ok {
+		t.Fatalf("VerifyLogin invalid: ok=%v err=%v", ok, err)
+	}
+	if ok, err := st.VerifyLogin("nobody", "StrongPass2026!"); err != nil || ok {
+		t.Fatalf("VerifyLogin unknown user: ok=%v err=%v", ok, err)
+	}
+
+	// ValidateSession & sliding TTL touch
+	user, ok := st.ValidateSession(sess1)
+	if !ok || user != "admin" {
+		t.Fatalf("ValidateSession failed: user=%q ok=%v", user, ok)
+	}
+	// Create a short-lived session and verify sliding renewal extends expires_at
+	sess2, err := st.CreateSession("admin", 2*time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	var expBefore int64
+	_ = st.db.QueryRow(`SELECT expires_at FROM sessions WHERE token_hash = ?`, HashToken(sess2)).Scan(&expBefore)
+	if u, h, ok := st.ValidateAndTouchSession(sess2, 30*24*time.Hour); !ok || u != "admin" || h != HashToken(sess2) {
+		t.Fatalf("ValidateAndTouchSession failed: u=%q h=%q ok=%v", u, h, ok)
+	}
+	var expAfter int64
+	_ = st.db.QueryRow(`SELECT expires_at FROM sessions WHERE token_hash = ?`, HashToken(sess2)).Scan(&expAfter)
+	if expAfter <= expBefore+24*3600 {
+		t.Fatalf("expected sliding TTL to extend expires_at: before=%d after=%d", expBefore, expAfter)
+	}
+
+	// Expired session returns false and is removed by CleanupExpiredSessions
+	expiredTok, _ := st.CreateSession("admin", -10*time.Second)
+	if _, ok := st.ValidateSession(expiredTok); ok {
+		t.Fatalf("expired session should not validate")
+	}
+	removed, err := st.CleanupExpiredSessions()
+	if err != nil || removed < 1 {
+		t.Fatalf("CleanupExpiredSessions: removed=%d err=%v", removed, err)
+	}
+
+	// ChangePassword wrong old password
+	if err := st.ChangePassword("admin", "wrong", "NewStrongPass99!", sess1); err != ErrInvalidCredentials {
+		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
+	}
+	// ChangePassword keeping sess1 invalidates sess2
+	if err := st.ChangePassword("admin", "StrongPass2026!", "NewStrongPass99!", sess1); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	if _, ok := st.ValidateSession(sess1); !ok {
+		t.Fatalf("kept session should remain valid")
+	}
+	if _, ok := st.ValidateSession(sess2); ok {
+		t.Fatalf("other session should be invalidated after password change")
+	}
+
+	// DeleteSession
+	if err := st.DeleteSession(sess1); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	if _, ok := st.ValidateSession(sess1); ok {
+		t.Fatalf("deleted session should be invalid")
+	}
+}
+
+func TestEnrollTokensAndSettings(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	tok1, err := st.GetOrCreateEnrollToken()
+	if err != nil || tok1 == "" {
+		t.Fatalf("GetOrCreateEnrollToken: tok=%q err=%v", tok1, err)
+	}
+	if !st.ValidateEnrollToken(tok1) {
+		t.Fatalf("expected tok1 to validate")
+	}
+	if st.ValidateEnrollToken("") || st.ValidateEnrollToken("bad") {
+		t.Fatalf("expected invalid tokens to fail")
+	}
+
+	tok2, err := st.RotateEnrollToken()
+	if err != nil || tok2 == "" || tok2 == tok1 {
+		t.Fatalf("RotateEnrollToken: tok2=%q err=%v", tok2, err)
+	}
+	if st.ValidateEnrollToken(tok1) {
+		t.Fatalf("old token should be revoked after rotate")
+	}
+	if !st.ValidateEnrollToken(tok2) {
+		t.Fatalf("new token should validate")
+	}
+
+	cfg, err := st.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	cfg.SiteName = "Updated Site"
+	cfg.ReportIntervalMs = 5000
+	if err := st.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	cfg2, err := st.GetSettings()
+	if err != nil || cfg2.SiteName != "Updated Site" || cfg2.ReportIntervalMs != 5000 {
+		t.Fatalf("unexpected reloaded settings: %+v err=%v", cfg2, err)
+	}
+}
+
+func TestNodesCRUDAndBatchFlush(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	n1, rawTok, err := st.EnrollNode(protocol.AgentHello{
+		Name:      "tokyo-01",
+		Group:     "prod",
+		Tags:      []string{"asia"},
+		Region:    "JP",
+		OS:        "linux",
+		Arch:      "amd64",
+		CPUCores:  4,
+		MemTotal:  8192,
+		DiskTotal: 80000,
+		IPv4:      "203.0.113.10",
+		IPv6:      "2001:db8::1",
+		Version:   "v1.1.0",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	if n1.AgentVersion != "v1.1.0" || n1.IPv6 != "2001:db8::1" {
+		t.Fatalf("unexpected enrolled node: %+v", n1)
+	}
+
+	found, err := st.FindNodeByToken(rawTok)
+	if err != nil || found == nil || found.ID != n1.ID {
+		t.Fatalf("FindNodeByToken: %+v err=%v", found, err)
+	}
+
+	// UpdateNodeHello updates agent_version & ipv6
+	if err := st.UpdateNodeHello(n1.ID, protocol.AgentHello{
+		OS:       "linux",
+		Arch:     "amd64",
+		CPUCores: 8,
+		IPv6:     "2001:db8::2",
+		Version:  "v1.2.0",
+	}, "127.0.0.1"); err != nil {
+		t.Fatalf("UpdateNodeHello: %v", err)
+	}
+	reloaded, _ := st.GetNode(n1.ID)
+	if reloaded.AgentVersion != "v1.2.0" || reloaded.CPUCores != 8 || reloaded.IPv6 != "2001:db8::2" {
+		t.Fatalf("UpdateNodeHello not persisted: %+v", reloaded)
+	}
+
+	// UpdateNode all fields
+	newName := "tokyo-edge-01"
+	newGrp := "edge"
+	newTags := []string{"asia", "hk", "asia"} // duplicate trimmed
+	newReg := "HK"
+	limit := int64(1000000)
+	lt := "max"
+	rd := 15
+	bc := 365
+	price := 99.5
+	cur := "usd"
+	exp := time.Now().Add(10 * 24 * time.Hour).Unix()
+	ar := true
+	prov := "CloudCo"
+	rem := "primary"
+	sortOrd := 10
+	muted := int64(123456)
+	updated, cfgChanged, err := st.UpdateNode(n1.ID, NodePatch{
+		Name:             &newName,
+		Group:            &newGrp,
+		Tags:             &newTags,
+		Region:           &newReg,
+		TrafficLimit:     &limit,
+		TrafficLimitType: &lt,
+		TrafficResetDay:  &rd,
+		BillingCycle:     &bc,
+		Price:            &price,
+		Currency:         &cur,
+		ExpiredAt:        &exp,
+		AutoRenew:        &ar,
+		Provider:         &prov,
+		Remark:           &rem,
+		SortOrder:        &sortOrd,
+		MutedUntil:       &muted,
+	})
+	if err != nil || !cfgChanged || updated == nil {
+		t.Fatalf("UpdateNode: updated=%+v cfgChanged=%v err=%v", updated, cfgChanged, err)
+	}
+	if updated.Name != "tokyo-edge-01" || updated.Currency != "USD" || len(updated.Tags) != 2 || !updated.AutoRenew {
+		t.Fatalf("unexpected updated node: %+v", updated)
+	}
+
+	// BatchUpdateNodes
+	batchGrp := "vip"
+	batchLimit := int64(5000)
+	batchLT := "up"
+	batchRD := 5
+	batchMute := int64(0)
+	if err := st.BatchUpdateNodes(NodeBatchPatch{
+		IDs:              []string{n1.ID},
+		Group:            &batchGrp,
+		Tags:             []string{"t1"},
+		MutedUntil:       &batchMute,
+		TrafficLimit:     &batchLimit,
+		TrafficLimitType: &batchLT,
+		TrafficResetDay:  &batchRD,
+	}); err != nil {
+		t.Fatalf("BatchUpdateNodes: %v", err)
+	}
+
+	if err := st.BumpAllConfigVersions(); err != nil {
+		t.Fatalf("BumpAllConfigVersions: %v", err)
+	}
+
+	// BatchFlushNodeStates
+	now := time.Now().Unix()
+	if err := st.BatchFlushNodeStates(
+		map[string]NodeSyncState{n1.ID: {SyncedVersion: 7, LastSeenAt: now}},
+		map[string]traffic.Ledger{n1.ID: {
+			PeriodKey:   "2026-12",
+			AccIn:       100,
+			AccOut:      200,
+			LastRawIn:   100,
+			LastRawOut:  200,
+			Initialized: true,
+		}},
+	); err != nil {
+		t.Fatalf("BatchFlushNodeStates: %v", err)
+	}
+	afterFlush, _ := st.GetNode(n1.ID)
+	if afterFlush.SyncedVersion != 7 || afterFlush.LastSeenAt != now {
+		t.Fatalf("BatchFlushNodeStates sync not applied: %+v", afterFlush)
+	}
+	ledgers, err := st.LoadTrafficLedgers()
+	if err != nil || ledgers[n1.ID].AccIn != 100 || ledgers[n1.ID].AccOut != 200 {
+		t.Fatalf("LoadTrafficLedgers: %+v err=%v", ledgers, err)
+	}
+
+	nodes, err := st.ListNodes()
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("ListNodes: len=%d err=%v", len(nodes), err)
+	}
+
+	if err := st.DeleteNode(n1.ID); err != nil {
+		t.Fatalf("DeleteNode: %v", err)
+	}
+	gone, _ := st.GetNode(n1.ID)
+	if gone != nil {
+		t.Fatalf("expected node to be deleted")
+	}
+}
+
+func TestChannelEncryptionAndUpdate(t *testing.T) {
+	st, dir := openTestStore(t)
+
+	// Verify secret.key permissions are 0600
+	info, err := os.Stat(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		t.Fatalf("stat secret.key: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected secret.key perm 0600, got %o", info.Mode().Perm())
+	}
+
+	wh, err := st.CreateChannel("Hook", "webhook", protocol.ChannelConfig{
+		WebhookURL:    "https://hooks.example.com/abc",
+		WebhookSecret: "super-webhook-secret",
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel webhook: %v", err)
+	}
+	tg, err := st.CreateChannel("TG", "telegram", protocol.ChannelConfig{
+		BotToken: "123456:ABCDEF-bot-token",
+		ChatID:   "-100999",
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel telegram: %v", err)
+	}
+	em, err := st.CreateChannel("Mail", "email", protocol.ChannelConfig{
+		SMTPHost: "smtp.example.com",
+		SMTPPort: 587,
+		SMTPUser: "bot@example.com",
+		SMTPPass: "super-smtp-pass",
+		ToAddr:   "ops@example.com",
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel email: %v", err)
+	}
+
+	// Inspect raw config_json in SQLite: plaintext secrets MUST NOT be visible!
+	for _, tc := range []struct {
+		id     string
+		secret string
+	}{
+		{wh.ID, "super-webhook-secret"},
+		{tg.ID, "123456:ABCDEF-bot-token"},
+		{em.ID, "super-smtp-pass"},
+	} {
+		var rawJSON string
+		if err := st.db.QueryRow(`SELECT config_json FROM notification_channels WHERE id = ?`, tc.id).Scan(&rawJSON); err != nil {
+			t.Fatalf("query raw config_json for %s: %v", tc.id, err)
+		}
+		if strings.Contains(rawJSON, tc.secret) {
+			t.Fatalf("SECURITY FAILURE: plaintext secret %q found in core.db config_json: %s", tc.secret, rawJSON)
+		}
+		if !strings.Contains(rawJSON, encPrefix) {
+			t.Fatalf("expected encrypted prefix %q in config_json: %s", encPrefix, rawJSON)
+		}
+	}
+
+	// Decrypted read must return exact plaintext secrets
+	rec, err := st.GetChannelWithConfig(wh.ID)
+	if err != nil || rec == nil || rec.Config.WebhookSecret != "super-webhook-secret" {
+		t.Fatalf("GetChannelWithConfig webhook: %+v err=%v", rec, err)
+	}
+	allRecs, err := st.ListChannelsWithConfig()
+	if err != nil || len(allRecs) != 3 {
+		t.Fatalf("ListChannelsWithConfig: len=%d err=%v", len(allRecs), err)
+	}
+
+	// UpdateChannel with blank secret keeps existing secret
+	enFalse := false
+	updated, err := st.UpdateChannel(wh.ID, "Hook Renamed", "", &enFalse, protocol.ChannelConfig{
+		WebhookURL:    "https://hooks.example.com/v2",
+		WebhookSecret: "", // blank -> preserve existing!
+	})
+	if err != nil || updated == nil || updated.Name != "Hook Renamed" || updated.Enabled {
+		t.Fatalf("UpdateChannel: %+v err=%v", updated, err)
+	}
+	recAfter, _ := st.GetChannelWithConfig(wh.ID)
+	if recAfter.Config.WebhookSecret != "super-webhook-secret" || recAfter.Config.WebhookURL != "https://hooks.example.com/v2" {
+		t.Fatalf("blank secret should preserve existing secret: %+v", recAfter.Config)
+	}
+
+	if err := st.SetChannelEnabled(wh.ID, true); err != nil {
+		t.Fatalf("SetChannelEnabled: %v", err)
+	}
+	chs, err := st.ListChannels()
+	if err != nil || len(chs) != 3 {
+		t.Fatalf("ListChannels: len=%d err=%v", len(chs), err)
+	}
+	if err := st.DeleteChannel(em.ID); err != nil {
+		t.Fatalf("DeleteChannel: %v", err)
+	}
+}
+
+func TestProbesAlertRulesEventsAuditsAndBackup(t *testing.T) {
+	st, dir := openTestStore(t)
+
+	// Probes CRUD
+	p := protocol.ProbeTask{
+		ID:          "probe-custom",
+		Name:        "DNS TCP",
+		Kind:        "tcp",
+		Target:      "8.8.8.8:53",
+		IntervalSec: 30,
+		TimeoutMs:   2000,
+		Selector:    protocol.SelectorRule{Groups: []string{"prod"}, Tags: []string{"asia"}},
+		Enabled:     true,
+	}
+	if err := st.CreateProbe(p); err != nil {
+		t.Fatalf("CreateProbe: %v", err)
+	}
+	gotP, err := st.GetProbe(p.ID)
+	if err != nil || gotP == nil || gotP.Target != "8.8.8.8:53" {
+		t.Fatalf("GetProbe: %+v err=%v", gotP, err)
+	}
+	p.Target = "1.1.1.1:53"
+	if ok, err := st.UpdateProbe(p); err != nil || !ok {
+		t.Fatalf("UpdateProbe: ok=%v err=%v", ok, err)
+	}
+	if err := st.SetProbeEnabled(p.ID, false); err != nil {
+		t.Fatalf("SetProbeEnabled: %v", err)
+	}
+	if err := st.DeleteProbe(p.ID); err != nil {
+		t.Fatalf("DeleteProbe: %v", err)
+	}
+
+	// AlertRules CRUD with ProbeTaskID
+	r := protocol.AlertRule{
+		ID:             "rule-custom",
+		Name:           "Task Ping",
+		Metric:         "ping_ms",
+		Operator:       "gt",
+		Threshold:      120,
+		DurationSec:    30,
+		Selector:       protocol.SelectorRule{Groups: []string{"prod"}},
+		ChannelIDs:     []string{"ch-1"},
+		ProbeTaskID:    "probe-cf-icmp",
+		NotifyRecovery: true,
+		Enabled:        true,
+	}
+	if err := st.CreateAlertRule(r); err != nil {
+		t.Fatalf("CreateAlertRule: %v", err)
+	}
+	r.Threshold = 150
+	r.ProbeTaskID = "probe-cf-tcp"
+	if ok, err := st.UpdateAlertRule(r); err != nil || !ok {
+		t.Fatalf("UpdateAlertRule: ok=%v err=%v", ok, err)
+	}
+	rules, _ := st.ListAlertRules()
+	foundRule := false
+	for _, x := range rules {
+		if x.ID == r.ID && x.Threshold == 150 && x.ProbeTaskID == "probe-cf-tcp" {
+			foundRule = true
+		}
+	}
+	if !foundRule {
+		t.Fatalf("updated alert rule not found in ListAlertRules: %+v", rules)
+	}
+	_ = st.SetAlertRuleEnabled(r.ID, false)
+	_ = st.DeleteAlertRule(r.ID)
+
+	// M4 L1: 200 other-node events must not truncate target-node events
+	baseTS := time.Now().Unix() - 500
+	if err := st.CreateAlertEvent(protocol.AlertEvent{
+		ID: "evt-target-1", RuleID: "r1", RuleName: "CPU", NodeID: "node-target", NodeName: "target",
+		Status: "firing", Value: 95, Message: "high cpu", StartedAt: baseTS,
+	}); err != nil {
+		t.Fatalf("CreateAlertEvent target: %v", err)
+	}
+	for i := 0; i < 200; i++ {
+		_ = st.CreateAlertEvent(protocol.AlertEvent{
+			ID: fmt.Sprintf("evt-other-%d", i), RuleID: "r1", RuleName: "CPU", NodeID: "node-other", NodeName: "other",
+			Status: "firing", Value: 90, Message: "other", StartedAt: baseTS + int64(i+1),
+		})
+	}
+	nodeEvs, err := st.ListAlertEventsByNode("node-target", 50)
+	if err != nil || len(nodeEvs) != 1 || nodeEvs[0].ID != "evt-target-1" {
+		t.Fatalf("ListAlertEventsByNode failed: %+v err=%v", nodeEvs, err)
+	}
+	if err := st.ResolveAlertEvent("evt-target-1"); err != nil {
+		t.Fatalf("ResolveAlertEvent: %v", err)
+	}
+
+	// M4 L1 & M6 F7: Audit logs by target + cursor pagination + filters
+	_, _ = st.AppendAudit("alice", "node.update", "node", "node-target", "updated target")
+	for i := 0; i < 60; i++ {
+		_, _ = st.AppendAudit("bob", "probe.patch", "probe", fmt.Sprintf("p-%d", i), "toggled probe")
+	}
+	targetAudits, err := st.ListAuditLogsByTarget("node-target", "target", 10)
+	if err != nil || len(targetAudits) != 1 || targetAudits[0].Actor != "alice" {
+		t.Fatalf("ListAuditLogsByTarget: %+v err=%v", targetAudits, err)
+	}
+
+	page1, err := st.QueryAuditLogs(AuditLogFilter{Limit: 20, Actor: "bob", Action: "probe"})
+	if err != nil || len(page1.Items) != 20 || !page1.HasMore || page1.NextCursor == 0 {
+		t.Fatalf("QueryAuditLogs page1: len=%d hasMore=%v cursor=%d err=%v", len(page1.Items), page1.HasMore, page1.NextCursor, err)
+	}
+	page2, err := st.QueryAuditLogs(AuditLogFilter{Limit: 20, BeforeID: page1.NextCursor, Actor: "bob"})
+	if err != nil || len(page2.Items) != 20 || page2.Items[0].ID >= page1.NextCursor {
+		t.Fatalf("QueryAuditLogs page2: len=%d err=%v", len(page2.Items), err)
+	}
+
+	// M5 E6: Backup via VACUUM INTO
+	backupFile := filepath.Join(dir, "backups", "core-backup.db")
+	if err := st.Backup(backupFile); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	// Copy secret.key alongside backup so opening works cleanly
+	restored, err := Open(backupFile)
+	if err != nil {
+		t.Fatalf("Open backup db: %v", err)
+	}
+	defer restored.Close()
+	restoredAudits, err := restored.ListAuditLogs(10)
+	if err != nil || len(restoredAudits) != 10 {
+		t.Fatalf("expected 10 audits in restored backup, got %d err=%v", len(restoredAudits), err)
+	}
+}

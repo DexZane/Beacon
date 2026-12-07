@@ -49,6 +49,7 @@ import {
   matchesSelector,
   trafficTypeLabel,
 } from "../utils/format";
+import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
 
 interface NodeDetailDrawerProps {
@@ -57,6 +58,7 @@ interface NodeDetailDrawerProps {
   rules: AlertRule[];
   events: AlertEvent[];
   audits: AuditLogItem[];
+  serverVersion?: string;
   readOnly?: boolean;
   maskIp?: boolean;
   spatial?: boolean;
@@ -87,6 +89,7 @@ export function NodeDetailDrawer({
   rules,
   events,
   audits,
+  serverVersion,
   readOnly = false,
   maskIp = false,
   spatial = false,
@@ -256,6 +259,12 @@ export function NodeDetailDrawer({
                         <BadgeCheck className="mr-1 size-3.5 text-primary" />
                         配置 v{node.synced_version}/v{node.config_version}
                       </Badge>
+                    )}
+                    {!readOnly && (
+                      <AgentVersionBadge
+                        agentVersion={node.agent_version}
+                        serverVersion={serverVersion}
+                      />
                     )}
                   </div>
                   <SheetDescription className="mt-1.5 font-mono-num text-xs text-text-secondary">

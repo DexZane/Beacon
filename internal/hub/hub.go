@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"beacon/internal/store/ts"
 	"beacon/internal/traffic"
 )
+
+var ErrAgentOffline = errors.New("agent is offline")
 
 type agentConn struct {
 	nodeID string
@@ -29,9 +32,10 @@ func (a *agentConn) sendJSON(v any) error {
 }
 
 type StreamClient struct {
-	conn   *websocket.Conn
-	authed bool
-	mu     sync.Mutex
+	conn        *websocket.Conn
+	authed      bool
+	sessionHash string
+	mu          sync.Mutex
 }
 
 func (c *StreamClient) sendRaw(data []byte) error {
@@ -52,11 +56,20 @@ type Hub struct {
 	ts     *ts.Store
 	alerts *alert.Engine
 
-	mu      sync.RWMutex
-	hot     map[string]*hotNode
-	ledgers map[string]traffic.Ledger
-	agents  map[string]*agentConn
-	streams map[*StreamClient]struct{}
+	mu           sync.RWMutex
+	hot          map[string]*hotNode
+	ledgers      map[string]traffic.Ledger
+	dirtySync    map[string]struct{}
+	dirtyLedgers map[string]struct{}
+	agents       map[string]*agentConn
+	streams      map[*StreamClient]struct{}
+
+	cacheMu        sync.RWMutex
+	nodesCache     []protocol.NodeItem
+	nodeByID       map[string]protocol.NodeItem
+	nodesLoaded    bool
+	settingsCache  protocol.SiteSettings
+	settingsLoaded bool
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -68,13 +81,16 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		ledgers = make(map[string]traffic.Ledger)
 	}
 	h := &Hub{
-		core:    c,
-		ts:      t,
-		hot:     make(map[string]*hotNode),
-		ledgers: ledgers,
-		agents:  make(map[string]*agentConn),
-		streams: make(map[*StreamClient]struct{}),
-		stopCh:  make(chan struct{}),
+		core:         c,
+		ts:           t,
+		hot:          make(map[string]*hotNode),
+		ledgers:      ledgers,
+		dirtySync:    make(map[string]struct{}),
+		dirtyLedgers: make(map[string]struct{}),
+		agents:       make(map[string]*agentConn),
+		streams:      make(map[*StreamClient]struct{}),
+		nodeByID:     make(map[string]protocol.NodeItem),
+		stopCh:       make(chan struct{}),
 	}
 	h.alerts = alert.NewEngine(c, func(ev protocol.AlertEvent) {
 		h.BroadcastAlert(ev)
@@ -90,6 +106,129 @@ func (h *Hub) Alerts() *alert.Engine {
 func (h *Hub) Close() {
 	close(h.stopCh)
 	h.wg.Wait()
+	_ = h.FlushDirty()
+}
+
+// InvalidateNodesCache clears the cached node metadata so subsequent reads reload from core.db.
+func (h *Hub) InvalidateNodesCache() {
+	h.cacheMu.Lock()
+	h.nodesLoaded = false
+	h.nodesCache = nil
+	h.nodeByID = make(map[string]protocol.NodeItem)
+	h.cacheMu.Unlock()
+}
+
+// InvalidateSettingsCache clears the cached site settings.
+func (h *Hub) InvalidateSettingsCache() {
+	h.cacheMu.Lock()
+	h.settingsLoaded = false
+	h.cacheMu.Unlock()
+}
+
+func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
+	h.cacheMu.RLock()
+	if h.nodesLoaded {
+		cp := make([]protocol.NodeItem, len(h.nodesCache))
+		copy(cp, h.nodesCache)
+		h.cacheMu.RUnlock()
+		return cp, nil
+	}
+	h.cacheMu.RUnlock()
+
+	nodes, err := h.core.ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]protocol.NodeItem, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+
+	h.cacheMu.Lock()
+	h.nodesCache = make([]protocol.NodeItem, len(nodes))
+	copy(h.nodesCache, nodes)
+	h.nodeByID = byID
+	h.nodesLoaded = true
+	h.cacheMu.Unlock()
+	return nodes, nil
+}
+
+func (h *Hub) getNodeCached(nodeID string) (protocol.NodeItem, bool) {
+	h.cacheMu.RLock()
+	if h.nodesLoaded {
+		n, ok := h.nodeByID[nodeID]
+		h.cacheMu.RUnlock()
+		return n, ok
+	}
+	h.cacheMu.RUnlock()
+
+	if _, err := h.getNodesCached(); err != nil {
+		return protocol.NodeItem{}, false
+	}
+	h.cacheMu.RLock()
+	n, ok := h.nodeByID[nodeID]
+	h.cacheMu.RUnlock()
+	return n, ok
+}
+
+func (h *Hub) getSettingsCached() (protocol.SiteSettings, error) {
+	h.cacheMu.RLock()
+	if h.settingsLoaded {
+		cfg := h.settingsCache
+		h.cacheMu.RUnlock()
+		return cfg, nil
+	}
+	h.cacheMu.RUnlock()
+
+	cfg, err := h.core.GetSettings()
+	if err != nil {
+		return protocol.SiteSettings{}, err
+	}
+	h.cacheMu.Lock()
+	h.settingsCache = cfg
+	h.settingsLoaded = true
+	h.cacheMu.Unlock()
+	return cfg, nil
+}
+
+// FlushDirty batch-persists dirty node sync versions, last_seen_at, and traffic ledgers into core.db.
+func (h *Hub) FlushDirty() error {
+	h.mu.Lock()
+	if len(h.dirtySync) == 0 && len(h.dirtyLedgers) == 0 {
+		h.mu.Unlock()
+		return nil
+	}
+	syncs := make(map[string]core.NodeSyncState, len(h.dirtySync))
+	for nid := range h.dirtySync {
+		if hn, ok := h.hot[nid]; ok {
+			syncs[nid] = core.NodeSyncState{
+				SyncedVersion: hn.syncedVersion,
+				LastSeenAt:    hn.lastSeenAt,
+			}
+		}
+	}
+	ledgers := make(map[string]traffic.Ledger, len(h.dirtyLedgers))
+	for nid := range h.dirtyLedgers {
+		if l, ok := h.ledgers[nid]; ok && l.Initialized {
+			ledgers[nid] = l
+		}
+	}
+	h.dirtySync = make(map[string]struct{})
+	h.dirtyLedgers = make(map[string]struct{})
+	h.mu.Unlock()
+
+	if err := h.core.BatchFlushNodeStates(syncs, ledgers); err != nil {
+		h.mu.Lock()
+		for nid := range syncs {
+			h.dirtySync[nid] = struct{}{}
+		}
+		for nid := range ledgers {
+			h.dirtyLedgers[nid] = struct{}{}
+		}
+		h.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (h *Hub) startLoop() {
@@ -97,7 +236,9 @@ func (h *Hub) startLoop() {
 	go func() {
 		defer h.wg.Done()
 		ticker := time.NewTicker(2 * time.Second)
+		flushTicker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
+		defer flushTicker.Stop()
 		for {
 			select {
 			case <-ticker.C:
@@ -108,9 +249,11 @@ func (h *Hub) startLoop() {
 				if err != nil {
 					continue
 				}
-				probeStats, _ := h.ts.QueryRecentNodeProbeStats(time.Now().Unix() - 180)
-				h.alerts.Evaluate(nodes, probeStats)
+				probeStats, taskStats, _ := h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
+				h.alerts.EvaluateWithTasks(nodes, probeStats, taskStats)
 				h.broadcastSnapshot(nodes)
+			case <-flushTicker.C:
+				_ = h.FlushDirty()
 			case <-h.stopCh:
 				return
 			}
@@ -152,10 +295,25 @@ func (h *Hub) EvictNode(nodeID string) {
 	}
 	delete(h.hot, nodeID)
 	delete(h.ledgers, nodeID)
+	delete(h.dirtySync, nodeID)
+	delete(h.dirtyLedgers, nodeID)
 	h.mu.Unlock()
+	h.InvalidateNodesCache()
 }
 
-// HandleTelemetry 处理 Agent 上报的遥测与探测结果，并推进持久化月度流量账本。
+// SendUpgrade sends an agent.upgrade WS command to an online agent.
+func (h *Hub) SendUpgrade(nodeID string, msg protocol.AgentUpgradeMessage) error {
+	h.mu.RLock()
+	ac, ok := h.agents[nodeID]
+	h.mu.RUnlock()
+	if !ok {
+		return ErrAgentOffline
+	}
+	msg.Type = "agent.upgrade"
+	return ac.sendJSON(msg)
+}
+
+// HandleTelemetry 处理 Agent 上报的遥测与探测结果，并在内存中推进月度流量账本（每 30s 批量落库）。
 func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	nowTime := time.Now()
 	now := nowTime.Unix()
@@ -164,7 +322,7 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	}
 
 	resetDay := 1
-	if node, err := h.core.GetNode(nodeID); err == nil && node != nil && node.TrafficResetDay > 0 {
+	if node, ok := h.getNodeCached(nodeID); ok && node.TrafficResetDay > 0 {
 		resetDay = node.TrafficResetDay
 	}
 
@@ -177,14 +335,13 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	hn.live = rep.Live
 	hn.syncedVersion = rep.SyncedVersion
 	hn.lastSeenAt = now
+	h.dirtySync[nodeID] = struct{}{}
 
 	prevLedger := h.ledgers[nodeID]
 	nextLedger := traffic.Advance(prevLedger, rep.Live.NetTotalIn, rep.Live.NetTotalOut, resetDay, nowTime)
 	h.ledgers[nodeID] = nextLedger
+	h.dirtyLedgers[nodeID] = struct{}{}
 	h.mu.Unlock()
-
-	_ = h.core.UpdateNodeSync(nodeID, rep.SyncedVersion, now)
-	_ = h.core.SaveTrafficLedger(nodeID, nextLedger)
 
 	h.ts.EnqueueMetric(ts.MetricRow{
 		NodeID:      nodeID,
@@ -256,6 +413,7 @@ func (h *Hub) CalibrateTraffic(nodeID string, usedBytes int64, limitType string,
 		Initialized: true,
 	}
 	h.ledgers[nodeID] = next
+	delete(h.dirtyLedgers, nodeID)
 	h.mu.Unlock()
 
 	return h.core.SaveTrafficLedger(nodeID, next)
@@ -322,11 +480,11 @@ func (h *Hub) SyncAllAgents() {
 
 // SnapshotNodes 合并 core.db 静态资产 + 内存热态 + 四态心跳状态机 + 月度周期流量账本。
 func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.NodeItem, error) {
-	nodes, err := h.core.ListNodes()
+	nodes, err := h.getNodesCached()
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := h.core.GetSettings()
+	settings, _ := h.getSettingsCached()
 	intervalSec := int64(settings.ReportIntervalMs / 1000)
 	if intervalSec < 1 {
 		intervalSec = 2
@@ -425,8 +583,12 @@ func maskIPv4(ip string) string {
 
 // ---------- /ws/stream 前端实时订阅（区分公开访客与已认证管理员） ----------
 
-func (h *Hub) RegisterStream(conn *websocket.Conn, authed bool) *StreamClient {
-	sc := &StreamClient{conn: conn, authed: authed}
+func (h *Hub) RegisterStream(conn *websocket.Conn, authed bool, sessionHash ...string) *StreamClient {
+	var sh string
+	if len(sessionHash) > 0 {
+		sh = sessionHash[0]
+	}
+	sc := &StreamClient{conn: conn, authed: authed, sessionHash: sh}
 	h.mu.Lock()
 	h.streams[sc] = struct{}{}
 	h.mu.Unlock()
@@ -437,6 +599,41 @@ func (h *Hub) UnregisterStream(sc *StreamClient) {
 	h.mu.Lock()
 	delete(h.streams, sc)
 	h.mu.Unlock()
+}
+
+// DisconnectStreamBySession closes all /ws/stream connections associated with sessionHash.
+func (h *Hub) DisconnectStreamBySession(sessionHash string) {
+	if sessionHash == "" {
+		return
+	}
+	h.mu.Lock()
+	var toClose []*StreamClient
+	for c := range h.streams {
+		if c.sessionHash == sessionHash {
+			toClose = append(toClose, c)
+			delete(h.streams, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.conn.Close()
+	}
+}
+
+// DisconnectOtherStreams closes all authenticated /ws/stream connections except those matching keepSessionHash.
+func (h *Hub) DisconnectOtherStreams(keepSessionHash string) {
+	h.mu.Lock()
+	var toClose []*StreamClient
+	for c := range h.streams {
+		if c.authed && (keepSessionHash == "" || c.sessionHash != keepSessionHash) {
+			toClose = append(toClose, c)
+			delete(h.streams, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range toClose {
+		_ = c.conn.Close()
+	}
 }
 
 func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {

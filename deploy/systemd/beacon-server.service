@@ -1,0 +1,27 @@
+[Unit]
+Description=Beacon Control Plane Server
+Documentation=https://github.com/DexZane/Beacon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=beacon
+Group=beacon
+StateDirectory=beacon
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/beacon
+ExecStart=/usr/local/bin/beacon-server -addr 127.0.0.1:8080 -data /var/lib/beacon -trusted-proxies 127.0.0.1/32,::1/128
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/beacon
+
+[Install]
+WantedBy=multi-user.target

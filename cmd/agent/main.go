@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/url"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,29 +22,55 @@ import (
 	"beacon/internal/collector"
 	"beacon/internal/probe"
 	"beacon/internal/protocol"
+	"beacon/internal/version"
 )
-
-const agentVersion = "v1.0.0"
 
 type savedState struct {
 	NodeID    string `json:"node_id"`
 	NodeToken string `json:"node_token"`
 }
 
+type sessionConfig struct {
+	WSURL       string
+	EnrollToken string
+	Name        string
+	Group       string
+	Tags        []string
+	Region      string
+	StatePath   string
+	DetectIP    bool
+	IPDetector  func(ctx context.Context) collector.PublicIPResult
+	Upgrader    *Upgrader
+}
+
 func normalizeArgs(args []string) []string {
 	if len(args) > 1 {
 		sub := strings.ToLower(strings.TrimSpace(args[1]))
-		// 兼容 `beacon-agent enroll --server ...` 与 `beacon-agent -server ...` 两种调用习惯
+		// 兼容 `beacon-agent enroll --server ...`、`beacon-agent version` 与 `beacon-agent -server ...` 调用习惯
 		if sub == "enroll" || sub == "run" || sub == "start" {
 			return append([]string{args[0]}, args[2:]...)
+		}
+		if sub == "version" {
+			return append([]string{args[0], "-version"}, args[2:]...)
 		}
 	}
 	return args
 }
 
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func main() {
 	os.Args = normalizeArgs(os.Args)
 
+	showVersion := flag.Bool("version", false, "打印版本信息并退出")
 	serverURL := flag.String("server", "http://localhost:8080", "Beacon 服务端地址")
 	enrollToken := flag.String("token", "", "首次注册 Enroll Token")
 	name := flag.String("name", "", "节点名称（默认主机名）")
@@ -49,7 +78,17 @@ func main() {
 	tagsRaw := flag.String("tags", "", "节点标签（逗号分隔）")
 	region := flag.String("region", "LOCAL", "节点区域标识")
 	stateFile := flag.String("state", defaultStatePath(), "节点持久凭证文件路径")
+	nicIncludeRaw := flag.String("nic-include", "", "仅采集匹配的网卡名称（逗号分隔，支持通配符如 eth0,ens*）")
+	nicExcludeRaw := flag.String("nic-exclude", "", "排除匹配的网卡名称（逗号分隔，支持通配符如 docker*,veth*）")
+	diskExcludeRaw := flag.String("disk-exclude", "", "排除匹配的磁盘挂载点或文件系统（逗号分隔，如 /boot,/snap*,tmpfs）")
+	detectIP := flag.Bool("detect-ip", true, "启动时探测公网 IPv4/IPv6 并上报")
+	upgradePubKey := flag.String("upgrade-pubkey", UpgradePublicKey, "远程升级 Ed25519 公钥（hex 或 base64，可选）")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(versionString())
+		return
+	}
 
 	hostName := strings.TrimSpace(*name)
 	if hostName == "" {
@@ -60,11 +99,9 @@ func main() {
 		}
 	}
 
-	tags := []string{}
-	for _, t := range strings.Split(*tagsRaw, ",") {
-		if s := strings.TrimSpace(t); s != "" {
-			tags = append(tags, s)
-		}
+	tags := splitCSV(*tagsRaw)
+	if tags == nil {
+		tags = []string{}
 	}
 
 	wsURL, err := toAgentWSURL(*serverURL)
@@ -72,7 +109,26 @@ func main() {
 		log.Fatalf("invalid server url: %v", err)
 	}
 
-	col := collector.New()
+	col := collector.NewWithOptions(collector.Options{
+		NICInclude:  splitCSV(*nicIncludeRaw),
+		NICExclude:  splitCSV(*nicExcludeRaw),
+		DiskExclude: splitCSV(*diskExcludeRaw),
+	})
+
+	sessCfg := sessionConfig{
+		WSURL:       wsURL,
+		EnrollToken: strings.TrimSpace(*enrollToken),
+		Name:        hostName,
+		Group:       *group,
+		Tags:        tags,
+		Region:      *region,
+		StatePath:   *stateFile,
+		DetectIP:    *detectIP,
+		Upgrader: &Upgrader{
+			PublicKey: strings.TrimSpace(*upgradePubKey),
+		},
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -83,7 +139,11 @@ func main() {
 			return
 		}
 		connectedAt := time.Now()
-		err := runSession(ctx, col, wsURL, strings.TrimSpace(*enrollToken), hostName, *group, tags, *region, *stateFile)
+		err := runSession(ctx, col, sessCfg)
+		if errors.Is(err, errUpgradeRestart) {
+			log.Println("beacon-agent upgraded cleanly, exiting for supervisor restart")
+			return
+		}
 		if ctx.Err() != nil {
 			log.Println("beacon-agent stopped")
 			return
@@ -146,38 +206,43 @@ func toAgentWSURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func runSession(
-	ctx context.Context,
-	col *collector.Collector,
-	wsURL, enrollToken, name, group string,
-	tags []string,
-	region, statePath string,
-) error {
+func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig) error {
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = 10 * time.Second
-	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
+	conn, _, err := dialer.DialContext(ctx, cfg.WSURL, nil)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	st := loadState(statePath)
+	st := loadState(cfg.StatePath)
 	spec := col.Static()
+
+	var pubIPs collector.PublicIPResult
+	if cfg.DetectIP {
+		if cfg.IPDetector != nil {
+			pubIPs = cfg.IPDetector(ctx)
+		} else {
+			pubIPs = collector.DetectPublicIPs(ctx, 3*time.Second)
+		}
+	}
 
 	hello := protocol.AgentHello{
 		Type:        "agent.hello",
 		NodeToken:   st.NodeToken,
-		EnrollToken: enrollToken,
-		Name:        name,
-		Group:       group,
-		Tags:        tags,
-		Region:      region,
+		EnrollToken: cfg.EnrollToken,
+		Name:        cfg.Name,
+		Group:       cfg.Group,
+		Tags:        cfg.Tags,
+		Region:      cfg.Region,
 		OS:          spec.OS,
 		Arch:        spec.Arch,
 		CPUCores:    spec.CPUCores,
 		MemTotal:    spec.MemTotal,
 		DiskTotal:   spec.DiskTotal,
-		Version:     agentVersion,
+		IPv4:        pubIPs.IPv4,
+		IPv6:        pubIPs.IPv6,
+		Version:     version.Version,
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err := conn.WriteJSON(hello); err != nil {
@@ -192,13 +257,18 @@ func runSession(
 	_ = conn.SetReadDeadline(time.Time{})
 
 	if welcome.NodeToken != "" {
-		saveState(statePath, savedState{
+		saveState(cfg.StatePath, savedState{
 			NodeID:    welcome.NodeID,
 			NodeToken: welcome.NodeToken,
 		})
-		log.Printf("enrolled as node %s (token saved to %s)", welcome.NodeID, statePath)
+		log.Printf("enrolled as node %s (token saved to %s)", welcome.NodeID, cfg.StatePath)
 	} else {
 		log.Printf("connected as node %s", welcome.NodeID)
+	}
+
+	upgrader := cfg.Upgrader
+	if upgrader == nil {
+		upgrader = &Upgrader{PublicKey: UpgradePublicKey}
 	}
 
 	var (
@@ -208,17 +278,29 @@ func runSession(
 		activeProbes = []protocol.AgentProbeSpec{}
 		lastProbeRun = map[string]int64{}
 		writeMu      sync.Mutex
+		upgrading    atomic.Bool
 	)
 
-	done := make(chan error, 1)
+	done := make(chan error, 2)
 	go func() {
 		for {
-			var msg protocol.ConfigSyncMessage
-			if err := conn.ReadJSON(&msg); err != nil {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
 				done <- err
 				return
 			}
-			if msg.Type == "config.sync" {
+			var env struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &env); err != nil {
+				continue
+			}
+			switch env.Type {
+			case "config.sync":
+				var msg protocol.ConfigSyncMessage
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					continue
+				}
 				cfgMu.Lock()
 				cfgVer = msg.ConfigVersion
 				if msg.ReportIntervalMs >= 1000 {
@@ -227,6 +309,26 @@ func runSession(
 				activeProbes = msg.Probes
 				cfgMu.Unlock()
 				log.Printf("synced config v%d (%d probes, interval=%dms)", msg.ConfigVersion, len(msg.Probes), msg.ReportIntervalMs)
+			case "agent.upgrade":
+				var msg protocol.AgentUpgradeMessage
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					log.Printf("invalid agent.upgrade payload: %v", err)
+					continue
+				}
+				if !upgrading.CompareAndSwap(false, true) {
+					log.Printf("ignoring concurrent agent.upgrade to %s", msg.Version)
+					continue
+				}
+				go func(cmd protocol.AgentUpgradeMessage) {
+					log.Printf("starting agent upgrade to %s from %s", cmd.Version, cmd.URL)
+					if err := upgrader.Apply(ctx, cmd); err != nil {
+						log.Printf("agent upgrade to %s failed: %v", cmd.Version, err)
+						upgrading.Store(false)
+						return
+					}
+					log.Printf("agent upgrade to %s applied successfully", cmd.Version)
+					done <- errUpgradeRestart
+				}(msg)
 			}
 		}
 	}()
@@ -296,9 +398,16 @@ func runSession(
 
 		select {
 		case <-ctx.Done():
+			writeMu.Lock()
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "shutdown"), time.Now().Add(time.Second))
+			writeMu.Unlock()
 			return nil
 		case err := <-done:
+			if errors.Is(err, errUpgradeRestart) {
+				writeMu.Lock()
+				_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "upgrading"), time.Now().Add(time.Second))
+				writeMu.Unlock()
+			}
 			return err
 		case <-time.After(curInterval):
 		}

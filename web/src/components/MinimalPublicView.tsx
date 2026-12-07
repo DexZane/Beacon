@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { AlertTriangle, CheckCircle2, LayoutDashboard, Moon, Sparkles, Sun } from "lucide-react";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { AnimatedGroup } from "@/components/ui/animated-group";
@@ -19,12 +20,17 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { PublicFilterBar } from "./PublicFilterBar";
 
 interface MinimalPublicViewProps {
   site: SiteSettings;
   nodes: NodeItem[];
   events: AlertEvent[];
   dark: boolean;
+  selectedGroup: string;
+  onSelectGroup: (group: string) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
   onToggleDark: () => void;
   onSwitchViewMode: (mode: "minimal" | "spatial") => void;
   onSelectNode: (id: string) => void;
@@ -36,11 +42,32 @@ export function MinimalPublicView({
   nodes,
   events,
   dark,
+  selectedGroup,
+  onSelectGroup,
+  searchQuery,
+  onSearchChange,
   onToggleDark,
   onSwitchViewMode,
   onSelectNode,
   onOpenConsole,
 }: MinimalPublicViewProps) {
+  const groups = useMemo(
+    () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))),
+    [nodes],
+  );
+  const filteredNodes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return nodes.filter((n) => {
+      if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
+      if (!q) return true;
+      return (
+        n.name.toLowerCase().includes(q) ||
+        n.group.toLowerCase().includes(q) ||
+        n.region.toLowerCase().includes(q) ||
+        n.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [nodes, selectedGroup, searchQuery]);
   const onlineCount = nodes.filter(
     (n) => n.status === "online" || n.status === "muted",
   ).length;
@@ -186,6 +213,22 @@ export function MinimalPublicView({
           </Card>
         </BlurFade>
 
+        {/* 分组筛选胶囊与搜索栏 */}
+        {nodes.length > 0 && (
+          <BlurFade delay={0.08} duration={0.3} offset={6}>
+            <PublicFilterBar
+              variant="minimal"
+              groups={groups}
+              selectedGroup={selectedGroup}
+              onSelectGroup={onSelectGroup}
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
+              totalCount={nodes.length}
+              filteredCount={filteredNodes.length}
+            />
+          </BlurFade>
+        )}
+
         {/* 2 列公开节点卡片网格 */}
         {nodes.length === 0 ? (
           <Card className="rounded-xl py-12 shadow-none">
@@ -196,12 +239,29 @@ export function MinimalPublicView({
               </p>
             </CardContent>
           </Card>
+        ) : filteredNodes.length === 0 ? (
+          <Card className="rounded-xl py-10 shadow-none">
+            <CardContent className="flex flex-col items-center justify-center gap-2 text-center text-xs text-text-secondary">
+              <div>当前筛选条件下没有匹配的节点</div>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  onSelectGroup("__all__");
+                  onSearchChange("");
+                }}
+              >
+                清空筛选
+              </Button>
+            </CardContent>
+          </Card>
         ) : (
         <AnimatedGroup
           preset="blur-slide"
           className="grid grid-cols-1 gap-4 md:grid-cols-2"
         >
-          {nodes.map((node) => {
+          {filteredNodes.map((node) => {
             const ramPct =
               node.mem_total > 0 ? (node.live.ram_used / node.mem_total) * 100 : 0;
             const isMuted = node.muted_until > Math.floor(Date.now() / 1000);

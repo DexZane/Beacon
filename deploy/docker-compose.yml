@@ -1,0 +1,36 @@
+services:
+  beacon-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        VERSION: ${BEACON_VERSION:-dev}
+        COMMIT: ${BEACON_COMMIT:-none}
+        BUILD_DATE: ${BEACON_BUILD_DATE:-unknown}
+    image: beacon-server:local
+    container_name: beacon-server
+    restart: unless-stopped
+    ports:
+      # Bind to localhost when running behind Nginx or Caddy;
+      # change to "8080:8080" only if exposing directly.
+      - "127.0.0.1:8080:8080"
+    command:
+      - "-addr"
+      - ":8080"
+      - "-data"
+      - "/data"
+      # Uncomment and adjust CIDR ranges when running behind a reverse proxy:
+      # - "-trusted-proxies"
+      # - "127.0.0.1/32,172.16.0.0/12"
+    volumes:
+      - beacon-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  beacon-data:

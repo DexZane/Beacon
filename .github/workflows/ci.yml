@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Vet, Test & Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Frontend (web/dist)
+        run: cd web && npm ci && npm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go Vet
+        run: go vet ./...
+
+      - name: Go Test (Race & Coverage)
+        run: |
+          go test -race -covermode=atomic -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tail -n 1
+
+      - name: Upload Coverage Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-coverage
+          path: coverage.out
+          retention-days: 14
+
+      - name: Cross-Compile Verification (CGO_ENABLED=0)
+        run: |
+          mkdir -p /tmp/beacon-cross
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              ext=""
+              if [ "$os" = "windows" ]; then
+                ext=".exe"
+              fi
+              echo "Building beacon-server (${os}/${arch})..."
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "/tmp/beacon-cross/beacon-server-${os}-${arch}${ext}" ./cmd/server
+              echo "Building beacon-agent (${os}/${arch})..."
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "/tmp/beacon-cross/beacon-agent-${os}-${arch}${ext}" ./cmd/agent
+            done
+          done
+          rm -rf /tmp/beacon-cross

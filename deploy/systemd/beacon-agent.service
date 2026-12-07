@@ -1,0 +1,29 @@
+[Unit]
+Description=Beacon Node Monitoring Agent
+Documentation=https://github.com/DexZane/Beacon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Create /etc/beacon/agent.env (chmod 0600) with:
+#   BEACON_SERVER=https://beacon.example.com
+#   BEACON_TOKEN=<ENROLL_TOKEN>
+#   BEACON_GROUP=prod
+#   BEACON_REGION=US
+Environment=BEACON_GROUP=prod
+Environment=BEACON_REGION=LOCAL
+EnvironmentFile=-/etc/beacon/agent.env
+ExecStart=/usr/local/bin/beacon-agent -server ${BEACON_SERVER} -token ${BEACON_TOKEN} -group ${BEACON_GROUP} -region ${BEACON_REGION} -state /etc/beacon/agent.json
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+# Allow raw sockets for ICMP probes without full root privileges
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -27,12 +29,13 @@ import (
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
+	"beacon/internal/version"
 )
 
 const (
-	sessionCookieName = "beacon_admin_session"
-	sessionTTL        = 10 * 365 * 24 * time.Hour
-	appVersion        = "v1.0.0"
+	sessionCookieName      = "beacon_admin_session"
+	sessionTTL             = 30 * 24 * time.Hour
+	defaultMaxLoginEntries = 10000
 )
 
 var agentWSUpgrader = websocket.Upgrader{
@@ -50,14 +53,42 @@ type loginAttempt struct {
 }
 
 type loginRateLimiter struct {
-	mu       sync.Mutex
-	attempts map[string]*loginAttempt
+	mu         sync.Mutex
+	attempts   map[string]*loginAttempt
+	maxEntries int
 }
 
-func newLoginRateLimiter() *loginRateLimiter {
-	return &loginRateLimiter{
-		attempts: make(map[string]*loginAttempt),
+func newLoginRateLimiter(maxEntries int) *loginRateLimiter {
+	if maxEntries <= 0 {
+		maxEntries = defaultMaxLoginEntries
 	}
+	return &loginRateLimiter{
+		attempts:   make(map[string]*loginAttempt),
+		maxEntries: maxEntries,
+	}
+}
+
+func (l *loginRateLimiter) evictExpired(now time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.evictExpiredLocked(now)
+}
+
+func (l *loginRateLimiter) evictExpiredLocked(now time.Time) int {
+	removed := 0
+	for ip, att := range l.attempts {
+		if !now.Before(att.lockedUntil) && now.Sub(att.firstFailAt) > 60*time.Second {
+			delete(l.attempts, ip)
+			removed++
+		}
+	}
+	return removed
+}
+
+func (l *loginRateLimiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.attempts)
 }
 
 func (l *loginRateLimiter) allow(ip string, now time.Time) (bool, int) {
@@ -81,9 +112,29 @@ func (l *loginRateLimiter) recordFailure(ip string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	att, ok := l.attempts[ip]
-	if !ok || now.Sub(att.firstFailAt) > 60*time.Second {
+	if !ok {
+		if len(l.attempts) >= l.maxEntries {
+			l.evictExpiredLocked(now)
+		}
+		if len(l.attempts) >= l.maxEntries {
+			var oldestIP string
+			var oldestTime time.Time
+			for k, v := range l.attempts {
+				if oldestIP == "" || v.firstFailAt.Before(oldestTime) {
+					oldestIP = k
+					oldestTime = v.firstFailAt
+				}
+			}
+			if oldestIP != "" {
+				delete(l.attempts, oldestIP)
+			}
+		}
 		att = &loginAttempt{firstFailAt: now}
 		l.attempts[ip] = att
+	} else if now.Sub(att.firstFailAt) > 60*time.Second {
+		att.firstFailAt = now
+		att.failures = 0
+		att.lockedUntil = time.Time{}
 	}
 	att.failures++
 	if att.failures >= 5 {
@@ -98,13 +149,17 @@ func (l *loginRateLimiter) reset(ip string) {
 }
 
 type Server struct {
-	core         *core.Store
-	ts           *ts.Store
-	hub          *hub.Hub
-	webDir       string
-	embeddedWeb  fs.FS
-	loginLimiter *loginRateLimiter
-	mux          *http.ServeMux
+	core           *core.Store
+	ts             *ts.Store
+	hub            *hub.Hub
+	webDir         string
+	embeddedWeb    fs.FS
+	loginLimiter   *loginRateLimiter
+	trustedProxies []netip.Prefix
+	mux            *http.ServeMux
+	stopCh         chan struct{}
+	stopOnce       sync.Once
+	wg             sync.WaitGroup
 }
 
 func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWeb ...fs.FS) *Server {
@@ -118,11 +173,64 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		hub:          h,
 		webDir:       webDir,
 		embeddedWeb:  emb,
-		loginLimiter: newLoginRateLimiter(),
+		loginLimiter: newLoginRateLimiter(defaultMaxLoginEntries),
 		mux:          http.NewServeMux(),
+		stopCh:       make(chan struct{}),
 	}
 	s.registerRoutes()
+	s.startMaintenance()
 	return s
+}
+
+func (s *Server) startMaintenance() {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(2 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				s.loginLimiter.evictExpired(time.Now())
+			case <-s.stopCh:
+				return
+			}
+		}
+	}()
+}
+
+// Close stops background maintenance goroutines owned by Server.
+func (s *Server) Close() {
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+		s.wg.Wait()
+	})
+}
+
+// SetTrustedProxies configures CIDR ranges (or single IPs) whose X-Forwarded-For / X-Real-IP / X-Forwarded-Proto headers are trusted.
+func (s *Server) SetTrustedProxies(cidrs []string) error {
+	var prefixes []netip.Prefix
+	for _, raw := range cidrs {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			pfx, err := netip.ParsePrefix(item)
+			if err != nil {
+				return fmt.Errorf("invalid trusted proxy CIDR %q: %w", item, err)
+			}
+			prefixes = append(prefixes, pfx)
+		} else {
+			addr, err := netip.ParseAddr(item)
+			if err != nil {
+				return fmt.Errorf("invalid trusted proxy IP %q: %w", item, err)
+			}
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	s.trustedProxies = prefixes
+	return nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -195,18 +303,74 @@ func equalHost(a, b string) bool {
 	return isLoopA && isLoopB
 }
 
-func isHTTPSRequest(r *http.Request) bool {
+func extractRemoteIP(remoteAddr string) string {
+	if ip, _, err := net.SplitHostPort(remoteAddr); err == nil && ip != "" {
+		return ip
+	}
+	return strings.TrimSpace(remoteAddr)
+}
+
+func (s *Server) isTrustedAddr(ipStr string) bool {
+	if len(s.trustedProxies) == 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, pfx := range s.trustedProxies {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isTrustedProxy(remoteAddr string) bool {
+	return s.isTrustedAddr(extractRemoteIP(remoteAddr))
+}
+
+func (s *Server) isHTTPSRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if !s.isTrustedProxy(r.RemoteAddr) {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
-func clientIP(r *http.Request) string {
-	if ip, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && ip != "" {
-		return ip
+func (s *Server) clientIP(r *http.Request) string {
+	remoteIP := extractRemoteIP(r.RemoteAddr)
+	if !s.isTrustedAddr(remoteIP) {
+		return remoteIP
 	}
-	return r.RemoteAddr
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		var firstValid string
+		for i := len(parts) - 1; i >= 0; i-- {
+			cand := strings.TrimSpace(parts[i])
+			addr, err := netip.ParseAddr(cand)
+			if err != nil {
+				continue
+			}
+			norm := addr.Unmap().String()
+			firstValid = norm
+			if !s.isTrustedAddr(norm) {
+				return norm
+			}
+		}
+		if firstValid != "" {
+			return firstValid
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if addr, err := netip.ParseAddr(xri); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return remoteIP
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
@@ -216,7 +380,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token 
 		Path:     "/",
 		MaxAge:   int(sessionTTL.Seconds()),
 		HttpOnly: true,
-		Secure:   isHTTPSRequest(r),
+		Secure:   s.isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -233,7 +397,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.handleGetNode)
 	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
+	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.handleNodeMetrics)
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.handleNodeProbes)
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuth(s.handleNodeTimeline))
@@ -245,17 +411,21 @@ func (s *Server) registerRoutes() {
 	// 声明式探测任务
 	s.mux.HandleFunc("GET /api/v1/probes", s.handleListProbes)
 	s.mux.HandleFunc("POST /api/v1/probes", s.requireAuth(s.handleCreateProbe))
+	s.mux.HandleFunc("PUT /api/v1/probes/{id}", s.requireAuth(s.handleUpdateProbe))
 	s.mux.HandleFunc("PATCH /api/v1/probes/{id}", s.requireAuth(s.handlePatchProbe))
 	s.mux.HandleFunc("DELETE /api/v1/probes/{id}", s.requireAuth(s.handleDeleteProbe))
+	s.mux.HandleFunc("GET /api/v1/probes/{id}/matrix", s.handleProbeMatrix)
 
 	// 告警规则、渠道与事件
 	s.mux.HandleFunc("GET /api/v1/alerts/rules", s.requireAuth(s.handleListAlertRules))
 	s.mux.HandleFunc("POST /api/v1/alerts/rules", s.requireAuth(s.handleCreateAlertRule))
+	s.mux.HandleFunc("PUT /api/v1/alerts/rules/{id}", s.requireAuth(s.handleUpdateAlertRule))
 	s.mux.HandleFunc("PATCH /api/v1/alerts/rules/{id}", s.requireAuth(s.handlePatchAlertRule))
 	s.mux.HandleFunc("DELETE /api/v1/alerts/rules/{id}", s.requireAuth(s.handleDeleteAlertRule))
 
 	s.mux.HandleFunc("GET /api/v1/alerts/channels", s.requireAuth(s.handleListChannels))
 	s.mux.HandleFunc("POST /api/v1/alerts/channels", s.requireAuth(s.handleCreateChannel))
+	s.mux.HandleFunc("PUT /api/v1/alerts/channels/{id}", s.requireAuth(s.handleUpdateChannel))
 	s.mux.HandleFunc("PATCH /api/v1/alerts/channels/{id}", s.requireAuth(s.handlePatchChannel))
 	s.mux.HandleFunc("DELETE /api/v1/alerts/channels/{id}", s.requireAuth(s.handleDeleteChannel))
 	s.mux.HandleFunc("POST /api/v1/alerts/channels/{id}/test", s.requireAuth(s.handleTestChannel))
@@ -267,6 +437,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
 
+	// Agent 一键安装脚本
+	s.mux.HandleFunc("GET /install.sh", s.handleServeInstallScript)
+
 	// WebSocket 通道
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
 	s.mux.HandleFunc("/ws/stream", s.handleStreamWS)
@@ -275,12 +448,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/", s.handleSPA)
 }
 
-func (s *Server) currentActor(r *http.Request) (string, bool) {
+func (s *Server) currentActorSession(r *http.Request) (string, string, bool) {
 	ck, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
-	return s.core.ValidateSession(ck.Value)
+	return s.core.ValidateAndTouchSession(ck.Value, sessionTTL)
+}
+
+func (s *Server) currentActor(r *http.Request) (string, bool) {
+	actor, _, ok := s.currentActorSession(r)
+	return actor, ok
 }
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -323,7 +501,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Authenticated: authed,
 		Username:      username,
 		Site:          site,
-		Version:       appVersion,
+		Version:       version.Version,
 	})
 }
 
@@ -353,6 +531,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.hub.InvalidateSettingsCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
 	writeOK(w, http.StatusCreated, map[string]any{
@@ -365,7 +544,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	now := time.Now()
 	if allowed, retrySec := s.loginLimiter.allow(ip, now); !allowed {
 		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("登录尝试过于频繁，请 %d 秒后再试", retrySec))
@@ -407,6 +586,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	actor, _ := s.currentActor(r)
 	if ck, err := r.Cookie(sessionCookieName); err == nil {
 		_ = s.core.DeleteSession(ck.Value)
+		s.hub.DisconnectStreamBySession(core.HashToken(ck.Value))
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -414,7 +594,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   isHTTPSRequest(r),
+		Secure:   s.isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	if actor != "" {
@@ -448,6 +628,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
+	}
+	if curSession != "" {
+		s.hub.DisconnectOtherStreams(core.HashToken(curSession))
+	} else {
+		s.hub.DisconnectOtherStreams("")
 	}
 	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")
 	writeOK(w, http.StatusOK, map[string]bool{"updated": true})
@@ -594,14 +779,14 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := int(queryInt64(r, "limit", 50))
-	events, _ := s.core.ListAlertEvents(limit)
-	audits, _ := s.core.ListAuditLogs(limit)
+	if limit <= 0 {
+		limit = 50
+	}
+	events, _ := s.core.ListAlertEventsByNode(id, limit)
+	audits, _ := s.core.ListAuditLogsByTarget(id, node.Name, limit)
 
 	items := []protocol.TimelineItem{}
 	for _, ev := range events {
-		if ev.NodeID != id {
-			continue
-		}
 		sev := "ok"
 		tsVal := ev.StartedAt
 		if ev.Status == "firing" {
@@ -619,9 +804,6 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	for _, a := range audits {
-		if a.TargetID != id && !strings.Contains(a.Summary, node.Name) {
-			continue
-		}
 		items = append(items, protocol.TimelineItem{
 			ID:       fmt.Sprintf("audit-%d", a.ID),
 			Kind:     "audit",
@@ -636,6 +818,53 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 		items = items[:limit]
 	}
 	writeOK(w, http.StatusOK, items)
+}
+
+func (s *Server) handleUpgradeNode(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	var body struct {
+		Version   string `json:"version"`
+		URL       string `json:"url"`
+		SHA256    string `json:"sha256"`
+		Signature string `json:"signature"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	body.Version = strings.TrimSpace(body.Version)
+	body.URL = strings.TrimSpace(body.URL)
+	if body.Version == "" || body.URL == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "version 与 url 必填")
+		return
+	}
+	err = s.hub.SendUpgrade(id, protocol.AgentUpgradeMessage{
+		Type:      "agent.upgrade",
+		Version:   body.Version,
+		URL:       body.URL,
+		SHA256:    strings.TrimSpace(body.SHA256),
+		Signature: strings.TrimSpace(body.Signature),
+	})
+	if errors.Is(err, hub.ErrAgentOffline) {
+		writeErr(w, http.StatusConflict, protocol.ErrConflict, "目标节点当前不在线，无法下发升级指令")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "node.upgrade", "node", id, fmt.Sprintf("向节点 %s 下发 Agent 升级指令 (%s)", node.Name, body.Version))
+	writeOK(w, http.StatusOK, map[string]string{
+		"node_id": id,
+		"version": body.Version,
+		"status":  "dispatched",
+	})
 }
 
 func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
@@ -655,6 +884,7 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
 	}
+	s.hub.InvalidateNodesCache()
 	if patch.TrafficUsed != nil && *patch.TrafficUsed >= 0 {
 		_ = s.hub.CalibrateTraffic(id, *patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
 	}
@@ -689,6 +919,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.hub.InvalidateNodesCache()
 	if patch.Group != nil || patch.Tags != nil {
 		for _, id := range patch.IDs {
 			_ = s.hub.PushConfigToNode(id)
@@ -733,11 +964,12 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	srv := strings.TrimSpace(body.ServerURL)
 	if srv == "" {
 		scheme := "http"
-		if isHTTPSRequest(r) {
+		if s.isHTTPSRequest(r) {
 			scheme = "https"
 		}
 		srv = fmt.Sprintf("%s://%s", scheme, r.Host)
 	}
+	srv = strings.TrimRight(srv, "/")
 	grp := strings.TrimSpace(body.Group)
 	if grp == "" {
 		grp = "default"
@@ -752,7 +984,7 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	if len(cleanTags) > 0 {
 		tagArg = " --tags " + strings.Join(cleanTags, ",")
 	}
-	cmd := fmt.Sprintf("sh install.sh agent --server %s --token %s --group %s%s", srv, tok, grp, tagArg)
+	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --server %s --token %s --group %s%s", srv, srv, tok, grp, tagArg)
 	writeOK(w, http.StatusOK, map[string]string{
 		"command":      cmd,
 		"enroll_token": tok,
@@ -798,9 +1030,80 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.core.BumpAllConfigVersions()
+	s.hub.InvalidateNodesCache()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.create", "probe", body.ID, fmt.Sprintf("新增 %s 探测任务 %s (%s)", strings.ToUpper(body.Kind), body.Name, body.Target))
 	writeOK(w, http.StatusCreated, body)
+}
+
+func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	existing, err := s.core.GetProbe(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if existing == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "探测任务不存在")
+		return
+	}
+	var body struct {
+		Name        string                 `json:"name"`
+		Kind        string                 `json:"kind"`
+		Target      string                 `json:"target"`
+		IntervalSec int                    `json:"interval_sec"`
+		TimeoutMs   int                    `json:"timeout_ms"`
+		Selector    *protocol.SelectorRule `json:"selector"`
+		Enabled     *bool                  `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	updated := *existing
+	if name := strings.TrimSpace(body.Name); name != "" {
+		updated.Name = name
+	}
+	if target := strings.TrimSpace(body.Target); target != "" {
+		updated.Target = target
+	}
+	if body.Kind != "" {
+		switch strings.ToLower(body.Kind) {
+		case "icmp", "tcp", "http":
+			updated.Kind = strings.ToLower(body.Kind)
+		default:
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的探测类型", "kind")
+			return
+		}
+	}
+	if body.IntervalSec > 0 {
+		updated.IntervalSec = body.IntervalSec
+	}
+	if body.TimeoutMs > 0 {
+		updated.TimeoutMs = body.TimeoutMs
+	}
+	if body.Selector != nil {
+		updated.Selector = *body.Selector
+	}
+	if body.Enabled != nil {
+		updated.Enabled = *body.Enabled
+	}
+
+	ok, err := s.core.UpdateProbe(updated)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "探测任务不存在")
+		return
+	}
+	_ = s.core.BumpAllConfigVersions()
+	s.hub.InvalidateNodesCache()
+	s.hub.SyncAllAgents()
+	s.recordAudit(actor, "probe.update", "probe", id, fmt.Sprintf("更新 %s 探测任务 %s (%s)", strings.ToUpper(updated.Kind), updated.Name, updated.Target))
+	writeOK(w, http.StatusOK, updated)
 }
 
 func (s *Server) handlePatchProbe(w http.ResponseWriter, r *http.Request) {
@@ -818,6 +1121,7 @@ func (s *Server) handlePatchProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.core.BumpAllConfigVersions()
+	s.hub.InvalidateNodesCache()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.patch", "probe", id, fmt.Sprintf("切换探测任务 %s 启用状态为 %v", id, *body.Enabled))
 	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
@@ -831,9 +1135,63 @@ func (s *Server) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.core.BumpAllConfigVersions()
+	s.hub.InvalidateNodesCache()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.delete", "probe", id, fmt.Sprintf("删除探测任务 %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	probe, err := s.core.GetProbe(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if probe == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "探测任务不存在")
+		return
+	}
+
+	now := time.Now().Unix()
+	toTS := queryInt64(r, "to", now)
+	fromTS := queryInt64(r, "from", toTS-4*3600)
+
+	_, authed := s.currentActor(r)
+	site, _ := s.core.GetSettings()
+	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	byNode, err := s.ts.QueryProbeTaskStats(id, fromTS, toTS)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+
+	items := []protocol.ProbeMatrixItem{}
+	for _, n := range nodes {
+		if !matcher.Matches(n.Group, n.Tags, probe.Selector) {
+			continue
+		}
+		st := byNode[n.ID]
+		pts := st.Points
+		if pts == nil {
+			pts = []protocol.ProbeSeriesPoint{}
+		}
+		items = append(items, protocol.ProbeMatrixItem{
+			NodeID:      n.ID,
+			NodeName:    n.Name,
+			Group:       n.Group,
+			Status:      n.Status,
+			AvgMs:       st.AvgMs,
+			LossPct:     st.LossPct,
+			SampleCount: st.SampleCount,
+			Points:      pts,
+		})
+	}
+	writeOK(w, http.StatusOK, items)
 }
 
 // ---------- 告警规则、通知渠道与事件 ----------
@@ -860,7 +1218,7 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch rule.Metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms":
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
 	default:
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的告警指标类型", "metric")
 		return
@@ -870,8 +1228,8 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 	default:
 		rule.Operator = "gte"
 	}
-	if rule.DurationSec <= 0 {
-		rule.DurationSec = 30
+	if rule.DurationSec < 0 {
+		rule.DurationSec = 0
 	}
 	rule.ID = "rule-" + core.RandomHex(5)
 	rule.Enabled = true
@@ -880,8 +1238,52 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.hub.Alerts().InvalidateRulesCache()
 	s.recordAudit(actor, "alert.rule_create", "alert_rule", rule.ID, fmt.Sprintf("新增告警规则 %s (%s %s %.1f)", rule.Name, rule.Metric, rule.Operator, rule.Threshold))
 	writeOK(w, http.StatusCreated, rule)
+}
+
+func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var rule protocol.AlertRule
+	if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	rule.ID = id
+	rule.Name = strings.TrimSpace(rule.Name)
+	if rule.Name == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "规则名称必填", "name")
+		return
+	}
+	switch rule.Metric {
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
+	default:
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的告警指标类型", "metric")
+		return
+	}
+	switch rule.Operator {
+	case "gt", "gte", "lt", "lte":
+	default:
+		rule.Operator = "gte"
+	}
+	if rule.DurationSec < 0 {
+		rule.DurationSec = 0
+	}
+
+	ok, err := s.core.UpdateAlertRule(rule)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "告警规则不存在")
+		return
+	}
+	s.hub.Alerts().InvalidateRulesCache()
+	s.recordAudit(actor, "alert.rule_update", "alert_rule", id, fmt.Sprintf("更新告警规则 %s (%s %s %.1f)", rule.Name, rule.Metric, rule.Operator, rule.Threshold))
+	writeOK(w, http.StatusOK, rule)
 }
 
 func (s *Server) handlePatchAlertRule(w http.ResponseWriter, r *http.Request) {
@@ -898,6 +1300,7 @@ func (s *Server) handlePatchAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.hub.Alerts().InvalidateRulesCache()
 	s.recordAudit(actor, "alert.rule_patch", "alert_rule", id, fmt.Sprintf("切换告警规则 %s 状态为 %v", id, *body.Enabled))
 	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
 }
@@ -909,6 +1312,7 @@ func (s *Server) handleDeleteAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.hub.Alerts().InvalidateRulesCache()
 	s.recordAudit(actor, "alert.rule_delete", "alert_rule", id, fmt.Sprintf("删除告警规则 %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
 }
@@ -967,6 +1371,38 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(actor, "alert.channel_create", "channel", ch.ID, fmt.Sprintf("新增 %s 通知渠道 %s", strings.ToUpper(ch.Kind), ch.Name))
 	writeOK(w, http.StatusCreated, ch)
+}
+
+func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var body struct {
+		Name    string                 `json:"name"`
+		Kind    string                 `json:"kind"`
+		Enabled *bool                  `json:"enabled"`
+		Config  protocol.ChannelConfig `json:"config"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	body.Kind = strings.ToLower(strings.TrimSpace(body.Kind))
+	if body.Kind != "" && body.Kind != "webhook" && body.Kind != "telegram" && body.Kind != "email" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的通知渠道类型", "kind")
+		return
+	}
+	updated, err := s.core.UpdateChannel(id, body.Name, body.Kind, body.Enabled, body.Config)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if updated == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "通知渠道不存在")
+		return
+	}
+	s.recordAudit(actor, "alert.channel_update", "channel", id, fmt.Sprintf("更新通知渠道 %s", updated.Name))
+	writeOK(w, http.StatusOK, updated)
 }
 
 func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
@@ -1052,13 +1488,56 @@ func (s *Server) handleResolveAlertEvent(w http.ResponseWriter, r *http.Request)
 // ---------- 审计与设置 ----------
 
 func (s *Server) handleListAudits(w http.ResponseWriter, r *http.Request) {
-	limit := int(queryInt64(r, "limit", 100))
-	logs, err := s.core.ListAuditLogs(limit)
+	q := r.URL.Query()
+	cursor := queryInt64(r, "cursor", 0)
+	if cursor == 0 {
+		cursor = queryInt64(r, "before_id", 0)
+	}
+	limit := int(queryInt64(r, "limit", 50))
+	filter := core.AuditLogFilter{
+		Limit:    limit,
+		BeforeID: cursor,
+		Actor:    q.Get("actor"),
+		Action:   q.Get("action"),
+		FromTS:   queryInt64(r, "from", 0),
+		ToTS:     queryInt64(r, "to", 0),
+	}
+
+	if strings.EqualFold(q.Get("format"), "csv") {
+		if q.Get("limit") == "" {
+			filter.Limit = 500
+		}
+		page, err := s.core.QueryAuditLogs(filter)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="beacon-audit-logs.csv"`)
+		w.WriteHeader(http.StatusOK)
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"id", "created_at", "actor", "action", "target_type", "target_id", "summary"})
+		for _, item := range page.Items {
+			_ = cw.Write([]string{
+				strconv.FormatInt(item.ID, 10),
+				strconv.FormatInt(item.CreatedAt, 10),
+				item.Actor,
+				item.Action,
+				item.TargetType,
+				item.TargetID,
+				item.Summary,
+			})
+		}
+		cw.Flush()
+		return
+	}
+
+	page, err := s.core.QueryAuditLogs(filter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, logs)
+	writeOK(w, http.StatusOK, page)
 }
 
 func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
@@ -1095,6 +1574,7 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.hub.InvalidateSettingsCache()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "settings.patch", "settings", "site", fmt.Sprintf("更新站点配置（%s）", cur.SiteName))
 	writeOK(w, http.StatusOK, cur)
@@ -1120,7 +1600,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	remoteIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+	remoteIP := s.clientIP(r)
 	var nodeID string
 	var issuedToken string
 
@@ -1131,6 +1611,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		}
 		nodeID = n.ID
 		_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
+		s.hub.InvalidateNodesCache()
 	} else if s.core.ValidateEnrollToken(hello.EnrollToken) {
 		n, rawToken, err := s.core.EnrollNode(hello, remoteIP)
 		if err != nil {
@@ -1138,6 +1619,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		}
 		nodeID = n.ID
 		issuedToken = rawToken
+		s.hub.InvalidateNodesCache()
 		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))
 	} else {
 		return
@@ -1165,14 +1647,14 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStreamWS(w http.ResponseWriter, r *http.Request) {
-	_, authed := s.currentActor(r)
+	_, sessionHash, authed := s.currentActorSession(r)
 	conn, err := streamWSUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	client := s.hub.RegisterStream(conn, authed)
+	client := s.hub.RegisterStream(conn, authed, sessionHash)
 	defer s.hub.UnregisterStream(client)
 
 	for {

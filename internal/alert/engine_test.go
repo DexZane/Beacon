@@ -240,3 +240,65 @@ func TestAlertPerTaskProbeMutedRecoveryExpireDaysAndCache(t *testing.T) {
 		t.Fatalf("expected new rule to fire after InvalidateRulesCache, events=%+v", events[eventsBefore:])
 	}
 }
+
+func TestAlertExtCustomMetricFiringAndRecovery(t *testing.T) {
+	if !IsValidMetric("ext:gpu_temp") || !IsValidMetric("ext:nvme.0-temp") {
+		t.Fatalf("expected valid ext metrics to pass IsValidMetric")
+	}
+	if IsValidMetric("ext:") || IsValidMetric("ext:bad key!") || IsValidMetric("unknown") {
+		t.Fatalf("expected invalid metrics to fail IsValidMetric")
+	}
+
+	cs, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+
+	existing, _ := cs.ListAlertRules()
+	for _, r := range existing {
+		_ = cs.DeleteAlertRule(r.ID)
+	}
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID:             "rule-gpu-hot",
+		Name:           "GPU 温度过高",
+		Metric:         "ext:gpu_temp",
+		Operator:       "gt",
+		Threshold:      80,
+		DurationSec:    0,
+		NotifyRecovery: true,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []protocol.AlertEvent
+	eng := NewEngine(cs, func(ev protocol.AlertEvent) {
+		events = append(events, ev)
+	})
+
+	node := protocol.NodeItem{
+		ID:     "node-gpu",
+		Name:   "gpu-01",
+		Group:  "ai",
+		Status: "online",
+		Live: protocol.LiveSnapshot{
+			Ext: map[string]protocol.ExtMetric{
+				"gpu_temp": {Value: 86.5, Unit: "C", Label: "GPU Temp", Group: "hardware"},
+			},
+		},
+	}
+
+	// 1. Trigger firing
+	eng.Evaluate([]protocol.NodeItem{node}, nil)
+	if len(events) != 1 || events[0].Status != "firing" || events[0].Value != 86.5 {
+		t.Fatalf("expected ext:gpu_temp firing event, got %+v", events)
+	}
+
+	// 2. Recover when value drops below threshold
+	node.Live.Ext["gpu_temp"] = protocol.ExtMetric{Value: 62.0, Unit: "C"}
+	eng.Evaluate([]protocol.NodeItem{node}, nil)
+	if len(events) != 2 || events[1].Status != "resolved" {
+		t.Fatalf("expected ext:gpu_temp resolved event, got %+v", events)
+	}
+}

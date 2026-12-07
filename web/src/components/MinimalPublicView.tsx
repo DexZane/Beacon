@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { AlertTriangle, CheckCircle2, LayoutDashboard, Moon, Sparkles, Sun } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, ExternalLink, LayoutDashboard, Moon, Sparkles, Sun } from "lucide-react";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { AnimatedGroup } from "@/components/ui/animated-group";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +10,8 @@ import { MagicCard } from "@/components/ui/magic-card";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
+import { isSafeLogoUrl, isValidHexColor, usePublicBranding } from "../hooks/usePublicBranding";
+import type { AlertEvent, NodeItem, SiteSettings, ThemeInfo } from "../types/contract";
 import {
   formatBytes,
   formatDateTime,
@@ -24,6 +25,7 @@ import { PublicFilterBar } from "./PublicFilterBar";
 
 interface MinimalPublicViewProps {
   site: SiteSettings;
+  themes?: ThemeInfo[];
   nodes: NodeItem[];
   events: AlertEvent[];
   dark: boolean;
@@ -32,13 +34,14 @@ interface MinimalPublicViewProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onToggleDark: () => void;
-  onSwitchViewMode: (mode: "minimal" | "spatial") => void;
+  onSwitchViewMode: (mode: string) => void;
   onSelectNode: (id: string) => void;
   onOpenConsole?: () => void;
 }
 
 export function MinimalPublicView({
   site,
+  themes = [],
   nodes,
   events,
   dark,
@@ -51,6 +54,12 @@ export function MinimalPublicView({
   onSelectNode,
   onOpenConsole,
 }: MinimalPublicViewProps) {
+  usePublicBranding(site);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const externalThemes = useMemo(() => themes.filter((t) => !t.builtin), [themes]);
+  const accentFrom = isValidHexColor(site.primary_color)
+    ? site.primary_color!.trim()
+    : "#097fe8";
   const groups = useMemo(
     () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))),
     [nodes],
@@ -78,15 +87,24 @@ export function MinimalPublicView({
   const totalDown = nodes.reduce((s, n) => s + n.live.net_in_bps, 0);
 
   return (
-    <div className="min-h-screen bg-surface text-foreground">
+    <div className="beacon-public-root min-h-screen bg-surface text-foreground">
       <div className="mx-auto max-w-[1160px] space-y-6 px-4 py-6 sm:px-6">
         {/* 顶部公开状态栏 */}
         <BlurFade delay={0.02} duration={0.3} offset={6}>
           <Card className="rounded-xl py-4 shadow-none">
             <CardContent className="flex flex-wrap items-center justify-between gap-4 px-6">
               <div className="flex items-center gap-3">
-                <div className="grid size-9 place-items-center rounded-lg bg-foreground text-background">
-                  <BeaconLogo size={18} />
+                <div className="grid size-9 place-items-center overflow-hidden rounded-lg bg-foreground text-background">
+                  {isSafeLogoUrl(site.logo_url) && !logoFailed ? (
+                    <img
+                      src={site.logo_url!.trim()}
+                      alt={site.site_name}
+                      onError={() => setLogoFailed(true)}
+                      className="size-full object-contain p-1"
+                    />
+                  ) : (
+                    <BeaconLogo size={18} />
+                  )}
                 </div>
                 <div>
                   <h1 className="text-base font-bold tracking-tight">
@@ -152,6 +170,18 @@ export function MinimalPublicView({
                       </span>
                     </button>
                   </AnimatedBackground>
+                  {externalThemes.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onSwitchViewMode(t.id)}
+                      className="inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-medium text-text-secondary transition-colors hover:text-foreground"
+                      title={t.description || `切换到外部主题 ${t.name}`}
+                    >
+                      <span>{t.name}</span>
+                      <ExternalLink className="size-2.5" />
+                    </button>
+                  ))}
                 </div>
 
                 <Button
@@ -277,7 +307,7 @@ export function MinimalPublicView({
                 gradientSize={240}
                 gradientColor={dark ? "#1f242c" : "#eef5fc"}
                 gradientOpacity={0.55}
-                gradientFrom="#097fe8"
+                gradientFrom={accentFrom}
                 gradientTo="#9c7054"
                 className={`rounded-xl ${isMuted ? "opacity-80" : ""}`}
               >

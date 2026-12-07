@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Beacon // Terminal Green</title>
+  <style>
+    :root {
+      --bg: #070b08;
+      --panel: #0c140e;
+      --border: #1b3a24;
+      --fg: #39ff88;
+      --fg-dim: #218c4d;
+      --warn: #facc15;
+      --danger: #f87171;
+      --font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+      display: none;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: 0.04em;
+    }
+
+    .meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      color: var(--fg-dim);
+      font-size: 12px;
+    }
+
+    .meta a {
+      color: var(--fg);
+      text-decoration: none;
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+    }
+
+    .meta a:hover {
+      background: var(--panel);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .groups {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button.pill {
+      background: transparent;
+      color: var(--fg-dim);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    button.pill.active,
+    button.pill:hover {
+      color: var(--bg);
+      background: var(--fg);
+      border-color: var(--fg);
+    }
+
+    input.search {
+      background: var(--panel);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      min-width: 200px;
+    }
+
+    input.search:focus {
+      outline: 1px solid var(--fg);
+    }
+
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .stat-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+    }
+
+    .stat-label {
+      color: var(--fg-dim);
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+
+    .stat-value {
+      font-size: 18px;
+      margin-top: 4px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 12px;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px dashed var(--border);
+      padding-bottom: 6px;
+    }
+
+    .node-name {
+      font-weight: 700;
+      font-size: 14px;
+      word-break: break-all;
+    }
+
+    .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border: 1px solid currentColor;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .status-online { color: var(--fg); }
+    .status-grace { color: var(--warn); }
+    .status-offline { color: var(--danger); }
+    .status-muted { color: var(--fg-dim); }
+
+    .kv {
+      display: grid;
+      grid-template-columns: 76px 1fr;
+      gap: 4px 8px;
+      font-size: 12px;
+    }
+
+    .k {
+      color: var(--fg-dim);
+    }
+
+    .bar {
+      display: inline-block;
+      width: 96px;
+      height: 8px;
+      border: 1px solid var(--border);
+      vertical-align: middle;
+      margin-right: 6px;
+      background: var(--bg);
+    }
+
+    .bar-fill {
+      display: block;
+      height: 100%;
+      background: var(--fg);
+    }
+
+    .ext-list {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .ext-tag {
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      font-size: 11px;
+      color: var(--fg);
+    }
+
+    .empty {
+      border: 1px dashed var(--border);
+      padding: 24px;
+      text-align: center;
+      color: var(--fg-dim);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <img id="site-logo" alt="Logo" />
+        <div>
+          <h1 id="site-name">BEACON // STATUS</h1>
+          <div id="site-desc" class="meta"></div>
+        </div>
+      </div>
+      <div class="meta">
+        <span id="ws-state">WS: CONNECTING</span>
+        <span id="last-update">--:--:--</span>
+        <a href="/admin">ADMIN</a>
+      </div>
+    </header>
+
+    <section class="summary">
+      <div class="stat-box">
+        <div class="stat-label">NODES ONLINE</div>
+        <div id="sum-online" class="stat-value">0 / 0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">TOTAL RX RATE</div>
+        <div id="sum-rx" class="stat-value">0 B/s</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">TOTAL TX RATE</div>
+        <div id="sum-tx" class="stat-value">0 B/s</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">VERSION</div>
+        <div id="sum-version" class="stat-value">-</div>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div id="group-pills" class="groups"></div>
+      <input id="search-input" class="search" type="search" placeholder="Filter name / group / region..." />
+    </section>
+
+    <main id="node-grid" class="grid"></main>
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        nodes: new Map(),
+        group: "ALL",
+        query: "",
+        ws: null,
+        reconnectMs: 1000
+      };
+
+      const el = {
+        logo: document.getElementById("site-logo"),
+        name: document.getElementById("site-name"),
+        desc: document.getElementById("site-desc"),
+        wsState: document.getElementById("ws-state"),
+        lastUpdate: document.getElementById("last-update"),
+        sumOnline: document.getElementById("sum-online"),
+        sumRx: document.getElementById("sum-rx"),
+        sumTx: document.getElementById("sum-tx"),
+        sumVersion: document.getElementById("sum-version"),
+        groups: document.getElementById("group-pills"),
+        search: document.getElementById("search-input"),
+        grid: document.getElementById("node-grid")
+      };
+
+      function fmtBytes(n) {
+        if (!Number.isFinite(n) || n <= 0) return "0 B";
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+        let idx = 0;
+        let val = n;
+        while (val >= 1024 && idx < units.length - 1) {
+          val /= 1024;
+          idx++;
+        }
+        return val.toFixed(val >= 10 ? 1 : 2) + " " + units[idx];
+      }
+
+      function fmtRate(bps) {
+        return fmtBytes(bps) + "/s";
+      }
+
+      function fmtUptime(sec) {
+        if (!Number.isFinite(sec) || sec <= 0) return "-";
+        const d = Math.floor(sec / 86400);
+        const h = Math.floor((sec % 86400) / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        if (d > 0) return d + "d " + h + "h";
+        return h + "h " + m + "m";
+      }
+
+      function clampPct(v) {
+        if (!Number.isFinite(v)) return 0;
+        return Math.max(0, Math.min(100, v));
+      }
+
+      function applyBranding(site, version) {
+        if (site && site.site_name) {
+          el.name.textContent = site.site_name;
+          document.title = site.site_name + " // Terminal Green";
+        }
+        if (site && site.description) {
+          el.desc.textContent = site.description;
+        }
+        if (site && site.logo_url) {
+          el.logo.src = site.logo_url;
+          el.logo.style.display = "block";
+        }
+        if (site && site.primary_color) {
+          document.documentElement.style.setProperty("--fg", site.primary_color);
+        }
+        if (site && site.custom_css) {
+          const styleEl = document.createElement("style");
+          styleEl.textContent = site.custom_css;
+          document.head.appendChild(styleEl);
+        }
+        if (version) {
+          el.sumVersion.textContent = version;
+        }
+      }
+
+      function makeBarRow(label, pct, detail) {
+        const k = document.createElement("div");
+        k.className = "k";
+        k.textContent = label;
+
+        const v = document.createElement("div");
+        const bar = document.createElement("span");
+        bar.className = "bar";
+        const fill = document.createElement("span");
+        fill.className = "bar-fill";
+        fill.style.width = clampPct(pct).toFixed(1) + "%";
+        bar.appendChild(fill);
+        v.appendChild(bar);
+
+        const text = document.createElement("span");
+        text.textContent = detail;
+        v.appendChild(text);
+        return [k, v];
+      }
+
+      function makeTextRow(label, value) {
+        const k = document.createElement("div");
+        k.className = "k";
+        k.textContent = label;
+        const v = document.createElement("div");
+        v.textContent = value;
+        return [k, v];
+      }
+
+      function renderGroups(allNodes) {
+        const set = new Set(["ALL"]);
+        allNodes.forEach(function (n) {
+          if (n.group) set.add(n.group);
+        });
+        if (!set.has(state.group)) state.group = "ALL";
+
+        el.groups.textContent = "";
+        Array.from(set).forEach(function (g) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pill" + (g === state.group ? " active" : "");
+          btn.textContent = g;
+          btn.addEventListener("click", function () {
+            state.group = g;
+            render();
+          });
+          el.groups.appendChild(btn);
+        });
+      }
+
+      function render() {
+        const allNodes = Array.from(state.nodes.values()).sort(function (a, b) {
+          return (a.sort_order || 0) - (b.sort_order || 0) || a.name.localeCompare(b.name);
+        });
+
+        renderGroups(allNodes);
+
+        let onlineCount = 0;
+        let totalRx = 0;
+        let totalTx = 0;
+        allNodes.forEach(function (n) {
+          if (n.status === "online") {
+            onlineCount++;
+            if (n.live) {
+              totalRx += n.live.net_in_bps || 0;
+              totalTx += n.live.net_out_bps || 0;
+            }
+          }
+        });
+        el.sumOnline.textContent = onlineCount + " / " + allNodes.length;
+        el.sumRx.textContent = fmtRate(totalRx);
+        el.sumTx.textContent = fmtRate(totalTx);
+
+        const q = state.query.trim().toLowerCase();
+        const filtered = allNodes.filter(function (n) {
+          if (state.group !== "ALL" && n.group !== state.group) return false;
+          if (!q) return true;
+          const hay = [n.name, n.group, n.region, n.os, (n.tags || []).join(" ")].join(" ").toLowerCase();
+          return hay.indexOf(q) !== -1;
+        });
+
+        el.grid.textContent = "";
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "NO MATCHING NODES";
+          el.grid.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach(function (n) {
+          const card = document.createElement("article");
+          card.className = "card";
+
+          const head = document.createElement("div");
+          head.className = "card-head";
+
+          const title = document.createElement("div");
+          title.className = "node-name";
+          title.textContent = n.name || n.id;
+
+          const badge = document.createElement("span");
+          badge.className = "badge status-" + (n.status || "offline");
+          badge.textContent = n.status || "offline";
+
+          head.appendChild(title);
+          head.appendChild(badge);
+          card.appendChild(head);
+
+          const live = n.live || {};
+          const ramPct = n.mem_total > 0 ? (live.ram_used / n.mem_total) * 100 : 0;
+          const diskPct = n.disk_total > 0 ? (live.disk_used / n.disk_total) * 100 : 0;
+
+          const kv = document.createElement("div");
+          kv.className = "kv";
+
+          const rows = [
+            makeTextRow("GROUP", [n.group || "-", n.region || ""].filter(Boolean).join(" / ")),
+            makeBarRow("CPU", live.cpu || 0, (live.cpu || 0).toFixed(1) + "% (" + (n.cpu_cores || 0) + "c)"),
+            makeBarRow("RAM", ramPct, ramPct.toFixed(1) + "% (" + fmtBytes(live.ram_used) + ")"),
+            makeBarRow("DISK", diskPct, diskPct.toFixed(1) + "% (" + fmtBytes(live.disk_used) + ")"),
+            makeTextRow("NET", "IN " + fmtRate(live.net_in_bps) + " | OUT " + fmtRate(live.net_out_bps)),
+            makeTextRow("LOAD/UP", (live.load1 || 0).toFixed(2) + " | " + fmtUptime(live.uptime))
+          ];
+
+          if (n.traffic_limit > 0) {
+            rows.push(
+              makeBarRow(
+                "QUOTA",
+                n.quota_pct || 0,
+                (n.quota_pct || 0).toFixed(1) + "% (" + fmtBytes(n.quota_used) + " / " + fmtBytes(n.traffic_limit) + ")"
+              )
+            );
+          }
+
+          rows.forEach(function (pair) {
+            kv.appendChild(pair[0]);
+            kv.appendChild(pair[1]);
+          });
+          card.appendChild(kv);
+
+          if (live.ext && Object.keys(live.ext).length > 0) {
+            const extBox = document.createElement("div");
+            extBox.className = "ext-list";
+            Object.keys(live.ext).sort().forEach(function (key) {
+              const m = live.ext[key];
+              const tag = document.createElement("span");
+              tag.className = "ext-tag";
+              const label = (m && m.label) ? m.label : key;
+              const unit = (m && m.unit) ? " " + m.unit : "";
+              const val = (m && typeof m.value === "number") ? m.value : "-";
+              tag.textContent = label + ": " + val + unit;
+              extBox.appendChild(tag);
+            });
+            card.appendChild(extBox);
+          }
+
+          el.grid.appendChild(card);
+        });
+      }
+
+      async function fetchJSON(url) {
+        const res = await fetch(url, { credentials: "same-origin" });
+        const payload = await res.json();
+        if (!res.ok || !payload.ok) {
+          throw new Error((payload.error && payload.error.message) || ("HTTP " + res.status));
+        }
+        return payload.data;
+      }
+
+      function connectStream() {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(proto + "//" + location.host + "/ws/stream");
+        state.ws = ws;
+
+        ws.addEventListener("open", function () {
+          state.reconnectMs = 1000;
+          el.wsState.textContent = "WS: LIVE";
+        });
+
+        ws.addEventListener("message", function (ev) {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "snapshot" && Array.isArray(msg.nodes)) {
+              msg.nodes.forEach(function (patch) {
+                const existing = state.nodes.get(patch.id);
+                if (existing) {
+                  state.nodes.set(patch.id, Object.assign({}, existing, patch));
+                }
+              });
+              el.lastUpdate.textContent = new Date().toLocaleTimeString();
+              render();
+            }
+          } catch (_) {
+            // Ignore malformed frames
+          }
+        });
+
+        ws.addEventListener("close", function () {
+          el.wsState.textContent = "WS: RECONNECTING";
+          const delay = state.reconnectMs;
+          state.reconnectMs = Math.min(state.reconnectMs * 2, 15000);
+          setTimeout(connectStream, delay);
+        });
+      }
+
+      el.search.addEventListener("input", function (ev) {
+        state.query = ev.target.value || "";
+        render();
+      });
+
+      async function init() {
+        try {
+          const [boot, nodes] = await Promise.all([
+            fetchJSON("/api/v1/bootstrap"),
+            fetchJSON("/api/v1/nodes")
+          ]);
+          applyBranding(boot.site, boot.version);
+          if (Array.isArray(nodes)) {
+            nodes.forEach(function (n) {
+              state.nodes.set(n.id, n);
+            });
+          }
+          el.lastUpdate.textContent = new Date().toLocaleTimeString();
+          render();
+          connectStream();
+        } catch (err) {
+          el.wsState.textContent = "ERROR: " + err.message;
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

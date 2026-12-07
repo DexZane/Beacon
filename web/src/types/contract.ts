@@ -21,13 +21,13 @@ export interface ApiResponse<T> {
   error: ApiError | null;
 }
 
-export type PublicViewMode = "minimal" | "spatial";
+export type PublicViewMode = string;
 export type NodeStatus = "online" | "grace" | "offline" | "muted";
 export type TrafficLimitType = "sum" | "max" | "min" | "up" | "down";
 export type ProbeKind = "icmp" | "tcp" | "http";
 export type AlertOperator = "gt" | "gte" | "lt" | "lte";
 export type ChannelKind = "telegram" | "webhook" | "email";
-export type AlertMetric =
+export type BuiltinAlertMetric =
   | "offline"
   | "cpu"
   | "ram"
@@ -36,6 +36,7 @@ export type AlertMetric =
   | "ping_loss"
   | "ping_ms"
   | "expire_days";
+export type AlertMetric = BuiltinAlertMetric | `ext:${string}`;
 
 export interface SiteSettings {
   site_name: string;
@@ -44,6 +45,19 @@ export interface SiteSettings {
   mask_ip_on_public: boolean;
   mask_billing_on_public: boolean;
   report_interval_ms: number;
+  logo_url?: string;
+  primary_color?: string;
+  custom_css?: string;
+}
+
+export interface ThemeInfo {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  entry: string;
+  builtin: boolean;
 }
 
 export interface BootstrapPayload {
@@ -87,6 +101,13 @@ export interface DiskStat {
   pct: number;
 }
 
+export interface ExtMetric {
+  value: number;
+  unit?: string;
+  label?: string;
+  group?: string;
+}
+
 export interface LiveSnapshot {
   ts: number; // Unix 秒
   cpu: number; // 0-100
@@ -100,6 +121,7 @@ export interface LiveSnapshot {
   uptime: number; // 秒
   nics?: NICStat[];
   disks?: DiskStat[];
+  ext?: Record<string, ExtMetric>;
 }
 
 export interface NodeItem {
@@ -314,3 +336,55 @@ export type WsStreamMessage =
     }
   | { type: "alert"; event: AlertEvent }
   | { type: "audit"; item: AuditLogItem };
+
+export type HookEventType =
+  | "node.enroll"
+  | "node.offline"
+  | "alert.firing"
+  | "alert.resolved"
+  | "traffic.quota_exceeded";
+
+export interface EventHook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  has_secret: boolean;
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface HookDelivery {
+  id: string;
+  hook_id: string;
+  event: string;
+  status_code: number;
+  success: boolean;
+  attempts: number;
+  error?: string;
+  duration_ms: number;
+  created_at: number;
+}
+
+export type APITokenScope =
+  | "nodes:read"
+  | "metrics:read"
+  | "probes:read"
+  | "events:read";
+
+export interface APIToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  expires_at: number;
+  last_used_at: number;
+  revoked: boolean;
+  created_at: number;
+}
+
+export interface CreateAPITokenResult {
+  token: APIToken;
+  raw_token: string;
+}

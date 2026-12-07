@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,12 +15,15 @@ import type {
   AlertMetric,
   AlertOperator,
   AlertRule,
+  BuiltinAlertMetric,
   NodeItem,
   NotificationChannel,
   ProbeTask,
   SelectorRule,
 } from "../types/contract";
 import { SelectorEditor } from "./SelectorEditor";
+
+const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 interface AlertRuleEditModalProps {
   rule: AlertRule | null;
@@ -55,7 +58,8 @@ export function AlertRuleEditModal({
 }: AlertRuleEditModalProps) {
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
-  const [metric, setMetric] = useState<AlertMetric>("cpu");
+  const [metricMode, setMetricMode] = useState<BuiltinAlertMetric | "ext">("cpu");
+  const [extKey, setExtKey] = useState("");
   const [operator, setOperator] = useState<AlertOperator>("gte");
   const [threshold, setThreshold] = useState("85");
   const [durationSec, setDurationSec] = useState("30");
@@ -65,10 +69,26 @@ export function AlertRuleEditModal({
   const [enabled, setEnabled] = useState(true);
   const [selector, setSelector] = useState<SelectorRule>({ groups: [], tags: [] });
 
+  const discoveredExtKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const n of nodes) {
+      if (n.live?.ext) {
+        for (const k of Object.keys(n.live.ext)) keys.add(k);
+      }
+    }
+    return Array.from(keys).sort();
+  }, [nodes]);
+
   useEffect(() => {
     if (!rule) return;
     setName(rule.name);
-    setMetric(rule.metric);
+    if (rule.metric.startsWith("ext:")) {
+      setMetricMode("ext");
+      setExtKey(rule.metric.slice(4));
+    } else {
+      setMetricMode(rule.metric as BuiltinAlertMetric);
+      setExtKey("");
+    }
     setOperator(rule.operator);
     setThreshold(String(rule.threshold));
     setDurationSec(String(rule.duration_sec));
@@ -93,7 +113,13 @@ export function AlertRuleEditModal({
 
   if (!rule) return null;
 
-  const isProbeMetric = metric === "ping_loss" || metric === "ping_ms";
+  const isProbeMetric = metricMode === "ping_loss" || metricMode === "ping_ms";
+  const resolvedMetric: AlertMetric | null =
+    metricMode === "ext"
+      ? EXT_KEY_RE.test(extKey.trim())
+        ? (`ext:${extKey.trim()}` as AlertMetric)
+        : null
+      : metricMode;
 
   const toggleChannel = (id: string) => {
     setChannelIds((prev) =>
@@ -103,14 +129,14 @@ export function AlertRuleEditModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !resolvedMetric) return;
     const threshNum = Number(threshold);
     if (Number.isNaN(threshNum)) return;
     setSaving(true);
     try {
       await onSave(rule.id, {
         name: name.trim(),
-        metric,
+        metric: resolvedMetric,
         operator,
         threshold: threshNum,
         duration_sec: Math.max(0, Math.round(Number(durationSec) || 0)),
@@ -168,7 +194,10 @@ export function AlertRuleEditModal({
               </label>
               <label className="space-y-1">
                 <span className="text-text-secondary">监控指标</span>
-                <Select value={metric} onValueChange={(v) => setMetric(v as AlertMetric)}>
+                <Select
+                  value={metricMode}
+                  onValueChange={(v) => setMetricMode(v as BuiltinAlertMetric | "ext")}
+                >
                   <SelectTrigger size="sm" className="w-full bg-surface font-mono-num text-xs shadow-none">
                     <SelectValue />
                   </SelectTrigger>
@@ -181,10 +210,48 @@ export function AlertRuleEditModal({
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>
                     <SelectItem value="expire_days">expire_days (到期前天)</SelectItem>
+                    <SelectItem value="ext">ext:&lt;key&gt; (自定义指标)</SelectItem>
                   </SelectContent>
                 </Select>
               </label>
             </div>
+
+            {metricMode === "ext" && (
+              <div className="space-y-1.5">
+                <label className="block space-y-1">
+                  <span className="text-text-secondary">
+                    自定义指标键名（提交为 ext:&lt;key&gt;，仅限字母/数字/._-）
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded border border-border bg-surface px-2 py-1.5 font-mono-num text-xs text-text-muted">
+                      ext:
+                    </span>
+                    <Input
+                      value={extKey}
+                      onChange={(e) => setExtKey(e.target.value)}
+                      placeholder="例如 gpu_temp"
+                      className="h-8 flex-1 bg-surface font-mono-num text-xs shadow-none"
+                      required
+                    />
+                  </div>
+                </label>
+                {discoveredExtKeys.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-text-muted">已发现指标:</span>
+                    {discoveredExtKeys.map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setExtKey(k)}
+                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[10px] text-text-secondary hover:border-primary hover:text-primary"
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-3">
               <label className="space-y-1">
@@ -203,7 +270,7 @@ export function AlertRuleEditModal({
               </label>
               <label className="space-y-1">
                 <span className="text-text-secondary">
-                  {metric === "expire_days" ? "提前预警天数" : "阈值"}
+                  {metricMode === "expire_days" ? "提前预警天数" : "阈值"}
                 </span>
                 <Input
                   type="number"

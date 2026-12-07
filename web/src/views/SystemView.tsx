@@ -26,9 +26,16 @@ import {
   patchSettings,
   rotateEnrollToken,
 } from "../api/client";
+import { ApiTokensCard } from "../components/ApiTokensCard";
 import { AuditLogPanel } from "../components/AuditLogPanel";
+import { BrandStyleCard } from "../components/BrandStyleCard";
 import { TagMultiSelect } from "../components/TagMultiSelect";
-import type { AuditLogItem, ProbeTask, SiteSettings } from "../types/contract";
+import type {
+  AuditLogItem,
+  ProbeTask,
+  SiteSettings,
+  ThemeInfo,
+} from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS, matchesSelector } from "../utils/format";
 
 interface SystemViewProps {
@@ -37,6 +44,7 @@ interface SystemViewProps {
   adminUsername: string;
   appVer: string;
   site: SiteSettings;
+  themes: ThemeInfo[];
   groups: string[];
   allTags: string[];
   probes: ProbeTask[];
@@ -46,6 +54,7 @@ interface SystemViewProps {
   activeEnrollToken: string;
   normalizedQuery: string;
   onSiteChange: (next: SiteSettings) => void;
+  onThemesChange: (themes: ThemeInfo[]) => void;
   onEnrollTokenChange: (token: string) => void;
   onAuditsReplace: (items: AuditLogItem[], nextCursor: number, hasMore: boolean) => void;
   onAuditsAppend: (items: AuditLogItem[], nextCursor: number, hasMore: boolean) => void;
@@ -57,6 +66,7 @@ export function SystemView({
   adminUsername,
   appVer,
   site,
+  themes,
   groups,
   allTags,
   probes,
@@ -66,6 +76,7 @@ export function SystemView({
   activeEnrollToken,
   normalizedQuery,
   onSiteChange,
+  onThemesChange,
   onEnrollTokenChange,
   onAuditsReplace,
   onAuditsAppend,
@@ -263,47 +274,19 @@ export function SystemView({
                       }}
                     />
                   </div>
-
-                  <div className="flex items-center justify-between px-4 py-3">
-                    <div>
-                      <div className="text-[13px] font-medium">默认公开看板风格</div>
-                      <div className="text-xs text-text-secondary">
-                        极简专业状态页 / HAVEN 空间玻璃看板
-                      </div>
-                    </div>
-                    <div className="inline-flex rounded border border-border bg-card p-0.5 text-xs">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={site.public_view_mode === "minimal" ? "default" : "ghost"}
-                        onClick={() =>
-                          void handlePatchSite(
-                            { public_view_mode: "minimal" },
-                            "默认公开看板已切换为极简风",
-                          )
-                        }
-                      >
-                        极简风
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={site.public_view_mode === "spatial" ? "default" : "ghost"}
-                        onClick={() =>
-                          void handlePatchSite(
-                            { public_view_mode: "spatial" },
-                            "默认公开看板已切换为空间玻璃风",
-                          )
-                        }
-                      >
-                        空间玻璃
-                      </Button>
-                    </div>
-                  </div>
                 </div>
               </div>
             </CardContent>
           </Card>
+
+          <BrandStyleCard
+            site={site}
+            themes={themes}
+            onThemesChange={onThemesChange}
+            onPatchSite={handlePatchSite}
+          />
+
+          <ApiTokensCard />
 
           <Card className="py-5 shadow-none">
             <CardContent className="space-y-4 px-5">

@@ -9,6 +9,7 @@ import {
   fetchBootstrap,
   fetchNodes,
   fetchProbes,
+  fetchThemes,
 } from "../api/client";
 import type {
   AlertEvent,
@@ -18,6 +19,7 @@ import type {
   NotificationChannel,
   ProbeTask,
   SiteSettings,
+  ThemeInfo,
 } from "../types/contract";
 
 export const DEFAULT_SITE: SiteSettings = {
@@ -27,7 +29,31 @@ export const DEFAULT_SITE: SiteSettings = {
   mask_ip_on_public: true,
   mask_billing_on_public: true,
   report_interval_ms: 2000,
+  logo_url: "",
+  primary_color: "",
+  custom_css: "",
 };
+
+const BUILTIN_THEMES_FALLBACK: ThemeInfo[] = [
+  {
+    id: "minimal",
+    name: "极简风",
+    version: "builtin",
+    author: "Beacon",
+    description: "极简专业状态页",
+    entry: "index.html",
+    builtin: true,
+  },
+  {
+    id: "spatial",
+    name: "空间玻璃",
+    version: "builtin",
+    author: "Beacon",
+    description: "HAVEN 空间玻璃看板",
+    entry: "index.html",
+    builtin: true,
+  },
+];
 
 export function useControlPlane(pauseSnapshot: boolean) {
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -37,6 +63,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
   const [appVer, setAppVer] = useState("v1.0.0");
   const [wsConnected, setWsConnected] = useState(false);
   const [site, setSite] = useState<SiteSettings>(DEFAULT_SITE);
+  const [themes, setThemes] = useState<ThemeInfo[]>(BUILTIN_THEMES_FALLBACK);
   const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [probes, setProbes] = useState<ProbeTask[]>([]);
   const [rules, setRules] = useState<AlertRule[]>([]);
@@ -51,14 +78,16 @@ export function useControlPlane(pauseSnapshot: boolean) {
   pauseSnapshotRef.current = pauseSnapshot;
 
   const loadPublicData = useCallback(async () => {
-    const [nextNodes, nextProbes, nextEvents] = await Promise.all([
+    const [nextNodes, nextProbes, nextEvents, nextThemes] = await Promise.all([
       fetchNodes(),
       fetchProbes(),
       fetchAlertEvents(50),
+      fetchThemes().catch(() => BUILTIN_THEMES_FALLBACK),
     ]);
     setNodes(nextNodes ?? []);
     setProbes(nextProbes ?? []);
     setEvents(nextEvents ?? []);
+    setThemes(nextThemes && nextThemes.length > 0 ? nextThemes : BUILTIN_THEMES_FALLBACK);
   }, []);
 
   const loadAdminData = useCallback(async () => {
@@ -202,6 +231,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
     wsConnected,
     site,
     setSite,
+    themes,
+    setThemes,
     nodes,
     setNodes,
     probes,

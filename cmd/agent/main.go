@@ -83,6 +83,8 @@ func main() {
 	diskExcludeRaw := flag.String("disk-exclude", "", "排除匹配的磁盘挂载点或文件系统（逗号分隔，如 /boot,/snap*,tmpfs）")
 	detectIP := flag.Bool("detect-ip", true, "启动时探测公网 IPv4/IPv6 并上报")
 	upgradePubKey := flag.String("upgrade-pubkey", UpgradePublicKey, "远程升级 Ed25519 公钥（hex 或 base64，可选）")
+	collectorsDir := flag.String("collectors-dir", "", "自定义指标采集目录（默认 <state目录>/collectors.d，未设置时回退 /etc/beacon/collectors.d）")
+	collectorsInterval := flag.Duration("collectors-interval", collector.DefaultExtInterval, "自定义指标采集最小间隔（默认 10s）")
 	flag.Parse()
 
 	if *showVersion {
@@ -110,9 +112,11 @@ func main() {
 	}
 
 	col := collector.NewWithOptions(collector.Options{
-		NICInclude:  splitCSV(*nicIncludeRaw),
-		NICExclude:  splitCSV(*nicExcludeRaw),
-		DiskExclude: splitCSV(*diskExcludeRaw),
+		NICInclude:         splitCSV(*nicIncludeRaw),
+		NICExclude:         splitCSV(*nicExcludeRaw),
+		DiskExclude:        splitCSV(*diskExcludeRaw),
+		CollectorsDir:      resolveCollectorsDir(*collectorsDir, *stateFile),
+		CollectorsInterval: *collectorsInterval,
 	})
 
 	sessCfg := sessionConfig{
@@ -171,6 +175,18 @@ func defaultStatePath() string {
 		return ".beacon-agent.json"
 	}
 	return filepath.Join(home, ".beacon-agent.json")
+}
+
+func resolveCollectorsDir(explicitDir, statePath string) string {
+	if d := strings.TrimSpace(explicitDir); d != "" {
+		return d
+	}
+	if sp := strings.TrimSpace(statePath); sp != "" {
+		if dir := filepath.Dir(sp); dir != "" && dir != "." {
+			return filepath.Join(dir, "collectors.d")
+		}
+	}
+	return "/etc/beacon/collectors.d"
 }
 
 func loadState(path string) savedState {
@@ -340,7 +356,7 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		cfgMu.RUnlock()
 
 		now := time.Now().Unix()
-		live := col.Snapshot()
+		live := col.SnapshotContext(ctx)
 
 		var due []protocol.AgentProbeSpec
 		for _, p := range probesCopy {

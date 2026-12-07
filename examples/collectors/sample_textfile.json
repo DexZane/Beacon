@@ -1,0 +1,20 @@
+{
+  "gpu_temp": {
+    "value": 58.5,
+    "unit": "C",
+    "label": "GPU温度",
+    "group": "hardware"
+  },
+  "nvme_temp": {
+    "value": 41.0,
+    "unit": "C",
+    "label": "NVMe温度",
+    "group": "storage"
+  },
+  "ups_load_pct": {
+    "value": 34.2,
+    "unit": "%",
+    "label": "UPS负载",
+    "group": "power"
+  }
+}

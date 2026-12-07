@@ -24,11 +24,14 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"beacon/internal/alert"
+	"beacon/internal/hooks"
 	"beacon/internal/hub"
 	"beacon/internal/matcher"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
+	"beacon/internal/themes"
 	"beacon/internal/version"
 )
 
@@ -152,6 +155,7 @@ type Server struct {
 	core           *core.Store
 	ts             *ts.Store
 	hub            *hub.Hub
+	themes         *themes.Manager
 	webDir         string
 	embeddedWeb    fs.FS
 	loginLimiter   *loginRateLimiter
@@ -171,6 +175,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		core:         c,
 		ts:           t,
 		hub:          h,
+		themes:       themes.NewManager(filepath.Join(c.DataDir(), "themes")),
 		webDir:       webDir,
 		embeddedWeb:  emb,
 		loginLimiter: newLoginRateLimiter(defaultMaxLoginEntries),
@@ -180,6 +185,11 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 	s.registerRoutes()
 	s.startMaintenance()
 	return s
+}
+
+// SetThemesDir overrides the external themes directory (defaults to <dataDir>/themes).
+func (s *Server) SetThemesDir(dir string) {
+	s.themes = themes.NewManager(dir)
 }
 
 func (s *Server) startMaintenance() {
@@ -237,6 +247,10 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 管理端与所有写操作强制同源 Origin 校验（满足 beacon.md §6.4 安全基线）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+			if _, hasBearer := extractBearerToken(r); hasBearer {
+				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
+				return
+			}
 			if !isSameOriginRequest(r) {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "跨站写请求被拒绝（Origin 校验未通过）")
 				return
@@ -394,27 +408,27 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
 
 	// 节点观测与控制
-	s.mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
-	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.handleGetNode)
+	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.requireReadScope(scopeNodesRead, s.handleGetNode))
 	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
-	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.handleNodeMetrics)
-	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.handleNodeProbes)
-	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuth(s.handleNodeTimeline))
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.requireReadScope(scopeProbesRead, s.handleNodeProbes))
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuthOrReadScope(scopeEventsRead, s.handleNodeTimeline))
 	s.mux.HandleFunc("PATCH /api/v1/nodes/batch", s.requireAuth(s.handleNodesBatch))
 	s.mux.HandleFunc("POST /api/v1/nodes/install-script", s.requireAuth(s.handleInstallScript))
 	s.mux.HandleFunc("GET /api/v1/nodes/enroll-token", s.requireAuth(s.handleGetEnrollToken))
 	s.mux.HandleFunc("POST /api/v1/nodes/enroll-token/rotate", s.requireAuth(s.handleRotateEnrollToken))
 
 	// 声明式探测任务
-	s.mux.HandleFunc("GET /api/v1/probes", s.handleListProbes)
+	s.mux.HandleFunc("GET /api/v1/probes", s.requireReadScope(scopeProbesRead, s.handleListProbes))
 	s.mux.HandleFunc("POST /api/v1/probes", s.requireAuth(s.handleCreateProbe))
 	s.mux.HandleFunc("PUT /api/v1/probes/{id}", s.requireAuth(s.handleUpdateProbe))
 	s.mux.HandleFunc("PATCH /api/v1/probes/{id}", s.requireAuth(s.handlePatchProbe))
 	s.mux.HandleFunc("DELETE /api/v1/probes/{id}", s.requireAuth(s.handleDeleteProbe))
-	s.mux.HandleFunc("GET /api/v1/probes/{id}/matrix", s.handleProbeMatrix)
+	s.mux.HandleFunc("GET /api/v1/probes/{id}/matrix", s.requireReadScope(scopeProbesRead, s.handleProbeMatrix))
 
 	// 告警规则、渠道与事件
 	s.mux.HandleFunc("GET /api/v1/alerts/rules", s.requireAuth(s.handleListAlertRules))
@@ -430,12 +444,28 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/alerts/channels/{id}", s.requireAuth(s.handleDeleteChannel))
 	s.mux.HandleFunc("POST /api/v1/alerts/channels/{id}/test", s.requireAuth(s.handleTestChannel))
 
-	s.mux.HandleFunc("GET /api/v1/alerts/events", s.handleListAlertEvents)
+	s.mux.HandleFunc("GET /api/v1/alerts/events", s.requireReadScope(scopeEventsRead, s.handleListAlertEvents))
 	s.mux.HandleFunc("POST /api/v1/alerts/events/{id}/resolve", s.requireAuth(s.handleResolveAlertEvent))
 
-	// 审计日志与系统设置
+	// 审计日志、主题包、事件 Hook、API Token 与系统设置
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
+	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
+
+	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))
+	s.mux.HandleFunc("POST /api/v1/hooks", s.requireAuth(s.handleCreateHook))
+	s.mux.HandleFunc("PUT /api/v1/hooks/{id}", s.requireAuth(s.handleUpdateHook))
+	s.mux.HandleFunc("DELETE /api/v1/hooks/{id}", s.requireAuth(s.handleDeleteHook))
+	s.mux.HandleFunc("POST /api/v1/hooks/{id}/test", s.requireAuth(s.handleTestHook))
+	s.mux.HandleFunc("GET /api/v1/hooks/{id}/deliveries", s.requireAuth(s.handleListHookDeliveries))
+
+	s.mux.HandleFunc("GET /api/v1/tokens", s.requireAuth(s.handleListAPITokens))
+	s.mux.HandleFunc("POST /api/v1/tokens", s.requireAuth(s.handleCreateAPIToken))
+	s.mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.requireAuth(s.handleRevokeAPIToken))
+
+	// 外部主题静态资源
+	s.mux.HandleFunc("GET /themes/{id}/{path...}", s.handleThemeAsset)
+	s.mux.HandleFunc("GET /themes/{id}", s.handleThemeAsset)
 
 	// Agent 一键安装脚本
 	s.mux.HandleFunc("GET /install.sh", s.handleServeInstallScript)
@@ -463,6 +493,10 @@ func (s *Server) currentActor(r *http.Request) (string, bool) {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if _, hasBearer := extractBearerToken(r); hasBearer {
+			writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "该接口仅限管理员会话访问，不支持只读 API Token")
+			return
+		}
 		if _, ok := s.currentActor(r); !ok {
 			writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "请先登录管理控制台")
 			return
@@ -642,8 +676,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
+	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -654,8 +689,9 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_, authed := s.currentActor(r)
+	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -1217,9 +1253,7 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "规则名称必填", "name")
 		return
 	}
-	switch rule.Metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
-	default:
+	if !alert.IsValidMetric(rule.Metric) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的告警指标类型", "metric")
 		return
 	}
@@ -1257,9 +1291,7 @@ func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "规则名称必填", "name")
 		return
 	}
-	switch rule.Metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
-	default:
+	if !alert.IsValidMetric(rule.Metric) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的告警指标类型", "metric")
 		return
 	}
@@ -1558,8 +1590,37 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	if v, ok := patch["description"].(string); ok {
 		cur.Description = v
 	}
-	if v, ok := patch["public_view_mode"].(string); ok && (v == "minimal" || v == "spatial") {
+	if v, ok := patch["public_view_mode"].(string); ok {
+		v = strings.TrimSpace(v)
+		if !s.themes.IsValidViewMode(v) {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的公开视图模式或主题 ID", "public_view_mode")
+			return
+		}
 		cur.PublicViewMode = v
+	}
+	if v, ok := patch["logo_url"].(string); ok {
+		cleaned, valid := validateLogoURL(v)
+		if !valid {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "logo_url 必须为 http(s) 或站内相对路径且不超过 512 字符", "logo_url")
+			return
+		}
+		cur.LogoURL = cleaned
+	}
+	if v, ok := patch["primary_color"].(string); ok {
+		cleaned, valid := validatePrimaryColor(v)
+		if !valid {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "primary_color 必须为合法 Hex 颜色（如 #3b82f6）", "primary_color")
+			return
+		}
+		cur.PrimaryColor = cleaned
+	}
+	if v, ok := patch["custom_css"].(string); ok {
+		cleaned, valid := validateCustomCSS(v)
+		if !valid {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "custom_css 超过 16KB 限制或包含非法 </style> 标签", "custom_css")
+			return
+		}
+		cur.CustomCSS = cleaned
 	}
 	if v, ok := patch["mask_ip_on_public"].(bool); ok {
 		cur.MaskIPOnPublic = v
@@ -1621,6 +1682,16 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		issuedToken = rawToken
 		s.hub.InvalidateNodesCache()
 		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))
+		s.hub.Hooks().Emit(hooks.EventNodeEnroll, map[string]any{
+			"node_id":   n.ID,
+			"node_name": n.Name,
+			"group":     n.Group,
+			"region":    n.Region,
+			"os":        n.OS,
+			"arch":      n.Arch,
+			"ipv4":      n.IPv4,
+			"ipv6":      n.IPv6,
+		})
 	} else {
 		return
 	}
@@ -1670,6 +1741,16 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "接口不存在")
 		return
+	}
+
+	// 外部主题包入口：仅在公开根路径 / 生效，严格隔离 /admin、/setup、/api/*、/ws/* 等控制面路径
+	if !isControlPlanePath(r.URL.Path) && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+		if site, err := s.core.GetSettings(); err == nil && !themes.IsBuiltin(site.PublicViewMode) {
+			if ext, err := s.themes.GetExternal(site.PublicViewMode); err == nil {
+				http.ServeFile(w, r, ext.EntryPath)
+				return
+			}
+		}
 	}
 
 	// 1. 若用户显式指定了本地静态目录且存在 index.html，则优先从文件系统托管（便于开发调试）

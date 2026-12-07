@@ -51,6 +51,7 @@ import {
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
+import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 
 interface NodeDetailDrawerProps {
   node: NodeItem | null;
@@ -533,6 +534,8 @@ export function NodeDetailDrawer({
                       </Card>
                     );
                   })()}
+
+                  <NodeExtMetricsCard ext={node.live.ext} />
 
                   <Card className="py-4 shadow-none">
                     <CardContent className="space-y-3 px-4">

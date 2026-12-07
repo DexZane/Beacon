@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.0.0 (M7 — Extensible Ecosystem)
+- **Brand & Style Customization (X1)**: Added `logo_url`, `primary_color`, and `custom_css` to `SiteSettings` (`PATCH /api/v1/settings`), scoped exclusively to public dashboard views without affecting `/admin`.
+- **External Theme Packs (X2)**: Added static theme discovery under `<dataDir>/themes/<id>/theme.json` with path-traversal protection, `GET /api/v1/themes`, `/themes/{id}/*` asset serving, and `/` routing for active external themes while isolating `/admin*`, `/setup*`, `/api/*`, `/ws/*`, and `/install.sh`. Added `docs/THEMES.md` and the `examples/themes/terminal-green/` template.
+- **Agent Custom Metrics (X3)**: Extended `LiveSnapshot` with `ext` (`map[string]ExtMetric`), added Agent `collectors.d/` scanning (`-collectors-dir`, `-collectors-interval`) for `*.json` textfiles and timeout-bounded executable scripts, enabled `ext:<key>` alert rules, and added `docs/COLLECTORS.md` with `examples/collectors/gpu_temp.sh` and `examples/collectors/sample_textfile.json`.
+- **Event Hook Bus (X4)**: Added encrypted `event_hooks` and `hook_deliveries` persistence, async HMAC-SHA256 signed webhook delivery (`X-Beacon-Signature`, `X-Beacon-Event`, `X-Beacon-Delivery`) with up to 3 exponential-backoff attempts for `node.enroll`, `node.offline`, `alert.firing`, `alert.resolved`, `traffic.quota_exceeded`, and `hook.test`, management endpoints (`/api/v1/hooks`), `docs/HOOKS.md`, and `examples/hooks/receiver.go`.
+- **Read-Only API Tokens (X5)**: Added scoped read-only Bearer tokens (`bcn_api_*`) supporting `nodes:read`, `metrics:read`, `probes:read`, and `events:read` with strict non-GET/HEAD rejection (`403`), one-time token issuance and revocation (`/api/v1/tokens`), audit logging, and `docs/API_TOKENS.md`.
+
 ### Planned for v1.2.0 (M6 — Feature Completeness & Observability)
 - **Node & Rule Management**: Single-node asset editing (`PUT /api/v1/nodes/{id}`), probe task editing (`PUT /api/v1/probes/{id}`), alert rule editing with channel binding and optional `probe_task_id`, notification channel editing (preserving untouched secrets), multi-group/multi-tag selector with live preview, and `expire_days` expiry alerting.
 - **Audit Logs**: Cursor pagination, actor/action/time filtering, and CSV export (`?format=csv`).

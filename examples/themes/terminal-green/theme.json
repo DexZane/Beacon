@@ -1,0 +1,8 @@
+{
+  "id": "terminal-green",
+  "name": "Terminal Green",
+  "version": "1.0.0",
+  "author": "Beacon",
+  "description": "Self-contained monochrome terminal status dashboard consuming Beacon public APIs and /ws/stream.",
+  "entry": "index.html"
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +14,21 @@ import (
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
 )
+
+var extMetricKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+
+// IsValidMetric checks whether metric is a supported built-in metric or a valid ext:<key> custom metric.
+func IsValidMetric(metric string) bool {
+	switch metric {
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
+		return true
+	default:
+		if strings.HasPrefix(metric, "ext:") {
+			return extMetricKeyRe.MatchString(strings.TrimPrefix(metric, "ext:"))
+		}
+		return false
+	}
+}
 
 type key struct {
 	ruleID string
@@ -175,6 +192,16 @@ func extractMetric(
 		}
 		return st.AvgLatencyMs, true
 	default:
+		if strings.HasPrefix(rule.Metric, "ext:") {
+			if n.Status == "offline" || len(n.Live.Ext) == 0 {
+				return 0, false
+			}
+			m, ok := n.Live.Ext[strings.TrimPrefix(rule.Metric, "ext:")]
+			if !ok {
+				return 0, false
+			}
+			return m.Value, true
+		}
 		return 0, false
 	}
 }

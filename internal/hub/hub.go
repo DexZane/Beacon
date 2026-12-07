@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"beacon/internal/alert"
+	"beacon/internal/hooks"
 	"beacon/internal/matcher"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
@@ -55,14 +56,17 @@ type Hub struct {
 	core   *core.Store
 	ts     *ts.Store
 	alerts *alert.Engine
+	hooks  *hooks.Dispatcher
 
-	mu           sync.RWMutex
-	hot          map[string]*hotNode
-	ledgers      map[string]traffic.Ledger
-	dirtySync    map[string]struct{}
-	dirtyLedgers map[string]struct{}
-	agents       map[string]*agentConn
-	streams      map[*StreamClient]struct{}
+	mu                sync.RWMutex
+	hot               map[string]*hotNode
+	ledgers           map[string]traffic.Ledger
+	dirtySync         map[string]struct{}
+	dirtyLedgers      map[string]struct{}
+	agents            map[string]*agentConn
+	streams           map[*StreamClient]struct{}
+	prevStatus        map[string]string
+	prevQuotaExceeded map[string]bool
 
 	cacheMu        sync.RWMutex
 	nodesCache     []protocol.NodeItem
@@ -81,19 +85,29 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		ledgers = make(map[string]traffic.Ledger)
 	}
 	h := &Hub{
-		core:         c,
-		ts:           t,
-		hot:          make(map[string]*hotNode),
-		ledgers:      ledgers,
-		dirtySync:    make(map[string]struct{}),
-		dirtyLedgers: make(map[string]struct{}),
-		agents:       make(map[string]*agentConn),
-		streams:      make(map[*StreamClient]struct{}),
-		nodeByID:     make(map[string]protocol.NodeItem),
-		stopCh:       make(chan struct{}),
+		core:              c,
+		ts:                t,
+		hooks:             hooks.NewDispatcher(c),
+		hot:               make(map[string]*hotNode),
+		ledgers:           ledgers,
+		dirtySync:         make(map[string]struct{}),
+		dirtyLedgers:      make(map[string]struct{}),
+		agents:            make(map[string]*agentConn),
+		streams:           make(map[*StreamClient]struct{}),
+		prevStatus:        make(map[string]string),
+		prevQuotaExceeded: make(map[string]bool),
+		nodeByID:          make(map[string]protocol.NodeItem),
+		stopCh:            make(chan struct{}),
 	}
 	h.alerts = alert.NewEngine(c, func(ev protocol.AlertEvent) {
 		h.BroadcastAlert(ev)
+		if h.hooks != nil {
+			if ev.Status == "firing" {
+				h.hooks.Emit(hooks.EventAlertFiring, ev)
+			} else if ev.Status == "resolved" {
+				h.hooks.Emit(hooks.EventAlertResolved, ev)
+			}
+		}
 	})
 	h.startLoop()
 	return h
@@ -103,10 +117,17 @@ func (h *Hub) Alerts() *alert.Engine {
 	return h.alerts
 }
 
+func (h *Hub) Hooks() *hooks.Dispatcher {
+	return h.hooks
+}
+
 func (h *Hub) Close() {
 	close(h.stopCh)
 	h.wg.Wait()
 	_ = h.FlushDirty()
+	if h.hooks != nil {
+		h.hooks.Close()
+	}
 }
 
 // InvalidateNodesCache clears the cached node metadata so subsequent reads reload from core.db.
@@ -251,6 +272,7 @@ func (h *Hub) startLoop() {
 				}
 				probeStats, taskStats, _ := h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
 				h.alerts.EvaluateWithTasks(nodes, probeStats, taskStats)
+				h.emitNodeTransitions(nodes)
 				h.broadcastSnapshot(nodes)
 			case <-flushTicker.C:
 				_ = h.FlushDirty()
@@ -297,8 +319,60 @@ func (h *Hub) EvictNode(nodeID string) {
 	delete(h.ledgers, nodeID)
 	delete(h.dirtySync, nodeID)
 	delete(h.dirtyLedgers, nodeID)
+	delete(h.prevStatus, nodeID)
+	delete(h.prevQuotaExceeded, nodeID)
 	h.mu.Unlock()
 	h.InvalidateNodesCache()
+}
+
+func (h *Hub) emitNodeTransitions(nodes []protocol.NodeItem) {
+	if h.hooks == nil {
+		return
+	}
+	type transition struct {
+		event string
+		data  any
+	}
+	var toEmit []transition
+
+	h.mu.Lock()
+	for _, n := range nodes {
+		if prev, seen := h.prevStatus[n.ID]; seen && prev != "offline" && n.Status == "offline" {
+			toEmit = append(toEmit, transition{
+				event: hooks.EventNodeOffline,
+				data: map[string]any{
+					"node_id":      n.ID,
+					"node_name":    n.Name,
+					"group":        n.Group,
+					"region":       n.Region,
+					"last_seen_at": n.LastSeenAt,
+					"status":       n.Status,
+				},
+			})
+		}
+		h.prevStatus[n.ID] = n.Status
+
+		exceeded := n.TrafficLimit > 0 && n.QuotaPct >= 100
+		if exceeded && !h.prevQuotaExceeded[n.ID] {
+			toEmit = append(toEmit, transition{
+				event: hooks.EventTrafficQuotaExceeded,
+				data: map[string]any{
+					"node_id":       n.ID,
+					"node_name":     n.Name,
+					"group":         n.Group,
+					"quota_used":    n.QuotaUsed,
+					"traffic_limit": n.TrafficLimit,
+					"quota_pct":     n.QuotaPct,
+				},
+			})
+		}
+		h.prevQuotaExceeded[n.ID] = exceeded
+	}
+	h.mu.Unlock()
+
+	for _, tr := range toEmit {
+		h.hooks.Emit(tr.event, tr.data)
+	}
 }
 
 // SendUpgrade sends an agent.upgrade WS command to an online agent.

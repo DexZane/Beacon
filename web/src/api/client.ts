@@ -3,6 +3,7 @@ import type {
   AlertMetric,
   AlertOperator,
   AlertRule,
+  APIToken,
   ApiResponse,
   AuditLogItem,
   AuditLogPage,
@@ -10,6 +11,9 @@ import type {
   BootstrapPayload,
   ChannelConfig,
   ChannelKind,
+  CreateAPITokenResult,
+  EventHook,
+  HookDelivery,
   MetricPoint,
   NodeItem,
   NodePatch,
@@ -22,6 +26,7 @@ import type {
   SetupRequest,
   SetupResult,
   SiteSettings,
+  ThemeInfo,
   TimelineItem,
   TrafficLimitType,
   WsStreamMessage,
@@ -402,6 +407,82 @@ export function patchSettings(patch: Partial<SiteSettings>): Promise<SiteSetting
   return apiFetch<SiteSettings>("/api/v1/settings", {
     method: "PATCH",
     body: JSON.stringify(patch),
+  });
+}
+
+export function fetchThemes(): Promise<ThemeInfo[]> {
+  return apiFetch<ThemeInfo[]>("/api/v1/themes");
+}
+
+export function fetchEventHooks(): Promise<EventHook[]> {
+  return apiFetch<EventHook[]>("/api/v1/hooks");
+}
+
+export function createEventHook(input: {
+  name: string;
+  url: string;
+  events: string[];
+  secret?: string;
+  enabled?: boolean;
+}): Promise<EventHook> {
+  return apiFetch<EventHook>("/api/v1/hooks", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateEventHook(
+  id: string,
+  input: {
+    name?: string;
+    url?: string;
+    events?: string[];
+    secret?: string;
+    enabled?: boolean;
+  },
+): Promise<EventHook> {
+  return apiFetch<EventHook>(`/api/v1/hooks/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteEventHook(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/hooks/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function testEventHook(id: string): Promise<HookDelivery> {
+  return apiFetch<HookDelivery>(`/api/v1/hooks/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+}
+
+export function fetchHookDeliveries(id: string, limit = 50): Promise<HookDelivery[]> {
+  return apiFetch<HookDelivery[]>(
+    `/api/v1/hooks/${encodeURIComponent(id)}/deliveries?limit=${limit}`,
+  );
+}
+
+export function fetchApiTokens(): Promise<APIToken[]> {
+  return apiFetch<APIToken[]>("/api/v1/tokens");
+}
+
+export function createApiToken(input: {
+  name: string;
+  scopes: string[];
+  expires_in_days?: number;
+}): Promise<CreateAPITokenResult> {
+  return apiFetch<CreateAPITokenResult>("/api/v1/tokens", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function revokeApiToken(id: string): Promise<{ revoked: string }> {
+  return apiFetch(`/api/v1/tokens/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 

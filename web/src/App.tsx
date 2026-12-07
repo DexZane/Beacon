@@ -124,11 +124,27 @@ export default function App() {
   }, []);
 
   const navigateSurface = (next: SurfaceMode) => {
+    if (
+      next === "public" &&
+      cp.site.public_view_mode !== "minimal" &&
+      cp.site.public_view_mode !== "spatial"
+    ) {
+      window.location.assign("/");
+      return;
+    }
     const targetPath = next === "console" ? "/admin" : "/";
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, "", targetPath);
     }
     setSurface(next);
+  };
+
+  const handlePublicViewSwitch = (mode: string) => {
+    if (mode === "minimal" || mode === "spatial") {
+      cp.setSite((s) => ({ ...s, public_view_mode: mode }));
+      return;
+    }
+    window.location.assign(`/themes/${encodeURIComponent(mode)}/`);
   };
 
   const selectedNode = useMemo(
@@ -278,6 +294,7 @@ export default function App() {
             <MinimalPublicView
               key="minimal"
               site={cp.site}
+              themes={cp.themes}
               nodes={cp.nodes}
               events={cp.events}
               dark={dark}
@@ -286,15 +303,14 @@ export default function App() {
               searchQuery={publicSearch}
               onSearchChange={setPublicSearch}
               onToggleDark={() => setDark((d) => !d)}
-              onSwitchViewMode={(mode) =>
-                cp.setSite((s) => ({ ...s, public_view_mode: mode }))
-              }
+              onSwitchViewMode={handlePublicViewSwitch}
               onSelectNode={setSelectedNodeId}
               onOpenConsole={() => navigateSurface("console")}
             />,
             <Suspense key="spatial" fallback={null}>
               <SpatialPublicView
                 site={cp.site}
+                themes={cp.themes}
                 nodes={cp.nodes}
                 dark={dark}
                 selectedGroup={publicGroup}
@@ -302,9 +318,7 @@ export default function App() {
                 searchQuery={publicSearch}
                 onSearchChange={setPublicSearch}
                 onToggleDark={() => setDark((d) => !d)}
-                onSwitchViewMode={(mode) =>
-                  cp.setSite((s) => ({ ...s, public_view_mode: mode }))
-                }
+                onSwitchViewMode={handlePublicViewSwitch}
                 onSelectNode={setSelectedNodeId}
                 onOpenConsole={() => navigateSurface("console")}
               />
@@ -445,6 +459,7 @@ export default function App() {
               adminUsername={cp.adminUsername}
               appVer={cp.appVer}
               site={cp.site}
+              themes={cp.themes}
               groups={groups}
               allTags={allTags}
               probes={cp.probes}
@@ -454,6 +469,7 @@ export default function App() {
               activeEnrollToken={cp.activeEnrollToken}
               normalizedQuery={normalizedQuery}
               onSiteChange={cp.setSite}
+              onThemesChange={cp.setThemes}
               onEnrollTokenChange={cp.setActiveEnrollToken}
               onAuditsReplace={cp.replaceAudits}
               onAuditsAppend={cp.appendAudits}

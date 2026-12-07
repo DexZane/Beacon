@@ -1,11 +1,12 @@
-import { useMemo } from "react";
-import { Activity, ArrowDown, ArrowUp, LayoutDashboard, Moon, Sun } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Activity, ArrowDown, ArrowUp, ExternalLink, LayoutDashboard, Moon, Sun } from "lucide-react";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { AnimatedGroup } from "@/components/ui/animated-group";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { NumberTicker } from "@/components/ui/number-ticker";
-import type { NodeItem, SiteSettings } from "../types/contract";
+import { isSafeLogoUrl, isValidHexColor, usePublicBranding } from "../hooks/usePublicBranding";
+import type { NodeItem, SiteSettings, ThemeInfo } from "../types/contract";
 import {
   formatBytes,
   formatExpiry,
@@ -18,6 +19,7 @@ import { PublicFilterBar } from "./PublicFilterBar";
 
 interface SpatialPublicViewProps {
   site: SiteSettings;
+  themes?: ThemeInfo[];
   nodes: NodeItem[];
   dark: boolean;
   selectedGroup: string;
@@ -25,13 +27,14 @@ interface SpatialPublicViewProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onToggleDark: () => void;
-  onSwitchViewMode: (mode: "minimal" | "spatial") => void;
+  onSwitchViewMode: (mode: string) => void;
   onSelectNode: (id: string) => void;
   onOpenConsole?: () => void;
 }
 
 export function SpatialPublicView({
   site,
+  themes = [],
   nodes,
   dark,
   selectedGroup,
@@ -43,6 +46,12 @@ export function SpatialPublicView({
   onSelectNode,
   onOpenConsole,
 }: SpatialPublicViewProps) {
+  usePublicBranding(site);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const externalThemes = useMemo(() => themes.filter((t) => !t.builtin), [themes]);
+  const beamColorFrom = isValidHexColor(site.primary_color)
+    ? site.primary_color!.trim()
+    : "#3cc4b4";
   const groups = useMemo(
     () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))),
     [nodes],
@@ -68,7 +77,7 @@ export function SpatialPublicView({
   const nowUnix = Math.floor(Date.now() / 1000);
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#0c1110] p-4 text-white sm:p-6">
+    <div className="beacon-public-root relative min-h-screen overflow-hidden bg-[#0c1110] p-4 text-white sm:p-6">
       <div
         className="pointer-events-none absolute inset-0"
         style={{
@@ -93,12 +102,21 @@ export function SpatialPublicView({
               size={120}
               duration={12}
               borderWidth={1.2}
-              colorFrom="#3cc4b4"
+              colorFrom={beamColorFrom}
               colorTo="#e3fbb0"
             />
             <div className="flex items-center gap-3">
-              <div className="grid size-10 place-items-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
-                <BeaconLogo size={22} />
+              <div className="grid size-10 place-items-center overflow-hidden rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
+                {isSafeLogoUrl(site.logo_url) && !logoFailed ? (
+                  <img
+                    src={site.logo_url!.trim()}
+                    alt={site.site_name}
+                    onError={() => setLogoFailed(true)}
+                    className="size-full object-contain p-1"
+                  />
+                ) : (
+                  <BeaconLogo size={22} />
+                )}
               </div>
               <div>
                 <h2 className="text-base font-semibold">{site.site_name}</h2>
@@ -153,6 +171,18 @@ export function SpatialPublicView({
                     空间玻璃风
                   </button>
                 </AnimatedBackground>
+                {externalThemes.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onSwitchViewMode(t.id)}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-white/75 transition-colors hover:text-white"
+                    title={t.description || `切换到外部主题 ${t.name}`}
+                  >
+                    <span>{t.name}</span>
+                    <ExternalLink className="size-2.5" />
+                  </button>
+                ))}
               </div>
 
               <button

@@ -79,3 +79,19 @@ func TestSaveAndLoadState(t *testing.T) {
 		t.Fatalf("unexpected defaultStatePath: %q", defaultStatePath())
 	}
 }
+
+func TestResolveCollectorsDir(t *testing.T) {
+	if got := resolveCollectorsDir("/custom/dir", "/var/lib/beacon/state.json"); got != "/custom/dir" {
+		t.Fatalf("explicit dir = %q, want /custom/dir", got)
+	}
+	wantFromState := filepath.Join("/var/lib/beacon", "collectors.d")
+	if got := resolveCollectorsDir("", "/var/lib/beacon/state.json"); got != wantFromState {
+		t.Fatalf("from state = %q, want %q", got, wantFromState)
+	}
+	if got := resolveCollectorsDir("", ".beacon-agent.json"); got != "/etc/beacon/collectors.d" {
+		t.Fatalf("relative state fallback = %q, want /etc/beacon/collectors.d", got)
+	}
+	if got := resolveCollectorsDir("", ""); got != "/etc/beacon/collectors.d" {
+		t.Fatalf("empty fallback = %q, want /etc/beacon/collectors.d", got)
+	}
+}

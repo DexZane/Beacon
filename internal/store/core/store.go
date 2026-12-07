@@ -34,6 +34,7 @@ type ChannelRecord struct {
 
 type Store struct {
 	db        *sql.DB
+	dataDir   string
 	writeMu   sync.Mutex
 	secretKey []byte
 	stopCh    chan struct{}
@@ -62,6 +63,7 @@ func Open(dbPath string) (*Store, error) {
 
 	s := &Store{
 		db:        db,
+		dataDir:   filepath.Dir(dbPath),
 		secretKey: secretKey,
 		stopCh:    make(chan struct{}),
 	}
@@ -92,6 +94,10 @@ func (s *Store) startMaintenance() {
 			}
 		}
 	}()
+}
+
+func (s *Store) DataDir() string {
+	return s.dataDir
 }
 
 func (s *Store) Close() error {
@@ -261,6 +267,43 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS event_hooks (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  events_json TEXT NOT NULL DEFAULT '[]',
+  secret_enc  TEXT NOT NULL DEFAULT '',
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hook_deliveries (
+  id          TEXT PRIMARY KEY,
+  hook_id     TEXT NOT NULL,
+  event       TEXT NOT NULL,
+  status_code INTEGER NOT NULL DEFAULT 0,
+  success     INTEGER NOT NULL DEFAULT 0,
+  attempts    INTEGER NOT NULL DEFAULT 1,
+  error       TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hook_deliveries_hook_time ON hook_deliveries(hook_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  prefix       TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  scopes_json  TEXT NOT NULL DEFAULT '[]',
+  expires_at   INTEGER NOT NULL DEFAULT 0,
+  last_used_at INTEGER NOT NULL DEFAULT 0,
+  revoked      INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

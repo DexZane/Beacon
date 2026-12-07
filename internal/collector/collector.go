@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"math"
 	"os"
 	"path"
@@ -28,11 +29,13 @@ type StaticSpec struct {
 	DiskTotal int64
 }
 
-// Options configures NIC and disk filtering for the host collector.
+// Options configures NIC/disk filtering and custom extension collectors for the host collector.
 type Options struct {
-	NICInclude  []string
-	NICExclude  []string
-	DiskExclude []string
+	NICInclude         []string
+	NICExclude         []string
+	DiskExclude        []string
+	CollectorsDir      string
+	CollectorsInterval time.Duration
 }
 
 type nicCounter struct {
@@ -44,9 +47,10 @@ type Collector struct {
 	mu          sync.Mutex
 	rootPath    string
 	cores       int
-	nicInclude  []string
-	nicExclude  []string
-	diskExclude []string
+	nicInclude   []string
+	nicExclude   []string
+	diskExclude  []string
+	extCollector *ExtCollector
 
 	lastNetIn  uint64
 	lastNetOut uint64
@@ -121,6 +125,10 @@ func NewWithOptions(opts Options) *Collector {
 		readDiskUsage: disk.Usage,
 	}
 
+	if dir := strings.TrimSpace(opts.CollectorsDir); dir != "" {
+		c.extCollector = NewExtCollector(dir, opts.CollectorsInterval)
+	}
+
 	c.primeNICs()
 	return c
 }
@@ -166,6 +174,10 @@ func (c *Collector) Static() StaticSpec {
 }
 
 func (c *Collector) Snapshot() protocol.LiveSnapshot {
+	return c.SnapshotContext(context.Background())
+}
+
+func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 	now := c.nowFn()
 
 	// 1. 真实 CPU 时间片占用率
@@ -206,6 +218,12 @@ func (c *Collector) Snapshot() protocol.LiveSnapshot {
 		uptimeSec = int64(up)
 	}
 
+	// 8. 自定义扩展指标采集（textfile JSON 与可执行脚本）
+	var ext map[string]protocol.ExtMetric
+	if c.extCollector != nil {
+		ext = c.extCollector.Collect(ctx)
+	}
+
 	return protocol.LiveSnapshot{
 		TS:          now.Unix(),
 		CPU:         cpuPct,
@@ -219,6 +237,7 @@ func (c *Collector) Snapshot() protocol.LiveSnapshot {
 		Uptime:      uptimeSec,
 		NICs:        nics,
 		Disks:       disks,
+		Ext:         ext,
 	}
 }
 

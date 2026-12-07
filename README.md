@@ -13,13 +13,26 @@ Beacon 是一个轻量级服务器监控与多点拨测平台，**项目灵感�
 - **零依赖部署**：单文件直接运行，无需安装 MySQL、Redis 或额外运行环境。
 - **双风格公开看板**：内置「极简风」与「空间玻璃风」两种状态页，未登录访客自动脱敏真实 IP 与账单。
 - **流量账本与多点拨测**：支持按月重置与 5 种流量配额口径；支持按分组、标签自动下发 ICMP / TCP / HTTP 拨测。
-- **告警通知**：支持 CPU、内存、磁盘、离线、流量配额及拨测延迟/丢包告警，支持 Webhook、Telegram 与邮件。
+- **告警通知**：支持CPU、内存、磁盘、离线、到期、流量配额、拨测延迟/丢包及自定义扩展指标（`ext:<key>`）告警，支持Webhook、Telegram与邮件。
+- **可扩展生态（v2.0.0）**：在保持单二进制与零CGO的前提下，支持公开页品牌定制、外部静态主题包、Agent自定义指标采集、HMAC签名事件Hook总线与只读API Token。
 - **纯观测定位**：专注监控与告警，不内置远程终端或命令执行，降低被控节点风险。
 
-## 与 Komari 的对比（致敬与取舍）
+## 与Komari的对比（致敬与取舍）
 
-- **优势**：纯只读观测边界更安全；拨测与告警规则通过 `group` / `tags` 自动匹配继承；原生双风格公开看板；内置操作审计与登录限流。
-- **不足**：暂不支持第三方插件市场、主题市场、OAuth 登录及哪吒协议兼容；不提供浏览器 Web 终端；暂未覆盖 GPU 采集与 Docker 镜像，仍在持续迭代中。
+- **优势**：纯只读观测边界更安全；拨测与告警规则通过`group`/`tags`自动匹配继承；原生双风格公开看板并支持外部静态主题包；支持Agent自定义指标、事件Hook总线与只读API Token；内置操作审计与登录限流。
+- **不足**：暂不支持OAuth登录及哪吒协议兼容；不提供浏览器Web终端。
+
+## 可扩展生态（M7 / v2.0.0）
+
+Beacon v2.0.0在不引入Go原生`plugin`的前提下提供五项扩展能力，配套开发文档与可运行示例位于`docs/`与`examples/`：
+
+| 能力 | 说明 | 文档与示例 |
+|---|---|---|
+| 品牌与样式定制 | 后台配置`logo_url`、`primary_color`与`custom_css`，仅作用于公开看板，不影响`/admin`后台。 | [docs/THEMES.md](./docs/THEMES.md) |
+| 外部主题包 | 扫描`<dataDir>/themes/<id>/theme.json`并挂载`/themes/{id}/*`，切换后由`/`直接渲染，后台与API路径严格隔离。 | [docs/THEMES.md](./docs/THEMES.md)、[examples/themes/terminal-green/](./examples/themes/terminal-green/) |
+| Agent自定义指标 | Agent定时读取`collectors.d/`中的`*.json`文本文件或执行脚本，将指标写入`live.ext`，支持配置`ext:<key>`告警规则。 | [docs/COLLECTORS.md](./docs/COLLECTORS.md)、[examples/collectors/](./examples/collectors/) |
+| 事件Hook总线 | 订阅`node.enroll`、`node.offline`、`alert.firing`、`alert.resolved`、`traffic.quota_exceeded`，附带`X-Beacon-Signature`（HMAC-SHA256）签名、最多3次指数退避重试与投递日志。 | [docs/HOOKS.md](./docs/HOOKS.md)、[examples/hooks/receiver.go](./examples/hooks/receiver.go) |
+| 只读API Token | 签发带作用域（`nodes:read`、`metrics:read`、`probes:read`、`events:read`）的Bearer Token，严格拒绝写操作，支持吊销与审计追踪。 | [docs/API_TOKENS.md](./docs/API_TOKENS.md) |
 
 
 

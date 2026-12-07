@@ -31,7 +31,9 @@ import {
   toggleAlertRule,
   updateAlertRule,
 } from "../api/client";
+import { AlertEventsTable } from "../components/AlertEventsTable";
 import { AlertRuleEditModal } from "../components/AlertRuleEditModal";
+import { EventHooksCard } from "../components/EventHooksCard";
 import { NotificationChannelsCard } from "../components/NotificationChannelsCard";
 import { SelectorEditor } from "../components/SelectorEditor";
 import type {
@@ -39,12 +41,14 @@ import type {
   AlertMetric,
   AlertOperator,
   AlertRule,
+  BuiltinAlertMetric,
   NodeItem,
   NotificationChannel,
   ProbeTask,
   SelectorRule,
 } from "../types/contract";
-import { formatDateTime } from "../utils/format";
+
+const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 interface AlertingViewProps {
   nodes: NodeItem[];
@@ -74,7 +78,8 @@ export function AlertingView({
   onToggleMute,
 }: AlertingViewProps) {
   const [newRuleName, setNewRuleName] = useState("");
-  const [newRuleMetric, setNewRuleMetric] = useState<AlertMetric>("cpu");
+  const [newRuleMetricMode, setNewRuleMetricMode] = useState<BuiltinAlertMetric | "ext">("cpu");
+  const [newRuleExtKey, setNewRuleExtKey] = useState("");
   const [newRuleOp, setNewRuleOp] = useState<AlertOperator>("gte");
   const [newRuleThreshold, setNewRuleThreshold] = useState("85");
   const [newRuleDuration, setNewRuleDuration] = useState("30");
@@ -100,14 +105,34 @@ export function AlertingView({
     () => new Map(probes.map((p) => [p.id, p.name])),
     [probes],
   );
+  const discoveredExtKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const n of nodes) {
+      if (n.live?.ext) {
+        for (const k of Object.keys(n.live.ext)) keys.add(k);
+      }
+    }
+    return Array.from(keys).sort();
+  }, [nodes]);
 
-  const isProbeMetric = newRuleMetric === "ping_loss" || newRuleMetric === "ping_ms";
+  const isProbeMetric = newRuleMetricMode === "ping_loss" || newRuleMetricMode === "ping_ms";
 
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRuleName.trim()) {
       toast.warning("请输入告警规则名称");
       return;
+    }
+    let resolvedMetric: AlertMetric;
+    if (newRuleMetricMode === "ext") {
+      const cleanKey = newRuleExtKey.trim();
+      if (!EXT_KEY_RE.test(cleanKey)) {
+        toast.warning("请输入有效的自定义指标键名（仅限字母、数字、._-）");
+        return;
+      }
+      resolvedMetric = `ext:${cleanKey}`;
+    } else {
+      resolvedMetric = newRuleMetricMode;
     }
     const threshold = Number(newRuleThreshold);
     const durationSec = Math.max(0, Number(newRuleDuration) || 0);
@@ -118,7 +143,7 @@ export function AlertingView({
     try {
       const rule = await createAlertRule({
         name: newRuleName.trim(),
-        metric: newRuleMetric,
+        metric: resolvedMetric,
         operator: newRuleOp,
         threshold,
         duration_sec: durationSec,
@@ -130,6 +155,7 @@ export function AlertingView({
       });
       onRulesChange((prev) => [...prev, rule]);
       setNewRuleName("");
+      setNewRuleExtKey("");
       setNewRuleChannelIds([]);
       setNewRuleProbeId("__all__");
       setNewRuleSelector({ groups: [], tags: [] });
@@ -271,89 +297,12 @@ export function AlertingView({
         </Card>
       </AnimatedGroup>
 
-      <Card className="gap-0 overflow-hidden py-0 shadow-none">
-        <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <CardTitle className="text-base font-bold">活跃告警与事件流</CardTitle>
-            <Badge variant="outline" className="bg-surface font-mono-num text-text-secondary">
-              {events.length} 条记录
-            </Badge>
-          </div>
-          <span className="text-xs text-text-muted">按触发时间倒序排列</span>
-        </CardHeader>
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-surface hover:bg-surface">
-              <TableHead className="pl-4 text-xs text-text-secondary">状态</TableHead>
-              <TableHead className="text-xs text-text-secondary">触发规则名</TableHead>
-              <TableHead className="text-xs text-text-secondary">目标节点</TableHead>
-              <TableHead className="text-xs text-text-secondary">告警详情</TableHead>
-              <TableHead className="text-right text-xs text-text-secondary">触发时间</TableHead>
-              <TableHead className="pr-4 text-right text-xs text-text-secondary">快捷操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="text-[13px]">
-            {events.map((ev) => (
-              <TableRow key={ev.id} className="hover:bg-surface/70">
-                <TableCell className="pl-4">
-                  <Badge
-                    variant="secondary"
-                    className={`rounded-full font-mono-num ${
-                      ev.status === "firing"
-                        ? "bg-error/10 text-error"
-                        : "bg-accent/10 text-accent"
-                    }`}
-                  >
-                    <span className="mr-1.5 size-1.5 rounded-full bg-current" />
-                    {ev.status}
-                  </Badge>
-                </TableCell>
-                <TableCell className="font-semibold">{ev.rule_name}</TableCell>
-                <TableCell>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="xs"
-                    onClick={() => onSelectNode(ev.node_id)}
-                    className="px-0 text-[13px]"
-                  >
-                    {ev.node_name}
-                  </Button>
-                </TableCell>
-                <TableCell className="text-text-secondary">{ev.message}</TableCell>
-                <TableCell className="text-right font-mono-num text-xs text-text-muted">
-                  {formatDateTime(ev.started_at)}
-                </TableCell>
-                <TableCell className="pr-4 text-right">
-                  {ev.status === "firing" ? (
-                    <div className="inline-flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => onToggleMute(ev.node_id)}
-                      >
-                        静默 2h
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => void handleResolveEvent(ev.id)}
-                        className="text-primary"
-                      >
-                        标记恢复
-                      </Button>
-                    </div>
-                  ) : (
-                    <span className="text-xs text-text-muted">已恢复</span>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Card>
+      <AlertEventsTable
+        events={events}
+        onSelectNode={onSelectNode}
+        onToggleMute={onToggleMute}
+        onResolveEvent={(id) => void handleResolveEvent(id)}
+      />
 
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="gap-0 overflow-hidden py-0 shadow-none lg:col-span-7">
@@ -371,10 +320,10 @@ export function AlertingView({
                   className="h-8 bg-card text-xs shadow-none"
                 />
                 <Select
-                  value={newRuleMetric}
+                  value={newRuleMetricMode}
                   onValueChange={(v) => {
-                    const m = v as AlertMetric;
-                    setNewRuleMetric(m);
+                    const m = v as BuiltinAlertMetric | "ext";
+                    setNewRuleMetricMode(m);
                     if (m === "expire_days") {
                       setNewRuleOp("lte");
                       setNewRuleThreshold("7");
@@ -393,6 +342,7 @@ export function AlertingView({
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>
                     <SelectItem value="expire_days">expire_days (天)</SelectItem>
+                    <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
                   </SelectContent>
                 </Select>
                 <div className="flex gap-1">
@@ -427,6 +377,28 @@ export function AlertingView({
                   新增规则
                 </Button>
               </div>
+
+              {newRuleMetricMode === "ext" && (
+                <div className="flex flex-wrap items-center gap-2 rounded border border-border-subtle bg-card/70 px-2.5 py-1.5 text-xs">
+                  <span className="font-mono-num text-[11px] text-text-secondary">ext:</span>
+                  <Input
+                    value={newRuleExtKey}
+                    onChange={(e) => setNewRuleExtKey(e.target.value)}
+                    placeholder="指标键名 (如 gpu_temp)"
+                    className="h-7 w-44 bg-surface font-mono-num text-xs shadow-none"
+                  />
+                  {discoveredExtKeys.slice(0, 6).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setNewRuleExtKey(k)}
+                      className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[10px] text-text-secondary hover:border-primary hover:text-primary"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {isProbeMetric && (
                 <Select value={newRuleProbeId} onValueChange={setNewRuleProbeId}>
@@ -587,6 +559,8 @@ export function AlertingView({
           onChannelsChange={onChannelsChange}
         />
       </section>
+
+      <EventHooksCard />
 
       <AlertRuleEditModal
         rule={editingRule}

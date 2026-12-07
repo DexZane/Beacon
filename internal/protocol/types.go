@@ -29,10 +29,23 @@ type ApiResponse[T any] struct {
 type SiteSettings struct {
 	SiteName            string `json:"site_name"`
 	Description         string `json:"description"`
-	PublicViewMode      string `json:"public_view_mode"` // minimal | spatial
+	PublicViewMode      string `json:"public_view_mode"` // minimal | spatial | <external theme id>
 	MaskIPOnPublic      bool   `json:"mask_ip_on_public"`
 	MaskBillingOnPublic bool   `json:"mask_billing_on_public"`
 	ReportIntervalMs    int    `json:"report_interval_ms"`
+	LogoURL             string `json:"logo_url"`
+	PrimaryColor        string `json:"primary_color"`
+	CustomCSS           string `json:"custom_css"`
+}
+
+type ThemeInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Author      string `json:"author"`
+	Description string `json:"description"`
+	Entry       string `json:"entry"`
+	Builtin     bool   `json:"builtin"`
 }
 
 type BootstrapPayload struct {
@@ -68,19 +81,27 @@ type DiskStat struct {
 	Pct    float64 `json:"pct"`
 }
 
+type ExtMetric struct {
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit,omitempty"`
+	Label string  `json:"label,omitempty"`
+	Group string  `json:"group,omitempty"`
+}
+
 type LiveSnapshot struct {
-	TS          int64      `json:"ts"`
-	CPU         float64    `json:"cpu"`
-	RAMUsed     int64      `json:"ram_used"`
-	DiskUsed    int64      `json:"disk_used"`
-	NetInBps    int64      `json:"net_in_bps"`
-	NetOutBps   int64      `json:"net_out_bps"`
-	NetTotalIn  int64      `json:"net_total_in"`
-	NetTotalOut int64      `json:"net_total_out"`
-	Load1       float64    `json:"load1"`
-	Uptime      int64      `json:"uptime"`
-	NICs        []NICStat  `json:"nics,omitempty"`
-	Disks       []DiskStat `json:"disks,omitempty"`
+	TS          int64                `json:"ts"`
+	CPU         float64              `json:"cpu"`
+	RAMUsed     int64                `json:"ram_used"`
+	DiskUsed    int64                `json:"disk_used"`
+	NetInBps    int64                `json:"net_in_bps"`
+	NetOutBps   int64                `json:"net_out_bps"`
+	NetTotalIn  int64                `json:"net_total_in"`
+	NetTotalOut int64                `json:"net_total_out"`
+	Load1       float64              `json:"load1"`
+	Uptime      int64                `json:"uptime"`
+	NICs        []NICStat            `json:"nics,omitempty"`
+	Disks       []DiskStat           `json:"disks,omitempty"`
+	Ext         map[string]ExtMetric `json:"ext,omitempty"`
 }
 
 type NodeItem struct {
@@ -175,7 +196,7 @@ type ProbeMatrixItem struct {
 type AlertRule struct {
 	ID             string       `json:"id"`
 	Name           string       `json:"name"`
-	Metric         string       `json:"metric"`   // offline | cpu | ram | disk | traffic_pct | ping_loss | ping_ms | expire_days
+	Metric         string       `json:"metric"`   // offline | cpu | ram | disk | traffic_pct | ping_loss | ping_ms | expire_days | ext:<key>
 	Operator       string       `json:"operator"` // gt | gte | lt | lte
 	Threshold      float64      `json:"threshold"`
 	DurationSec    int          `json:"duration_sec"`
@@ -246,6 +267,47 @@ type TimelineItem struct {
 	Detail   string `json:"detail"`
 	Severity string `json:"severity"` // info | warn | danger | ok
 	TS       int64  `json:"ts"`
+}
+
+// ---------- M7 事件 Hook 与只读 API Token ----------
+
+type EventHook struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	URL       string   `json:"url"`
+	Events    []string `json:"events"`
+	HasSecret bool     `json:"has_secret"`
+	Enabled   bool     `json:"enabled"`
+	CreatedAt int64    `json:"created_at"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+type HookDelivery struct {
+	ID         string `json:"id"`
+	HookID     string `json:"hook_id"`
+	Event      string `json:"event"`
+	StatusCode int    `json:"status_code"`
+	Success    bool   `json:"success"`
+	Attempts   int    `json:"attempts"`
+	Error      string `json:"error,omitempty"`
+	DurationMs int64  `json:"duration_ms"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+type APIToken struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Prefix     string   `json:"prefix"`
+	Scopes     []string `json:"scopes"`
+	ExpiresAt  int64    `json:"expires_at"`
+	LastUsedAt int64    `json:"last_used_at"`
+	Revoked    bool     `json:"revoked"`
+	CreatedAt  int64    `json:"created_at"`
+}
+
+type APITokenCreateResponse struct {
+	Token    APIToken `json:"token"`
+	RawToken string   `json:"raw_token"`
 }
 
 // ---------- /ws/agent 协议 ----------

@@ -1,0 +1,273 @@
+package probe
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/net/icmp"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/net/ipv6"
+
+	"beacon/internal/protocol"
+)
+
+var icmpSeq uint32
+var pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
+// Run 执行单次网络拨测（支持 http / tcp / icmp），返回毫秒级延迟；超时或失败返回 -1。
+func Run(p protocol.AgentProbeSpec) float64 {
+	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+
+	switch strings.ToLower(strings.TrimSpace(p.Kind)) {
+	case "http":
+		return runHTTP(p.Target, timeout)
+	case "icmp":
+		return runICMP(p.Target, timeout)
+	default: // "tcp"
+		return runTCP(p.Target, timeout)
+	}
+}
+
+func roundMs(d time.Duration) float64 {
+	ms := math.Round(float64(d.Microseconds())/100.0) / 10.0
+	if ms < 0.1 {
+		return 0.1
+	}
+	return ms
+}
+
+func runHTTP(target string, timeout time.Duration) float64 {
+	target = strings.TrimSpace(target)
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		target = "https://" + target
+	}
+	client := &http.Client{Timeout: timeout}
+	start := time.Now()
+	resp, err := client.Get(target)
+	if err != nil {
+		return -1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return -1
+	}
+	return roundMs(time.Since(start))
+}
+
+func runTCP(target string, timeout time.Duration) float64 {
+	target = strings.TrimSpace(target)
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		target = net.JoinHostPort(strings.Trim(target, "[]"), "80")
+	}
+	start := time.Now()
+	c, err := net.DialTimeout("tcp", target, timeout)
+	if err != nil {
+		return -1
+	}
+	_ = c.Close()
+	return roundMs(time.Since(start))
+}
+
+func extractHost(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "http://")
+	s = strings.TrimPrefix(s, "https://")
+	if idx := strings.IndexByte(s, '/'); idx >= 0 {
+		s = s[:idx]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		return h
+	}
+	return strings.Trim(s, "[]")
+}
+
+func runICMP(target string, timeout time.Duration) float64 {
+	host := extractHost(target)
+	if host == "" {
+		return -1
+	}
+	resolver := net.Resolver{}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	ips, err := resolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return -1
+	}
+	ipAddr := ips[0]
+
+	// 1. 优先尝试非特权 UDP-ICMP Socket（macOS 与开启 ping_group_range 的 Linux 无需 root）
+	if lat, ok := pingSocket(ipAddr, false, timeout); ok {
+		return lat
+	}
+	// 2. 降级尝试特权 Raw ICMP Socket（root / CAP_NET_RAW / Windows 管理员）
+	if lat, ok := pingSocket(ipAddr, true, timeout); ok {
+		return lat
+	}
+	// 3. 若当前进程无 ICMP Socket 权限，降级调用系统 setuid ping 命令解析真实 ICMP RTT
+	return pingCommandFallback(ipAddr.IP.String(), timeout)
+}
+
+func pingSocket(ipAddr net.IPAddr, privileged bool, timeout time.Duration) (float64, bool) {
+	isV4 := ipAddr.IP.To4() != nil
+	var (
+		network string
+		listen  string
+		dst     net.Addr
+		proto   int
+		msgType icmp.Type
+	)
+	if isV4 {
+		proto = 1 // ICMPv4
+		msgType = ipv4.ICMPTypeEcho
+		listen = "0.0.0.0"
+		if privileged {
+			network = "ip4:icmp"
+			dst = &net.IPAddr{IP: ipAddr.IP.To4()}
+		} else {
+			network = "udp4"
+			dst = &net.UDPAddr{IP: ipAddr.IP.To4()}
+		}
+	} else {
+		proto = 58 // ICMPv6
+		msgType = ipv6.ICMPTypeEchoRequest
+		listen = "::"
+		if privileged {
+			network = "ip6:ipv6-icmp"
+			dst = &net.IPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}
+		} else {
+			network = "udp6"
+			dst = &net.UDPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}
+		}
+	}
+
+	conn, err := icmp.ListenPacket(network, listen)
+	if err != nil {
+		return -1, false
+	}
+	defer conn.Close()
+
+	token := make([]byte, 16)
+	_, _ = rand.Read(token)
+	seq := int(atomic.AddUint32(&icmpSeq, 1) & 0xffff)
+	id := os.Getpid() & 0xffff
+
+	wm := icmp.Message{
+		Type: msgType,
+		Code: 0,
+		Body: &icmp.Echo{
+			ID:   id,
+			Seq:  seq,
+			Data: token,
+		},
+	}
+	wb, err := wm.Marshal(nil)
+	if err != nil {
+		return -1, false
+	}
+
+	deadline := time.Now().Add(timeout)
+	_ = conn.SetDeadline(deadline)
+	start := time.Now()
+	if _, err := conn.WriteTo(wb, dst); err != nil {
+		// 若因权限不足导致发送被拒，返回 ok=false 触发下一级回退
+		if isPermissionOrSocketErr(err) {
+			return -1, false
+		}
+		return -1, true
+	}
+
+	rb := make([]byte, 1500)
+	for {
+		n, _, err := conn.ReadFrom(rb)
+		if err != nil {
+			return -1, true
+		}
+		rm, err := icmp.ParseMessage(proto, rb[:n])
+		if err != nil {
+			continue
+		}
+		switch rm.Type {
+		case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
+			echo, ok := rm.Body.(*icmp.Echo)
+			if !ok {
+				continue
+			}
+			// 通过随机 payload token 精确匹配本次请求（兼容 udp4 内核重写 Echo ID 的行为）
+			if echo.Seq == seq && bytes.Equal(echo.Data, token) {
+				return roundMs(time.Since(start)), true
+			}
+		}
+	}
+}
+
+func isPermissionOrSocketErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return os.IsPermission(err) ||
+		strings.Contains(msg, "permission") ||
+		strings.Contains(msg, "operation not permitted") ||
+		strings.Contains(msg, "access is denied") ||
+		strings.Contains(msg, "socket") ||
+		strings.Contains(msg, "protocol not supported")
+}
+
+func pingCommandFallback(ip string, timeout time.Duration) float64 {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+500*time.Millisecond)
+	defer cancel()
+
+	var args []string
+	switch runtime.GOOS {
+	case "windows":
+		ms := int(timeout.Milliseconds())
+		if ms < 500 {
+			ms = 500
+		}
+		args = []string{"-n", "1", "-w", strconv.Itoa(ms), ip}
+	case "darwin":
+		ms := int(timeout.Milliseconds())
+		if ms < 500 {
+			ms = 500
+		}
+		args = []string{"-c", "1", "-W", strconv.Itoa(ms), ip}
+	default: // linux & BSD
+		sec := int(math.Ceil(timeout.Seconds()))
+		if sec < 1 {
+			sec = 1
+		}
+		args = []string{"-c", "1", "-W", strconv.Itoa(sec), ip}
+	}
+
+	start := time.Now()
+	out, err := exec.CommandContext(ctx, "ping", args...).CombinedOutput()
+	if err != nil {
+		return -1
+	}
+	elapsed := roundMs(time.Since(start))
+	if m := pingTimeRe.FindSubmatch(out); len(m) == 2 {
+		if v, err := strconv.ParseFloat(string(m[1]), 64); err == nil && v >= 0 {
+			if v < 0.1 {
+				return 0.1
+			}
+			return math.Round(v*10) / 10
+		}
+	}
+	return elapsed
+}

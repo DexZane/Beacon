@@ -1,0 +1,326 @@
+import type {
+  AlertEvent,
+  AlertMetric,
+  AlertOperator,
+  AlertRule,
+  ApiResponse,
+  AuditLogItem,
+  BootstrapPayload,
+  ChannelConfig,
+  ChannelKind,
+  MetricPoint,
+  NodeItem,
+  NotificationChannel,
+  ProbeKind,
+  ProbeSeries,
+  ProbeTask,
+  SelectorRule,
+  SetupRequest,
+  SetupResult,
+  SiteSettings,
+  TimelineItem,
+  TrafficLimitType,
+  WsStreamMessage,
+} from "../types/contract";
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  let payload: ApiResponse<T> | null = null;
+  try {
+    payload = (await res.json()) as ApiResponse<T>;
+  } catch {
+    // non-json response
+  }
+
+  if (!res.ok || !payload || !payload.ok) {
+    const msg = payload?.error?.message || `请求失败 (${res.status})`;
+    throw new Error(msg);
+  }
+  return payload.data as T;
+}
+
+export function fetchBootstrap(): Promise<BootstrapPayload> {
+  return apiFetch<BootstrapPayload>("/api/v1/bootstrap");
+}
+
+export function setupSystem(req: SetupRequest): Promise<SetupResult> {
+  return apiFetch<SetupResult>("/api/v1/setup", {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function loginAdmin(
+  username: string,
+  password: string,
+): Promise<{ username: string; authenticated: boolean }> {
+  return apiFetch("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logoutAdmin(): Promise<{ authenticated: boolean }> {
+  return apiFetch("/api/v1/auth/logout", { method: "POST" });
+}
+
+export function changeAdminPassword(
+  oldPassword: string,
+  newPassword: string,
+): Promise<{ updated: boolean }> {
+  return apiFetch("/api/v1/auth/password", {
+    method: "POST",
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  });
+}
+
+export function fetchNodes(): Promise<NodeItem[]> {
+  return apiFetch<NodeItem[]>("/api/v1/nodes");
+}
+
+export function deleteNode(nodeId: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchNodeMetrics(
+  nodeId: string,
+  fromTS: number,
+  toTS: number,
+  stepSec?: number,
+): Promise<MetricPoint[]> {
+  const stepQuery = stepSec ? `&step=${stepSec}` : "";
+  return apiFetch<MetricPoint[]>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/metrics?from=${fromTS}&to=${toTS}${stepQuery}`,
+  );
+}
+
+export function fetchNodeProbes(
+  nodeId: string,
+  fromTS: number,
+  toTS: number,
+): Promise<ProbeSeries[]> {
+  return apiFetch<ProbeSeries[]>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/probes?from=${fromTS}&to=${toTS}`,
+  );
+}
+
+export function fetchNodeTimeline(nodeId: string, limit = 50): Promise<TimelineItem[]> {
+  return apiFetch<TimelineItem[]>(
+    `/api/v1/nodes/${encodeURIComponent(nodeId)}/timeline?limit=${limit}`,
+  );
+}
+
+export function batchPatchNodes(patch: {
+  ids: string[];
+  group?: string;
+  tags?: string[];
+  muted_until?: number;
+  traffic_limit?: number;
+  traffic_limit_type?: TrafficLimitType;
+  traffic_reset_day?: number;
+}): Promise<{ updated: number }> {
+  return apiFetch("/api/v1/nodes/batch", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function fetchInstallScript(input: {
+  server_url?: string;
+  group: string;
+  tags: string[];
+}): Promise<{ command: string; enroll_token: string }> {
+  return apiFetch("/api/v1/nodes/install-script", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function rotateEnrollToken(): Promise<{ enroll_token: string }> {
+  return apiFetch("/api/v1/nodes/enroll-token/rotate", {
+    method: "POST",
+  });
+}
+
+export function fetchProbes(): Promise<ProbeTask[]> {
+  return apiFetch<ProbeTask[]>("/api/v1/probes");
+}
+
+export function createProbe(input: {
+  name: string;
+  kind: ProbeKind;
+  target: string;
+  interval_sec?: number;
+  timeout_ms?: number;
+  selector: SelectorRule;
+}): Promise<ProbeTask> {
+  return apiFetch<ProbeTask>("/api/v1/probes", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function toggleProbe(
+  id: string,
+  enabled: boolean,
+): Promise<{ id: string; enabled: boolean }> {
+  return apiFetch(`/api/v1/probes/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function deleteProbe(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/probes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchAlertRules(): Promise<AlertRule[]> {
+  return apiFetch<AlertRule[]>("/api/v1/alerts/rules");
+}
+
+export function createAlertRule(input: {
+  name: string;
+  metric: AlertMetric;
+  operator: AlertOperator;
+  threshold: number;
+  duration_sec: number;
+  selector: SelectorRule;
+  channel_ids?: string[];
+  notify_recovery: boolean;
+}): Promise<AlertRule> {
+  return apiFetch<AlertRule>("/api/v1/alerts/rules", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function toggleAlertRule(
+  id: string,
+  enabled: boolean,
+): Promise<{ id: string; enabled: boolean }> {
+  return apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function deleteAlertRule(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchAlertChannels(): Promise<NotificationChannel[]> {
+  return apiFetch<NotificationChannel[]>("/api/v1/alerts/channels");
+}
+
+export function createAlertChannel(input: {
+  name: string;
+  kind: ChannelKind;
+  config: ChannelConfig;
+}): Promise<NotificationChannel> {
+  return apiFetch<NotificationChannel>("/api/v1/alerts/channels", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function toggleAlertChannel(
+  id: string,
+  enabled: boolean,
+): Promise<{ id: string; enabled: boolean }> {
+  return apiFetch(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export function deleteAlertChannel(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function testAlertChannel(id: string): Promise<{ status: string }> {
+  return apiFetch(`/api/v1/alerts/channels/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+}
+
+export function fetchAlertEvents(limit = 50): Promise<AlertEvent[]> {
+  return apiFetch<AlertEvent[]>(`/api/v1/alerts/events?limit=${limit}`);
+}
+
+export function resolveAlertEvent(id: string): Promise<{ id: string; status: string }> {
+  return apiFetch(`/api/v1/alerts/events/${encodeURIComponent(id)}/resolve`, {
+    method: "POST",
+  });
+}
+
+export function fetchAuditLogs(limit = 100): Promise<AuditLogItem[]> {
+  return apiFetch<AuditLogItem[]>(`/api/v1/audit-logs?limit=${limit}`);
+}
+
+export function patchSettings(patch: Partial<SiteSettings>): Promise<SiteSettings> {
+  return apiFetch<SiteSettings>("/api/v1/settings", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function connectStream(
+  onMessage: (msg: WsStreamMessage) => void,
+  onStatus?: (connected: boolean) => void,
+): () => void {
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const open = () => {
+    if (closed) return;
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${proto}//${window.location.host}/ws/stream`;
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      onStatus?.(true);
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as WsStreamMessage;
+        onMessage(msg);
+      } catch {
+        // ignore malformed frames
+      }
+    };
+    ws.onclose = () => {
+      onStatus?.(false);
+      if (!closed) {
+        retryTimer = setTimeout(open, 2500);
+      }
+    };
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+
+  open();
+
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    ws?.close();
+  };
+}

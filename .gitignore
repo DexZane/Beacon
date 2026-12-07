@@ -1,0 +1,16 @@
+.DS_Store
+.stitch/
+.beacon-agent.json
+beacon.md
+.env
+.env.*
+node_modules/
+dist/
+build/
+bin/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.exe

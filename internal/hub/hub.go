@@ -1,0 +1,457 @@
+package hub
+
+import (
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"beacon/internal/alert"
+	"beacon/internal/matcher"
+	"beacon/internal/protocol"
+	"beacon/internal/store/core"
+	"beacon/internal/store/ts"
+	"beacon/internal/traffic"
+)
+
+type agentConn struct {
+	nodeID string
+	conn   *websocket.Conn
+	mu     sync.Mutex
+}
+
+func (a *agentConn) sendJSON(v any) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_ = a.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return a.conn.WriteJSON(v)
+}
+
+type StreamClient struct {
+	conn   *websocket.Conn
+	authed bool
+	mu     sync.Mutex
+}
+
+func (c *StreamClient) sendRaw(data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.conn.SetWriteDeadline(time.Now().Add(4 * time.Second))
+	return c.conn.WriteMessage(websocket.TextMessage, data)
+}
+
+type hotNode struct {
+	live          protocol.LiveSnapshot
+	syncedVersion int
+	lastSeenAt    int64
+}
+
+type Hub struct {
+	core   *core.Store
+	ts     *ts.Store
+	alerts *alert.Engine
+
+	mu      sync.RWMutex
+	hot     map[string]*hotNode
+	ledgers map[string]traffic.Ledger
+	agents  map[string]*agentConn
+	streams map[*StreamClient]struct{}
+
+	stopCh chan struct{}
+	wg     sync.WaitGroup
+}
+
+func New(c *core.Store, t *ts.Store) *Hub {
+	ledgers, err := c.LoadTrafficLedgers()
+	if err != nil || ledgers == nil {
+		ledgers = make(map[string]traffic.Ledger)
+	}
+	h := &Hub{
+		core:    c,
+		ts:      t,
+		hot:     make(map[string]*hotNode),
+		ledgers: ledgers,
+		agents:  make(map[string]*agentConn),
+		streams: make(map[*StreamClient]struct{}),
+		stopCh:  make(chan struct{}),
+	}
+	h.alerts = alert.NewEngine(c, func(ev protocol.AlertEvent) {
+		h.BroadcastAlert(ev)
+	})
+	h.startLoop()
+	return h
+}
+
+func (h *Hub) Alerts() *alert.Engine {
+	return h.alerts
+}
+
+func (h *Hub) Close() {
+	close(h.stopCh)
+	h.wg.Wait()
+}
+
+func (h *Hub) startLoop() {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if initOK, err := h.core.IsInitialized(); err != nil || !initOK {
+					continue
+				}
+				nodes, err := h.SnapshotNodes(false, false, false)
+				if err != nil {
+					continue
+				}
+				probeStats, _ := h.ts.QueryRecentNodeProbeStats(time.Now().Unix() - 180)
+				h.alerts.Evaluate(nodes, probeStats)
+				h.broadcastSnapshot(nodes)
+			case <-h.stopCh:
+				return
+			}
+		}
+	}()
+}
+
+// RegisterAgent 注册在线 Agent 连接并立即下发一次 config.sync。
+func (h *Hub) RegisterAgent(nodeID string, conn *websocket.Conn) {
+	ac := &agentConn{nodeID: nodeID, conn: conn}
+	h.mu.Lock()
+	if old, exists := h.agents[nodeID]; exists && old.conn != conn {
+		_ = old.conn.Close()
+	}
+	h.agents[nodeID] = ac
+	if _, ok := h.hot[nodeID]; !ok {
+		h.hot[nodeID] = &hotNode{lastSeenAt: time.Now().Unix()}
+	} else {
+		h.hot[nodeID].lastSeenAt = time.Now().Unix()
+	}
+	h.mu.Unlock()
+
+	_ = h.PushConfigToNode(nodeID)
+}
+
+func (h *Hub) UnregisterAgent(nodeID string, conn *websocket.Conn) {
+	h.mu.Lock()
+	if cur, ok := h.agents[nodeID]; ok && cur.conn == conn {
+		delete(h.agents, nodeID)
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) EvictNode(nodeID string) {
+	h.mu.Lock()
+	if cur, ok := h.agents[nodeID]; ok {
+		_ = cur.conn.Close()
+		delete(h.agents, nodeID)
+	}
+	delete(h.hot, nodeID)
+	delete(h.ledgers, nodeID)
+	h.mu.Unlock()
+}
+
+// HandleTelemetry 处理 Agent 上报的遥测与探测结果，并推进持久化月度流量账本。
+func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
+	nowTime := time.Now()
+	now := nowTime.Unix()
+	if rep.Live.TS == 0 {
+		rep.Live.TS = now
+	}
+
+	resetDay := 1
+	if node, err := h.core.GetNode(nodeID); err == nil && node != nil && node.TrafficResetDay > 0 {
+		resetDay = node.TrafficResetDay
+	}
+
+	h.mu.Lock()
+	hn, ok := h.hot[nodeID]
+	if !ok {
+		hn = &hotNode{}
+		h.hot[nodeID] = hn
+	}
+	hn.live = rep.Live
+	hn.syncedVersion = rep.SyncedVersion
+	hn.lastSeenAt = now
+
+	prevLedger := h.ledgers[nodeID]
+	nextLedger := traffic.Advance(prevLedger, rep.Live.NetTotalIn, rep.Live.NetTotalOut, resetDay, nowTime)
+	h.ledgers[nodeID] = nextLedger
+	h.mu.Unlock()
+
+	_ = h.core.UpdateNodeSync(nodeID, rep.SyncedVersion, now)
+	_ = h.core.SaveTrafficLedger(nodeID, nextLedger)
+
+	h.ts.EnqueueMetric(ts.MetricRow{
+		NodeID:      nodeID,
+		TS:          rep.Live.TS,
+		CPU:         rep.Live.CPU,
+		RAMUsed:     rep.Live.RAMUsed,
+		DiskUsed:    rep.Live.DiskUsed,
+		NetInBps:    rep.Live.NetInBps,
+		NetOutBps:   rep.Live.NetOutBps,
+		NetTotalIn:  rep.Live.NetTotalIn,
+		NetTotalOut: rep.Live.NetTotalOut,
+		Load1:       rep.Live.Load1,
+		Uptime:      rep.Live.Uptime,
+	})
+
+	for _, pr := range rep.ProbeResults {
+		tsVal := pr.TS
+		if tsVal == 0 {
+			tsVal = now
+		}
+		h.ts.EnqueueProbe(ts.ProbeRow{
+			NodeID:    nodeID,
+			TaskID:    pr.TaskID,
+			TS:        tsVal,
+			LatencyMs: pr.LatencyMs,
+		})
+	}
+}
+
+// PushConfigToNode 向指定在线 Agent 推送当前匹配的探测任务与上报频率。
+func (h *Hub) PushConfigToNode(nodeID string) error {
+	h.mu.RLock()
+	ac, ok := h.agents[nodeID]
+	h.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+
+	node, err := h.core.GetNode(nodeID)
+	if err != nil || node == nil {
+		return err
+	}
+	settings, err := h.core.GetSettings()
+	if err != nil {
+		return err
+	}
+	probes, err := h.core.ListProbes()
+	if err != nil {
+		return err
+	}
+
+	specs := []protocol.AgentProbeSpec{}
+	for _, p := range probes {
+		if !p.Enabled {
+			continue
+		}
+		if matcher.Matches(node.Group, node.Tags, p.Selector) {
+			specs = append(specs, protocol.AgentProbeSpec{
+				ID:          p.ID,
+				Kind:        p.Kind,
+				Target:      p.Target,
+				IntervalSec: p.IntervalSec,
+				TimeoutMs:   p.TimeoutMs,
+			})
+		}
+	}
+
+	return ac.sendJSON(protocol.ConfigSyncMessage{
+		Type:             "config.sync",
+		ConfigVersion:    node.ConfigVersion,
+		ReportIntervalMs: settings.ReportIntervalMs,
+		Probes:           specs,
+	})
+}
+
+func (h *Hub) SyncAllAgents() {
+	h.mu.RLock()
+	ids := make([]string, 0, len(h.agents))
+	for id := range h.agents {
+		ids = append(ids, id)
+	}
+	h.mu.RUnlock()
+
+	for _, id := range ids {
+		_ = h.PushConfigToNode(id)
+	}
+}
+
+// SnapshotNodes 合并 core.db 静态资产 + 内存热态 + 四态心跳状态机 + 月度周期流量账本。
+func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.NodeItem, error) {
+	nodes, err := h.core.ListNodes()
+	if err != nil {
+		return nil, err
+	}
+	settings, _ := h.core.GetSettings()
+	intervalSec := int64(settings.ReportIntervalMs / 1000)
+	if intervalSec < 1 {
+		intervalSec = 2
+	}
+	graceAfter := intervalSec * 3
+	offlineAfter := int64(15)
+	if offlineAfter < graceAfter*2 {
+		offlineAfter = graceAfter * 2
+	}
+	nowTime := time.Now()
+	now := nowTime.Unix()
+
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	for i := range nodes {
+		n := &nodes[i]
+		if hn, ok := h.hot[n.ID]; ok {
+			n.Live = hn.live
+			if hn.syncedVersion > 0 {
+				n.SyncedVersion = hn.syncedVersion
+			}
+			if hn.lastSeenAt > n.LastSeenAt {
+				n.LastSeenAt = hn.lastSeenAt
+			}
+		}
+
+		age := now - n.LastSeenAt
+		_, connected := h.agents[n.ID]
+		if n.MutedUntil > now && connected {
+			n.Status = "muted"
+		} else if connected && age <= graceAfter {
+			n.Status = "online"
+		} else if connected && age <= offlineAfter {
+			n.Status = "grace"
+		} else if n.LastSeenAt > 0 && age <= offlineAfter {
+			n.Status = "grace"
+		} else {
+			n.Status = "offline"
+		}
+
+		var periodIn, periodOut int64
+		if l, ok := h.ledgers[n.ID]; ok && l.Initialized && l.PeriodKey == traffic.PeriodKey(nowTime, n.TrafficResetDay) {
+			periodIn = l.AccIn
+			periodOut = l.AccOut
+		}
+		n.PeriodIn = periodIn
+		n.PeriodOut = periodOut
+		used, pct := traffic.ComputeQuota(
+			periodIn,
+			periodOut,
+			n.TrafficLimit,
+			n.TrafficLimitType,
+		)
+		n.QuotaUsed = used
+		n.QuotaPct = pct
+
+		if applyMask {
+			if maskIP {
+				n.IPv4 = maskIPv4(n.IPv4)
+				n.IPv6 = ""
+			}
+			if maskBilling {
+				n.BillingCycle = 0
+				n.Price = 0
+				n.Currency = ""
+				n.ExpiredAt = 0
+			}
+		}
+	}
+	return nodes, nil
+}
+
+func maskIPv4(ip string) string {
+	if ip == "" {
+		return ""
+	}
+	parts := make([]string, 0, 4)
+	cur := ""
+	for i := 0; i < len(ip); i++ {
+		if ip[i] == '.' {
+			parts = append(parts, cur)
+			cur = ""
+		} else {
+			cur += string(ip[i])
+		}
+	}
+	parts = append(parts, cur)
+	if len(parts) != 4 {
+		return ip
+	}
+	return parts[0] + ".xx.xx." + parts[3]
+}
+
+// ---------- /ws/stream 前端实时订阅（区分公开访客与已认证管理员） ----------
+
+func (h *Hub) RegisterStream(conn *websocket.Conn, authed bool) *StreamClient {
+	sc := &StreamClient{conn: conn, authed: authed}
+	h.mu.Lock()
+	h.streams[sc] = struct{}{}
+	h.mu.Unlock()
+	return sc
+}
+
+func (h *Hub) UnregisterStream(sc *StreamClient) {
+	h.mu.Lock()
+	delete(h.streams, sc)
+	h.mu.Unlock()
+}
+
+func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {
+	h.mu.RLock()
+	clients := make([]*StreamClient, 0, len(h.streams))
+	for c := range h.streams {
+		if requireAuthed && !c.authed {
+			continue
+		}
+		clients = append(clients, c)
+	}
+	h.mu.RUnlock()
+
+	for _, c := range clients {
+		if err := c.sendRaw(payload); err != nil {
+			h.UnregisterStream(c)
+			_ = c.conn.Close()
+		}
+	}
+}
+
+func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
+	patches := make([]protocol.StreamNodePatch, 0, len(nodes))
+	for _, n := range nodes {
+		patches = append(patches, protocol.StreamNodePatch{
+			ID:            n.ID,
+			Status:        n.Status,
+			QuotaUsed:     n.QuotaUsed,
+			QuotaPct:      n.QuotaPct,
+			PeriodIn:      n.PeriodIn,
+			PeriodOut:     n.PeriodOut,
+			SyncedVersion: n.SyncedVersion,
+			LastSeenAt:    n.LastSeenAt,
+			Live:          n.Live,
+		})
+	}
+	msg := protocol.StreamMessage{
+		Type:  "snapshot",
+		TS:    time.Now().Unix(),
+		Nodes: patches,
+	}
+	raw, err := json.Marshal(msg)
+	if err == nil {
+		h.broadcastFiltered(raw, false)
+	}
+}
+
+func (h *Hub) BroadcastAlert(ev protocol.AlertEvent) {
+	raw, err := json.Marshal(protocol.StreamMessage{
+		Type:  "alert",
+		Event: &ev,
+	})
+	if err == nil {
+		h.broadcastFiltered(raw, false)
+	}
+}
+
+// BroadcastAudit 仅向已登录认证的管理控制台订阅连接广播审计事件，防止向匿名访客泄漏后台操作记录。
+func (h *Hub) BroadcastAudit(item protocol.AuditLogItem) {
+	raw, err := json.Marshal(protocol.StreamMessage{
+		Type: "audit",
+		Item: &item,
+	})
+	if err == nil {
+		h.broadcastFiltered(raw, true)
+	}
+}

@@ -1,0 +1,244 @@
+// Beacon 前后端强类型统一契约
+// 与 Go 后端 internal/protocol/types.go 严格对齐字段名、单位（Unix 秒 / 字节 / 毫秒）与状态枚举。
+
+export interface ApiError {
+  code:
+    | "INVALID_ARGUMENT"
+    | "UNAUTHORIZED"
+    | "FORBIDDEN"
+    | "NOT_FOUND"
+    | "CONFLICT"
+    | "TOO_MANY_REQUESTS"
+    | "NOT_INITIALIZED"
+    | "INTERNAL_ERROR";
+  message: string;
+  field?: string;
+}
+
+export interface ApiResponse<T> {
+  ok: boolean;
+  data: T | null;
+  error: ApiError | null;
+}
+
+export type PublicViewMode = "minimal" | "spatial";
+export type NodeStatus = "online" | "grace" | "offline" | "muted";
+export type TrafficLimitType = "sum" | "max" | "min" | "up" | "down";
+export type ProbeKind = "icmp" | "tcp" | "http";
+export type AlertOperator = "gt" | "gte" | "lt" | "lte";
+export type ChannelKind = "telegram" | "webhook" | "email";
+export type AlertMetric =
+  | "offline"
+  | "cpu"
+  | "ram"
+  | "disk"
+  | "traffic_pct"
+  | "ping_loss"
+  | "ping_ms";
+
+export interface SiteSettings {
+  site_name: string;
+  description: string;
+  public_view_mode: PublicViewMode;
+  mask_ip_on_public: boolean;
+  mask_billing_on_public: boolean;
+  report_interval_ms: number;
+}
+
+export interface BootstrapPayload {
+  initialized: boolean;
+  authenticated: boolean;
+  username?: string;
+  site: SiteSettings;
+  version: string;
+}
+
+export interface SetupRequest {
+  username: string;
+  password: string;
+  site_name: string;
+  description?: string;
+  public_view_mode: PublicViewMode;
+}
+
+export interface SetupResult {
+  initialized: boolean;
+  authenticated: boolean;
+  username: string;
+  enroll_token: string;
+  site: SiteSettings;
+}
+
+export interface LiveSnapshot {
+  ts: number; // Unix 秒
+  cpu: number; // 0-100
+  ram_used: number; // 字节
+  disk_used: number; // 字节
+  net_in_bps: number; // 字节/秒
+  net_out_bps: number; // 字节/秒
+  net_total_in: number; // 字节
+  net_total_out: number; // 字节
+  load1: number;
+  uptime: number; // 秒
+}
+
+export interface NodeItem {
+  id: string;
+  name: string;
+  group: string;
+  tags: string[];
+  region: string;
+  os: string;
+  arch: string;
+  cpu_cores: number;
+  mem_total: number; // 字节
+  disk_total: number; // 字节
+  ipv4?: string;
+  ipv6?: string;
+  traffic_limit: number; // 字节，0 表示不限
+  traffic_limit_type: TrafficLimitType;
+  traffic_reset_day: number; // 1-28
+  quota_used: number; // 后端按月度账本与配额口径计算的已用字节
+  quota_pct: number; // 0-100+
+  period_in?: number; // 当前月度周期累计下行字节
+  period_out?: number; // 当前月度周期累计上行字节
+  billing_cycle?: number;
+  price?: number;
+  currency?: string;
+  expired_at?: number; // Unix 秒
+  status: NodeStatus;
+  config_version: number;
+  synced_version: number;
+  muted_until: number; // Unix 秒，0 表示未静默
+  last_seen_at: number; // Unix 秒
+  live: LiveSnapshot;
+}
+
+export interface MetricPoint {
+  ts: number; // Unix 秒
+  cpu: number;
+  ram_pct: number;
+  disk_pct: number;
+  net_in_bps: number;
+  net_out_bps: number;
+  load1: number;
+}
+
+export interface SelectorRule {
+  groups: string[];
+  tags: string[];
+}
+
+export interface ProbeTask {
+  id: string;
+  name: string;
+  kind: ProbeKind;
+  target: string;
+  interval_sec: number;
+  timeout_ms: number;
+  selector: SelectorRule;
+  enabled: boolean;
+  created_at: number;
+}
+
+export interface ProbeSeriesPoint {
+  ts: number;
+  latency_ms: number; // -1 表示超时丢包
+}
+
+export interface ProbeSeries {
+  task_id: string;
+  name: string;
+  kind: ProbeKind;
+  avg_ms: number;
+  loss_pct: number;
+  points: ProbeSeriesPoint[];
+}
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  operator: AlertOperator;
+  threshold: number;
+  duration_sec: number;
+  selector: SelectorRule;
+  channel_ids: string[];
+  notify_recovery: boolean;
+  enabled: boolean;
+}
+
+export interface AlertEvent {
+  id: string;
+  rule_id: string;
+  rule_name: string;
+  node_id: string;
+  node_name: string;
+  status: "firing" | "resolved";
+  value: number;
+  message: string;
+  started_at: number;
+  resolved_at: number;
+}
+
+export interface ChannelConfig {
+  webhook_url?: string;
+  webhook_secret?: string;
+  bot_token?: string;
+  chat_id?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_user?: string;
+  smtp_pass?: string;
+  from_addr?: string;
+  to_addr?: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  target_hint: string;
+  enabled: boolean;
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  summary: string;
+  created_at: number;
+}
+
+export interface TimelineItem {
+  id: string;
+  kind: "alert" | "audit";
+  title: string;
+  detail: string;
+  severity: "info" | "warn" | "danger" | "ok";
+  ts: number;
+}
+
+export type WsStreamMessage =
+  | {
+      type: "snapshot";
+      ts: number;
+      nodes: Array<
+        Pick<
+          NodeItem,
+          | "id"
+          | "status"
+          | "quota_used"
+          | "quota_pct"
+          | "period_in"
+          | "period_out"
+          | "synced_version"
+          | "last_seen_at"
+          | "live"
+        >
+      >;
+    }
+  | { type: "alert"; event: AlertEvent }
+  | { type: "audit"; item: AuditLogItem };

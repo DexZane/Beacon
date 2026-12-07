@@ -1,0 +1,1233 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"beacon/internal/hub"
+	"beacon/internal/matcher"
+	"beacon/internal/protocol"
+	"beacon/internal/store/core"
+	"beacon/internal/store/ts"
+)
+
+const (
+	sessionCookieName = "beacon_admin_session"
+	sessionTTL        = 10 * 365 * 24 * time.Hour
+	appVersion        = "v1.0.0"
+)
+
+var agentWSUpgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool { return true },
+}
+
+var streamWSUpgrader = websocket.Upgrader{
+	CheckOrigin: isSameOriginRequest,
+}
+
+type loginAttempt struct {
+	failures    int
+	firstFailAt time.Time
+	lockedUntil time.Time
+}
+
+type loginRateLimiter struct {
+	mu       sync.Mutex
+	attempts map[string]*loginAttempt
+}
+
+func newLoginRateLimiter() *loginRateLimiter {
+	return &loginRateLimiter{
+		attempts: make(map[string]*loginAttempt),
+	}
+}
+
+func (l *loginRateLimiter) allow(ip string, now time.Time) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	att, ok := l.attempts[ip]
+	if !ok {
+		return true, 0
+	}
+	if now.Before(att.lockedUntil) {
+		sec := int(att.lockedUntil.Sub(now).Seconds()) + 1
+		return false, sec
+	}
+	if now.Sub(att.firstFailAt) > 60*time.Second {
+		delete(l.attempts, ip)
+	}
+	return true, 0
+}
+
+func (l *loginRateLimiter) recordFailure(ip string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	att, ok := l.attempts[ip]
+	if !ok || now.Sub(att.firstFailAt) > 60*time.Second {
+		att = &loginAttempt{firstFailAt: now}
+		l.attempts[ip] = att
+	}
+	att.failures++
+	if att.failures >= 5 {
+		att.lockedUntil = now.Add(60 * time.Second)
+	}
+}
+
+func (l *loginRateLimiter) reset(ip string) {
+	l.mu.Lock()
+	delete(l.attempts, ip)
+	l.mu.Unlock()
+}
+
+type Server struct {
+	core         *core.Store
+	ts           *ts.Store
+	hub          *hub.Hub
+	webDir       string
+	embeddedWeb  fs.FS
+	loginLimiter *loginRateLimiter
+	mux          *http.ServeMux
+}
+
+func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWeb ...fs.FS) *Server {
+	var emb fs.FS
+	if len(embeddedWeb) > 0 {
+		emb = embeddedWeb[0]
+	}
+	s := &Server{
+		core:         c,
+		ts:           t,
+		hub:          h,
+		webDir:       webDir,
+		embeddedWeb:  emb,
+		loginLimiter: newLoginRateLimiter(),
+		mux:          http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 管理端与所有写操作强制同源 Origin 校验（满足 beacon.md §6.4 安全基线）
+		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+			if !isSameOriginRequest(r) {
+				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "跨站写请求被拒绝（Origin 校验未通过）")
+				return
+			}
+		}
+		// 系统首次初始化门禁：未初始化前非 bootstrap / setup 接口统一返回 503 NOT_INITIALIZED
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") &&
+			r.URL.Path != "/api/v1/bootstrap" &&
+			r.URL.Path != "/api/v1/setup" {
+			initOK, err := s.core.IsInitialized()
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+				return
+			}
+			if !initOK {
+				writeErr(w, http.StatusServiceUnavailable, protocol.ErrNotInitialized, "系统尚未完成首次初始化，请先访问 /setup 完成配置")
+				return
+			}
+		}
+		s.mux.ServeHTTP(w, r)
+	})
+}
+
+func isMutatingMethod(m string) bool {
+	return m == http.MethodPost || m == http.MethodPatch || m == http.MethodPut || m == http.MethodDelete
+}
+
+func isSameOriginRequest(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		ref := strings.TrimSpace(r.Header.Get("Referer"))
+		if ref == "" {
+			// 非浏览器直连调用（无 Origin/Referer）允许通过，仍受同源 Cookie 鉴权保护
+			return true
+		}
+		u, err := url.Parse(ref)
+		if err != nil {
+			return false
+		}
+		return equalHost(u.Host, r.Host)
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return equalHost(u.Host, r.Host)
+}
+
+func equalHost(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	// 本地开发 Vite 代理场景兼容 localhost <-> 127.0.0.1
+	ah := a
+	if h, _, err := net.SplitHostPort(a); err == nil {
+		ah = h
+	}
+	bh := b
+	if h, _, err := net.SplitHostPort(b); err == nil {
+		bh = h
+	}
+	isLoopA := ah == "localhost" || ah == "127.0.0.1"
+	isLoopB := bh == "localhost" || bh == "127.0.0.1"
+	return isLoopA && isLoopB
+}
+
+func isHTTPSRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func clientIP(r *http.Request) string {
+	if ip, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && ip != "" {
+		return ip
+	}
+	return r.RemoteAddr
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(sessionTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) registerRoutes() {
+	// 引导、初始化与认证
+	s.mux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
+	s.mux.HandleFunc("POST /api/v1/setup", s.handleSetup)
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
+
+	// 节点观测与控制
+	s.mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.handleGetNode)
+	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.handleNodeMetrics)
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.handleNodeProbes)
+	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuth(s.handleNodeTimeline))
+	s.mux.HandleFunc("PATCH /api/v1/nodes/batch", s.requireAuth(s.handleNodesBatch))
+	s.mux.HandleFunc("POST /api/v1/nodes/install-script", s.requireAuth(s.handleInstallScript))
+	s.mux.HandleFunc("GET /api/v1/nodes/enroll-token", s.requireAuth(s.handleGetEnrollToken))
+	s.mux.HandleFunc("POST /api/v1/nodes/enroll-token/rotate", s.requireAuth(s.handleRotateEnrollToken))
+
+	// 声明式探测任务
+	s.mux.HandleFunc("GET /api/v1/probes", s.handleListProbes)
+	s.mux.HandleFunc("POST /api/v1/probes", s.requireAuth(s.handleCreateProbe))
+	s.mux.HandleFunc("PATCH /api/v1/probes/{id}", s.requireAuth(s.handlePatchProbe))
+	s.mux.HandleFunc("DELETE /api/v1/probes/{id}", s.requireAuth(s.handleDeleteProbe))
+
+	// 告警规则、渠道与事件
+	s.mux.HandleFunc("GET /api/v1/alerts/rules", s.requireAuth(s.handleListAlertRules))
+	s.mux.HandleFunc("POST /api/v1/alerts/rules", s.requireAuth(s.handleCreateAlertRule))
+	s.mux.HandleFunc("PATCH /api/v1/alerts/rules/{id}", s.requireAuth(s.handlePatchAlertRule))
+	s.mux.HandleFunc("DELETE /api/v1/alerts/rules/{id}", s.requireAuth(s.handleDeleteAlertRule))
+
+	s.mux.HandleFunc("GET /api/v1/alerts/channels", s.requireAuth(s.handleListChannels))
+	s.mux.HandleFunc("POST /api/v1/alerts/channels", s.requireAuth(s.handleCreateChannel))
+	s.mux.HandleFunc("PATCH /api/v1/alerts/channels/{id}", s.requireAuth(s.handlePatchChannel))
+	s.mux.HandleFunc("DELETE /api/v1/alerts/channels/{id}", s.requireAuth(s.handleDeleteChannel))
+	s.mux.HandleFunc("POST /api/v1/alerts/channels/{id}/test", s.requireAuth(s.handleTestChannel))
+
+	s.mux.HandleFunc("GET /api/v1/alerts/events", s.handleListAlertEvents)
+	s.mux.HandleFunc("POST /api/v1/alerts/events/{id}/resolve", s.requireAuth(s.handleResolveAlertEvent))
+
+	// 审计日志与系统设置
+	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
+	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
+
+	// WebSocket 通道
+	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
+	s.mux.HandleFunc("/ws/stream", s.handleStreamWS)
+
+	// 前端 SPA 静态托管（优先本地 -web 覆盖目录，默认回退内嵌 embed.FS）
+	s.mux.HandleFunc("/", s.handleSPA)
+}
+
+func (s *Server) currentActor(r *http.Request) (string, bool) {
+	ck, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return "", false
+	}
+	return s.core.ValidateSession(ck.Value)
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.currentActor(r); !ok {
+			writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "请先登录管理控制台")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) recordAudit(actor, action, targetType, targetID, summary string) {
+	item, err := s.core.AppendAudit(actor, action, targetType, targetID, summary)
+	if err == nil {
+		s.hub.BroadcastAudit(item)
+	}
+}
+
+// ---------- 引导、首次初始化与认证 ----------
+
+func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	initOK, err := s.core.IsInitialized()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	site, err := s.core.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	username, authed := s.currentActor(r)
+	if !initOK {
+		authed = false
+		username = ""
+	}
+	writeOK(w, http.StatusOK, protocol.BootstrapPayload{
+		Initialized:   initOK,
+		Authenticated: authed,
+		Username:      username,
+		Site:          site,
+		Version:       appVersion,
+	})
+}
+
+func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	var req protocol.SetupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求体 JSON 格式无效")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "管理员账号不能为空", "username")
+		return
+	}
+	if len(req.Password) < 8 {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "管理员密码长度至少 8 位", "password")
+		return
+	}
+
+	sessionToken, enrollToken, site, err := s.core.SetupInitialSystem(req, sessionTTL)
+	if errors.Is(err, core.ErrAlreadyInitialized) {
+		writeErr(w, http.StatusConflict, protocol.ErrConflict, "系统已完成初始化，不可重复执行")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+
+	s.setSessionCookie(w, r, sessionToken)
+	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
+	writeOK(w, http.StatusCreated, map[string]any{
+		"initialized":   true,
+		"authenticated": true,
+		"username":      req.Username,
+		"enroll_token":  enrollToken,
+		"site":          site,
+	})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	now := time.Now()
+	if allowed, retrySec := s.loginLimiter.allow(ip, now); !allowed {
+		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("登录尝试过于频繁，请 %d 秒后再试", retrySec))
+		return
+	}
+
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求体 JSON 格式无效")
+		return
+	}
+	username := strings.TrimSpace(body.Username)
+	ok, err := s.core.VerifyLogin(username, body.Password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if !ok {
+		s.loginLimiter.recordFailure(ip, now)
+		writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "管理员账号或密码错误")
+		return
+	}
+
+	s.loginLimiter.reset(ip)
+	token, err := s.core.CreateSession(username, sessionTTL)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.setSessionCookie(w, r, token)
+	s.recordAudit(username, "auth.login", "auth", username, fmt.Sprintf("管理员 %s 登录控制面", username))
+	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	if ck, err := r.Cookie(sessionCookieName); err == nil {
+		_ = s.core.DeleteSession(ck.Value)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+	if actor != "" {
+		s.recordAudit(actor, "auth.logout", "auth", actor, "管理员退出登录并清除会话 Cookie")
+	}
+	writeOK(w, http.StatusOK, map[string]bool{"authenticated": false})
+}
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var body struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求体 JSON 格式无效")
+		return
+	}
+	if len(body.NewPassword) < 8 {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "新密码长度至少 8 位", "new_password")
+		return
+	}
+	var curSession string
+	if ck, err := r.Cookie(sessionCookieName); err == nil {
+		curSession = ck.Value
+	}
+	if err := s.core.ChangePassword(actor, body.OldPassword, body.NewPassword, curSession); err != nil {
+		if errors.Is(err, core.ErrInvalidCredentials) {
+			writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "当前密码不正确", "old_password")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")
+	writeOK(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// ---------- 节点接口 ----------
+
+func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	_, authed := s.currentActor(r)
+	site, _ := s.core.GetSettings()
+	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, nodes)
+}
+
+func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, authed := s.currentActor(r)
+	site, _ := s.core.GetSettings()
+	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	var target *protocol.NodeItem
+	for i := range nodes {
+		if nodes[i].ID == id {
+			target = &nodes[i]
+			break
+		}
+	}
+	if target == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+
+	allProbes, _ := s.core.ListProbes()
+	matchedProbes := []protocol.ProbeTask{}
+	for _, p := range allProbes {
+		if matcher.Matches(target.Group, target.Tags, p.Selector) {
+			matchedProbes = append(matchedProbes, p)
+		}
+	}
+
+	matchedRules := []protocol.AlertRule{}
+	if authed {
+		allRules, _ := s.core.ListAlertRules()
+		for _, rule := range allRules {
+			if matcher.Matches(target.Group, target.Tags, rule.Selector) {
+				matchedRules = append(matchedRules, rule)
+			}
+		}
+	}
+
+	writeOK(w, http.StatusOK, map[string]any{
+		"node":   target,
+		"probes": matchedProbes,
+		"rules":  matchedRules,
+	})
+}
+
+func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	s.hub.EvictNode(id)
+	if err := s.core.DeleteNode(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "node.delete", "node", id, fmt.Sprintf("移除节点资产 %s (%s)", node.Name, id))
+	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	now := time.Now().Unix()
+	toTS := queryInt64(r, "to", now)
+	fromTS := queryInt64(r, "from", toTS-4*3600)
+	stepSec := queryInt64(r, "step", 0)
+
+	pts, err := s.ts.QueryMetrics(id, node.MemTotal, node.DiskTotal, fromTS, toTS, stepSec)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, pts)
+}
+
+func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	now := time.Now().Unix()
+	toTS := queryInt64(r, "to", now)
+	fromTS := queryInt64(r, "from", toTS-4*3600)
+	taskFilter := r.URL.Query().Get("task_id")
+
+	allProbes, _ := s.core.ListProbes()
+	series := []protocol.ProbeSeries{}
+	for _, p := range allProbes {
+		if taskFilter != "" && p.ID != taskFilter {
+			continue
+		}
+		if !matcher.Matches(node.Group, node.Tags, p.Selector) {
+			continue
+		}
+		pts, avg, loss, err := s.ts.QueryProbes(id, p.ID, fromTS, toTS)
+		if err != nil {
+			continue
+		}
+		series = append(series, protocol.ProbeSeries{
+			TaskID:  p.ID,
+			Name:    p.Name,
+			Kind:    p.Kind,
+			AvgMs:   avg,
+			LossPct: loss,
+			Points:  pts,
+		})
+	}
+	writeOK(w, http.StatusOK, series)
+}
+
+func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	limit := int(queryInt64(r, "limit", 50))
+	events, _ := s.core.ListAlertEvents(limit)
+	audits, _ := s.core.ListAuditLogs(limit)
+
+	items := []protocol.TimelineItem{}
+	for _, ev := range events {
+		if ev.NodeID != id {
+			continue
+		}
+		sev := "ok"
+		tsVal := ev.StartedAt
+		if ev.Status == "firing" {
+			sev = "danger"
+		} else if ev.ResolvedAt > 0 {
+			tsVal = ev.ResolvedAt
+		}
+		items = append(items, protocol.TimelineItem{
+			ID:       ev.ID,
+			Kind:     "alert",
+			Title:    ev.RuleName,
+			Detail:   ev.Message,
+			Severity: sev,
+			TS:       tsVal,
+		})
+	}
+	for _, a := range audits {
+		if a.TargetID != id && !strings.Contains(a.Summary, node.Name) {
+			continue
+		}
+		items = append(items, protocol.TimelineItem{
+			ID:       fmt.Sprintf("audit-%d", a.ID),
+			Kind:     "audit",
+			Title:    "操作审计 · " + a.Action,
+			Detail:   a.Actor + ": " + a.Summary,
+			Severity: "info",
+			TS:       a.CreatedAt,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].TS > items[j].TS })
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	writeOK(w, http.StatusOK, items)
+}
+
+func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var patch core.NodeBatchPatch
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "参数格式错误")
+		return
+	}
+	if len(patch.IDs) == 0 {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "ids 不能为空", "ids")
+		return
+	}
+	if err := s.core.BatchUpdateNodes(patch); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if patch.Group != nil || patch.Tags != nil {
+		for _, id := range patch.IDs {
+			_ = s.hub.PushConfigToNode(id)
+		}
+	}
+	s.recordAudit(actor, "node.batch_update", "node", strings.Join(patch.IDs, ","), fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs)))
+	writeOK(w, http.StatusOK, map[string]int{"updated": len(patch.IDs)})
+}
+
+func (s *Server) handleGetEnrollToken(w http.ResponseWriter, r *http.Request) {
+	tok, err := s.core.GetOrCreateEnrollToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, map[string]string{"enroll_token": tok})
+}
+
+func (s *Server) handleRotateEnrollToken(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	tok, err := s.core.RotateEnrollToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "token.rotate", "enroll_token", "active", "轮换 Agent 注册密钥并吊销旧注册令牌")
+	writeOK(w, http.StatusOK, map[string]string{"enroll_token": tok})
+}
+
+func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ServerURL string   `json:"server_url"`
+		Group     string   `json:"group"`
+		Tags      []string `json:"tags"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	tok, err := s.core.GetOrCreateEnrollToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	srv := strings.TrimSpace(body.ServerURL)
+	if srv == "" {
+		scheme := "http"
+		if isHTTPSRequest(r) {
+			scheme = "https"
+		}
+		srv = fmt.Sprintf("%s://%s", scheme, r.Host)
+	}
+	grp := strings.TrimSpace(body.Group)
+	if grp == "" {
+		grp = "default"
+	}
+	var cleanTags []string
+	for _, t := range body.Tags {
+		if ts := strings.TrimSpace(t); ts != "" {
+			cleanTags = append(cleanTags, ts)
+		}
+	}
+	tagArg := ""
+	if len(cleanTags) > 0 {
+		tagArg = " -tags " + strings.Join(cleanTags, ",")
+	}
+	cmd := fmt.Sprintf("./bin/beacon-agent -server %s -token %s -group %s%s", srv, tok, grp, tagArg)
+	writeOK(w, http.StatusOK, map[string]string{
+		"command":      cmd,
+		"enroll_token": tok,
+	})
+}
+
+// ---------- 探测任务 ----------
+
+func (s *Server) handleListProbes(w http.ResponseWriter, r *http.Request) {
+	probes, err := s.core.ListProbes()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, probes)
+}
+
+func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var body protocol.ProbeTask
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	body.Target = strings.TrimSpace(body.Target)
+	if body.Name == "" || body.Target == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "任务名称和探测目标必填")
+		return
+	}
+	switch strings.ToLower(body.Kind) {
+	case "icmp", "tcp", "http":
+		body.Kind = strings.ToLower(body.Kind)
+	default:
+		body.Kind = "tcp"
+	}
+	body.ID = "probe-" + core.RandomHex(5)
+	body.Enabled = true
+	body.CreatedAt = time.Now().Unix()
+
+	if err := s.core.CreateProbe(body); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	_ = s.core.BumpAllConfigVersions()
+	s.hub.SyncAllAgents()
+	s.recordAudit(actor, "probe.create", "probe", body.ID, fmt.Sprintf("新增 %s 探测任务 %s (%s)", strings.ToUpper(body.Kind), body.Name, body.Target))
+	writeOK(w, http.StatusCreated, body)
+}
+
+func (s *Server) handlePatchProbe(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "缺少 enabled 字段")
+		return
+	}
+	if err := s.core.SetProbeEnabled(id, *body.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	_ = s.core.BumpAllConfigVersions()
+	s.hub.SyncAllAgents()
+	s.recordAudit(actor, "probe.patch", "probe", id, fmt.Sprintf("切换探测任务 %s 启用状态为 %v", id, *body.Enabled))
+	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
+}
+
+func (s *Server) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	if err := s.core.DeleteProbe(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	_ = s.core.BumpAllConfigVersions()
+	s.hub.SyncAllAgents()
+	s.recordAudit(actor, "probe.delete", "probe", id, fmt.Sprintf("删除探测任务 %s", id))
+	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+// ---------- 告警规则、通知渠道与事件 ----------
+
+func (s *Server) handleListAlertRules(w http.ResponseWriter, r *http.Request) {
+	rules, err := s.core.ListAlertRules()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, rules)
+}
+
+func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var rule protocol.AlertRule
+	if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	rule.Name = strings.TrimSpace(rule.Name)
+	if rule.Name == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "规则名称必填", "name")
+		return
+	}
+	switch rule.Metric {
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms":
+	default:
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的告警指标类型", "metric")
+		return
+	}
+	switch rule.Operator {
+	case "gt", "gte", "lt", "lte":
+	default:
+		rule.Operator = "gte"
+	}
+	if rule.DurationSec <= 0 {
+		rule.DurationSec = 30
+	}
+	rule.ID = "rule-" + core.RandomHex(5)
+	rule.Enabled = true
+
+	if err := s.core.CreateAlertRule(rule); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.rule_create", "alert_rule", rule.ID, fmt.Sprintf("新增告警规则 %s (%s %s %.1f)", rule.Name, rule.Metric, rule.Operator, rule.Threshold))
+	writeOK(w, http.StatusCreated, rule)
+}
+
+func (s *Server) handlePatchAlertRule(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "缺少 enabled 字段")
+		return
+	}
+	if err := s.core.SetAlertRuleEnabled(id, *body.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.rule_patch", "alert_rule", id, fmt.Sprintf("切换告警规则 %s 状态为 %v", id, *body.Enabled))
+	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
+}
+
+func (s *Server) handleDeleteAlertRule(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	if err := s.core.DeleteAlertRule(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.rule_delete", "alert_rule", id, fmt.Sprintf("删除告警规则 %s", id))
+	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request) {
+	chs, err := s.core.ListChannels()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, chs)
+}
+
+func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var body struct {
+		Name   string                 `json:"name"`
+		Kind   string                 `json:"kind"`
+		Config protocol.ChannelConfig `json:"config"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	body.Name = strings.TrimSpace(body.Name)
+	body.Kind = strings.ToLower(strings.TrimSpace(body.Kind))
+	if body.Name == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "渠道名称不能为空", "name")
+		return
+	}
+	switch body.Kind {
+	case "webhook":
+		if strings.TrimSpace(body.Config.WebhookURL) == "" {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "Webhook URL 不能为空", "webhook_url")
+			return
+		}
+	case "telegram":
+		if strings.TrimSpace(body.Config.BotToken) == "" || strings.TrimSpace(body.Config.ChatID) == "" {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "Telegram Bot Token 与 Chat ID 必填")
+			return
+		}
+	case "email":
+		if strings.TrimSpace(body.Config.SMTPHost) == "" || strings.TrimSpace(body.Config.ToAddr) == "" {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "SMTP 主机与收件人邮箱必填")
+			return
+		}
+	default:
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的通知渠道类型", "kind")
+		return
+	}
+
+	ch, err := s.core.CreateChannel(body.Name, body.Kind, body.Config)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.channel_create", "channel", ch.ID, fmt.Sprintf("新增 %s 通知渠道 %s", strings.ToUpper(ch.Kind), ch.Name))
+	writeOK(w, http.StatusCreated, ch)
+}
+
+func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "缺少 enabled 字段")
+		return
+	}
+	if err := s.core.SetChannelEnabled(id, *body.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.channel_patch", "channel", id, fmt.Sprintf("切换通知渠道 %s 状态为 %v", id, *body.Enabled))
+	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
+}
+
+func (s *Server) handleDeleteChannel(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	if err := s.core.DeleteChannel(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "alert.channel_delete", "channel", id, fmt.Sprintf("删除通知渠道 %s", id))
+	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	rec, err := s.core.GetChannelWithConfig(id)
+	if err != nil || rec == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "通知渠道不存在")
+		return
+	}
+	testEv := protocol.AlertEvent{
+		ID:        "evt-test-" + core.RandomHex(4),
+		RuleID:    "rule-test",
+		RuleName:  "渠道连通性测试",
+		NodeID:    "control-plane",
+		NodeName:  "Beacon 控制面",
+		Status:    "firing",
+		Value:     1,
+		Message:   fmt.Sprintf("管理员 %s 发起的通知渠道连通性验证消息", actor),
+		StartedAt: time.Now().Unix(),
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	if err := s.hub.Alerts().Notifier().Send(ctx, *rec, testEv); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, fmt.Sprintf("通知发送失败: %v", err))
+		return
+	}
+	s.recordAudit(actor, "alert.channel_test", "channel", id, fmt.Sprintf("测试通知渠道 %s 发送成功", rec.Name))
+	writeOK(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
+	limit := int(queryInt64(r, "limit", 50))
+	evs, err := s.core.ListAlertEvents(limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, evs)
+}
+
+func (s *Server) handleResolveAlertEvent(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	if err := s.core.ResolveAlertEvent(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.hub.Alerts().AcknowledgeManualResolve(id)
+	s.recordAudit(actor, "alert.resolve", "alert_event", id, fmt.Sprintf("人工确认并关闭告警事件 %s", id))
+	writeOK(w, http.StatusOK, map[string]string{"id": id, "status": "resolved"})
+}
+
+// ---------- 审计与设置 ----------
+
+func (s *Server) handleListAudits(w http.ResponseWriter, r *http.Request) {
+	limit := int(queryInt64(r, "limit", 100))
+	logs, err := s.core.ListAuditLogs(limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, logs)
+}
+
+func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	cur, err := s.core.GetSettings()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	var patch map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	if v, ok := patch["site_name"].(string); ok && strings.TrimSpace(v) != "" {
+		cur.SiteName = strings.TrimSpace(v)
+	}
+	if v, ok := patch["description"].(string); ok {
+		cur.Description = v
+	}
+	if v, ok := patch["public_view_mode"].(string); ok && (v == "minimal" || v == "spatial") {
+		cur.PublicViewMode = v
+	}
+	if v, ok := patch["mask_ip_on_public"].(bool); ok {
+		cur.MaskIPOnPublic = v
+	}
+	if v, ok := patch["mask_billing_on_public"].(bool); ok {
+		cur.MaskBillingOnPublic = v
+	}
+	if v, ok := patch["report_interval_ms"].(float64); ok && v >= 1000 && v <= 60000 {
+		cur.ReportIntervalMs = int(v)
+	}
+	if err := s.core.SaveSettings(cur); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.hub.SyncAllAgents()
+	s.recordAudit(actor, "settings.patch", "settings", "site", fmt.Sprintf("更新站点配置（%s）", cur.SiteName))
+	writeOK(w, http.StatusOK, cur)
+}
+
+// ---------- WebSocket 通道 ----------
+
+func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
+	initOK, err := s.core.IsInitialized()
+	if err != nil || !initOK {
+		http.Error(w, "control plane not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	conn, err := agentWSUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	var hello protocol.AgentHello
+	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "agent.hello" {
+		return
+	}
+
+	remoteIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+	var nodeID string
+	var issuedToken string
+
+	if hello.NodeToken != "" {
+		n, err := s.core.FindNodeByToken(hello.NodeToken)
+		if err != nil || n == nil {
+			return
+		}
+		nodeID = n.ID
+		_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
+	} else if s.core.ValidateEnrollToken(hello.EnrollToken) {
+		n, rawToken, err := s.core.EnrollNode(hello, remoteIP)
+		if err != nil {
+			return
+		}
+		nodeID = n.ID
+		issuedToken = rawToken
+		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))
+	} else {
+		return
+	}
+
+	_ = conn.WriteJSON(protocol.AgentWelcome{
+		Type:      "agent.welcome",
+		NodeID:    nodeID,
+		NodeToken: issuedToken,
+	})
+
+	s.hub.RegisterAgent(nodeID, conn)
+	defer s.hub.UnregisterAgent(nodeID, conn)
+
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		var rep protocol.TelemetryReport
+		if err := conn.ReadJSON(&rep); err != nil {
+			return
+		}
+		if rep.Type == "telemetry.report" {
+			s.hub.HandleTelemetry(nodeID, rep)
+		}
+	}
+}
+
+func (s *Server) handleStreamWS(w http.ResponseWriter, r *http.Request) {
+	_, authed := s.currentActor(r)
+	conn, err := streamWSUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	client := s.hub.RegisterStream(conn, authed)
+	defer s.hub.UnregisterStream(client)
+
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+	}
+}
+
+// ---------- SPA 静态文件托管（支持外部目录覆盖与单二进制 embed.FS 回退） ----------
+
+func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "接口不存在")
+		return
+	}
+
+	// 1. 若用户显式指定了本地静态目录且存在 index.html，则优先从文件系统托管（便于开发调试）
+	if s.webDir != "" {
+		indexPath := filepath.Join(s.webDir, "index.html")
+		if _, err := os.Stat(indexPath); err == nil {
+			rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+			if rel != "" {
+				candidate := filepath.Join(s.webDir, filepath.FromSlash(rel))
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					http.ServeFile(w, r, candidate)
+					return
+				}
+			}
+			http.ServeFile(w, r, indexPath)
+			return
+		}
+	}
+
+	// 2. 单二进制零依赖模式：从内嵌的 embed.FS 提供构建产物与 SPA 路由回退
+	if s.embeddedWeb != nil {
+		rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if rel != "" {
+			if f, err := s.embeddedWeb.Open(rel); err == nil {
+				stat, statErr := f.Stat()
+				_ = f.Close()
+				if statErr == nil && !stat.IsDir() {
+					serveEmbeddedFile(w, r, s.embeddedWeb, rel)
+					return
+				}
+			}
+		}
+		if _, err := fs.Stat(s.embeddedWeb, "index.html"); err == nil {
+			serveEmbeddedFile(w, r, s.embeddedWeb, "index.html")
+			return
+		}
+	}
+
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("Beacon Control Plane API running."))
+}
+
+func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if ctype := mime.TypeByExtension(path.Ext(name)); ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, stat.Name(), stat.ModTime(), rs)
+		return
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		http.Error(w, "read embedded asset failed", http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, stat.Name(), stat.ModTime(), strings.NewReader(string(data)))
+}
+
+func queryInt64(r *http.Request, key string, fallback int64) int64 {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return fallback
+	}
+	return v
+}

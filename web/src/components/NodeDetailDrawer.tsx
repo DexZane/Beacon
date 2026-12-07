@@ -1,0 +1,765 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  BadgeCheck,
+  BellOff,
+  Clock,
+  Cpu,
+  HardDrive,
+  Network,
+  Radar,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type {
+  AlertEvent,
+  AlertRule,
+  AuditLogItem,
+  MetricPoint,
+  NodeItem,
+  ProbeSeries,
+  ProbeTask,
+  TimelineItem,
+} from "../types/contract";
+import {
+  fetchNodeMetrics,
+  fetchNodeProbes,
+  fetchNodeTimeline,
+} from "../api/client";
+import {
+  formatBytes,
+  formatDateTime,
+  formatUptime,
+  matchesSelector,
+  trafficTypeLabel,
+} from "../utils/format";
+import { AreaChart } from "./AreaChart";
+
+interface NodeDetailDrawerProps {
+  node: NodeItem | null;
+  probes: ProbeTask[];
+  rules: AlertRule[];
+  events: AlertEvent[];
+  audits: AuditLogItem[];
+  readOnly?: boolean;
+  maskIp?: boolean;
+  onClose: () => void;
+  onToggleMute: (nodeId: string) => void;
+  onDeleteNode?: (nodeId: string) => void;
+}
+
+type DetailTab = "realtime" | "history" | "probes" | "policies" | "timeline";
+
+function operatorSymbol(op: string): string {
+  switch (op) {
+    case "gt":
+      return ">";
+    case "lt":
+      return "<";
+    case "lte":
+      return "≤";
+    default:
+      return "≥";
+  }
+}
+
+export function NodeDetailDrawer({
+  node,
+  probes,
+  rules,
+  events,
+  audits,
+  readOnly = false,
+  maskIp = false,
+  onClose,
+  onToggleMute,
+  onDeleteNode,
+}: NodeDetailDrawerProps) {
+  const [tab, setTab] = useState<DetailTab>("realtime");
+  const [hours, setHours] = useState<1 | 4 | 24>(4);
+  const [loadMetric, setLoadMetric] = useState<"cpu" | "ram" | "disk" | "net">("cpu");
+  const [metricHistory, setMetricHistory] = useState<MetricPoint[]>([]);
+  const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
+  const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
+
+  useEffect(() => {
+    setTab("realtime");
+  }, [node?.id, readOnly]);
+
+  useEffect(() => {
+    if (!node) {
+      setMetricHistory([]);
+      setProbeSeries([]);
+      setRemoteTimeline(null);
+      return;
+    }
+    let cancelled = false;
+    const toTS = Math.floor(Date.now() / 1000);
+    const fromTS = toTS - hours * 3600;
+
+    fetchNodeMetrics(node.id, fromTS, toTS)
+      .then((pts) => {
+        if (!cancelled) setMetricHistory(pts ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setMetricHistory([]);
+      });
+
+    fetchNodeProbes(node.id, fromTS, toTS)
+      .then((series) => {
+        if (!cancelled) setProbeSeries(series ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setProbeSeries([]);
+      });
+
+    if (!readOnly) {
+      fetchNodeTimeline(node.id, 50)
+        .then((items) => {
+          if (!cancelled) setRemoteTimeline(items ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteTimeline(null);
+        });
+    } else {
+      setRemoteTimeline(null);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [node?.id, hours, readOnly]);
+
+  const matchedProbes = useMemo(
+    () => (node ? probes.filter((p) => matchesSelector(node, p.selector)) : []),
+    [node, probes],
+  );
+  const matchedRules = useMemo(
+    () => (node ? rules.filter((r) => matchesSelector(node, r.selector)) : []),
+    [node, rules],
+  );
+
+  const timeline = useMemo<TimelineItem[]>(() => {
+    if (!node) return [];
+    if (remoteTimeline !== null) return remoteTimeline;
+    const nodeEvents: TimelineItem[] = events
+      .filter((e) => e.node_id === node.id)
+      .map((e) => ({
+        id: e.id,
+        kind: "alert",
+        title: e.rule_name,
+        detail: e.message,
+        severity: e.status === "firing" ? "danger" : "ok",
+        ts: e.status === "resolved" && e.resolved_at ? e.resolved_at : e.started_at,
+      }));
+    const nodeAudits: TimelineItem[] = audits
+      .filter((a) => a.target_id === node.id || a.summary.includes(node.name))
+      .map((a) => ({
+        id: `audit-${a.id}`,
+        kind: "audit",
+        title: `操作审计 · ${a.action}`,
+        detail: `${a.actor}: ${a.summary}`,
+        severity: "info",
+        ts: a.created_at,
+      }));
+    return [...nodeEvents, ...nodeAudits].sort((a, b) => b.ts - a.ts);
+  }, [node, remoteTimeline, events, audits]);
+
+  const ramPct =
+    node && node.mem_total > 0 ? (node.live.ram_used / node.mem_total) * 100 : 0;
+  const diskPct =
+    node && node.disk_total > 0 ? (node.live.disk_used / node.disk_total) * 100 : 0;
+  const isMuted = node
+    ? node.status === "muted" || node.muted_until > Math.floor(Date.now() / 1000)
+    : false;
+  const displayIp = node
+    ? maskIp
+      ? node.ipv4
+        ? node.ipv4.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)/, "$1.xx.xx.$4")
+        : "--"
+      : node.ipv4 || "--"
+    : "--";
+
+  return (
+    <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent
+        side="right"
+        className="w-full gap-0 p-0 sm:max-w-[760px]"
+      >
+        {node && (
+          <>
+            {/* 头部资产概要 */}
+            <SheetHeader className="shrink-0 border-b border-border bg-background px-6 pt-5 pb-4 pr-12">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="rounded bg-surface font-mono-num">
+                      {node.region}
+                    </Badge>
+                    <SheetTitle className="truncate text-xl font-bold tracking-tight">
+                      {node.name}
+                    </SheetTitle>
+                    <Badge
+                      variant="secondary"
+                      className={`rounded-full font-medium ${
+                        isMuted
+                          ? "bg-surface-dim text-text-secondary"
+                          : node.status === "online"
+                            ? "bg-success/10 text-success"
+                            : node.status === "grace"
+                              ? "bg-warning/10 text-warning"
+                              : "bg-error/10 text-error"
+                      }`}
+                    >
+                      <span
+                        className={`mr-1.5 size-1.5 rounded-full bg-current ${
+                          !isMuted && node.status === "online" ? "beacon-live-dot" : ""
+                        }`}
+                      />
+                      {isMuted
+                        ? "已静默"
+                        : node.status === "online"
+                          ? "在线"
+                          : node.status === "grace"
+                            ? "宽限期"
+                            : "离线"}
+                    </Badge>
+                    {!readOnly && (
+                      <Badge
+                        variant="outline"
+                        className="rounded-full bg-surface font-mono-num text-text-secondary"
+                      >
+                        <BadgeCheck className="mr-1 size-3.5 text-primary" />
+                        配置 v{node.synced_version}/v{node.config_version}
+                      </Badge>
+                    )}
+                  </div>
+                  <SheetDescription className="mt-1.5 font-mono-num text-xs text-text-secondary">
+                    {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group} ·{" "}
+                    {node.tags.map((t) => (
+                      <span key={t} className="mr-1.5 text-primary">
+                        #{t}
+                      </span>
+                    ))}
+                  </SheetDescription>
+                </div>
+
+                {!readOnly && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onToggleMute(node.id)}
+                      className={
+                        isMuted
+                          ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15"
+                          : ""
+                      }
+                    >
+                      <BellOff className="size-3.5 text-warning" />
+                      <span>{isMuted ? "取消静默" : "维护静默 2h"}</span>
+                    </Button>
+                    {onDeleteNode && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onDeleteNode(node.id)}
+                        className="border-error/30 text-error hover:bg-error/10"
+                        title="移除该节点资产"
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>移除</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </SheetHeader>
+
+            {/* 对象中心聚合 Tabs */}
+            <Tabs
+              value={tab}
+              onValueChange={(v) => setTab(v as DetailTab)}
+              className="flex min-h-0 flex-1 flex-col gap-0"
+            >
+              <div className="shrink-0 border-b border-border bg-surface/60 px-6">
+                <TabsList
+                  variant="line"
+                  className="h-auto w-full justify-start gap-5 bg-transparent p-0"
+                >
+                  <TabsTrigger value="realtime" className="py-3 text-[13px]">
+                    实时与账本
+                  </TabsTrigger>
+                  <TabsTrigger value="history" className="py-3 text-[13px]">
+                    历史负载
+                  </TabsTrigger>
+                  <TabsTrigger value="probes" className="py-3 text-[13px]">
+                    延迟探测 ({matchedProbes.length})
+                  </TabsTrigger>
+                  {!readOnly && (
+                    <TabsTrigger value="policies" className="py-3 text-[13px]">
+                      命中策略 ({matchedRules.length})
+                    </TabsTrigger>
+                  )}
+                  {!readOnly && (
+                    <TabsTrigger value="timeline" className="py-3 text-[13px]">
+                      事件时间线 ({timeline.length})
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+              </div>
+
+              <div className="flex-1 overflow-y-auto bg-surface/40 p-6">
+                <TabsContent value="realtime" className="animate-beacon-enter mt-0 space-y-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <Card className="py-3.5 shadow-none">
+                      <CardContent className="px-3.5">
+                        <div className="flex items-center justify-between text-xs text-text-secondary">
+                          <span>CPU 负载</span>
+                          <Cpu className="size-4 text-primary" />
+                        </div>
+                        <div className="mt-2 font-mono-num text-xl font-bold">
+                          {node.live.cpu.toFixed(1)}%
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                          Load1: {node.live.load1.toFixed(2)}
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="py-3.5 shadow-none">
+                      <CardContent className="px-3.5">
+                        <div className="flex items-center justify-between text-xs text-text-secondary">
+                          <span>内存占用</span>
+                          <Activity className="size-4 text-accent" />
+                        </div>
+                        <div className="mt-2 font-mono-num text-xl font-bold">
+                          {ramPct.toFixed(1)}%
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                          {formatBytes(node.live.ram_used)} / {formatBytes(node.mem_total)}
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="py-3.5 shadow-none">
+                      <CardContent className="px-3.5">
+                        <div className="flex items-center justify-between text-xs text-text-secondary">
+                          <span>磁盘占用</span>
+                          <HardDrive className="size-4 text-text-secondary" />
+                        </div>
+                        <div className="mt-2 font-mono-num text-xl font-bold">
+                          {diskPct.toFixed(1)}%
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                          {formatBytes(node.live.disk_used)} / {formatBytes(node.disk_total)}
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    <Card className="py-3.5 shadow-none">
+                      <CardContent className="px-3.5">
+                        <div className="flex items-center justify-between text-xs text-text-secondary">
+                          <span>运行时长</span>
+                          <Clock className="size-4 text-success" />
+                        </div>
+                        <div className="mt-2 font-mono-num text-xl font-bold">
+                          {formatUptime(node.live.uptime)}
+                        </div>
+                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                          {displayIp}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
+
+                  <Card className="py-4 shadow-none">
+                    <CardContent className="space-y-3 px-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Network className="size-4 text-primary" />
+                          <h3 className="text-sm font-bold">月度流量账本</h3>
+                        </div>
+                        <span className="text-xs text-text-muted">
+                          每月 {node.traffic_reset_day} 日重置 ·{" "}
+                          {trafficTypeLabel(node.traffic_limit_type)}聚合
+                        </span>
+                      </div>
+                      <Progress
+                        value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : 14}
+                        className="h-2 bg-surface-container"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
+                        <div>
+                          已用{" "}
+                          <span className="font-bold text-primary">
+                            {formatBytes(node.quota_used)}
+                          </span>{" "}
+                          <span className="text-text-secondary">
+                            /{" "}
+                            {node.traffic_limit > 0
+                              ? formatBytes(node.traffic_limit)
+                              : "无限制"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-4">
+                          <span className="text-text-secondary">
+                            累计 ↑{formatBytes(node.period_out ?? 0)} ↓
+                            {formatBytes(node.period_in ?? 0)}
+                          </span>
+                          <span className="text-primary">
+                            ↑ {formatBytes(node.live.net_out_bps, true)}
+                          </span>
+                          <span className="text-accent">
+                            ↓ {formatBytes(node.live.net_in_bps, true)}
+                          </span>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="py-4 shadow-none">
+                    <CardContent className="space-y-3 px-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold">CPU 与内存遥测趋势</h3>
+                          <div className="mt-1 flex items-center gap-4 text-xs text-text-secondary">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="size-2 rounded-full bg-primary" />
+                              CPU 使用率 (%)
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="size-2 rounded-full bg-accent" />
+                              内存占用 (%)
+                            </span>
+                          </div>
+                        </div>
+                        <div className="inline-flex items-center rounded border border-border bg-surface p-0.5">
+                          {([1, 4, 24] as const).map((h) => (
+                            <Button
+                              key={h}
+                              type="button"
+                              size="xs"
+                              variant={hours === h ? "outline" : "ghost"}
+                              onClick={() => setHours(h)}
+                              className={`font-mono-num ${
+                                hours === h ? "bg-card text-primary shadow-2xs" : ""
+                              }`}
+                            >
+                              {h}h
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                      <AreaChart
+                        height={190}
+                        maxY={100}
+                        series={[
+                          {
+                            id: "preview-cpu",
+                            label: "CPU",
+                            color: "#097fe8",
+                            points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
+                          },
+                          {
+                            id: "preview-ram",
+                            label: "内存",
+                            color: "#9c7054",
+                            points: metricHistory.map((p) => ({
+                              ts: p.ts,
+                              value: p.ram_pct,
+                            })),
+                          },
+                        ]}
+                      />
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+
+                <TabsContent value="history" className="animate-beacon-enter mt-0">
+                  <Card className="py-4 shadow-none">
+                    <CardContent className="space-y-4 px-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded border border-border bg-surface p-0.5">
+                          {(
+                            [
+                              ["cpu", "CPU"],
+                              ["ram", "内存"],
+                              ["disk", "磁盘"],
+                              ["net", "网络 ↑↓"],
+                            ] as const
+                          ).map(([k, lbl]) => (
+                            <Button
+                              key={k}
+                              type="button"
+                              size="xs"
+                              variant={loadMetric === k ? "outline" : "ghost"}
+                              onClick={() => setLoadMetric(k)}
+                              className={
+                                loadMetric === k ? "bg-card text-primary shadow-2xs" : ""
+                              }
+                            >
+                              {lbl}
+                            </Button>
+                          ))}
+                        </div>
+                        <div className="inline-flex rounded border border-border bg-surface p-0.5">
+                          {([1, 4, 24] as const).map((h) => (
+                            <Button
+                              key={h}
+                              type="button"
+                              size="xs"
+                              variant={hours === h ? "outline" : "ghost"}
+                              onClick={() => setHours(h)}
+                              className={`font-mono-num ${
+                                hours === h ? "bg-card text-primary shadow-2xs" : ""
+                              }`}
+                            >
+                              {h}h
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <AreaChart
+                        height={260}
+                        maxY={loadMetric === "net" ? undefined : 100}
+                        formatValue={
+                          loadMetric === "net" ? (v) => formatBytes(v, true) : undefined
+                        }
+                        series={
+                          loadMetric === "net"
+                            ? [
+                                {
+                                  id: "in",
+                                  label: "下行",
+                                  color: "#097fe8",
+                                  points: metricHistory.map((p) => ({
+                                    ts: p.ts,
+                                    value: p.net_in_bps,
+                                  })),
+                                },
+                                {
+                                  id: "out",
+                                  label: "上行",
+                                  color: "#9c7054",
+                                  dashed: true,
+                                  points: metricHistory.map((p) => ({
+                                    ts: p.ts,
+                                    value: p.net_out_bps,
+                                  })),
+                                },
+                              ]
+                            : [
+                                {
+                                  id: loadMetric,
+                                  label:
+                                    loadMetric === "cpu"
+                                      ? "CPU"
+                                      : loadMetric === "ram"
+                                        ? "内存"
+                                        : "磁盘",
+                                  color: loadMetric === "ram" ? "#9c7054" : "#097fe8",
+                                  points: metricHistory.map((p) => ({
+                                    ts: p.ts,
+                                    value:
+                                      loadMetric === "cpu"
+                                        ? p.cpu
+                                        : loadMetric === "ram"
+                                          ? p.ram_pct
+                                          : p.disk_pct,
+                                  })),
+                                },
+                              ]
+                        }
+                      />
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+
+                <TabsContent value="probes" className="animate-beacon-enter mt-0 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-text-secondary">
+                      以下探测任务由标签/分组选择器自动匹配并下发至该节点
+                    </div>
+                    <div className="inline-flex rounded border border-border bg-surface p-0.5">
+                      {([1, 4, 24] as const).map((h) => (
+                        <Button
+                          key={h}
+                          type="button"
+                          size="xs"
+                          variant={hours === h ? "outline" : "ghost"}
+                          onClick={() => setHours(h)}
+                          className={`font-mono-num ${
+                            hours === h ? "bg-card text-primary shadow-2xs" : ""
+                          }`}
+                        >
+                          {h}h
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {probeSeries.map((ps, idx) => (
+                      <Card key={ps.task_id} className="py-3.5 shadow-none">
+                        <CardContent className="px-3.5 font-mono-num text-xs">
+                          <div className="flex items-center justify-between font-sans font-semibold">
+                            <span>{ps.name}</span>
+                            <Badge variant="outline" className="font-mono-num text-[10px] uppercase">
+                              {ps.kind}
+                            </Badge>
+                          </div>
+                          <div className="mt-2 flex items-baseline justify-between">
+                            <span
+                              className="text-lg font-bold"
+                              style={{
+                                color: ["#097fe8", "#12833c", "#9c7054"][idx % 3],
+                              }}
+                            >
+                              {ps.avg_ms} ms
+                            </span>
+                            <span
+                              className={
+                                ps.loss_pct >= 2 ? "text-error" : "text-text-secondary"
+                              }
+                            >
+                              丢包 {ps.loss_pct}%
+                            </span>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+
+                  <Card className="py-4 shadow-none">
+                    <CardContent className="px-4">
+                      <AreaChart
+                        height={220}
+                        unit=" ms"
+                        series={probeSeries.map((ps, idx) => ({
+                          id: ps.task_id,
+                          label: ps.name,
+                          color: ["#097fe8", "#12833c", "#9c7054"][idx % 3],
+                          points: ps.points.map((pt) => ({
+                            ts: pt.ts,
+                            value: pt.latency_ms < 0 ? null : pt.latency_ms,
+                          })),
+                        }))}
+                      />
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+
+                {!readOnly && (
+                  <TabsContent value="policies" className="animate-beacon-enter mt-0 space-y-4">
+                    <div>
+                      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wider text-text-secondary uppercase">
+                        <Radar className="size-3.5 text-primary" /> 自动命中的探测任务
+                      </h3>
+                      <div className="space-y-2">
+                        {matchedProbes.map((p) => (
+                          <Card key={p.id} className="py-3 shadow-none">
+                            <CardContent className="flex items-center justify-between px-4 text-xs">
+                              <div>
+                                <div className="font-semibold">{p.name}</div>
+                                <div className="mt-0.5 font-mono-num text-text-secondary">
+                                  {p.kind.toUpperCase()} · {p.target} · 每 {p.interval_sec}s
+                                </div>
+                              </div>
+                              <Badge
+                                variant="secondary"
+                                className="rounded-full bg-success/10 font-mono-num text-success"
+                              >
+                                已下发 v{node.synced_version}
+                              </Badge>
+                            </CardContent>
+                          </Card>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wider text-text-secondary uppercase">
+                        <ShieldCheck className="size-3.5 text-primary" /> 自动命中的告警规则
+                      </h3>
+                      <div className="space-y-2">
+                        {matchedRules.map((r) => (
+                          <Card key={r.id} className="py-3 shadow-none">
+                            <CardContent className="flex items-center justify-between px-4 text-xs">
+                              <div>
+                                <div className="font-semibold">{r.name}</div>
+                                <div className="mt-0.5 font-mono-num text-text-secondary">
+                                  指标 {r.metric} {operatorSymbol(r.operator)} {r.threshold} · 持续{" "}
+                                  {r.duration_sec}s 触发
+                                </div>
+                              </div>
+                              <Badge variant="outline" className="text-text-secondary">
+                                {r.notify_recovery ? "含恢复通知" : "仅触发"}
+                              </Badge>
+                            </CardContent>
+                          </Card>
+                        ))}
+                      </div>
+                    </div>
+                  </TabsContent>
+                )}
+
+                {!readOnly && (
+                  <TabsContent value="timeline" className="animate-beacon-enter mt-0 space-y-2.5">
+                    {timeline.length === 0 ? (
+                      <Card className="py-6 shadow-none">
+                        <CardContent className="text-center text-xs text-text-secondary">
+                          暂无关联事件或操作审计记录
+                        </CardContent>
+                      </Card>
+                    ) : (
+                      timeline.map((item) => (
+                        <Card key={item.id} className="py-3 shadow-none">
+                          <CardContent className="flex gap-3 px-4 text-xs">
+                            <span
+                              className={`mt-1 size-2 shrink-0 rounded-full ${
+                                item.severity === "danger"
+                                  ? "bg-error"
+                                  : item.severity === "ok"
+                                    ? "bg-accent"
+                                    : "bg-primary"
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold">{item.title}</span>
+                                <span className="shrink-0 font-mono-num text-[11px] text-text-muted">
+                                  {formatDateTime(item.ts)}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-text-secondary">{item.detail}</p>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))
+                    )}
+                  </TabsContent>
+                )}
+              </div>
+            </Tabs>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}

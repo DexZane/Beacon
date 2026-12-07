@@ -1,0 +1,259 @@
+package alert
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"beacon/internal/matcher"
+	"beacon/internal/protocol"
+	"beacon/internal/store/core"
+	"beacon/internal/store/ts"
+)
+
+type key struct {
+	ruleID string
+	nodeID string
+}
+
+type state struct {
+	pendingSince int64
+	firingEvent  *protocol.AlertEvent
+}
+
+type Engine struct {
+	core     *core.Store
+	notifier *Notifier
+	onEvent  func(protocol.AlertEvent)
+	mu       sync.Mutex
+	states   map[key]*state
+}
+
+func NewEngine(c *core.Store, onEvent func(protocol.AlertEvent)) *Engine {
+	e := &Engine{
+		core:     c,
+		notifier: NewNotifier(),
+		onEvent:  onEvent,
+		states:   make(map[key]*state),
+	}
+	// 启动时恢复数据库中仍处于 firing 状态的告警事件，消除重启后状态分裂与重复触发
+	if active, err := c.ListFiringAlertEvents(); err == nil {
+		for i := range active {
+			ev := active[i]
+			k := key{ruleID: ev.RuleID, nodeID: ev.NodeID}
+			e.states[k] = &state{
+				pendingSince: ev.StartedAt,
+				firingEvent:  &ev,
+			}
+		}
+	}
+	return e
+}
+
+func (e *Engine) Notifier() *Notifier {
+	return e.notifier
+}
+
+// AcknowledgeManualResolve 在管理员人工点击“标记恢复”时同步清理内存告警态。
+func (e *Engine) AcknowledgeManualResolve(eventID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, st := range e.states {
+		if st.firingEvent != nil && st.firingEvent.ID == eventID {
+			st.firingEvent = nil
+			st.pendingSince = 0
+		}
+	}
+}
+
+func evalOp(val float64, op string, threshold float64) bool {
+	switch op {
+	case "gt":
+		return val > threshold
+	case "lt":
+		return val < threshold
+	case "lte":
+		return val <= threshold
+	default: // "gte"
+		return val >= threshold
+	}
+}
+
+func opSymbol(op string) string {
+	switch op {
+	case "gt":
+		return ">"
+	case "lt":
+		return "<"
+	case "lte":
+		return "<="
+	default:
+		return ">="
+	}
+}
+
+func extractMetric(n protocol.NodeItem, metric string, probeStats map[string]ts.NodeProbeWindowStat) (float64, bool) {
+	switch metric {
+	case "offline":
+		if n.Status == "offline" {
+			return 1, true
+		}
+		return 0, true
+	case "cpu":
+		if n.Status == "offline" {
+			return 0, false
+		}
+		return n.Live.CPU, true
+	case "ram":
+		if n.Status == "offline" || n.MemTotal <= 0 {
+			return 0, false
+		}
+		return (float64(n.Live.RAMUsed) / float64(n.MemTotal)) * 100, true
+	case "disk":
+		if n.Status == "offline" || n.DiskTotal <= 0 {
+			return 0, false
+		}
+		return (float64(n.Live.DiskUsed) / float64(n.DiskTotal)) * 100, true
+	case "traffic_pct":
+		if n.TrafficLimit <= 0 {
+			return 0, false
+		}
+		return n.QuotaPct, true
+	case "ping_loss":
+		st, ok := probeStats[n.ID]
+		if !ok || st.SampleCount == 0 {
+			return 0, false
+		}
+		return st.LossPct, true
+	case "ping_ms":
+		st, ok := probeStats[n.ID]
+		if !ok || st.SampleCount == 0 {
+			return 0, false
+		}
+		return st.AvgLatencyMs, true
+	default:
+		return 0, false
+	}
+}
+
+func (e *Engine) dispatchNotifications(rule protocol.AlertRule, ev protocol.AlertEvent) {
+	channels, err := e.core.ListChannelsWithConfig()
+	if err != nil || len(channels) == 0 {
+		return
+	}
+	wantSet := make(map[string]struct{}, len(rule.ChannelIDs))
+	for _, cid := range rule.ChannelIDs {
+		wantSet[cid] = struct{}{}
+	}
+
+	for _, ch := range channels {
+		if !ch.Enabled {
+			continue
+		}
+		// 若规则绑定了指定渠道 ID 则按绑定列表发送；若为空则默认发往全部已启用渠道
+		if len(wantSet) > 0 {
+			if _, ok := wantSet[ch.ID]; !ok {
+				continue
+			}
+		}
+		targetCh := ch
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := e.notifier.Send(ctx, targetCh, ev); err != nil {
+				log.Printf("alert notify failed (channel=%s kind=%s event=%s): %v", targetCh.Name, targetCh.Kind, ev.ID, err)
+			}
+		}()
+	}
+}
+
+// Evaluate 对当前全部节点快照执行一次防抖告警评估（Pending -> Firing -> Resolved）。
+func (e *Engine) Evaluate(nodes []protocol.NodeItem, probeStats map[string]ts.NodeProbeWindowStat) {
+	rules, err := e.core.ListAlertRules()
+	if err != nil {
+		return
+	}
+	now := time.Now().Unix()
+
+	type dispatchJob struct {
+		rule protocol.AlertRule
+		ev   protocol.AlertEvent
+	}
+	var jobs []dispatchJob
+
+	e.mu.Lock()
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		for _, node := range nodes {
+			if !matcher.Matches(node.Group, node.Tags, rule.Selector) {
+				continue
+			}
+			val, ok := extractMetric(node, rule.Metric, probeStats)
+			if !ok {
+				continue
+			}
+			k := key{ruleID: rule.ID, nodeID: node.ID}
+			st, exists := e.states[k]
+			if !exists {
+				st = &state{}
+				e.states[k] = st
+			}
+
+			isMuted := node.MutedUntil > now
+			breached := evalOp(val, rule.Operator, rule.Threshold)
+			if breached {
+				// 维护静默窗口内不累计触发新告警（抑制通知风暴）
+				if isMuted {
+					continue
+				}
+				if st.pendingSince == 0 {
+					st.pendingSince = now
+				}
+				if st.firingEvent == nil && now-st.pendingSince >= int64(rule.DurationSec) {
+					ev := protocol.AlertEvent{
+						ID:        "evt-" + core.RandomHex(6),
+						RuleID:    rule.ID,
+						RuleName:  rule.Name,
+						NodeID:    node.ID,
+						NodeName:  node.Name,
+						Status:    "firing",
+						Value:     val,
+						Message:   fmt.Sprintf("%s 当前值 %.1f %s 阈值 %.1f（持续 %ds）", rule.Metric, val, opSymbol(rule.Operator), rule.Threshold, rule.DurationSec),
+						StartedAt: now,
+					}
+					if err := e.core.CreateAlertEvent(ev); err == nil {
+						st.firingEvent = &ev
+						jobs = append(jobs, dispatchJob{rule: rule, ev: ev})
+					}
+				}
+			} else {
+				st.pendingSince = 0
+				if st.firingEvent != nil {
+					ev := *st.firingEvent
+					ev.Status = "resolved"
+					ev.ResolvedAt = now
+					_ = e.core.ResolveAlertEvent(ev.ID)
+					st.firingEvent = nil
+					if rule.NotifyRecovery && !isMuted {
+						jobs = append(jobs, dispatchJob{rule: rule, ev: ev})
+					} else if e.onEvent != nil {
+						// 即便不发外部恢复通知，也通知前端面板刷新状态为 resolved
+						e.onEvent(ev)
+					}
+				}
+			}
+		}
+	}
+	e.mu.Unlock()
+
+	for _, job := range jobs {
+		if e.onEvent != nil {
+			e.onEvent(job.ev)
+		}
+		e.dispatchNotifications(job.rule, job.ev)
+	}
+}

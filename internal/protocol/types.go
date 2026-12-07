@@ -1,0 +1,283 @@
+package protocol
+
+// ErrorCode 对齐 web/src/types/contract.ts 与 beacon.md §5.1
+type ErrorCode string
+
+const (
+	ErrInvalidArgument ErrorCode = "INVALID_ARGUMENT"
+	ErrUnauthorized    ErrorCode = "UNAUTHORIZED"
+	ErrForbidden       ErrorCode = "FORBIDDEN"
+	ErrNotFound        ErrorCode = "NOT_FOUND"
+	ErrConflict        ErrorCode = "CONFLICT"
+	ErrTooManyRequests ErrorCode = "TOO_MANY_REQUESTS"
+	ErrNotInitialized  ErrorCode = "NOT_INITIALIZED"
+	ErrInternal        ErrorCode = "INTERNAL_ERROR"
+)
+
+type ApiError struct {
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+	Field   string    `json:"field,omitempty"`
+}
+
+type ApiResponse[T any] struct {
+	OK    bool      `json:"ok"`
+	Data  T         `json:"data"`
+	Error *ApiError `json:"error"`
+}
+
+type SiteSettings struct {
+	SiteName            string `json:"site_name"`
+	Description         string `json:"description"`
+	PublicViewMode      string `json:"public_view_mode"` // minimal | spatial
+	MaskIPOnPublic      bool   `json:"mask_ip_on_public"`
+	MaskBillingOnPublic bool   `json:"mask_billing_on_public"`
+	ReportIntervalMs    int    `json:"report_interval_ms"`
+}
+
+type BootstrapPayload struct {
+	Initialized   bool         `json:"initialized"`
+	Authenticated bool         `json:"authenticated"`
+	Username      string       `json:"username,omitempty"`
+	Site          SiteSettings `json:"site"`
+	Version       string       `json:"version"`
+}
+
+type SetupRequest struct {
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	SiteName       string `json:"site_name"`
+	Description    string `json:"description"`
+	PublicViewMode string `json:"public_view_mode"`
+}
+
+type LiveSnapshot struct {
+	TS          int64   `json:"ts"`
+	CPU         float64 `json:"cpu"`
+	RAMUsed     int64   `json:"ram_used"`
+	DiskUsed    int64   `json:"disk_used"`
+	NetInBps    int64   `json:"net_in_bps"`
+	NetOutBps   int64   `json:"net_out_bps"`
+	NetTotalIn  int64   `json:"net_total_in"`
+	NetTotalOut int64   `json:"net_total_out"`
+	Load1       float64 `json:"load1"`
+	Uptime      int64   `json:"uptime"`
+}
+
+type NodeItem struct {
+	ID               string       `json:"id"`
+	Name             string       `json:"name"`
+	Group            string       `json:"group"`
+	Tags             []string     `json:"tags"`
+	Region           string       `json:"region"`
+	OS               string       `json:"os"`
+	Arch             string       `json:"arch"`
+	CPUCores         int          `json:"cpu_cores"`
+	MemTotal         int64        `json:"mem_total"`
+	DiskTotal        int64        `json:"disk_total"`
+	IPv4             string       `json:"ipv4,omitempty"`
+	IPv6             string       `json:"ipv6,omitempty"`
+	TrafficLimit     int64        `json:"traffic_limit"`
+	TrafficLimitType string       `json:"traffic_limit_type"` // sum | max | min | up | down
+	TrafficResetDay  int          `json:"traffic_reset_day"`
+	QuotaUsed        int64        `json:"quota_used"`
+	QuotaPct         float64      `json:"quota_pct"`
+	PeriodIn         int64        `json:"period_in"`
+	PeriodOut        int64        `json:"period_out"`
+	BillingCycle     int          `json:"billing_cycle,omitempty"`
+	Price            float64      `json:"price,omitempty"`
+	Currency         string       `json:"currency,omitempty"`
+	ExpiredAt        int64        `json:"expired_at,omitempty"`
+	Status           string       `json:"status"` // online | grace | offline | muted
+	ConfigVersion    int          `json:"config_version"`
+	SyncedVersion    int          `json:"synced_version"`
+	MutedUntil       int64        `json:"muted_until"`
+	LastSeenAt       int64        `json:"last_seen_at"`
+	Live             LiveSnapshot `json:"live"`
+}
+
+type MetricPoint struct {
+	TS        int64   `json:"ts"`
+	CPU       float64 `json:"cpu"`
+	RAMPct    float64 `json:"ram_pct"`
+	DiskPct   float64 `json:"disk_pct"`
+	NetInBps  int64   `json:"net_in_bps"`
+	NetOutBps int64   `json:"net_out_bps"`
+	Load1     float64 `json:"load1"`
+}
+
+type SelectorRule struct {
+	Groups []string `json:"groups"`
+	Tags   []string `json:"tags"`
+}
+
+type ProbeTask struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Kind        string       `json:"kind"` // icmp | tcp | http
+	Target      string       `json:"target"`
+	IntervalSec int          `json:"interval_sec"`
+	TimeoutMs   int          `json:"timeout_ms"`
+	Selector    SelectorRule `json:"selector"`
+	Enabled     bool         `json:"enabled"`
+	CreatedAt   int64        `json:"created_at"`
+}
+
+type ProbeSeriesPoint struct {
+	TS        int64   `json:"ts"`
+	LatencyMs float64 `json:"latency_ms"` // -1 表示超时丢包
+}
+
+type ProbeSeries struct {
+	TaskID  string             `json:"task_id"`
+	Name    string             `json:"name"`
+	Kind    string             `json:"kind"`
+	AvgMs   float64            `json:"avg_ms"`
+	LossPct float64            `json:"loss_pct"`
+	Points  []ProbeSeriesPoint `json:"points"`
+}
+
+type AlertRule struct {
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	Metric         string       `json:"metric"`   // offline | cpu | ram | disk | traffic_pct | ping_loss | ping_ms
+	Operator       string       `json:"operator"` // gt | gte | lt | lte
+	Threshold      float64      `json:"threshold"`
+	DurationSec    int          `json:"duration_sec"`
+	Selector       SelectorRule `json:"selector"`
+	ChannelIDs     []string     `json:"channel_ids"`
+	NotifyRecovery bool         `json:"notify_recovery"`
+	Enabled        bool         `json:"enabled"`
+}
+
+type AlertEvent struct {
+	ID         string  `json:"id"`
+	RuleID     string  `json:"rule_id"`
+	RuleName   string  `json:"rule_name"`
+	NodeID     string  `json:"node_id"`
+	NodeName   string  `json:"node_name"`
+	Status     string  `json:"status"` // firing | resolved
+	Value      float64 `json:"value"`
+	Message    string  `json:"message"`
+	StartedAt  int64   `json:"started_at"`
+	ResolvedAt int64   `json:"resolved_at"`
+}
+
+type ChannelConfig struct {
+	// Webhook
+	WebhookURL    string `json:"webhook_url,omitempty"`
+	WebhookSecret string `json:"webhook_secret,omitempty"`
+	// Telegram
+	BotToken string `json:"bot_token,omitempty"`
+	ChatID   string `json:"chat_id,omitempty"`
+	// Email (SMTP)
+	SMTPHost string `json:"smtp_host,omitempty"`
+	SMTPPort int    `json:"smtp_port,omitempty"`
+	SMTPUser string `json:"smtp_user,omitempty"`
+	SMTPPass string `json:"smtp_pass,omitempty"`
+	FromAddr string `json:"from_addr,omitempty"`
+	ToAddr   string `json:"to_addr,omitempty"`
+}
+
+type NotificationChannel struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"` // telegram | webhook | email
+	TargetHint string `json:"target_hint"`
+	Enabled    bool   `json:"enabled"`
+}
+
+type AuditLogItem struct {
+	ID         int64  `json:"id"`
+	Actor      string `json:"actor"`
+	Action     string `json:"action"`
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	Summary    string `json:"summary"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+type TimelineItem struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"` // alert | audit
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	Severity string `json:"severity"` // info | warn | danger | ok
+	TS       int64  `json:"ts"`
+}
+
+// ---------- /ws/agent 协议 ----------
+
+type AgentProbeSpec struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Target      string `json:"target"`
+	IntervalSec int    `json:"interval_sec"`
+	TimeoutMs   int    `json:"timeout_ms"`
+}
+
+type AgentHello struct {
+	Type        string   `json:"type"` // "agent.hello"
+	NodeToken   string   `json:"node_token,omitempty"`
+	EnrollToken string   `json:"enroll_token,omitempty"`
+	Name        string   `json:"name"`
+	Group       string   `json:"group"`
+	Tags        []string `json:"tags"`
+	Region      string   `json:"region"`
+	OS          string   `json:"os"`
+	Arch        string   `json:"arch"`
+	CPUCores    int      `json:"cpu_cores"`
+	MemTotal    int64    `json:"mem_total"`
+	DiskTotal   int64    `json:"disk_total"`
+	IPv4        string   `json:"ipv4,omitempty"`
+	IPv6        string   `json:"ipv6,omitempty"`
+	Version     string   `json:"version"`
+}
+
+type AgentWelcome struct {
+	Type      string `json:"type"` // "agent.welcome"
+	NodeID    string `json:"node_id"`
+	NodeToken string `json:"node_token,omitempty"` // 首次自注册时下发持久节点密钥
+}
+
+type ConfigSyncMessage struct {
+	Type             string           `json:"type"` // "config.sync"
+	ConfigVersion    int              `json:"config_version"`
+	ReportIntervalMs int              `json:"report_interval_ms"`
+	Probes           []AgentProbeSpec `json:"probes"`
+}
+
+type AgentProbeResult struct {
+	TaskID    string  `json:"task_id"`
+	TS        int64   `json:"ts"`
+	LatencyMs float64 `json:"latency_ms"` // -1 表示超时丢包
+}
+
+type TelemetryReport struct {
+	Type          string             `json:"type"` // "telemetry.report"
+	SyncedVersion int                `json:"synced_version"`
+	Live          LiveSnapshot       `json:"live"`
+	ProbeResults  []AgentProbeResult `json:"probe_results,omitempty"`
+}
+
+// ---------- /ws/stream 协议 ----------
+
+type StreamNodePatch struct {
+	ID            string       `json:"id"`
+	Status        string       `json:"status"`
+	QuotaUsed     int64        `json:"quota_used"`
+	QuotaPct      float64      `json:"quota_pct"`
+	PeriodIn      int64        `json:"period_in"`
+	PeriodOut     int64        `json:"period_out"`
+	SyncedVersion int          `json:"synced_version"`
+	LastSeenAt    int64        `json:"last_seen_at"`
+	Live          LiveSnapshot `json:"live"`
+}
+
+type StreamMessage struct {
+	Type  string            `json:"type"` // snapshot | alert | audit
+	TS    int64             `json:"ts,omitempty"`
+	Nodes []StreamNodePatch `json:"nodes,omitempty"`
+	Event *AlertEvent       `json:"event,omitempty"`
+	Item  *AuditLogItem     `json:"item,omitempty"`
+}

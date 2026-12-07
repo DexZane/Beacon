@@ -59,6 +59,7 @@ interface NodeDetailDrawerProps {
   audits: AuditLogItem[];
   readOnly?: boolean;
   maskIp?: boolean;
+  spatial?: boolean;
   onClose: () => void;
   onToggleMute: (nodeId: string) => void;
   onEditNode?: (nodeId: string) => void;
@@ -88,6 +89,7 @@ export function NodeDetailDrawer({
   audits,
   readOnly = false,
   maskIp = false,
+  spatial = false,
   onClose,
   onToggleMute,
   onEditNode,
@@ -202,12 +204,16 @@ export function NodeDetailDrawer({
     <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        className="w-full gap-0 p-0 sm:max-w-[760px]"
+        className={`w-full gap-0 p-0 sm:max-w-[760px] ${spatial ? "spatial-drawer" : ""}`}
       >
         {node && (
           <>
             {/* 头部资产概要 */}
-            <SheetHeader className="shrink-0 border-b border-border bg-background px-6 pt-5 pb-4 pr-12">
+            <SheetHeader
+              className={`shrink-0 border-b border-border px-6 pt-5 pb-4 pr-12 ${
+                spatial ? "bg-white/[0.03]" : "bg-background"
+              }`}
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -313,7 +319,11 @@ export function NodeDetailDrawer({
               onValueChange={(v) => setTab(v as DetailTab)}
               className="flex min-h-0 flex-1 flex-col gap-0"
             >
-              <div className="shrink-0 border-b border-border bg-surface/60 px-6">
+              <div
+                className={`shrink-0 border-b border-border px-6 ${
+                  spatial ? "bg-white/[0.02]" : "bg-surface/60"
+                }`}
+              >
                 <TabsList
                   variant="line"
                   className="h-auto w-full justify-start gap-5 bg-transparent p-0"
@@ -340,7 +350,11 @@ export function NodeDetailDrawer({
                 </TabsList>
               </div>
 
-              <div className="flex-1 overflow-y-auto bg-surface/40 p-6">
+              <div
+                className={`flex-1 overflow-y-auto p-6 ${
+                  spatial ? "bg-transparent" : "bg-surface/40"
+                }`}
+              >
                 <TabsContent value="realtime" className="animate-beacon-enter mt-0 space-y-4">
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <Card className="py-3.5 shadow-none">
@@ -551,13 +565,13 @@ export function NodeDetailDrawer({
                           {
                             id: "preview-cpu",
                             label: "CPU",
-                            color: "#097fe8",
+                            color: spatial ? "#3cc4b4" : "#097fe8",
                             points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
                           },
                           {
                             id: "preview-ram",
                             label: "内存",
-                            color: "#9c7054",
+                            color: spatial ? "#e3fbb0" : "#9c7054",
                             points: metricHistory.map((p) => ({
                               ts: p.ts,
                               value: p.ram_pct,
@@ -626,7 +640,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "in",
                                   label: "下行",
-                                  color: "#097fe8",
+                                  color: spatial ? "#3cc4b4" : "#097fe8",
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
                                     value: p.net_in_bps,
@@ -635,7 +649,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "out",
                                   label: "上行",
-                                  color: "#9c7054",
+                                  color: spatial ? "#e3fbb0" : "#9c7054",
                                   dashed: true,
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
@@ -652,7 +666,14 @@ export function NodeDetailDrawer({
                                       : loadMetric === "ram"
                                         ? "内存"
                                         : "磁盘",
-                                  color: loadMetric === "ram" ? "#9c7054" : "#097fe8",
+                                  color:
+                                    loadMetric === "ram"
+                                      ? spatial
+                                        ? "#e3fbb0"
+                                        : "#9c7054"
+                                      : spatial
+                                        ? "#3cc4b4"
+                                        : "#097fe8",
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
                                     value:

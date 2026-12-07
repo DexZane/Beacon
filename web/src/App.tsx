@@ -100,6 +100,8 @@ import type {
   SiteSettings,
 } from "./types/contract";
 import {
+  PRESET_GROUPS,
+  PRESET_TAGS,
   formatBytes,
   formatClock,
   formatDateTime,
@@ -116,6 +118,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TransitionPanel } from "@/components/ui/transition-panel";
 import { BeaconLogo } from "./components/BeaconLogo";
 import { MinimalPublicView } from "./components/MinimalPublicView";
+import { TagMultiSelect } from "./components/TagMultiSelect";
 
 const AdminLoginView = lazy(() =>
   import("./components/AdminLoginView").then((m) => ({ default: m.AdminLoginView })),
@@ -231,8 +234,8 @@ export default function App() {
   const [newChSmtpAuth, setNewChSmtpAuth] = useState("");
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
 
-  const [installGroup, setInstallGroup] = useState("prod");
-  const [installTags, setInstallTags] = useState("asia,edge");
+  const [installGroup, setInstallGroup] = useState<string>(PRESET_GROUPS[0]);
+  const [installTags, setInstallTags] = useState("");
   const [remoteInstallCmd, setRemoteInstallCmd] = useState("");
   const [activeEnrollToken, setActiveEnrollToken] = useState("");
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -1064,6 +1067,7 @@ export default function App() {
             audits={audits}
             readOnly
             maskIp={site.mask_ip_on_public}
+            spatial={site.public_view_mode === "spatial"}
             onClose={() => setSelectedNodeId(null)}
             onToggleMute={handleToggleMute}
           />
@@ -3144,24 +3148,34 @@ export default function App() {
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <label className="space-y-1 text-xs">
-                          <span className="text-text-secondary">目标分组 (--group)</span>
-                          <Input
-                            value={installGroup}
-                            onChange={(e) => setInstallGroup(e.target.value)}
-                            className="bg-surface shadow-none"
-                          />
-                        </label>
-                        <label className="space-y-1 text-xs">
-                          <span className="text-text-secondary">
-                            节点标签 (--tags，逗号分隔)
+                        <div className="space-y-1 text-xs">
+                          <span className="block text-text-secondary">目标分组 (--group)</span>
+                          <Select value={installGroup} onValueChange={setInstallGroup}>
+                            <SelectTrigger className="w-full bg-surface shadow-none">
+                              <SelectValue placeholder="选择分组" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
+                                <SelectItem key={g} value={g}>
+                                  {g}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1 text-xs">
+                          <span className="block text-text-secondary">
+                            节点标签 (--tags，可多选)
                           </span>
-                          <Input
-                            value={installTags}
-                            onChange={(e) => setInstallTags(e.target.value)}
-                            className="bg-surface shadow-none"
+                          <TagMultiSelect
+                            options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
+                            value={installTags
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean)}
+                            onChange={(next) => setInstallTags(next.join(","))}
                           />
-                        </label>
+                        </div>
                       </div>
 
                       <div className="rounded-md border border-border bg-surface p-3.5">

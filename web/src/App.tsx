@@ -923,7 +923,7 @@ export default function App() {
       .filter(Boolean)
       .join(",");
     const tok = activeEnrollToken || "<ENROLL_TOKEN>";
-    return `./bin/beacon-agent -server ${origin} -token ${tok} -group ${installGroup || "default"}${cleanTags ? ` -tags ${cleanTags}` : ""}`;
+    return `sh install.sh agent --server ${origin} --token ${tok} --group ${installGroup || "default"}${cleanTags ? ` --tags ${cleanTags}` : ""}`;
   }, [remoteInstallCmd, activeEnrollToken, installGroup, installTags]);
 
   const installPreviewProbes = useMemo(() => {

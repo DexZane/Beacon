@@ -713,9 +713,9 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	}
 	tagArg := ""
 	if len(cleanTags) > 0 {
-		tagArg = " -tags " + strings.Join(cleanTags, ",")
+		tagArg = " --tags " + strings.Join(cleanTags, ",")
 	}
-	cmd := fmt.Sprintf("./bin/beacon-agent -server %s -token %s -group %s%s", srv, tok, grp, tagArg)
+	cmd := fmt.Sprintf("sh install.sh agent --server %s --token %s --group %s%s", srv, tok, grp, tagArg)
 	writeOK(w, http.StatusOK, map[string]string{
 		"command":      cmd,
 		"enroll_token": tok,

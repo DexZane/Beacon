@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./web/public/favicon.svg" alt="Beacon Logo" width="72" height="72" />
   <h1>Beacon</h1>
-  <p>一个类Komari的监控系统</p>
+<p>一个受 <a href="https://github.com/komari-monitor/komari">Komari</a> 启发的轻量级服务器监控与声明式观测平台</p>
 </div>
 
 ---
 
-Beacon是一套服务器实时遥测、多点网络拨测与告警管理平台。服务端将单页应用（Single-Page Application，SPA）前端资源内嵌至单个Go可执行文件，使用纯Go驱动的SQLite双数据库存储资产配置与时序指标，不依赖CGO或外部数据库服务。
+Beacon 是一套服务器实时遥测、多点网络拨测与告警管理平台，**项目灵感直接来源于开源服务器监控项目 [Komari](https://github.com/komari-monitor/komari)**。服务端将单页应用（Single-Page Application，SPA）前端资源内嵌至单个 Go 可执行文件，使用纯 Go 驱动的 SQLite 双数据库存储资产配置与时序指标，不依赖 CGO 或外部数据库服务。
 
 ## 功能概览
 
@@ -17,6 +17,24 @@ Beacon是一套服务器实时遥测、多点网络拨测与告警管理平台�
 - **声明式多点网络拨测**：支持互联网控制消息协议（Internet Control Message Protocol，ICMP）、传输控制协议（Transmission Control Protocol，TCP）与超文本传输协议（Hypertext Transfer Protocol，HTTP）3类拨测任务。探针按非特权UDP-ICMP套接字、特权Raw ICMP套接字、系统`ping`命令三级顺序执行ICMP测速，任务通过分组（`group`）与标签（`tags`）选择器自动匹配并下发至在线节点。
 - **防抖告警与多渠道通知**：告警引擎按持续时长执行`Pending -> Firing -> Resolved`状态评估，覆盖离线、CPU、内存、磁盘、流量配额百分比、拨测丢包率与拨测延迟7类指标。支持Webhook（可选基于哈希的消息认证码，Hash-based Message Authentication Code，HMAC-SHA256签名）、Telegram Bot与简单邮件传输协议（Simple Mail Transfer Protocol，SMTP，兼容465隐式TLS与587 STARTTLS）通知。
 - **控制面安全基线**：首次启动强制进入`/setup`初始化向导创建管理员账号并签发随机注册密钥。管理端采用`HttpOnly`同源Cookie鉴权，所有写接口校验同源`Origin`请求头，登录接口内置单IP连续5次失败锁定60秒限流，`/ws/stream`审计事件流仅向已认证管理员连接推送。
+
+## 与 Komari 的对比（致敬与取舍）
+
+Beacon 的产品形态与交互体验深受 Komari 启发，在架构上做了一些不同取舍。以下对比基于当前版本（M1）客观列出：
+
+### 相对 Komari 的优势
+
+- **更克制的安全边界（纯观测，无远程执行面）**：Komari 默认提供交互式 Web Terminal（PTY）与远程命令执行能力；Beacon 刻意只做声明式只读观测与网络拨测，不内置任意 Shell 执行或反向终端通道，控制面与探针的攻击面更小，更适合对安全边界敏感的生产或长期托管环境。
+- **声明式标签选择器自动继承**：拨测任务（ICMP/TCP/HTTP）与防抖告警规则均通过 `group` 和 `tags` 选择器自动匹配节点，新机器接入或修改标签后策略自动同步生效，无需逐台手动绑定。
+- **双 SQLite 物理隔离与写入缓冲**：将配置/账本/审计（`core.db`）与高频时序指标（`ts.db`）拆分为独立 WAL 数据库，配合 5 秒批量缓冲、失败回退与自动 TTL 清理，避免高频写入阻塞后台配置查询或单库锁表。
+- **原生的双风格公开看板与内置审计**：公开页无需安装第三方主题即可一键切换「极简专业风」与「空间玻璃风」，并默认做 IP 与账单脱敏；后台内置操作审计流、登录限流、同源校验及 `/setup` 强制初始化锁。
+
+### 相对 Komari 的不足之处
+
+- **生态与扩展性差距明显**：Komari 拥有成熟的插件市场、主题市场、TypeScript 插件 SDK、OAuth 登录、多语言国际化以及哪吒探针协议兼容层；Beacon 目前仅支持内置 UI 视图与账号密码登录，暂不具备插件或第三方主题扩展机制。
+- **缺少 Web 终端与远程运维能力**：出于安全取舍，Beacon 不提供浏览器内 Web SSH 或批量命令下发，无法在需要时直接通过面板登录故障节点排障。
+- **开箱安装脚本与硬件指标覆盖较弱**：Komari 提供完善的一键安装脚本（`install.sh` / `install.ps1`）、Docker 镜像及 GPU 温度等扩展采集；Beacon 当前以手动运行单二进制为主，系统服务（systemd/Windows Service）自动托管脚本、Docker 打包与 GPU 等细粒度指标尚未覆盖。
+- **成熟度与社区验证**：Komari 经过了大量社区节点与多版本迭代打磨；Beacon 仍处于首个可用版本（M1），部分后台管理表单（如网页端新建告警规则/通知渠道、单节点删除与精细编辑）与边缘环境兼容性仍待持续完善。
 
 ## 目录结构
 

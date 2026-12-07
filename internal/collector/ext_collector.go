@@ -186,6 +186,7 @@ func (e *ExtCollector) runScript(ctx context.Context, fullPath, name string) (ma
 
 	cmd := exec.CommandContext(scriptCtx, fullPath)
 	cmd.Dir = e.dir
+	configureExtScriptCmd(cmd)
 
 	stdout := &limitedBuffer{limit: e.maxBytes}
 	stderr := &limitedBuffer{limit: maxExtStderrBytes}

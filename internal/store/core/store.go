@@ -115,6 +115,10 @@ CREATE TABLE IF NOT EXISTS nodes (
   price              REAL NOT NULL DEFAULT 0,
   currency           TEXT NOT NULL DEFAULT 'CNY',
   expired_at         INTEGER NOT NULL DEFAULT 0,
+  auto_renew         INTEGER NOT NULL DEFAULT 0,
+  provider           TEXT NOT NULL DEFAULT '',
+  remark             TEXT NOT NULL DEFAULT '',
+  sort_order         INTEGER NOT NULL DEFAULT 0,
   config_version     INTEGER NOT NULL DEFAULT 1,
   synced_version     INTEGER NOT NULL DEFAULT 0,
   muted_until        INTEGER NOT NULL DEFAULT 0,
@@ -198,8 +202,50 @@ CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	return s.ensureNodeColumnsLocked()
+}
+
+func (s *Store) ensureNodeColumnsLocked() error {
+	rows, err := s.db.Query(`PRAGMA table_info(nodes)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"auto_renew", `ALTER TABLE nodes ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 0`},
+		{"provider", `ALTER TABLE nodes ADD COLUMN provider TEXT NOT NULL DEFAULT ''`},
+		{"remark", `ALTER TABLE nodes ADD COLUMN remark TEXT NOT NULL DEFAULT ''`},
+		{"sort_order", `ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, m := range migrations {
+		if !existing[m.col] {
+			if _, err := s.db.Exec(m.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func HashToken(raw string) string {
@@ -629,13 +675,17 @@ func (s *Store) SaveSettings(cfg protocol.SiteSettings) error {
 
 // ---------- 节点资产与月度流量账本 ----------
 
+const nodeSelectCols = `
+	id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
+	ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
+	billing_cycle, price, currency, expired_at, auto_renew, provider, remark, sort_order,
+	config_version, synced_version, muted_until, last_seen_at
+`
+
 func (s *Store) ListNodes() ([]protocol.NodeItem, error) {
 	rows, err := s.db.Query(`
-		SELECT id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-		       ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
-		       billing_cycle, price, currency, expired_at, config_version, synced_version,
-		       muted_until, last_seen_at
-		FROM nodes ORDER BY created_at ASC
+		SELECT ` + nodeSelectCols + `
+		FROM nodes ORDER BY sort_order DESC, created_at ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -658,10 +708,7 @@ func (s *Store) ListNodes() ([]protocol.NodeItem, error) {
 
 func (s *Store) GetNode(id string) (*protocol.NodeItem, error) {
 	row := s.db.QueryRow(`
-		SELECT id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-		       ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
-		       billing_cycle, price, currency, expired_at, config_version, synced_version,
-		       muted_until, last_seen_at
+		SELECT ` + nodeSelectCols + `
 		FROM nodes WHERE id = ?
 	`, id)
 	n, err := scanNode(row)
@@ -676,10 +723,7 @@ func (s *Store) GetNode(id string) (*protocol.NodeItem, error) {
 
 func (s *Store) FindNodeByToken(rawToken string) (*protocol.NodeItem, error) {
 	row := s.db.QueryRow(`
-		SELECT id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-		       ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
-		       billing_cycle, price, currency, expired_at, config_version, synced_version,
-		       muted_until, last_seen_at
+		SELECT ` + nodeSelectCols + `
 		FROM nodes WHERE token_hash = ?
 	`, HashToken(rawToken))
 	n, err := scanNode(row)
@@ -699,16 +743,18 @@ type scanner interface {
 func scanNode(sc scanner) (protocol.NodeItem, error) {
 	var n protocol.NodeItem
 	var tagsJSON string
+	var autoRenew int
 	err := sc.Scan(
 		&n.ID, &n.Name, &n.Group, &tagsJSON, &n.Region, &n.OS, &n.Arch,
 		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6,
 		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay,
-		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt,
+		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt, &autoRenew, &n.Provider, &n.Remark, &n.SortOrder,
 		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt,
 	)
 	if err != nil {
 		return n, err
 	}
+	n.AutoRenew = autoRenew == 1
 	_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
 	if n.Tags == nil {
 		n.Tags = []string{}
@@ -938,6 +984,202 @@ func (s *Store) BatchUpdateNodes(p NodeBatchPatch) error {
 		}
 	}
 	return tx.Commit()
+}
+
+type NodePatch struct {
+	Name             *string   `json:"name,omitempty"`
+	Group            *string   `json:"group,omitempty"`
+	Tags             *[]string `json:"tags,omitempty"`
+	Region           *string   `json:"region,omitempty"`
+	TrafficLimit     *int64    `json:"traffic_limit,omitempty"`
+	TrafficLimitType *string   `json:"traffic_limit_type,omitempty"`
+	TrafficResetDay  *int      `json:"traffic_reset_day,omitempty"`
+	BillingCycle     *int      `json:"billing_cycle,omitempty"`
+	Price            *float64  `json:"price,omitempty"`
+	Currency         *string   `json:"currency,omitempty"`
+	ExpiredAt        *int64    `json:"expired_at,omitempty"`
+	AutoRenew        *bool     `json:"auto_renew,omitempty"`
+	Provider         *string   `json:"provider,omitempty"`
+	Remark           *string   `json:"remark,omitempty"`
+	SortOrder        *int      `json:"sort_order,omitempty"`
+	MutedUntil       *int64    `json:"muted_until,omitempty"`
+}
+
+// UpdateNode 更新单台节点自定义配置，返回更新后的节点与是否触发策略选择器重算（group/tags 变更）。
+func (s *Store) UpdateNode(id string, p NodePatch) (*protocol.NodeItem, bool, error) {
+	now := time.Now().Unix()
+	configChanged := false
+
+	s.writeMu.Lock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.writeMu.Unlock()
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM nodes WHERE id = ?`, id).Scan(&exists); err != nil {
+		s.writeMu.Unlock()
+		return nil, false, err
+	}
+	if exists == 0 {
+		s.writeMu.Unlock()
+		return nil, false, nil
+	}
+
+	if p.Name != nil {
+		name := strings.TrimSpace(*p.Name)
+		if name != "" {
+			if _, err := tx.Exec(`UPDATE nodes SET name = ?, updated_at = ? WHERE id = ?`, name, now, id); err != nil {
+				s.writeMu.Unlock()
+				return nil, false, err
+			}
+		}
+	}
+	if p.Group != nil {
+		grp := strings.TrimSpace(*p.Group)
+		if grp == "" {
+			grp = "default"
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET group_name = ?, config_version = config_version + 1, updated_at = ? WHERE id = ?`, grp, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+		configChanged = true
+	}
+	if p.Tags != nil {
+		clean := make([]string, 0, len(*p.Tags))
+		seen := make(map[string]bool)
+		for _, t := range *p.Tags {
+			t = strings.TrimSpace(t)
+			if t != "" && !seen[t] {
+				seen[t] = true
+				clean = append(clean, t)
+			}
+		}
+		raw, _ := json.Marshal(clean)
+		if _, err := tx.Exec(`UPDATE nodes SET tags_json = ?, config_version = config_version + 1, updated_at = ? WHERE id = ?`, string(raw), now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+		configChanged = true
+	}
+	if p.Region != nil {
+		reg := strings.TrimSpace(*p.Region)
+		if _, err := tx.Exec(`UPDATE nodes SET region = ?, updated_at = ? WHERE id = ?`, reg, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.TrafficLimit != nil {
+		limit := *p.TrafficLimit
+		if limit < 0 {
+			limit = 0
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET traffic_limit = ?, updated_at = ? WHERE id = ?`, limit, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.TrafficLimitType != nil {
+		lt := *p.TrafficLimitType
+		switch lt {
+		case "sum", "max", "min", "up", "down":
+		default:
+			lt = "sum"
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET traffic_limit_type = ?, updated_at = ? WHERE id = ?`, lt, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.TrafficResetDay != nil {
+		rd := traffic.ClampResetDay(*p.TrafficResetDay)
+		if _, err := tx.Exec(`UPDATE nodes SET traffic_reset_day = ?, updated_at = ? WHERE id = ?`, rd, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.BillingCycle != nil {
+		bc := *p.BillingCycle
+		if bc < 0 {
+			bc = 0
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET billing_cycle = ?, updated_at = ? WHERE id = ?`, bc, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.Price != nil {
+		pr := *p.Price
+		if pr < 0 {
+			pr = 0
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET price = ?, updated_at = ? WHERE id = ?`, pr, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.Currency != nil {
+		cur := strings.ToUpper(strings.TrimSpace(*p.Currency))
+		if cur == "" {
+			cur = "CNY"
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET currency = ?, updated_at = ? WHERE id = ?`, cur, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.ExpiredAt != nil {
+		exp := *p.ExpiredAt
+		if exp < 0 {
+			exp = 0
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET expired_at = ?, updated_at = ? WHERE id = ?`, exp, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.AutoRenew != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET auto_renew = ?, updated_at = ? WHERE id = ?`, boolInt(*p.AutoRenew), now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.Provider != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET provider = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(*p.Provider), now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.Remark != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET remark = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(*p.Remark), now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.SortOrder != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ?`, *p.SortOrder, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.MutedUntil != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET muted_until = ?, updated_at = ? WHERE id = ?`, *p.MutedUntil, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		s.writeMu.Unlock()
+		return nil, false, err
+	}
+	s.writeMu.Unlock()
+
+	node, err := s.GetNode(id)
+	return node, configChanged, err
 }
 
 // ---------- 探测任务 ----------

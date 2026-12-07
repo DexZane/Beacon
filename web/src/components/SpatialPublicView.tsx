@@ -5,7 +5,13 @@ import { BlurFade } from "@/components/ui/blur-fade";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import type { NodeItem, SiteSettings } from "../types/contract";
-import { formatBytes, formatUptime, trafficTypeLabel } from "../utils/format";
+import {
+  formatBytes,
+  formatExpiry,
+  formatPrice,
+  formatUptime,
+  trafficTypeLabel,
+} from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 
 interface SpatialPublicViewProps {
@@ -199,6 +205,44 @@ export function SpatialPublicView({
                       {node.region} · {node.cpu_cores}核 · {formatBytes(node.mem_total)}
                       {maskedIp ? ` · ${maskedIp}` : ""}
                     </div>
+                    {(node.tags.length > 0 ||
+                      (node.price && node.price > 0) ||
+                      (node.expired_at && node.expired_at > 0)) && (() => {
+                      const exp = formatExpiry(node.expired_at);
+                      const priceText = formatPrice(
+                        node.price,
+                        node.currency,
+                        node.billing_cycle,
+                      );
+                      return (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono-num text-[10px]">
+                          {node.tags.slice(0, 3).map((t) => (
+                            <span
+                              key={t}
+                              className="rounded bg-white/10 px-1.5 py-0.5 font-sans text-white/80"
+                            >
+                              #{t}
+                            </span>
+                          ))}
+                          {priceText && (
+                            <span className="rounded bg-[#8ef0d6]/15 px-1.5 py-0.5 text-[#8ef0d6]">
+                              {priceText}
+                            </span>
+                          )}
+                          {exp.dateStr && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 ${
+                                exp.urgent
+                                  ? "bg-amber-400/20 text-amber-300"
+                                  : "bg-white/10 text-white/75"
+                              }`}
+                            >
+                              {exp.label}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono-num text-[11px] text-white/80">
                     {formatUptime(node.live.uptime)}

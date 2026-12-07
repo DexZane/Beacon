@@ -232,6 +232,7 @@ func (s *Server) registerRoutes() {
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.handleListNodes)
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.handleGetNode)
+	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.handleNodeMetrics)
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.handleNodeProbes)
@@ -635,6 +636,39 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 		items = items[:limit]
 	}
 	writeOK(w, http.StatusOK, items)
+}
+
+func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	var patch core.NodePatch
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "参数格式错误")
+		return
+	}
+	updated, configChanged, err := s.core.UpdateNode(id, patch)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if updated == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	if configChanged {
+		_ = s.hub.PushConfigToNode(id)
+	}
+	s.recordAudit(actor, "node.update", "node", id, fmt.Sprintf("更新节点 %s 自定义配置", updated.Name))
+
+	if nodes, err := s.hub.SnapshotNodes(false, false, false); err == nil {
+		for i := range nodes {
+			if nodes[i].ID == id {
+				writeOK(w, http.StatusOK, nodes[i])
+				return
+			}
+		}
+	}
+	writeOK(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {

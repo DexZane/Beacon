@@ -15,6 +15,7 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCw,
@@ -73,6 +74,7 @@ import {
   fetchProbes,
   loginAdmin,
   logoutAdmin,
+  patchNode,
   patchSettings,
   resolveAlertEvent,
   rotateEnrollToken,
@@ -91,6 +93,7 @@ import type {
   ChannelConfig,
   ChannelKind,
   NodeItem,
+  NodePatch,
   NotificationChannel,
   ProbeKind,
   ProbeTask,
@@ -100,6 +103,8 @@ import {
   formatBytes,
   formatClock,
   formatDateTime,
+  formatExpiry,
+  formatPrice,
   matchesSelector,
   trafficTypeLabel,
 } from "./utils/format";
@@ -120,6 +125,9 @@ const SetupWizardView = lazy(() =>
 );
 const NodeDetailDrawer = lazy(() =>
   import("./components/NodeDetailDrawer").then((m) => ({ default: m.NodeDetailDrawer })),
+);
+const NodeEditModal = lazy(() =>
+  import("./components/NodeEditModal").then((m) => ({ default: m.NodeEditModal })),
 );
 const SpatialPublicView = lazy(() =>
   import("./components/SpatialPublicView").then((m) => ({ default: m.SpatialPublicView })),
@@ -178,6 +186,7 @@ export default function App() {
   const [audits, setAudits] = useState<AuditLogItem[]>([]);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -406,6 +415,11 @@ export default function App() {
     [nodes, selectedNodeId],
   );
 
+  const editingNode = useMemo(
+    () => nodes.find((n) => n.id === editingNodeId) ?? null,
+    [nodes, editingNodeId],
+  );
+
   const groups = useMemo(
     () => Array.from(new Set(nodes.map((n) => n.group))),
     [nodes],
@@ -504,6 +518,17 @@ export default function App() {
       toast.success(`已批量静默 ${count} 台节点告警 2 小时`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "批量静默失败");
+    }
+  };
+
+  const handleSaveNode = async (nodeId: string, patch: NodePatch) => {
+    try {
+      const updated = await patchNode(nodeId, patch);
+      setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+      toast.success(`已保存节点「${updated.name}」自定义配置`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存节点配置失败");
+      throw err;
     }
   };
 
@@ -2031,7 +2056,27 @@ export default function App() {
                               </div>
                               <div className="font-mono-num text-[11px] text-text-muted">
                                 {n.ipv4 || "--"} · {n.region}
+                                {n.provider ? ` · ${n.provider}` : ""}
                               </div>
+                              {((n.price && n.price > 0) || (n.expired_at && n.expired_at > 0)) && (() => {
+                                const exp = formatExpiry(n.expired_at);
+                                const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
+                                return (
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+                                    {priceText && (
+                                      <span className="text-primary">
+                                        {priceText}
+                                        {n.auto_renew ? " (自动续费)" : ""}
+                                      </span>
+                                    )}
+                                    {exp.dateStr && (
+                                      <span className={exp.urgent ? "text-warning" : "text-text-muted"}>
+                                        {exp.dateStr} · {exp.label}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </button>
                           </TableCell>
                           <TableCell>
@@ -2123,24 +2168,38 @@ export default function App() {
                             </div>
                           </TableCell>
                           <TableCell className="pr-4 text-right">
-                            <Badge
-                              variant="secondary"
-                              className={`font-mono-num ${
-                                isMuted
-                                  ? "bg-surface-dim text-text-secondary"
-                                  : isSynced
-                                    ? "bg-success/10 text-success"
-                                    : "bg-warning/10 text-warning"
-                              }`}
-                            >
-                              {isMuted
-                                ? "silenced"
-                                : isSynced
-                                  ? `synced v${n.synced_version}`
-                                  : `pending v${n.config_version}`}
-                            </Badge>
-                            <div className="mt-0.5 font-mono-num text-[10px] text-text-muted">
-                              {formatClock(n.last_seen_at)}
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <div className="text-right">
+                                <Badge
+                                  variant="secondary"
+                                  className={`font-mono-num ${
+                                    isMuted
+                                      ? "bg-surface-dim text-text-secondary"
+                                      : isSynced
+                                        ? "bg-success/10 text-success"
+                                        : "bg-warning/10 text-warning"
+                                  }`}
+                                >
+                                  {isMuted
+                                    ? "silenced"
+                                    : isSynced
+                                      ? `synced v${n.synced_version}`
+                                      : `pending v${n.config_version}`}
+                                </Badge>
+                                <div className="mt-0.5 font-mono-num text-[10px] text-text-muted">
+                                  {formatClock(n.last_seen_at)}
+                                </div>
+                              </div>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                title="编辑节点自定义配置"
+                                onClick={() => setEditingNodeId(n.id)}
+                                className="text-text-muted hover:text-primary"
+                              >
+                                <Pencil className="size-3.5" />
+                              </Button>
                             </div>
                           </TableCell>
                         </TableRow>
@@ -3261,7 +3320,15 @@ export default function App() {
           audits={audits}
           onClose={() => setSelectedNodeId(null)}
           onToggleMute={handleToggleMute}
+          onEditNode={(id) => setEditingNodeId(id)}
           onDeleteNode={handleDeleteNode}
+        />
+      </Suspense>
+      <Suspense fallback={null}>
+        <NodeEditModal
+          node={editingNode}
+          onClose={() => setEditingNodeId(null)}
+          onSave={handleSaveNode}
         />
       </Suspense>
       <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />

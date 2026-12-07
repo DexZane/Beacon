@@ -106,12 +106,35 @@ export interface NodeItem {
   price?: number;
   currency?: string;
   expired_at?: number; // Unix 秒
+  auto_renew?: boolean;
+  provider?: string;
+  remark?: string;
+  sort_order?: number;
   status: NodeStatus;
   config_version: number;
   synced_version: number;
   muted_until: number; // Unix 秒，0 表示未静默
   last_seen_at: number; // Unix 秒
   live: LiveSnapshot;
+}
+
+export interface NodePatch {
+  name?: string;
+  group?: string;
+  tags?: string[];
+  region?: string;
+  traffic_limit?: number;
+  traffic_limit_type?: TrafficLimitType;
+  traffic_reset_day?: number;
+  billing_cycle?: number;
+  price?: number;
+  currency?: string;
+  expired_at?: number;
+  auto_renew?: boolean;
+  provider?: string;
+  remark?: string;
+  sort_order?: number;
+  muted_until?: number;
 }
 
 export interface MetricPoint {

@@ -10,7 +10,14 @@ import { NumberTicker } from "@/components/ui/number-ticker";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
-import { formatBytes, formatDateTime, formatUptime, trafficTypeLabel } from "../utils/format";
+import {
+  formatBytes,
+  formatDateTime,
+  formatExpiry,
+  formatPrice,
+  formatUptime,
+  trafficTypeLabel,
+} from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 
 interface MinimalPublicViewProps {
@@ -239,7 +246,50 @@ export function MinimalPublicView({
                         </div>
                         <p className="mt-0.5 font-mono-num text-xs text-text-muted">
                           {node.group} · {maskedIp} · {node.cpu_cores}核 {formatBytes(node.mem_total)}
+                          {node.provider ? ` · ${node.provider}` : ""}
                         </p>
+                        {(node.tags.length > 0 ||
+                          (node.price && node.price > 0) ||
+                          (node.expired_at && node.expired_at > 0)) && (() => {
+                          const exp = formatExpiry(node.expired_at);
+                          const priceText = formatPrice(
+                            node.price,
+                            node.currency,
+                            node.billing_cycle,
+                          );
+                          return (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {node.tags.map((t) => (
+                                <Badge
+                                  key={t}
+                                  variant="secondary"
+                                  className="rounded-sm bg-surface px-1.5 py-0 text-[10px] font-normal text-text-secondary"
+                                >
+                                  #{t}
+                                </Badge>
+                              ))}
+                              {priceText && (
+                                <Badge
+                                  variant="outline"
+                                  className="rounded-sm bg-surface px-1.5 py-0 font-mono-num text-[10px] text-primary"
+                                >
+                                  {priceText}
+                                  {node.auto_renew ? " · 自动续费" : ""}
+                                </Badge>
+                              )}
+                              {exp.dateStr && (
+                                <Badge
+                                  variant="outline"
+                                  className={`rounded-sm bg-surface px-1.5 py-0 font-mono-num text-[10px] ${
+                                    exp.urgent ? "text-warning" : "text-text-secondary"
+                                  }`}
+                                >
+                                  {exp.label}
+                                </Badge>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">

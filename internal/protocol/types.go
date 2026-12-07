@@ -88,6 +88,10 @@ type NodeItem struct {
 	Price            float64      `json:"price,omitempty"`
 	Currency         string       `json:"currency,omitempty"`
 	ExpiredAt        int64        `json:"expired_at,omitempty"`
+	AutoRenew        bool         `json:"auto_renew,omitempty"`
+	Provider         string       `json:"provider,omitempty"`
+	Remark           string       `json:"remark,omitempty"`
+	SortOrder        int          `json:"sort_order,omitempty"`
 	Status           string       `json:"status"` // online | grace | offline | muted
 	ConfigVersion    int          `json:"config_version"`
 	SyncedVersion    int          `json:"synced_version"`

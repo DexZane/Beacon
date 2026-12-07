@@ -338,6 +338,7 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 		n.QuotaPct = pct
 
 		if applyMask {
+			n.Remark = ""
 			if maskIP {
 				n.IPv4 = maskIPv4(n.IPv4)
 				n.IPv6 = ""
@@ -347,6 +348,7 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 				n.Price = 0
 				n.Currency = ""
 				n.ExpiredAt = 0
+				n.AutoRenew = false
 			}
 		}
 	}

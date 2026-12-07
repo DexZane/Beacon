@@ -59,6 +59,117 @@ export function trafficTypeLabel(t: TrafficLimitType): string {
   }
 }
 
+export const PRESET_GROUPS = [
+  "香港",
+  "日本",
+  "新加坡",
+  "美国",
+  "欧洲",
+  "国内",
+  "其他",
+] as const;
+
+export const PRESET_TAGS = [
+  "家宽IP",
+  "原生IP",
+  "广播IP",
+  "双ISP",
+  "CN2 GIA",
+  "CMIN2",
+  "CU9929",
+  "BGP",
+  "落地",
+  "中转",
+  "建站",
+  "存储",
+] as const;
+
+export function currencySymbol(currency?: string): string {
+  switch ((currency || "CNY").toUpperCase()) {
+    case "USD":
+      return "$";
+    case "EUR":
+      return "€";
+    case "GBP":
+      return "£";
+    case "HKD":
+      return "HK$";
+    case "JPY":
+      return "¥";
+    case "CNY":
+    default:
+      return "¥";
+  }
+}
+
+export function billingCycleLabel(days?: number): string {
+  switch (days) {
+    case 0:
+      return "一次性";
+    case 30:
+      return "月";
+    case 90:
+      return "季";
+    case 180:
+      return "半年";
+    case 365:
+      return "年";
+    case 730:
+      return "两年";
+    case 1095:
+      return "三年";
+    default:
+      return days ? `${days}天` : "月";
+  }
+}
+
+export function formatPrice(
+  price?: number,
+  currency?: string,
+  billingCycle?: number,
+): string {
+  if (!price || price <= 0) return "";
+  const sym = currencySymbol(currency);
+  const num = Number.isInteger(price) ? String(price) : price.toFixed(2).replace(/\.?0+$/, "");
+  if (billingCycle === 0) return `${sym}${num} 一次性`;
+  return `${sym}${num}/${billingCycleLabel(billingCycle)}`;
+}
+
+export function formatExpiry(expiredAt?: number): {
+  label: string;
+  dateStr: string;
+  daysLeft: number | null;
+  urgent: boolean;
+  expired: boolean;
+} {
+  if (!expiredAt || expiredAt <= 0) {
+    return { label: "未设置", dateStr: "", daysLeft: null, urgent: false, expired: false };
+  }
+  const d = new Date(expiredAt * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const diffDays = Math.ceil((expiredAt * 1000 - Date.now()) / 86400000);
+  if (diffDays < 0) {
+    return {
+      label: `已过期 ${Math.abs(diffDays)} 天`,
+      dateStr,
+      daysLeft: diffDays,
+      urgent: true,
+      expired: true,
+    };
+  }
+  if (diffDays === 0) {
+    return { label: "今日到期", dateStr, daysLeft: 0, urgent: true, expired: false };
+  }
+  return {
+    label: `剩 ${diffDays} 天`,
+    dateStr,
+    daysLeft: diffDays,
+    urgent: diffDays <= 7,
+    expired: false,
+  };
+}
+
 export function matchesSelector(
   node: { group: string; tags: string[] },
   selector: { groups: string[]; tags: string[] },

@@ -4,9 +4,11 @@ import {
   BadgeCheck,
   BellOff,
   Clock,
+  Coins,
   Cpu,
   HardDrive,
   Network,
+  Pencil,
   Radar,
   ShieldCheck,
   Trash2,
@@ -41,6 +43,8 @@ import {
 import {
   formatBytes,
   formatDateTime,
+  formatExpiry,
+  formatPrice,
   formatUptime,
   matchesSelector,
   trafficTypeLabel,
@@ -57,6 +61,7 @@ interface NodeDetailDrawerProps {
   maskIp?: boolean;
   onClose: () => void;
   onToggleMute: (nodeId: string) => void;
+  onEditNode?: (nodeId: string) => void;
   onDeleteNode?: (nodeId: string) => void;
 }
 
@@ -85,6 +90,7 @@ export function NodeDetailDrawer({
   maskIp = false,
   onClose,
   onToggleMute,
+  onEditNode,
   onDeleteNode,
 }: NodeDetailDrawerProps) {
   const [tab, setTab] = useState<DetailTab>("realtime");
@@ -258,6 +264,17 @@ export function NodeDetailDrawer({
 
                 {!readOnly && (
                   <div className="flex items-center gap-2">
+                    {onEditNode && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onEditNode(node.id)}
+                      >
+                        <Pencil className="size-3.5 text-primary" />
+                        <span>编辑</span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"
@@ -431,6 +448,68 @@ export function NodeDetailDrawer({
                       </div>
                     </CardContent>
                   </Card>
+
+                  {(node.provider ||
+                    (node.price && node.price > 0) ||
+                    (node.expired_at && node.expired_at > 0) ||
+                    node.auto_renew ||
+                    node.remark) && (() => {
+                    const exp = formatExpiry(node.expired_at);
+                    const priceText = formatPrice(node.price, node.currency, node.billing_cycle);
+                    return (
+                      <Card className="py-4 shadow-none">
+                        <CardContent className="space-y-2.5 px-4">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <Coins className="size-4 text-primary" />
+                              <h3 className="text-sm font-bold">资产账单与到期信息</h3>
+                            </div>
+                            {node.auto_renew && (
+                              <Badge
+                                variant="secondary"
+                                className="rounded-full bg-success/10 text-[11px] text-success"
+                              >
+                                自动续费已开启
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+                            {node.provider && (
+                              <div>
+                                <div className="text-text-muted">服务商</div>
+                                <div className="mt-0.5 font-medium">{node.provider}</div>
+                              </div>
+                            )}
+                            {priceText && (
+                              <div>
+                                <div className="text-text-muted">费用周期</div>
+                                <div className="mt-0.5 font-mono-num font-semibold text-primary">
+                                  {priceText}
+                                </div>
+                              </div>
+                            )}
+                            {exp.dateStr && (
+                              <div>
+                                <div className="text-text-muted">到期时间</div>
+                                <div
+                                  className={`mt-0.5 font-mono-num font-medium ${
+                                    exp.urgent ? "text-warning" : ""
+                                  }`}
+                                >
+                                  {exp.dateStr} ({exp.label})
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                          {node.remark && (
+                            <div className="rounded border border-border-subtle bg-surface px-3 py-2 text-xs text-text-secondary">
+                              备注：{node.remark}
+                            </div>
+                          )}
+                        </CardContent>
+                      </Card>
+                    );
+                  })()}
 
                   <Card className="py-4 shadow-none">
                     <CardContent className="space-y-3 px-4">

@@ -10,6 +10,7 @@ import type {
   ChannelKind,
   MetricPoint,
   NodeItem,
+  NodePatch,
   NotificationChannel,
   ProbeKind,
   ProbeSeries,
@@ -118,6 +119,13 @@ export function fetchNodeTimeline(nodeId: string, limit = 50): Promise<TimelineI
   return apiFetch<TimelineItem[]>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/timeline?limit=${limit}`,
   );
+}
+
+export function patchNode(nodeId: string, patch: NodePatch): Promise<NodeItem> {
+  return apiFetch<NodeItem>(`/api/v1/nodes/${encodeURIComponent(nodeId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
 }
 
 export function batchPatchNodes(patch: {

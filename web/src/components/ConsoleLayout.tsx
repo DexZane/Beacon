@@ -1,7 +1,9 @@
-import type { ReactNode, RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import {
   Activity,
   BellRing,
+  Check,
+  Copy,
   ExternalLink,
   Layers,
   LayoutDashboard,
@@ -10,17 +12,30 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   Search,
   Server,
   Settings2,
   Sparkles,
   Sun,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import type { SiteSettings } from "../types/contract";
+import { fetchLatestRelease } from "../api/client";
+import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
+import { copyToClipboard } from "../utils/clipboard";
+import { isAgentOutdated } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 
 export type Domain = "overview" | "fleet" | "probes" | "alerting" | "system";
@@ -94,7 +109,29 @@ export function ConsoleLayout({
   onLogout,
   children,
 }: ConsoleLayoutProps) {
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
   const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const rel = await fetchLatestRelease(true);
+      setLatestRelease(rel);
+      if (isAgentOutdated(appVer, rel.version)) {
+        setUpdateDialogOpen(true);
+      } else {
+        toast.success(`当前 ${appVer} 已是最新版本`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "检查更新失败");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const getNavBadge = (id: Domain): number | null => {
     if (id === "overview" && nodeCount > 0) return nodeCount;
@@ -344,21 +381,37 @@ export function ConsoleLayout({
             </button>
           )}
           {!sidebarCollapsed && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleSidebar}
-              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              title="收起侧边栏"
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </Button>
+            <div className="flex items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdate()}
+                className="relative h-7 w-7 text-muted-foreground hover:text-foreground"
+                title={latestRelease && isAgentOutdated(appVer, latestRelease.version) ? `发现新版本 ${latestRelease.version}，点击查看` : "检查更新"}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onToggleSidebar}
+                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                title="收起侧边栏"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </Button>
+            </div>
           )}
         </div>
 
         {sidebarCollapsed && (
-          <div className="flex justify-center border-b border-border py-2">
+          <div className="flex flex-col items-center gap-1 border-b border-border py-2">
             <Button
               type="button"
               variant="ghost"
@@ -368,6 +421,20 @@ export function ConsoleLayout({
               title="展开侧边栏"
             >
               <PanelLeftOpen className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={checkingUpdate}
+              onClick={() => void handleCheckUpdate()}
+              className="relative h-7 w-7 text-muted-foreground hover:text-foreground"
+              title="检查更新"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+              {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
+                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
+              )}
             </Button>
           </div>
         )}
@@ -608,6 +675,79 @@ export function ConsoleLayout({
           <div className="mx-auto max-w-[1600px]">{children}</div>
         </main>
       </div>
+
+      <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span>发现新版本</span>
+              {latestRelease && (
+                <Badge variant="secondary" className="font-mono-num text-xs bg-primary/15 text-primary">
+                  {latestRelease.version}
+                </Badge>
+              )}
+            </DialogTitle>
+            <DialogDescription className="font-mono-num text-xs">
+              当前服务端版本 {appVer}
+              {latestRelease?.published_at
+                ? ` · 发布于 ${new Date(latestRelease.published_at).toLocaleString("zh-CN")}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {latestRelease && (
+            <div className="space-y-3 px-5 py-3 text-xs">
+              <div className="text-muted-foreground">
+                在控制面服务器执行以下命令升级服务端（在线 Agent 可在「基础设施」一键远程升级）：
+              </div>
+              <div className="flex items-center gap-2 rounded border border-border bg-surface/60 px-2.5 py-2">
+                <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">
+                  {`sh install.sh server --version ${latestRelease.version}`}
+                </code>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    const cmd = `sh install.sh server --version ${latestRelease.version}`;
+                    void copyToClipboard(cmd).then((ok) => {
+                      if (!ok) {
+                        toast.error("复制失败，请手动选中命令复制");
+                        return;
+                      }
+                      setCopiedUpgradeCmd(true);
+                      toast.success("升级命令已复制到剪贴板");
+                      setTimeout(() => setCopiedUpgradeCmd(false), 1800);
+                    });
+                  }}
+                >
+                  {copiedUpgradeCmd ? (
+                    <Check className="size-3.5 text-success" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                  <span>{copiedUpgradeCmd ? "已复制" : "复制"}</span>
+                </Button>
+              </div>
+              {latestRelease.html_url && (
+                <a
+                  href={latestRelease.html_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-primary hover:underline"
+                >
+                  <span>查看 GitHub Release 详情</span>
+                  <ExternalLink className="size-3" />
+                </a>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" size="sm" variant="outline" onClick={() => setUpdateDialogOpen(false)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

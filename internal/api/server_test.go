@@ -521,8 +521,9 @@ func TestStreamDisconnectOnLogoutAndM5M6APIs(t *testing.T) {
 	}
 
 	// M6 A2: POST /api/v1/nodes/{id}/upgrade sends agent.upgrade frame to connected agent
+	validSHA := strings.Repeat("a", 64)
 	upgResp := doAuthReq(http.MethodPost, "/api/v1/nodes/"+nodeID+"/upgrade", map[string]any{
-		"version": "v1.2.0", "url": "https://example.com/beacon-agent", "sha256": "deadbeef",
+		"version": "v1.2.0", "url": "https://example.com/beacon-agent", "sha256": validSHA,
 	})
 	if upgResp.StatusCode != http.StatusOK {
 		t.Fatalf("POST upgrade status=%d", upgResp.StatusCode)
@@ -537,7 +538,7 @@ func TestStreamDisconnectOnLogoutAndM5M6APIs(t *testing.T) {
 			t.Fatalf("read agent ws frame %d: %v", i, err)
 		}
 		if upgMsg.Type == "agent.upgrade" {
-			if upgMsg.Version != "v1.2.0" || upgMsg.SHA256 != "deadbeef" {
+			if upgMsg.Version != "v1.2.0" || upgMsg.SHA256 != validSHA {
 				t.Fatalf("unexpected agent.upgrade payload: %+v", upgMsg)
 			}
 			gotUpgrade = true

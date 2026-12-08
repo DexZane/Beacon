@@ -43,7 +43,8 @@ export type BuiltinAlertMetric =
   | "traffic_pct"
   | "ping_loss"
   | "ping_ms"
-  | "expire_days";
+  | "expire_days"
+  | "cert_days";
 export type AlertMetric = BuiltinAlertMetric | `ext:${string}`;
 
 export interface SiteSettings {
@@ -227,6 +228,7 @@ export interface ProbeSeries {
   kind: ProbeKind;
   avg_ms: number;
   loss_pct: number;
+  cert_days_left?: number;
   points: ProbeSeriesPoint[];
 }
 
@@ -238,7 +240,21 @@ export interface ProbeMatrixItem {
   avg_ms: number;
   loss_pct: number;
   sample_count: number;
+  cert_days_left?: number;
   points?: ProbeSeriesPoint[];
+}
+
+export interface ReleaseAsset {
+  name: string;
+  url: string;
+  sha256?: string;
+}
+
+export interface LatestReleaseInfo {
+  version: string;
+  published_at?: string;
+  html_url?: string;
+  assets: Record<string, ReleaseAsset>;
 }
 
 export interface AlertRule {

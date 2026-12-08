@@ -298,12 +298,18 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		upgrader = &Upgrader{PublicKey: UpgradePublicKey}
 	}
 
+	type certCacheEntry struct {
+		daysLeft  int
+		checkedAt int64
+	}
 	var (
 		cfgMu        sync.RWMutex
 		cfgVer       = 0
 		intervalMs   = 2000
 		activeProbes = []protocol.AgentProbeSpec{}
 		lastProbeRun = map[string]int64{}
+		certCacheMu  sync.Mutex
+		certCache    = map[string]certCacheEntry{}
 		writeMu      sync.Mutex
 		upgrading    atomic.Bool
 	)
@@ -417,10 +423,34 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 			for i, p := range due {
 				go func(idx int, spec protocol.AgentProbeSpec) {
 					defer wg.Done()
+					lat := probe.Run(spec)
+					var certDays *int
+					if strings.EqualFold(spec.Kind, "http") {
+						if _, _, ok := probe.ParseHostPortFromURL(spec.Target); ok {
+							cacheKey := spec.ID + "|" + spec.Target
+							certCacheMu.Lock()
+							entry, cached := certCache[cacheKey]
+							certCacheMu.Unlock()
+							if cached && now-entry.checkedAt < 6*3600 {
+								d := entry.daysLeft
+								certDays = &d
+							} else {
+								info := probe.CheckTLS(ctx, spec.Target, 5*time.Second)
+								if info.Error == "" {
+									d := info.DaysLeft
+									certDays = &d
+									certCacheMu.Lock()
+									certCache[cacheKey] = certCacheEntry{daysLeft: d, checkedAt: now}
+									certCacheMu.Unlock()
+								}
+							}
+						}
+					}
 					probeResults[idx] = protocol.AgentProbeResult{
-						TaskID:    spec.ID,
-						TS:        now,
-						LatencyMs: probe.Run(spec),
+						TaskID:       spec.ID,
+						TS:           now,
+						LatencyMs:    lat,
+						CertDaysLeft: certDays,
 					}
 				}(i, p)
 			}

@@ -117,7 +117,10 @@ export function AlertingView({
     return Array.from(keys).sort();
   }, [nodes]);
 
-  const isProbeMetric = newRuleMetricMode === "ping_loss" || newRuleMetricMode === "ping_ms";
+  const isProbeMetric =
+    newRuleMetricMode === "ping_loss" ||
+    newRuleMetricMode === "ping_ms" ||
+    newRuleMetricMode === "cert_days";
 
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,6 +362,9 @@ export function AlertingView({
                       if (m === "expire_days") {
                         setNewRuleOp("lte");
                         setNewRuleThreshold("7");
+                      } else if (m === "cert_days") {
+                        setNewRuleOp("lte");
+                        setNewRuleThreshold("14");
                       }
                     }}
                   >
@@ -374,6 +380,7 @@ export function AlertingView({
                       <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                       <SelectItem value="offline">offline (1)</SelectItem>
                       <SelectItem value="expire_days">expire_days (天)</SelectItem>
+                      <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
                       <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
                     </SelectContent>
                   </Select>

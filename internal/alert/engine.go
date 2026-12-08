@@ -20,7 +20,7 @@ var extMetricKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 // IsValidMetric checks whether metric is a supported built-in metric or a valid ext:<key> custom metric.
 func IsValidMetric(metric string) bool {
 	switch metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days":
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days", "cert_days":
 		return true
 	default:
 		if strings.HasPrefix(metric, "ext:") {
@@ -147,6 +147,7 @@ func extractMetric(
 	now int64,
 	probeStats map[string]ts.NodeProbeWindowStat,
 	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
+	certStats map[ts.NodeTaskKey]int,
 ) (float64, bool) {
 	switch rule.Metric {
 	case "offline":
@@ -179,6 +180,32 @@ func extractMetric(
 			return 0, false
 		}
 		return float64(n.ExpiredAt-now) / 86400.0, true
+	case "cert_days":
+		if len(certStats) == 0 {
+			return 0, false
+		}
+		if rule.ProbeTaskID != "" {
+			days, ok := certStats[ts.NodeTaskKey{NodeID: n.ID, TaskID: rule.ProbeTaskID}]
+			if !ok {
+				return 0, false
+			}
+			return float64(days), true
+		}
+		found := false
+		minDays := 0
+		for k, days := range certStats {
+			if k.NodeID != n.ID {
+				continue
+			}
+			if !found || days < minDays {
+				minDays = days
+				found = true
+			}
+		}
+		if !found {
+			return 0, false
+		}
+		return float64(minDays), true
 	case "ping_loss":
 		st, ok := lookupProbeStat(n.ID, rule.ProbeTaskID, probeStats, taskStats)
 		if !ok || st.SampleCount == 0 {
@@ -262,6 +289,16 @@ func (e *Engine) EvaluateWithTasks(
 	probeStats map[string]ts.NodeProbeWindowStat,
 	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
 ) {
+	e.EvaluateWithCerts(nodes, probeStats, taskStats, nil)
+}
+
+// EvaluateWithCerts evaluates all enabled alert rules including SSL certificate remaining days.
+func (e *Engine) EvaluateWithCerts(
+	nodes []protocol.NodeItem,
+	probeStats map[string]ts.NodeProbeWindowStat,
+	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
+	certStats map[ts.NodeTaskKey]int,
+) {
 	rules, err := e.loadRules()
 	if err != nil {
 		return
@@ -283,7 +320,7 @@ func (e *Engine) EvaluateWithTasks(
 			if !matcher.Matches(node.Group, node.Tags, rule.Selector) {
 				continue
 			}
-			val, ok := extractMetric(node, rule, now, probeStats, taskStats)
+			val, ok := extractMetric(node, rule, now, probeStats, taskStats, certStats)
 			if !ok {
 				continue
 			}

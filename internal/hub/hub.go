@@ -69,6 +69,7 @@ type Hub struct {
 	prevStatus        map[string]string
 	prevQuotaExceeded map[string]bool
 	pendingDiag       map[string]chan protocol.AgentDiagResult
+	certDays          map[ts.NodeTaskKey]int
 
 	cacheMu        sync.RWMutex
 	nodesCache     []protocol.NodeItem
@@ -99,6 +100,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		prevStatus:        make(map[string]string),
 		prevQuotaExceeded: make(map[string]bool),
 		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
+		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
 		stopCh:            make(chan struct{}),
 	}
@@ -274,7 +276,7 @@ func (h *Hub) startLoop() {
 					continue
 				}
 				probeStats, taskStats, _ := h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
-				h.alerts.EvaluateWithTasks(nodes, probeStats, taskStats)
+				h.alerts.EvaluateWithCerts(nodes, probeStats, taskStats, h.snapshotCertDays())
 				h.emitNodeTransitions(nodes)
 				h.broadcastSnapshot(nodes)
 			case <-flushTicker.C:
@@ -324,8 +326,38 @@ func (h *Hub) EvictNode(nodeID string) {
 	delete(h.dirtyLedgers, nodeID)
 	delete(h.prevStatus, nodeID)
 	delete(h.prevQuotaExceeded, nodeID)
+	for k := range h.certDays {
+		if k.NodeID == nodeID {
+			delete(h.certDays, k)
+		}
+	}
 	h.mu.Unlock()
 	h.InvalidateNodesCache()
+}
+
+// CertDaysFor returns the latest reported SSL certificate days remaining for a (node, probe task) pair.
+func (h *Hub) CertDaysFor(nodeID, taskID string) *int {
+	h.mu.RLock()
+	days, ok := h.certDays[ts.NodeTaskKey{NodeID: nodeID, TaskID: taskID}]
+	h.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	v := days
+	return &v
+}
+
+func (h *Hub) snapshotCertDays() map[ts.NodeTaskKey]int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if len(h.certDays) == 0 {
+		return nil
+	}
+	cp := make(map[ts.NodeTaskKey]int, len(h.certDays))
+	for k, v := range h.certDays {
+		cp[k] = v
+	}
+	return cp
 }
 
 func (h *Hub) emitNodeTransitions(nodes []protocol.NodeItem) {
@@ -485,6 +517,11 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		tsVal := pr.TS
 		if tsVal == 0 {
 			tsVal = now
+		}
+		if pr.CertDaysLeft != nil {
+			h.mu.Lock()
+			h.certDays[ts.NodeTaskKey{NodeID: nodeID, TaskID: pr.TaskID}] = *pr.CertDaysLeft
+			h.mu.Unlock()
 		}
 		h.ts.EnqueueProbe(ts.ProbeRow{
 			NodeID:    nodeID,

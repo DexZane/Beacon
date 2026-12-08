@@ -14,6 +14,7 @@ import type {
   CreateAPITokenResult,
   EventHook,
   HookDelivery,
+  LatestReleaseInfo,
   MetricPoint,
   NodeItem,
   NodePatch,
@@ -215,10 +216,18 @@ export function batchPatchNodes(patch: {
   });
 }
 
+export function fetchLatestRelease(refresh = false): Promise<LatestReleaseInfo> {
+  const qs = refresh ? "?refresh=1" : "";
+  return apiFetch<LatestReleaseInfo>(`/api/v1/system/latest-release${qs}`);
+}
+
 export function fetchInstallScript(input: {
   server_url?: string;
   group: string;
   tags: string[];
+  docker?: boolean;
+  services?: string[];
+  thermal?: boolean;
 }): Promise<{ command: string; enroll_token: string }> {
   return apiFetch("/api/v1/nodes/install-script", {
     method: "POST",

@@ -109,7 +109,8 @@ export function AlertRuleEditModal({
     });
   }, [rule]);
 
-  const isProbeMetric = metricMode === "ping_loss" || metricMode === "ping_ms";
+  const isProbeMetric =
+    metricMode === "ping_loss" || metricMode === "ping_ms" || metricMode === "cert_days";
   const resolvedMetric: AlertMetric | null =
     metricMode === "ext"
       ? EXT_KEY_RE.test(extKey.trim())
@@ -193,6 +194,7 @@ export function AlertRuleEditModal({
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>
                     <SelectItem value="expire_days">expire_days (到期前天)</SelectItem>
+                    <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
                     <SelectItem value="ext">ext:&lt;key&gt; (自定义指标)</SelectItem>
                   </SelectContent>
                 </Select>
@@ -253,7 +255,9 @@ export function AlertRuleEditModal({
               </label>
               <label className="space-y-1">
                 <span className="text-muted-foreground">
-                  {metricMode === "expire_days" ? "提前预警天数" : "阈值"}
+                  {metricMode === "expire_days" || metricMode === "cert_days"
+                    ? "提前预警天数"
+                    : "阈值"}
                 </span>
                 <Input
                   type="number"

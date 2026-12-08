@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.2.0 (M10 — Operational Closure & SSL Alerting)
+- **One-Click Agent Upgrade UI**: Added `GET /api/v1/system/latest-release` (fetching latest GitHub Release assets and `checksums.txt` with 5-minute caching) and one-click/batch upgrade controls in `FleetView` and `NodeDetailDrawer` with automatic OS/Arch matching and SHA-256 verification.
+- **Periodic SSL Certificate Monitoring & Alerting**: Attached cached TLS certificate expiry inspection to periodic HTTPS probes, exposed `cert_days_left` in probe series/matrix responses and `NodeDetailDrawer`, and added the built-in `cert_days` alert metric.
+- **Installer & Enroll Generator Flags**: Extended `install.sh`, `POST /api/v1/nodes/install-script`, and `SystemView` to configure `--docker`, `--services`, and `--thermal` native collectors during agent enrollment.
+
+### v2.1.0 (M9 — Billing Forecast, Diagnostics, CN Push & Native Services)
+- **Traffic Exhaustion Forecast & Billing Overview**: Added cycle burn-rate and exhaustion prediction (`internal/traffic/forecast.go`, `web/src/utils/forecast.ts`), multi-currency monthly/yearly cost estimation, 30-day expiry reminders with one-click renewal (`BillingSummaryCard`), and per-node ledger forecast badges.
+- **On-Demand Remote Diagnostics & SSL Check**: Added shell-free agent diagnostic runner (`internal/diag/diag.go`, `internal/probe/ssl.go`) for `dns`, `tcp`, `http`+SSL, and `traceroute` over WebSocket (`diag.req`/`diag.res`), `POST /api/v1/nodes/{id}/diag`, and `NodeDiagPanel`.
+- **CN Push Templates, Auto Re-enroll & Backup/Export**: Added native templates for Bark, Feishu, DingTalk, WeCom, and ServerChan (`internal/alert/notifier_templates.go`), automatic `EnrollToken` fallback on stale `NodeToken`, `GET /api/v1/system/backup` online SQLite snapshot download, and `BackupExportCard` for JSON asset export/import.
+- **Native Docker, System Services & Thermal Collector**: Added zero-dependency Docker Unix socket, `systemctl`/`rc-service`, and Linux thermal zone collectors (`internal/collector/native_services.go`) with `NodeServicesCard`.
+
 ### v2.0.0 (M7 — Extensible Ecosystem)
 - **Brand & Style Customization (X1)**: Added `logo_url`, `primary_color`, and `custom_css` to `SiteSettings` (`PATCH /api/v1/settings`), scoped exclusively to public dashboard views without affecting `/admin`.
 - **External Theme Packs (X2)**: Added static theme discovery under `<dataDir>/themes/<id>/theme.json` with path-traversal protection, `GET /api/v1/themes`, `/themes/{id}/*` asset serving, and `/` routing for active external themes while isolating `/admin*`, `/setup*`, `/api/*`, `/ws/*`, and `/install.sh`. Added `docs/THEMES.md` and the `examples/themes/terminal-green/` template.

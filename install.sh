@@ -274,17 +274,25 @@ cmd_agent() {
   name=""
   region="LOCAL"
   state_file="/etc/beacon/agent.json"
+  enable_docker="0"
+  docker_socket=""
+  services=""
+  enable_thermal="0"
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      --server|-server) server="$2"; shift 2 ;;
-      --token|-token)   token="$2"; shift 2 ;;
-      --group|-group)   group="$2"; shift 2 ;;
-      --tags|-tags)     tags="$2"; shift 2 ;;
-      --name|-name)     name="$2"; shift 2 ;;
-      --region|-region) region="$2"; shift 2 ;;
-      --state|-state)   state_file="$2"; shift 2 ;;
-      --version)        VERSION="$2"; shift 2 ;;
+      --server|-server)               server="$2"; shift 2 ;;
+      --token|-token)                 token="$2"; shift 2 ;;
+      --group|-group)                 group="$2"; shift 2 ;;
+      --tags|-tags)                   tags="$2"; shift 2 ;;
+      --name|-name)                   name="$2"; shift 2 ;;
+      --region|-region)               region="$2"; shift 2 ;;
+      --state|-state)                 state_file="$2"; shift 2 ;;
+      --docker|-docker)               enable_docker="1"; shift 1 ;;
+      --docker-socket|-docker-socket) docker_socket="$2"; shift 2 ;;
+      --services|-services)           services="$2"; shift 2 ;;
+      --thermal|-thermal)             enable_thermal="1"; shift 1 ;;
+      --version)                      VERSION="$2"; shift 2 ;;
       *) die "未知 agent 参数: $1" ;;
     esac
   done
@@ -309,6 +317,18 @@ cmd_agent() {
   fi
   if [ -n "$name" ]; then
     args="${args} -name ${name}"
+  fi
+  if [ "$enable_docker" = "1" ]; then
+    args="${args} -docker"
+  fi
+  if [ -n "$docker_socket" ]; then
+    args="${args} -docker-socket ${docker_socket}"
+  fi
+  if [ -n "$services" ]; then
+    args="${args} -services ${services}"
+  fi
+  if [ "$enable_thermal" = "1" ]; then
+    args="${args} -thermal"
   fi
 
   setup_service "beacon-agent" "${BIN_DIR}/beacon-agent" "$args"
@@ -342,7 +362,7 @@ Beacon 安装脚本（原生兼容 Alpine/OpenRC 与 Debian/Ubuntu/systemd）
 
 用法:
   sh install.sh server [--addr :8080] [--data /var/lib/beacon]
-  sh install.sh agent  --server <URL> --token <TOKEN> [--group prod] [--tags a,b] [--name host] [--region LOCAL]
+  sh install.sh agent  --server <URL> --token <TOKEN> [--group prod] [--tags a,b] [--name host] [--region LOCAL] [--docker] [--services nginx,docker] [--thermal]
   sh install.sh uninstall [server|agent|all]
 
 环境变量:

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  ArrowUpCircle,
   BellOff,
   CheckCircle2,
   ExternalLink,
@@ -24,7 +25,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { batchPatchNodes, fetchNodes } from "../api/client";
+import {
+  batchPatchNodes,
+  fetchLatestRelease,
+  fetchNodes,
+  upgradeNodeAgent,
+} from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
 import type { NodeItem } from "../types/contract";
 import {
@@ -73,6 +79,61 @@ export function FleetView({
   const [batchQuotaGbDraft, setBatchQuotaGbDraft] = useState("");
   const [confirmMuteOpen, setConfirmMuteOpen] = useState(false);
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
+  const [upgradingBatch, setUpgradingBatch] = useState(false);
+
+  const handleBatchUpgrade = async (targetIds?: string[]) => {
+    if (upgradingBatch) return;
+    const candidates = (targetIds && targetIds.length > 0
+      ? nodes.filter((n) => targetIds.includes(n.id))
+      : nodes
+    ).filter((n) => n.status === "online" || n.status === "muted");
+    if (candidates.length === 0) {
+      toast.warning("没有可升级的在线节点");
+      return;
+    }
+    setUpgradingBatch(true);
+    try {
+      const rel = await fetchLatestRelease(true);
+      let dispatched = 0;
+      let skipped = 0;
+      for (const n of candidates) {
+        const osRaw = (n.os || "").toLowerCase();
+        const osKey = osRaw.includes("darwin") || osRaw.includes("mac")
+          ? "darwin"
+          : osRaw.includes("win")
+            ? "windows"
+            : "linux";
+        const archRaw = (n.arch || "").toLowerCase();
+        const archKey = archRaw.includes("arm64") || archRaw.includes("aarch64") ? "arm64" : "amd64";
+        const asset = rel.assets[`${osKey}-${archKey}`];
+        if (!asset?.url) {
+          skipped++;
+          continue;
+        }
+        try {
+          await upgradeNodeAgent(n.id, {
+            version: rel.version,
+            url: asset.url,
+            sha256: asset.sha256,
+          });
+          dispatched++;
+        } catch {
+          skipped++;
+        }
+      }
+      if (dispatched > 0) {
+        toast.success(
+          `已向 ${dispatched} 台在线节点下发 ${rel.version} 升级指令${skipped > 0 ? `（跳过 ${skipped} 台）` : ""}`,
+        );
+      } else {
+        toast.error(`未成功下发升级指令（目标版本 ${rel.version}，请检查资产架构匹配）`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "拉取最新 Release 失败");
+    } finally {
+      setUpgradingBatch(false);
+    }
+  };
 
   const nowUnix = Math.floor(Date.now() / 1000);
   const onlineCount = nodes.filter(
@@ -179,6 +240,25 @@ export function FleetView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onlineCount > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={upgradingBatch}
+              onClick={() => void handleBatchUpgrade(checkedIds.length > 0 ? checkedIds : undefined)}
+              className="h-8 rounded-md bg-card text-xs"
+            >
+              <ArrowUpCircle className={`size-3.5 text-primary ${upgradingBatch ? "animate-spin" : ""}`} />
+              <span>
+                {upgradingBatch
+                  ? "升级下发中..."
+                  : checkedIds.length > 0
+                    ? `升级已选 (${checkedIds.length})`
+                    : "一键升级全部 Agent"}
+              </span>
+            </Button>
+          )}
           {nodes.length >= 2 && (
             <Button
               type="button"

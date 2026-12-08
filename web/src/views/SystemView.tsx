@@ -126,6 +126,9 @@ export function SystemView({
   const [siteNameDraft, setSiteNameDraft] = useState(site.site_name);
   const [installGroup, setInstallGroup] = useState<string>(PRESET_GROUPS[0]);
   const [installTags, setInstallTags] = useState("");
+  const [installDocker, setInstallDocker] = useState(false);
+  const [installThermal, setInstallThermal] = useState(false);
+  const [installServices, setInstallServices] = useState("");
   const [remoteInstallCmd, setRemoteInstallCmd] = useState("");
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
@@ -146,10 +149,17 @@ export function SystemView({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const cleanServices = installServices
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     fetchInstallScript({
       server_url: origin,
       group: installGroup || "default",
       tags: cleanTags,
+      docker: installDocker,
+      services: cleanServices,
+      thermal: installThermal,
     })
       .then((res) => {
         if (cancelled) return;
@@ -160,7 +170,16 @@ export function SystemView({
     return () => {
       cancelled = true;
     };
-  }, [authenticated, initialized, installGroup, installTags, activeEnrollToken]);
+  }, [
+    authenticated,
+    initialized,
+    installGroup,
+    installTags,
+    installDocker,
+    installServices,
+    installThermal,
+    activeEnrollToken,
+  ]);
 
   const installCommand = useMemo(() => {
     if (remoteInstallCmd) return remoteInstallCmd;
@@ -171,9 +190,22 @@ export function SystemView({
       .map((s) => s.trim())
       .filter(Boolean)
       .join(",");
+    const cleanServices = installServices
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(",");
     const tok = activeEnrollToken || "<ENROLL_TOKEN>";
-    return `sh install.sh agent --server ${origin} --token ${tok} --group ${installGroup || "default"}${cleanTags ? ` --tags ${cleanTags}` : ""}`;
-  }, [remoteInstallCmd, activeEnrollToken, installGroup, installTags]);
+    return `sh install.sh agent --server ${origin} --token ${tok} --group ${installGroup || "default"}${cleanTags ? ` --tags ${cleanTags}` : ""}${installDocker ? " --docker" : ""}${cleanServices ? ` --services ${cleanServices}` : ""}${installThermal ? " --thermal" : ""}`;
+  }, [
+    remoteInstallCmd,
+    activeEnrollToken,
+    installGroup,
+    installTags,
+    installDocker,
+    installServices,
+    installThermal,
+  ]);
 
   const installPreviewProbes = useMemo(() => {
     const mockNode = {
@@ -406,6 +438,32 @@ export function SystemView({
                         .map((s) => s.trim())
                         .filter(Boolean)}
                       onChange={(next) => setInstallTags(next.join(","))}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-md border border-border-subtle bg-surface/40 p-3 sm:grid-cols-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-medium text-foreground">Docker 容器观测</div>
+                      <div className="text-muted-foreground">附加 --docker</div>
+                    </div>
+                    <Switch checked={installDocker} onCheckedChange={setInstallDocker} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-medium text-foreground">硬件温度观测</div>
+                      <div className="text-muted-foreground">附加 --thermal</div>
+                    </div>
+                    <Switch checked={installThermal} onCheckedChange={setInstallThermal} />
+                  </div>
+                  <div className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">系统服务 (--services)</span>
+                    <Input
+                      value={installServices}
+                      onChange={(e) => setInstallServices(e.target.value)}
+                      placeholder="如 nginx,docker"
+                      className="h-7 bg-card font-mono-num text-xs"
                     />
                   </div>
                 </div>

@@ -174,23 +174,25 @@ type ProbeSeriesPoint struct {
 }
 
 type ProbeSeries struct {
-	TaskID  string             `json:"task_id"`
-	Name    string             `json:"name"`
-	Kind    string             `json:"kind"`
-	AvgMs   float64            `json:"avg_ms"`
-	LossPct float64            `json:"loss_pct"`
-	Points  []ProbeSeriesPoint `json:"points"`
+	TaskID       string             `json:"task_id"`
+	Name         string             `json:"name"`
+	Kind         string             `json:"kind"`
+	AvgMs        float64            `json:"avg_ms"`
+	LossPct      float64            `json:"loss_pct"`
+	CertDaysLeft *int               `json:"cert_days_left,omitempty"`
+	Points       []ProbeSeriesPoint `json:"points"`
 }
 
 type ProbeMatrixItem struct {
-	NodeID      string             `json:"node_id"`
-	NodeName    string             `json:"node_name"`
-	Group       string             `json:"group"`
-	Status      string             `json:"status"`
-	AvgMs       float64            `json:"avg_ms"`
-	LossPct     float64            `json:"loss_pct"`
-	SampleCount int                `json:"sample_count"`
-	Points      []ProbeSeriesPoint `json:"points"`
+	NodeID       string             `json:"node_id"`
+	NodeName     string             `json:"node_name"`
+	Group        string             `json:"group"`
+	Status       string             `json:"status"`
+	AvgMs        float64            `json:"avg_ms"`
+	LossPct      float64            `json:"loss_pct"`
+	SampleCount  int                `json:"sample_count"`
+	CertDaysLeft *int               `json:"cert_days_left,omitempty"`
+	Points       []ProbeSeriesPoint `json:"points"`
 }
 
 type AlertRule struct {
@@ -380,9 +382,10 @@ type AgentDiagResult struct {
 }
 
 type AgentProbeResult struct {
-	TaskID    string  `json:"task_id"`
-	TS        int64   `json:"ts"`
-	LatencyMs float64 `json:"latency_ms"` // -1 表示超时丢包
+	TaskID       string  `json:"task_id"`
+	TS           int64   `json:"ts"`
+	LatencyMs    float64 `json:"latency_ms"` // -1 表示超时丢包
+	CertDaysLeft *int    `json:"cert_days_left,omitempty"`
 }
 
 type TelemetryReport struct {

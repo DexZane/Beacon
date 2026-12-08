@@ -161,6 +161,7 @@ type Server struct {
 	embeddedWeb    fs.FS
 	loginLimiter   *loginRateLimiter
 	trustedProxies []netip.Prefix
+	relCache       releaseCache
 	mux            *http.ServeMux
 	stopCh         chan struct{}
 	stopOnce       sync.Once
@@ -453,6 +454,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
 	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
+	s.mux.HandleFunc("GET /api/v1/system/latest-release", s.requireAuth(s.handleLatestRelease))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
 
 	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))
@@ -799,12 +801,13 @@ func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		series = append(series, protocol.ProbeSeries{
-			TaskID:  p.ID,
-			Name:    p.Name,
-			Kind:    p.Kind,
-			AvgMs:   avg,
-			LossPct: loss,
-			Points:  pts,
+			TaskID:       p.ID,
+			Name:         p.Name,
+			Kind:         p.Kind,
+			AvgMs:        avg,
+			LossPct:      loss,
+			CertDaysLeft: s.hub.CertDaysFor(id, p.ID),
+			Points:       pts,
 		})
 	}
 	writeOK(w, http.StatusOK, series)
@@ -1065,6 +1068,9 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		ServerURL string   `json:"server_url"`
 		Group     string   `json:"group"`
 		Tags      []string `json:"tags"`
+		Docker    bool     `json:"docker"`
+		Services  []string `json:"services"`
+		Thermal   bool     `json:"thermal"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	tok, err := s.core.GetOrCreateEnrollToken()
@@ -1091,11 +1097,26 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 			cleanTags = append(cleanTags, ts)
 		}
 	}
-	tagArg := ""
+	extraArgs := ""
 	if len(cleanTags) > 0 {
-		tagArg = " --tags " + strings.Join(cleanTags, ",")
+		extraArgs += " --tags " + strings.Join(cleanTags, ",")
 	}
-	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --server %s --token %s --group %s%s", srv, srv, tok, grp, tagArg)
+	if body.Docker {
+		extraArgs += " --docker"
+	}
+	var cleanSvcs []string
+	for _, sv := range body.Services {
+		if sName := strings.TrimSpace(sv); sName != "" {
+			cleanSvcs = append(cleanSvcs, sName)
+		}
+	}
+	if len(cleanSvcs) > 0 {
+		extraArgs += " --services " + strings.Join(cleanSvcs, ",")
+	}
+	if body.Thermal {
+		extraArgs += " --thermal"
+	}
+	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- agent --server %s --token %s --group %s%s", srv, srv, tok, grp, extraArgs)
 	writeOK(w, http.StatusOK, map[string]string{
 		"command":      cmd,
 		"enroll_token": tok,
@@ -1292,14 +1313,15 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 			pts = []protocol.ProbeSeriesPoint{}
 		}
 		items = append(items, protocol.ProbeMatrixItem{
-			NodeID:      n.ID,
-			NodeName:    n.Name,
-			Group:       n.Group,
-			Status:      n.Status,
-			AvgMs:       st.AvgMs,
-			LossPct:     st.LossPct,
-			SampleCount: st.SampleCount,
-			Points:      pts,
+			NodeID:       n.ID,
+			NodeName:     n.Name,
+			Group:        n.Group,
+			Status:       n.Status,
+			AvgMs:        st.AvgMs,
+			LossPct:      st.LossPct,
+			SampleCount:  st.SampleCount,
+			CertDaysLeft: s.hub.CertDaysFor(n.ID, id),
+			Points:       pts,
 		})
 	}
 	writeOK(w, http.StatusOK, items)

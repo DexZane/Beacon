@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  ArrowUpCircle,
   BadgeCheck,
   BellOff,
   Clock,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,10 +39,12 @@ import type {
   TimelineItem,
 } from "../types/contract";
 import {
+  fetchLatestRelease,
   fetchNodeMetrics,
   fetchNodeProbes,
   fetchNodeTimeline,
   runNodeDiag,
+  upgradeNodeAgent,
 } from "../api/client";
 import { computeTrafficForecast } from "../utils/forecast";
 import {
@@ -111,6 +115,38 @@ export function NodeDetailDrawer({
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [upgradingAgent, setUpgradingAgent] = useState(false);
+
+  const handleQuickUpgrade = async () => {
+    if (!node || upgradingAgent) return;
+    setUpgradingAgent(true);
+    try {
+      const rel = await fetchLatestRelease(true);
+      const osRaw = (node.os || "").toLowerCase();
+      const osKey = osRaw.includes("darwin") || osRaw.includes("mac")
+        ? "darwin"
+        : osRaw.includes("win")
+          ? "windows"
+          : "linux";
+      const archRaw = (node.arch || "").toLowerCase();
+      const archKey = archRaw.includes("arm64") || archRaw.includes("aarch64") ? "arm64" : "amd64";
+      const asset = rel.assets[`${osKey}-${archKey}`];
+      if (!asset?.url) {
+        toast.error(`最新版本 ${rel.version} 未包含 ${osKey}-${archKey} Agent 二进制`);
+        return;
+      }
+      await upgradeNodeAgent(node.id, {
+        version: rel.version,
+        url: asset.url,
+        sha256: asset.sha256,
+      });
+      toast.success(`已向「${node.name}」下发 ${rel.version} 升级指令`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "下发升级指令失败");
+    } finally {
+      setUpgradingAgent(false);
+    }
+  };
 
   useEffect(() => {
     setTab("realtime");
@@ -287,7 +323,20 @@ export function NodeDetailDrawer({
                 </div>
 
                 {!readOnly && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(node.status === "online" || node.status === "muted") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={upgradingAgent}
+                        onClick={() => void handleQuickUpgrade()}
+                        title="拉取最新 Release 并远程升级此节点 Agent"
+                      >
+                        <ArrowUpCircle className={`size-3.5 text-primary ${upgradingAgent ? "animate-spin" : ""}`} />
+                        <span>{upgradingAgent ? "升级中..." : "升级 Agent"}</span>
+                      </Button>
+                    )}
                     {onEditNode && (
                       <Button
                         type="button"
@@ -788,6 +837,21 @@ export function NodeDetailDrawer({
                               丢包 {ps.loss_pct}%
                             </span>
                           </div>
+                          {typeof ps.cert_days_left === "number" && (
+                            <div className="mt-1.5 flex items-center gap-1">
+                              <Badge
+                                variant="outline"
+                                className={`px-1.5 py-0 font-mono-num text-[11px] ${
+                                  ps.cert_days_left <= 14
+                                    ? "border-warning/40 text-warning"
+                                    : "border-success/40 text-success"
+                                }`}
+                              >
+                                <ShieldCheck className="mr-1 size-3" />
+                                SSL 剩 {ps.cert_days_left} 天
+                              </Badge>
+                            </div>
+                          )}
                         </CardContent>
                       </Card>
                     ))}

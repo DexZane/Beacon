@@ -3,10 +3,12 @@ import {
   Check,
   Copy,
   DatabaseBackup,
+  ExternalLink,
   History,
   Key,
   KeyRound,
   Palette,
+  RefreshCw,
   RotateCw,
   SlidersHorizontal,
   Terminal,
@@ -29,6 +31,7 @@ import {
   changeAdminPassword,
   downloadSystemBackup,
   fetchInstallScript,
+  fetchLatestRelease,
   patchSettings,
   rotateEnrollToken,
 } from "../api/client";
@@ -43,12 +46,18 @@ import { TagMultiSelect } from "../components/TagMultiSelect";
 import { copyToClipboard } from "../utils/clipboard";
 import type {
   AuditLogItem,
+  LatestReleaseInfo,
   NodeItem,
   ProbeTask,
   SiteSettings,
   ThemeInfo,
 } from "../types/contract";
-import { PRESET_GROUPS, PRESET_TAGS, matchesSelector } from "../utils/format";
+import {
+  PRESET_GROUPS,
+  PRESET_TAGS,
+  isAgentOutdated,
+  matchesSelector,
+} from "../utils/format";
 
 type SystemSection =
   | "general"
@@ -70,7 +79,7 @@ const SYSTEM_MENU: Array<{
   { id: "enroll", label: "Agent 接入", desc: "一键安装命令与密钥轮换", icon: Terminal },
   { id: "tokens", label: "API Token", desc: "只读外部接口访问令牌", icon: Key },
   { id: "backup", label: "备份与导入", desc: "数据库快照与资产配置", icon: DatabaseBackup },
-  { id: "security", label: "安全与密码", desc: "管理员凭据与版本信息", icon: KeyRound },
+  { id: "security", label: "安全与密码", desc: "管理员凭据、版本与检查更新", icon: KeyRound },
   { id: "audit", label: "操作审计", desc: "不可变控制面审计日志", icon: History },
 ];
 
@@ -140,6 +149,9 @@ export function SystemView({
 
   const [oldPasswordDraft, setOldPasswordDraft] = useState("");
   const [newPasswordDraft, setNewPasswordDraft] = useState("");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
+  const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
 
   useEffect(() => {
     setSiteNameDraft(site.site_name);
@@ -262,6 +274,24 @@ export function SystemView({
       toast.success("管理员密码已更新，其他历史会话已自动注销");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "修改密码失败");
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const rel = await fetchLatestRelease(true);
+      setLatestRelease(rel);
+      if (isAgentOutdated(appVer, rel.version)) {
+        toast.info(`发现新版本 ${rel.version}（当前 ${appVer}）`);
+      } else {
+        toast.success(`当前 ${appVer} 已是最新版本`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "检查更新失败");
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -601,16 +631,109 @@ export function SystemView({
 
           {section === "security" && (
             <Card className="apple-card border-0 py-5">
-              <CardContent className="space-y-4 px-5">
-                <div className="flex items-center justify-between border-b border-border pb-3">
+              <CardContent className="space-y-5 px-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                   <div className="flex items-center gap-2">
                     <KeyRound className="size-4 text-primary" />
-                    <h2 className="text-sm font-semibold">管理员凭据安全 ({adminUsername})</h2>
+                    <h2 className="text-sm font-semibold">管理员凭据与系统版本 ({adminUsername})</h2>
                   </div>
-                  <span className="font-mono-num text-xs text-muted-foreground">
-                    服务端版本 {appVer}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num text-xs text-muted-foreground">
+                      当前版本 {appVer}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={checkingUpdate}
+                      onClick={() => void handleCheckUpdate()}
+                    >
+                      <RefreshCw className={`size-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                      <span>{checkingUpdate ? "检查中..." : "检查更新"}</span>
+                    </Button>
+                  </div>
                 </div>
+
+                {latestRelease && (() => {
+                  const hasUpdate = isAgentOutdated(appVer, latestRelease.version);
+                  const serverUpgradeCmd = `sh install.sh server --version ${latestRelease.version}`;
+                  return (
+                    <div
+                      className={`space-y-2.5 rounded-md border p-3.5 text-xs ${
+                        hasUpdate
+                          ? "border-primary/35 bg-primary/5"
+                          : "border-success/30 bg-success/5"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant="secondary"
+                            className={`rounded-sm font-mono-num text-xs ${
+                              hasUpdate
+                                ? "bg-primary/15 text-primary"
+                                : "bg-success/15 text-success"
+                            }`}
+                          >
+                            {hasUpdate ? `发现新版本 ${latestRelease.version}` : "已是最新版本"}
+                          </Badge>
+                          {latestRelease.published_at && (
+                            <span className="font-mono-num text-muted-foreground">
+                              发布于 {new Date(latestRelease.published_at).toLocaleString("zh-CN")}
+                            </span>
+                          )}
+                        </div>
+                        {latestRelease.html_url && (
+                          <a
+                            href={latestRelease.html_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span>Release 详情</span>
+                            <ExternalLink className="size-3" />
+                          </a>
+                        )}
+                      </div>
+                      {hasUpdate && (
+                        <div className="space-y-1.5">
+                          <div className="text-muted-foreground">
+                            在控制面服务器执行以下命令更新服务端（Agent 可在「基础设施」一键远程升级）：
+                          </div>
+                          <div className="flex items-center gap-2 rounded border border-border bg-card px-2.5 py-1.5">
+                            <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">
+                              {serverUpgradeCmd}
+                            </code>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                void copyToClipboard(serverUpgradeCmd).then((ok) => {
+                                  if (!ok) {
+                                    toast.error("复制失败，请手动选中命令复制");
+                                    return;
+                                  }
+                                  setCopiedUpgradeCmd(true);
+                                  toast.success("升级命令已复制到剪贴板");
+                                  setTimeout(() => setCopiedUpgradeCmd(false), 1800);
+                                });
+                              }}
+                            >
+                              {copiedUpgradeCmd ? (
+                                <Check className="size-3.5 text-success" />
+                              ) : (
+                                <Copy className="size-3.5" />
+                              )}
+                              <span>{copiedUpgradeCmd ? "已复制" : "复制"}</span>
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <form
                   onSubmit={handleChangePassword}
                   className="grid grid-cols-1 gap-3 sm:grid-cols-3"

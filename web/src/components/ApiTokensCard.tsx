@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { createApiToken, fetchApiTokens, revokeApiToken } from "../api/client";
 import type { APIToken, APITokenScope } from "../types/contract";
+import { copyToClipboard } from "../utils/clipboard";
 import { formatDateTime } from "../utils/format";
 
 const TOKEN_SCOPES: Array<{ id: APITokenScope; label: string }> = [
@@ -104,10 +105,15 @@ export function ApiTokensCard() {
 
   const handleCopyRawToken = () => {
     if (!newRawToken) return;
-    void navigator.clipboard?.writeText(newRawToken);
-    setCopiedToken(true);
-    toast.success("API Token 已复制到剪贴板");
-    setTimeout(() => setCopiedToken(false), 1800);
+    void copyToClipboard(newRawToken).then((ok) => {
+      if (!ok) {
+        toast.error("复制失败，请手动选中令牌复制");
+        return;
+      }
+      setCopiedToken(true);
+      toast.success("API Token 已复制到剪贴板");
+      setTimeout(() => setCopiedToken(false), 1800);
+    });
   };
 
   return (

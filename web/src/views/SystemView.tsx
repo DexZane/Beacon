@@ -40,6 +40,7 @@ import {
 } from "../components/BackupExportCard";
 import { BrandStyleCard } from "../components/BrandStyleCard";
 import { TagMultiSelect } from "../components/TagMultiSelect";
+import { copyToClipboard } from "../utils/clipboard";
 import type {
   AuditLogItem,
   NodeItem,
@@ -543,10 +544,15 @@ export function SystemView({
                         size="xs"
                         variant="outline"
                         onClick={() => {
-                          void navigator.clipboard?.writeText(installCommand);
-                          setCopiedCmd(true);
-                          toast.success("Agent 安装命令已复制到剪贴板");
-                          setTimeout(() => setCopiedCmd(false), 1800);
+                          void copyToClipboard(installCommand).then((ok) => {
+                            if (!ok) {
+                              toast.error("复制失败，请手动选中命令复制");
+                              return;
+                            }
+                            setCopiedCmd(true);
+                            toast.success("Agent 安装命令已复制到剪贴板");
+                            setTimeout(() => setCopiedCmd(false), 1800);
+                          });
                         }}
                       >
                         {copiedCmd ? (

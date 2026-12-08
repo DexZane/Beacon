@@ -10,17 +10,18 @@ Beacon 是一个轻量级服务器监控与多点拨测平台，**项目灵感�
 
 ## 核心功能
 
-- **零依赖部署**：单文件直接运行，无需安装 MySQL、Redis 或额外运行环境。
-- **双风格公开看板**：内置「极简风」与「空间玻璃风」两种状态页，未登录访客自动脱敏真实 IP 与账单。
-- **流量账本与多点拨测**：支持按月重置与 5 种流量配额口径；支持按分组、标签自动下发 ICMP / TCP / HTTP 拨测。
-- **告警通知**：支持CPU、内存、磁盘、离线、到期、流量配额、拨测延迟/丢包及自定义扩展指标（`ext:<key>`）告警，支持Webhook、Telegram与邮件。
-- **可扩展生态（v2.0.0）**：在保持单二进制与零CGO的前提下，支持公开页品牌定制、外部静态主题包、Agent自定义指标采集、HMAC签名事件Hook总线与只读API Token。
-- **纯观测定位**：专注监控与告警，不内置远程终端或命令执行，降低被控节点风险。
+- **零依赖单文件部署与 PWA**：单二进制直接运行，无需 MySQL / Redis，支持 PWA 添加到桌面。
+- **双风格公开看板与 SLA**：内置「极简风」与「空间玻璃风」两种公开状态页，支持 7d / 30d SLA 可用率展示、维护/故障公告横幅，未登录访客自动脱敏真实 IP、账单与敏感告警详情。
+- **精细化流量账本与分向校准**：支持 `1–31` 日月度重置（小月自动对齐月末）、5 种配额口径、`Uptime` 判重启、`Offset` 独立偏移、**入站/出站分向校准**、流量耗尽预测与多币种成本账单。
+- **声明式拨测与 SSL 证书观测**：按分组 / 标签自动匹配下发 ICMP / TCP / HTTP 拨测，支持 HTTPS SSL 证书剩余天数采集与到期告警。
+- **多通道告警通知**：支持 Webhook、Telegram、Email 及 **Bark、飞书、钉钉、企业微信、Server酱** 等国内推送模板，敏感凭据 AES-GCM 加密存储。
+- **原生观测、远端诊断与一键升级**：原生支持 `--docker`、`--services`、`--thermal` 采集，支持在线网络诊断、受控白名单运维（`-allow-ops-restart`）、Web 端一键/批量升级 Agent 与定时 SQLite 备份。
+- **可扩展生态与安全加固**：支持品牌定制、外部静态主题包、自定义指标脚本、HMAC 事件 Hook、只读 API Token，以及 SSRF 防护、同源防 CSRF、操作审计与登录限流。
 
-## 与Komari的对比（致敬与取舍）
+## 与 Komari 的对比（致敬与取舍）
 
-- **优势**：纯只读观测边界更安全；拨测与告警规则通过`group`/`tags`自动匹配继承；原生双风格公开看板并支持外部静态主题包；支持Agent自定义指标、事件Hook总线与只读API Token；内置操作审计与登录限流。
-- **不足**：暂不支持OAuth登录及哪吒协议兼容；不提供浏览器Web终端。
+- **优势**：不提供任意 Web Shell（仅保留白名单受控运维与在线网络诊断），被控节点边界更安全；拨测与告警规则通过 `group`/`tags` 自动匹配继承；原生双风格公开看板并支持外部静态主题包；支持 Agent 自定义指标、HMAC 事件 Hook 总线与只读 API Token；内置完整操作审计与登录限流。
+- **不足**：暂不支持 OAuth 登录及哪吒协议兼容；不提供浏览器交互式 Web 终端。
 
 ## 可扩展生态（M7 / v2.0.0）
 
@@ -49,11 +50,12 @@ Beacon v2.0.0在不引入Go原生`plugin`的前提下提供五项扩展能力，
    ```sh
    sh install.sh server --addr :8080 --data /var/lib/beacon
    ```
-   打开 `http://<你的服务器IP>:8080` 完成 `/setup` 首次初始化并获取注册密钥。
-3. **接入被控节点探针（Agent）**：
+   打开 `http://<你的服务器IP>:8080` 完成 `/setup` 首次初始化并获取注册密钥（若使用 NAT 端口映射，请使用映射后的外部端口访问）。
+3. **接入被控节点探针（Agent）**（也可直接在面板「系统设置 -> Agent 接入」一键生成并复制）：
    ```sh
    sh install.sh agent --server http://<控制面地址>:8080 --token <ENROLL_TOKEN> --group prod --tags alpine,edge
    ```
+   按需附加原生采集参数：`--docker`、`--services nginx,docker`、`--thermal`。
 4. **常用服务管理与卸载**：
    - Alpine (OpenRC)：`rc-service beacon-agent status` / `tail -f /var/log/beacon-agent.log`
    - Debian/Ubuntu (systemd)：`systemctl status beacon-agent` / `journalctl -u beacon-agent -f`

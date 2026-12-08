@@ -60,8 +60,10 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
   const [customTagInput, setCustomTagInput] = useState("");
 
   const [quotaGb, setQuotaGb] = useState("0");
-  const [usedMb, setUsedMb] = useState("0");
-  const [usedMbDirty, setUsedMbDirty] = useState(false);
+  const [inUsedMb, setInUsedMb] = useState("0");
+  const [outUsedMb, setOutUsedMb] = useState("0");
+  const [inUsedDirty, setInUsedDirty] = useState(false);
+  const [outUsedDirty, setOutUsedDirty] = useState(false);
   const [limitType, setLimitType] = useState<TrafficLimitType>("sum");
   const [resetDay, setResetDay] = useState("1");
 
@@ -88,12 +90,12 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
         ? String(Math.round((node.traffic_limit / GB_BYTES) * 100) / 100)
         : "0",
     );
-    setUsedMb(
-      node.quota_used > 0
-        ? String(Math.round((node.quota_used / MB_BYTES) * 100) / 100)
-        : "0",
-    );
-    setUsedMbDirty(false);
+    const pin = node.period_in ?? 0;
+    const pout = node.period_out ?? 0;
+    setInUsedMb(pin > 0 ? String(Math.round((pin / MB_BYTES) * 100) / 100) : "0");
+    setOutUsedMb(pout > 0 ? String(Math.round((pout / MB_BYTES) * 100) / 100) : "0");
+    setInUsedDirty(false);
+    setOutUsedDirty(false);
     setLimitType(node.traffic_limit_type || "sum");
     setResetDay(String(node.traffic_reset_day || 1));
 
@@ -125,7 +127,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
     try {
       const gbVal = Math.max(0, Number(quotaGb) || 0);
       const priceVal = Math.max(0, Number(price) || 0);
-      const resetVal = Math.min(28, Math.max(1, Math.round(Number(resetDay) || 1)));
+      const resetVal = Math.min(31, Math.max(1, Math.round(Number(resetDay) || 1)));
       const sortVal = Math.round(Number(sortOrder) || 0);
       const cycleVal = Math.max(0, Math.round(Number(billingCycle) || 0));
 
@@ -140,8 +142,11 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
         traffic_limit: Math.round(gbVal * GB_BYTES),
         traffic_limit_type: limitType,
         traffic_reset_day: resetVal,
-        ...(usedMbDirty
-          ? { traffic_used: Math.round(Math.max(0, Number(usedMb) || 0) * MB_BYTES) }
+        ...(inUsedDirty
+          ? { traffic_in_used: Math.round(Math.max(0, Number(inUsedMb) || 0) * MB_BYTES) }
+          : {}),
+        ...(outUsedDirty
+          ? { traffic_out_used: Math.round(Math.max(0, Number(outUsedMb) || 0) * MB_BYTES) }
           : {}),
         price: priceVal,
         currency,
@@ -322,9 +327,25 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
             </section>
 
             <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                <Network className="size-3.5 text-primary" />
-                <span>总流量配额与统计口径</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  <Network className="size-3.5 text-primary" />
+                  <span>总流量配额与分向校准</span>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setInUsedMb("0");
+                    setOutUsedMb("0");
+                    setInUsedDirty(true);
+                    setOutUsedDirty(true);
+                  }}
+                  className="h-6 px-2 text-xs text-muted-foreground hover:text-primary"
+                >
+                  归零重算
+                </Button>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
@@ -339,20 +360,6 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-muted-foreground">当前已用校准 (MB, 对齐面板)</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={usedMb}
-                    onChange={(e) => {
-                      setUsedMb(e.target.value);
-                      setUsedMbDirty(true);
-                    }}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
                   <span className="text-muted-foreground">计费方式（单向/双向）</span>
                   <Select
                     value={limitType}
@@ -362,25 +369,77 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="sum">双向累计 (上行 + 下行)</SelectItem>
+                      <SelectItem value="sum">双向累计 (入站 + 出站)</SelectItem>
                       <SelectItem value="up">单向仅出站 (仅上行)</SelectItem>
                       <SelectItem value="down">单向仅入站 (仅下行)</SelectItem>
-                      <SelectItem value="max">单向取大 max(上行,下行)</SelectItem>
-                      <SelectItem value="min">单向取小 min(上行,下行)</SelectItem>
+                      <SelectItem value="max">单向取大 max(入站,出站)</SelectItem>
+                      <SelectItem value="min">单向取小 min(入站,出站)</SelectItem>
                     </SelectContent>
                   </Select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-muted-foreground">每月重置日 (1-28)</span>
+                  <span className="text-muted-foreground">已用入站校准 (MB, ↓ 下行)</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={inUsedMb}
+                    onChange={(e) => {
+                      setInUsedMb(e.target.value);
+                      setInUsedDirty(true);
+                    }}
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">已用出站校准 (MB, ↑ 上行)</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={outUsedMb}
+                    onChange={(e) => {
+                      setOutUsedMb(e.target.value);
+                      setOutUsedDirty(true);
+                    }}
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">每月重置日 (1-31)</span>
                   <Input
                     type="number"
                     min="1"
-                    max="28"
+                    max="31"
                     value={resetDay}
                     onChange={(e) => setResetDay(e.target.value)}
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
+                <div className="flex items-end pb-1.5 font-mono-num text-xs text-muted-foreground">
+                  {(() => {
+                    const inV = Math.max(0, Number(inUsedMb) || 0);
+                    const outV = Math.max(0, Number(outUsedMb) || 0);
+                    const eff =
+                      limitType === "up"
+                        ? outV
+                        : limitType === "down"
+                          ? inV
+                          : limitType === "max"
+                            ? Math.max(inV, outV)
+                            : limitType === "min"
+                              ? Math.min(inV, outV)
+                              : inV + outV;
+                    return (
+                      <span>
+                        合计 {Math.round((inV + outV) * 100) / 100} MB · 计费口径{" "}
+                        <strong className="text-foreground">
+                          {Math.round(eff * 100) / 100} MB
+                        </strong>
+                      </span>
+                    );
+                  })()}
+                </div>
               </div>
             </section>
 

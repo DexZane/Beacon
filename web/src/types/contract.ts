@@ -203,6 +203,8 @@ export interface NodePatch {
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;
   traffic_used?: number;
+  traffic_in_used?: number;
+  traffic_out_used?: number;
   billing_cycle?: number;
   price?: number;
   currency?: string;

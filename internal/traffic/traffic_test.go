@@ -58,10 +58,12 @@ func TestLedgerMonthlyCycleAndRebootCompensation(t *testing.T) {
 		t.Fatalf("before reset day should remain in 2026-12-15: %+v", l)
 	}
 
-	// 5. 跨过次月15日重置日：自动开启新周期并归零已用配额
+	// 5. 跨过次月15日重置日：自动开启新周期并归零已用配额与偏移
+	l.OffsetIn = 100
+	l.OffsetOut = 200
 	afterReset := time.Date(2027, 1, 15, 0, 1, 0, 0, time.UTC)
 	l = Advance(l, 600, 350, resetDay, afterReset)
-	if l.PeriodKey != "2027-01-15" || l.AccIn != 0 || l.AccOut != 0 {
+	if l.PeriodKey != "2027-01-15" || l.AccIn != 0 || l.AccOut != 0 || l.OffsetIn != 0 || l.OffsetOut != 0 {
 		t.Fatalf("after reset day should start fresh period: %+v", l)
 	}
 }
@@ -101,5 +103,37 @@ func TestLedgerGuardsZeroGlitchOfflineCalibrationAndMinorDip(t *testing.T) {
 	l = Advance(l, 451_500, 752_500, resetDay, now.Add(15*time.Second))
 	if l.AccIn != 11_500 || l.AccOut != 22_500 {
 		t.Fatalf("post-dip delta mismatch: %+v", l)
+	}
+}
+
+func TestLedgerUptimeDistinguishesRebootFromNICJitterAndSupportsMonthEnd(t *testing.T) {
+	// Reset day 31 clamps cleanly to Feb 28 in non-leap year 2027.
+	febBefore := time.Date(2027, 2, 27, 23, 0, 0, 0, time.UTC)
+	if got := PeriodKey(febBefore, 31); got != "2027-01-31" {
+		t.Fatalf("PeriodKey before Feb 28 with resetDay=31: got %s, want 2027-01-31", got)
+	}
+	febOnBoundary := time.Date(2027, 2, 28, 0, 1, 0, 0, time.UTC)
+	if got := PeriodKey(febOnBoundary, 31); got != "2027-02-28" {
+		t.Fatalf("PeriodKey on Feb 28 with resetDay=31: got %s, want 2027-02-28", got)
+	}
+
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	l := AdvanceWithUptime(Ledger{}, 1_000_000, 500_000, 3600, 1, t0)
+	l.OffsetIn = 50_000
+	l.OffsetOut = -100_000
+
+	// Even a >50% drop in raw counter with INCREASING uptime must NOT double-count (NIC removed/filtered).
+	l = AdvanceWithUptime(l, 200_000, 100_000, 3610, 1, t0.Add(10*time.Second))
+	if l.AccIn != 1_000_000 || l.AccOut != 500_000 {
+		t.Fatalf("NIC drop without reboot should not inflate Acc: %+v", l)
+	}
+	if l.EffectiveIn() != 1_050_000 || l.EffectiveOut() != 400_000 {
+		t.Fatalf("Effective values mismatch: in=%d out=%d", l.EffectiveIn(), l.EffectiveOut())
+	}
+
+	// Uptime drops (rebooted: uptime 3610 -> 15): even if raw is >50% of previous, count it as new post-reboot traffic!
+	l = AdvanceWithUptime(l, 150_000, 80_000, 15, 1, t0.Add(60*time.Second))
+	if l.AccIn != 1_150_000 || l.AccOut != 580_000 {
+		t.Fatalf("confirmed reboot via uptime drop should accumulate post-reboot traffic: %+v", l)
 	}
 }

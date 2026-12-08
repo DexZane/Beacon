@@ -1090,8 +1090,8 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.InvalidateNodesCache()
-	if patch.TrafficUsed != nil && *patch.TrafficUsed >= 0 {
-		_ = s.hub.CalibrateTraffic(id, *patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
+	if patch.TrafficInUsed != nil || patch.TrafficOutUsed != nil || (patch.TrafficUsed != nil && *patch.TrafficUsed >= 0) {
+		_ = s.hub.CalibrateTrafficDirectional(id, patch.TrafficInUsed, patch.TrafficOutUsed, patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
 	} else if patch.TrafficResetDay != nil {
 		_ = s.hub.SyncTrafficResetDay(id, updated.TrafficResetDay)
 	}

@@ -365,3 +365,50 @@ func TestHubOfflineCalibrationAndSyncTrafficResetDay(t *testing.T) {
 		t.Fatalf("expected QuotaUsed=54000 after reset day sync, got %d", nodesAfter[0].QuotaUsed)
 	}
 }
+
+func TestHubDirectionalCalibrationAndUptimeReboot(t *testing.T) {
+	h, cs, _ := newTestHub(t)
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "n-dir", Group: "prod"}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	// Initial telemetry with uptime
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{NetTotalIn: 100_000, NetTotalOut: 50_000, Uptime: 3600},
+	})
+
+	// Directional calibration: set in=392_120, out=172_350 independently
+	inCal := int64(392_120)
+	outCal := int64(172_350)
+	if err := h.CalibrateTrafficDirectional(n1.ID, &inCal, &outCal, nil, "sum", 1); err != nil {
+		t.Fatalf("CalibrateTrafficDirectional: %v", err)
+	}
+
+	nodes, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("SnapshotNodes: err=%v len=%d", err, len(nodes))
+	}
+	if nodes[0].PeriodIn != 392_120 || nodes[0].PeriodOut != 172_350 || nodes[0].QuotaUsed != 564_470 {
+		t.Fatalf("unexpected directional calibration snapshot: in=%d out=%d used=%d",
+			nodes[0].PeriodIn, nodes[0].PeriodOut, nodes[0].QuotaUsed)
+	}
+
+	// Simulate host reboot (uptime drops 3600 -> 20) with new post-reboot counters
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{NetTotalIn: 10_000, NetTotalOut: 5_000, Uptime: 20},
+	})
+
+	nodesAfter, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(nodesAfter) != 1 {
+		t.Fatalf("SnapshotNodes after reboot: err=%v len=%d", err, len(nodesAfter))
+	}
+	if nodesAfter[0].PeriodIn != 402_120 || nodesAfter[0].PeriodOut != 177_350 || nodesAfter[0].QuotaUsed != 579_470 {
+		t.Fatalf("expected directional offsets preserved across reboot: in=%d out=%d used=%d",
+			nodesAfter[0].PeriodIn, nodesAfter[0].PeriodOut, nodesAfter[0].QuotaUsed)
+	}
+}

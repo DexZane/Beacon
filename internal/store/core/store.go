@@ -199,8 +199,11 @@ CREATE TABLE IF NOT EXISTS node_traffic_ledgers (
   period_key   TEXT NOT NULL,
   acc_in       INTEGER NOT NULL DEFAULT 0,
   acc_out      INTEGER NOT NULL DEFAULT 0,
+  offset_in    INTEGER NOT NULL DEFAULT 0,
+  offset_out   INTEGER NOT NULL DEFAULT 0,
   last_raw_in  INTEGER NOT NULL DEFAULT 0,
   last_raw_out INTEGER NOT NULL DEFAULT 0,
+  last_uptime  INTEGER NOT NULL DEFAULT 0,
   updated_at   INTEGER NOT NULL
 );
 
@@ -313,7 +316,10 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 	if err := s.ensureNodeColumnsLocked(); err != nil {
 		return err
 	}
-	return s.ensureAlertRuleColumnsLocked()
+	if err := s.ensureAlertRuleColumnsLocked(); err != nil {
+		return err
+	}
+	return s.ensureTrafficLedgerColumnsLocked()
 }
 
 func (s *Store) ensureNodeColumnsLocked() error {
@@ -380,6 +386,44 @@ func (s *Store) ensureAlertRuleColumnsLocked() error {
 	if !existing["probe_task_id"] {
 		if _, err := s.db.Exec(`ALTER TABLE alert_rules ADD COLUMN probe_task_id TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) ensureTrafficLedgerColumnsLocked() error {
+	rows, err := s.db.Query(`PRAGMA table_info(node_traffic_ledgers)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"offset_in", `ALTER TABLE node_traffic_ledgers ADD COLUMN offset_in INTEGER NOT NULL DEFAULT 0`},
+		{"offset_out", `ALTER TABLE node_traffic_ledgers ADD COLUMN offset_out INTEGER NOT NULL DEFAULT 0`},
+		{"last_uptime", `ALTER TABLE node_traffic_ledgers ADD COLUMN last_uptime INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, m := range migrations {
+		if !existing[m.col] {
+			if _, err := s.db.Exec(m.ddl); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -1039,21 +1083,24 @@ func (s *Store) BatchFlushNodeStates(syncs map[string]NodeSyncState, ledgers map
 
 	if len(ledgers) > 0 {
 		stmt, err := tx.Prepare(`
-			INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, last_raw_in, last_raw_out, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, offset_in, offset_out, last_raw_in, last_raw_out, last_uptime, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(node_id) DO UPDATE SET
 				period_key = excluded.period_key,
 				acc_in = excluded.acc_in,
 				acc_out = excluded.acc_out,
+				offset_in = excluded.offset_in,
+				offset_out = excluded.offset_out,
 				last_raw_in = excluded.last_raw_in,
 				last_raw_out = excluded.last_raw_out,
+				last_uptime = excluded.last_uptime,
 				updated_at = excluded.updated_at
 		`)
 		if err != nil {
 			return err
 		}
 		for nid, l := range ledgers {
-			if _, err := stmt.Exec(nid, l.PeriodKey, l.AccIn, l.AccOut, l.LastRawIn, l.LastRawOut, now); err != nil {
+			if _, err := stmt.Exec(nid, l.PeriodKey, l.AccIn, l.AccOut, l.OffsetIn, l.OffsetOut, l.LastRawIn, l.LastRawOut, l.LastUptime, now); err != nil {
 				_ = stmt.Close()
 				return err
 			}
@@ -1093,7 +1140,7 @@ func (s *Store) DeleteNode(nodeID string) error {
 
 func (s *Store) LoadTrafficLedgers() (map[string]traffic.Ledger, error) {
 	rows, err := s.db.Query(`
-		SELECT node_id, period_key, acc_in, acc_out, last_raw_in, last_raw_out
+		SELECT node_id, period_key, acc_in, acc_out, offset_in, offset_out, last_raw_in, last_raw_out, last_uptime
 		FROM node_traffic_ledgers
 	`)
 	if err != nil {
@@ -1105,7 +1152,7 @@ func (s *Store) LoadTrafficLedgers() (map[string]traffic.Ledger, error) {
 	for rows.Next() {
 		var nid string
 		var l traffic.Ledger
-		if err := rows.Scan(&nid, &l.PeriodKey, &l.AccIn, &l.AccOut, &l.LastRawIn, &l.LastRawOut); err != nil {
+		if err := rows.Scan(&nid, &l.PeriodKey, &l.AccIn, &l.AccOut, &l.OffsetIn, &l.OffsetOut, &l.LastRawIn, &l.LastRawOut, &l.LastUptime); err != nil {
 			return nil, err
 		}
 		l.Initialized = true
@@ -1118,16 +1165,19 @@ func (s *Store) SaveTrafficLedger(nodeID string, l traffic.Ledger) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`
-		INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, last_raw_in, last_raw_out, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, offset_in, offset_out, last_raw_in, last_raw_out, last_uptime, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(node_id) DO UPDATE SET
 			period_key = excluded.period_key,
 			acc_in = excluded.acc_in,
 			acc_out = excluded.acc_out,
+			offset_in = excluded.offset_in,
+			offset_out = excluded.offset_out,
 			last_raw_in = excluded.last_raw_in,
 			last_raw_out = excluded.last_raw_out,
+			last_uptime = excluded.last_uptime,
 			updated_at = excluded.updated_at
-	`, nodeID, l.PeriodKey, l.AccIn, l.AccOut, l.LastRawIn, l.LastRawOut, time.Now().Unix())
+	`, nodeID, l.PeriodKey, l.AccIn, l.AccOut, l.OffsetIn, l.OffsetOut, l.LastRawIn, l.LastRawOut, l.LastUptime, time.Now().Unix())
 	return err
 }
 
@@ -1222,6 +1272,8 @@ type NodePatch struct {
 	TrafficLimitType *string   `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int      `json:"traffic_reset_day,omitempty"`
 	TrafficUsed      *int64    `json:"traffic_used,omitempty"`
+	TrafficInUsed    *int64    `json:"traffic_in_used,omitempty"`
+	TrafficOutUsed   *int64    `json:"traffic_out_used,omitempty"`
 	BillingCycle     *int      `json:"billing_cycle,omitempty"`
 	Price            *float64  `json:"price,omitempty"`
 	Currency         *string   `json:"currency,omitempty"`

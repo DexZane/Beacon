@@ -543,7 +543,7 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	h.dirtySync[nodeID] = struct{}{}
 
 	prevLedger := h.ledgers[nodeID]
-	nextLedger := traffic.Advance(prevLedger, rep.Live.NetTotalIn, rep.Live.NetTotalOut, resetDay, nowTime)
+	nextLedger := traffic.AdvanceWithUptime(prevLedger, rep.Live.NetTotalIn, rep.Live.NetTotalOut, rep.Live.Uptime, resetDay, nowTime)
 	h.ledgers[nodeID] = nextLedger
 	h.dirtyLedgers[nodeID] = struct{}{}
 	h.mu.Unlock()
@@ -583,47 +583,99 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 
 // CalibrateTraffic 手动校准节点当前计费周期的已用流量基线（单位：字节），用于对齐服务商面板已用流量。
 func (h *Hub) CalibrateTraffic(nodeID string, usedBytes int64, limitType string, resetDay int) error {
-	if usedBytes < 0 {
-		usedBytes = 0
-	}
+	return h.CalibrateTrafficDirectional(nodeID, nil, nil, &usedBytes, limitType, resetDay)
+}
+
+// CalibrateTrafficDirectional 支持分别校准节点当前计费周期的入站/出站流量或按总计校准（基于 Offset 独立偏移）。
+func (h *Hub) CalibrateTrafficDirectional(nodeID string, inUsed, outUsed, totalUsed *int64, limitType string, resetDay int) error {
 	nowTime := time.Now()
 	pk := traffic.PeriodKey(nowTime, resetDay)
 
 	h.mu.Lock()
 	prev := h.ledgers[nodeID]
+	accIn := prev.AccIn
+	accOut := prev.AccOut
+	offsetIn := prev.OffsetIn
+	offsetOut := prev.OffsetOut
 	lastRawIn := prev.LastRawIn
 	lastRawOut := prev.LastRawOut
-	if !prev.Initialized {
+	lastUptime := prev.LastUptime
+	if !prev.Initialized || prev.PeriodKey != pk {
+		accIn = 0
+		accOut = 0
+		offsetIn = 0
+		offsetOut = 0
 		if hn, ok := h.hot[nodeID]; ok {
 			lastRawIn = hn.live.NetTotalIn
 			lastRawOut = hn.live.NetTotalOut
+			lastUptime = hn.live.Uptime
 		} else {
 			// Node is offline with no telemetry yet; defer baseline until first report.
 			lastRawIn = -1
 			lastRawOut = -1
+			lastUptime = 0
 		}
 	}
 
-	var accIn, accOut int64
-	switch limitType {
-	case "up":
-		accOut = usedBytes
-	case "down":
-		accIn = usedBytes
-	case "max", "min":
-		accIn = usedBytes
-		accOut = usedBytes
-	default: // "sum"
-		accIn = usedBytes / 2
-		accOut = usedBytes - accIn
+	if inUsed != nil || outUsed != nil {
+		if inUsed != nil {
+			v := *inUsed
+			if v < 0 {
+				v = 0
+			}
+			offsetIn = v - accIn
+		}
+		if outUsed != nil {
+			v := *outUsed
+			if v < 0 {
+				v = 0
+			}
+			offsetOut = v - accOut
+		}
+	} else if totalUsed != nil {
+		v := *totalUsed
+		if v < 0 {
+			v = 0
+		}
+		switch limitType {
+		case "up":
+			offsetOut = v - accOut
+		case "down":
+			offsetIn = v - accIn
+		case "max", "min":
+			offsetIn = v - accIn
+			offsetOut = v - accOut
+		default: // "sum"
+			curIn := accIn + offsetIn
+			curOut := accOut + offsetOut
+			if curIn < 0 {
+				curIn = 0
+			}
+			if curOut < 0 {
+				curOut = 0
+			}
+			var targetIn, targetOut int64
+			if curIn+curOut > 0 {
+				targetIn = int64(float64(v) * (float64(curIn) / float64(curIn+curOut)))
+				targetOut = v - targetIn
+			} else {
+				targetIn = v / 2
+				targetOut = v - targetIn
+			}
+			offsetIn = targetIn - accIn
+			offsetOut = targetOut - accOut
+		}
 	}
 
 	next := traffic.Ledger{
 		PeriodKey:   pk,
 		AccIn:       accIn,
 		AccOut:      accOut,
+		OffsetIn:    offsetIn,
+		OffsetOut:   offsetOut,
 		LastRawIn:   lastRawIn,
 		LastRawOut:  lastRawOut,
+		LastUptime:  lastUptime,
 		Initialized: true,
 	}
 	h.ledgers[nodeID] = next
@@ -761,8 +813,8 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 
 		var periodIn, periodOut int64
 		if l, ok := h.ledgers[n.ID]; ok && l.Initialized && l.PeriodKey == traffic.PeriodKey(nowTime, n.TrafficResetDay) {
-			periodIn = l.AccIn
-			periodOut = l.AccOut
+			periodIn = l.EffectiveIn()
+			periodOut = l.EffectiveOut()
 		}
 		n.PeriodIn = periodIn
 		n.PeriodOut = periodOut

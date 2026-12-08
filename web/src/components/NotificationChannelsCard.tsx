@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pencil, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -44,6 +45,7 @@ export function NotificationChannelsCard({
   const [newChSmtpAuth, setNewChSmtpAuth] = useState("");
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
   const [editingChannel, setEditingChannel] = useState<NotificationChannel | null>(null);
+  const [deletingChannel, setDeletingChannel] = useState<NotificationChannel | null>(null);
 
   const handleCreateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,10 +131,13 @@ export function NotificationChannelsCard({
     }
   };
 
-  const handleDeleteChannel = async (channelId: string) => {
+  const handleConfirmDeleteChannel = async () => {
+    if (!deletingChannel) return;
+    const channelId = deletingChannel.id;
     try {
       await deleteAlertChannel(channelId);
       onChannelsChange((prev) => prev.filter((c) => c.id !== channelId));
+      setDeletingChannel(null);
       toast.success("通知渠道已删除");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除通知渠道失败");
@@ -141,28 +146,28 @@ export function NotificationChannelsCard({
 
   return (
     <>
-      <Card className="py-4 shadow-none lg:col-span-5">
-        <CardContent className="space-y-3 px-4">
-          <div className="flex items-center justify-between border-b border-border pb-2.5">
-            <h2 className="text-base font-bold">通知渠道 (Webhook / TG / SMTP)</h2>
-            <span className="font-mono-num text-xs text-text-muted">{channels.length} 个</span>
+      <Card className="apple-card border-0 py-5">
+        <CardContent className="space-y-4 px-5">
+          <div className="flex items-center justify-between border-b border-border pb-3">
+            <h2 className="text-sm font-semibold">通知渠道 (Webhook / TG / SMTP)</h2>
+            <span className="font-mono-num text-xs text-muted-foreground">{channels.length} 个</span>
           </div>
           <form
             onSubmit={handleCreateChannel}
-            className="space-y-2 rounded-md border border-border bg-surface/60 p-3"
+            className="space-y-2.5 rounded-md border border-border bg-surface/60 p-3.5"
           >
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
                 value={newChName}
                 onChange={(e) => setNewChName(e.target.value)}
                 placeholder="渠道名称 (如: 运维群)"
-                className="h-8 bg-card text-xs shadow-none"
+                className="h-8 bg-card text-xs"
               />
               <Select
                 value={newChKind}
                 onValueChange={(v) => setNewChKind(v as ChannelKind)}
               >
-                <SelectTrigger size="sm" className="w-full bg-card font-mono-num text-xs shadow-none">
+                <SelectTrigger size="sm" className="w-full bg-card font-mono-num text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -182,7 +187,7 @@ export function NotificationChannelsCard({
                     ? "Telegram Bot Token"
                     : "SMTP 主机与端口 (如 smtp.qq.com:465)"
               }
-              className="h-8 bg-card font-mono-num text-xs shadow-none"
+              className="h-8 bg-card font-mono-num text-xs"
             />
             <Input
               value={newChField2}
@@ -194,7 +199,7 @@ export function NotificationChannelsCard({
                     ? "Telegram Chat ID"
                     : "收件人邮箱 (多个逗号分隔)"
               }
-              className="h-8 bg-card font-mono-num text-xs shadow-none"
+              className="h-8 bg-card font-mono-num text-xs"
             />
             {newChKind === "email" && (
               <Input
@@ -202,28 +207,32 @@ export function NotificationChannelsCard({
                 value={newChSmtpAuth}
                 onChange={(e) => setNewChSmtpAuth(e.target.value)}
                 placeholder="SMTP 认证 user@domain:password"
-                className="h-8 bg-card font-mono-num text-xs shadow-none"
+                className="h-8 bg-card font-mono-num text-xs"
               />
             )}
-            <Button type="submit" size="sm" className="h-8 w-full text-xs">
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 bg-primary text-xs text-on-primary hover:bg-primary-hover"
+            >
               添加通知渠道
             </Button>
           </form>
 
           <div className="space-y-2">
             {channels.length === 0 && (
-              <div className="py-4 text-center text-xs text-text-muted">
+              <div className="py-5 text-center text-xs text-muted-foreground">
                 尚未配置通知渠道，添加后可点击“测试”验证真实推送
               </div>
             )}
             {channels.map((c) => (
               <div
                 key={c.id}
-                className="flex items-center justify-between gap-2 rounded border border-border bg-surface p-2.5 text-xs"
+                className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface/50 p-3 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-semibold">{c.name}</div>
-                  <div className="mt-0.5 truncate font-mono-num text-text-secondary">
+                  <div className="truncate font-semibold text-foreground">{c.name}</div>
+                  <div className="mt-0.5 truncate font-mono-num text-muted-foreground">
                     {c.kind.toUpperCase()} · {c.target_hint}
                   </div>
                 </div>
@@ -234,7 +243,7 @@ export function NotificationChannelsCard({
                     variant="outline"
                     disabled={testingChannelId === c.id}
                     onClick={() => void handleTestChannel(c.id)}
-                    className="h-7 px-2 text-[11px]"
+                    className="h-7 px-2 text-xs"
                   >
                     <Send className="size-3" />
                     <span>{testingChannelId === c.id ? "发送中" : "测试"}</span>
@@ -260,7 +269,7 @@ export function NotificationChannelsCard({
                     variant="ghost"
                     title="编辑渠道"
                     onClick={() => setEditingChannel(c)}
-                    className="text-text-muted hover:text-primary"
+                    className="text-muted-foreground hover:text-primary"
                   >
                     <Pencil className="size-3.5" />
                   </Button>
@@ -269,8 +278,8 @@ export function NotificationChannelsCard({
                     size="icon-xs"
                     variant="ghost"
                     title="删除渠道"
-                    onClick={() => void handleDeleteChannel(c.id)}
-                    className="text-text-muted hover:text-error"
+                    onClick={() => setDeletingChannel(c)}
+                    className="text-muted-foreground hover:text-error"
                   >
                     <Trash2 className="size-3.5" />
                   </Button>
@@ -285,6 +294,22 @@ export function NotificationChannelsCard({
         channel={editingChannel}
         onClose={() => setEditingChannel(null)}
         onSave={handleSaveChannel}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingChannel)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingChannel(null);
+        }}
+        title="确认删除通知渠道"
+        description={
+          deletingChannel
+            ? `删除通知渠道「${deletingChannel.name}」后，绑定该渠道的告警将不再送达此目标。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        destructive
+        onConfirm={handleConfirmDeleteChannel}
       />
     </>
   );

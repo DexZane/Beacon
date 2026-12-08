@@ -1,19 +1,21 @@
 import type { ReactNode, RefObject } from "react";
 import {
-  Bell,
+  Activity,
+  BellRing,
+  ExternalLink,
+  Layers,
   LayoutDashboard,
   LogOut,
   Moon,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Search,
   Server,
-  SlidersHorizontal,
+  Settings2,
+  Sparkles,
   Sun,
 } from "lucide-react";
-import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +25,7 @@ import { BeaconLogo } from "./BeaconLogo";
 
 export type Domain = "overview" | "fleet" | "probes" | "alerting" | "system";
 export type SurfaceMode = "console" | "public";
+export type ConsoleStyle = "minimal" | "spatial";
 
 interface ConsoleLayoutProps {
   site: SiteSettings;
@@ -30,6 +33,8 @@ interface ConsoleLayoutProps {
   onDomainChange: (d: Domain) => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  consoleStyle?: ConsoleStyle;
+  onToggleConsoleStyle?: () => void;
   dark: boolean;
   onToggleDark: () => void;
   wsConnected: boolean;
@@ -41,10 +46,29 @@ interface ConsoleLayoutProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onOpenCommandPalette?: () => void;
   onNavigateSurface: (next: SurfaceMode) => void;
   onLogout: () => void;
   children: ReactNode;
 }
+
+interface NavItem {
+  id: Domain;
+  label: string;
+  shortLabel: string;
+  group: "观测" | "响应" | "配置";
+  icon: typeof LayoutDashboard;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: "overview", label: "全局大盘", shortLabel: "大盘", group: "观测", icon: LayoutDashboard },
+  { id: "fleet", label: "基础设施", shortLabel: "节点", group: "观测", icon: Server },
+  { id: "probes", label: "网络探测", shortLabel: "探测", group: "观测", icon: Activity },
+  { id: "alerting", label: "告警中心", shortLabel: "告警", group: "响应", icon: BellRing },
+  { id: "system", label: "系统设置", shortLabel: "系统", group: "配置", icon: Settings2 },
+];
+
+const NAV_GROUPS: Array<"观测" | "响应" | "配置"> = ["观测", "响应", "配置"];
 
 export function ConsoleLayout({
   site,
@@ -52,6 +76,8 @@ export function ConsoleLayout({
   onDomainChange,
   sidebarCollapsed,
   onToggleSidebar,
+  consoleStyle = "minimal",
+  onToggleConsoleStyle,
   dark,
   onToggleDark,
   wsConnected,
@@ -63,312 +89,523 @@ export function ConsoleLayout({
   searchQuery,
   onSearchChange,
   searchInputRef,
+  onOpenCommandPalette,
   onNavigateSurface,
   onLogout,
   children,
 }: ConsoleLayoutProps) {
-  return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* 左侧全高固定导航栏 */}
-      <aside
-        className={`sticky top-0 hidden h-screen shrink-0 flex-col justify-between overflow-hidden border-r border-border bg-surface py-5 transition-[width,padding] duration-200 ease-out lg:flex ${
-          sidebarCollapsed ? "w-[68px] px-2" : "w-60 px-3"
-        }`}
-      >
-        <div>
-          <div
-            className={`mb-5 border-b border-border pb-4 ${
-              sidebarCollapsed ? "flex flex-col items-center px-0" : "px-2"
-            }`}
+  const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
+
+  const getNavBadge = (id: Domain): number | null => {
+    if (id === "overview" && nodeCount > 0) return nodeCount;
+    if (id === "probes" && probeCount > 0) return probeCount;
+    if (id === "alerting" && firingCount > 0) return firingCount;
+    return null;
+  };
+
+  if (consoleStyle === "spatial") {
+    return (
+      <div className="spatial-light-bg relative min-h-screen w-full overflow-x-hidden px-3 pb-10 pt-4 sm:px-6">
+        {/* Top Floating Pill Tab Bar (HAVEN Spatial Light style) */}
+        <header className="mx-auto mb-5 flex max-w-[1440px] flex-wrap items-center justify-center gap-2">
+          <nav
+            aria-label="主导航"
+            className="spatial-light-glass flex flex-wrap items-center gap-1 rounded-full p-1.5"
           >
-            <div
-              className={`flex items-center gap-2.5 ${
-                sidebarCollapsed ? "justify-center" : ""
-              }`}
-              title={site.site_name}
-            >
-              <div className="grid size-7 shrink-0 place-items-center rounded-md bg-foreground text-background">
-                <BeaconLogo size={16} />
-              </div>
-              {!sidebarCollapsed && (
-                <span className="truncate text-base font-bold tracking-tight">
-                  {site.site_name}
-                </span>
-              )}
-            </div>
-            {!sidebarCollapsed && (
-              <div className="mt-2 flex items-center gap-1.5">
-                <span className="beacon-live-dot size-1.5 rounded-full bg-success text-success" />
-                <span className="truncate text-xs text-text-secondary">
-                  统一控制面 · {(site.report_interval_ms / 1000).toFixed(0)}秒WS快照
-                </span>
-              </div>
-            )}
-          </div>
-
-          {!sidebarCollapsed && (
-            <div className="px-2 pb-1">
-              <span className="text-[11px] font-semibold tracking-wider text-text-muted uppercase">
-                核心观测域
-              </span>
-            </div>
-          )}
-
-          <nav className="mt-1 flex flex-col space-y-1" aria-label="主导航">
-            <AnimatedBackground
-              defaultValue={domain}
-              onValueChange={(id) => {
-                if (id) onDomainChange(id as Domain);
-              }}
-              transition={{ type: "spring", stiffness: 460, damping: 36 }}
-              className="rounded-md border border-border bg-card shadow-2xs"
-            >
-              {(
-                [
-                  ["overview", "全局大盘", LayoutDashboard, null],
-                  ["fleet", "基础设施", Server, nodeCount],
-                  ["probes", "网络探测", Network, probeCount],
-                  ["alerting", "告警中心", Bell, firingCount],
-                  ["system", "系统与审计", SlidersHorizontal, null],
-                ] as const
-              ).map(([id, label, Icon, badge]) => {
-                const active = domain === id;
-                const isAlert = id === "alerting" && (badge ?? 0) > 0;
-                return (
-                  <button
-                    key={id}
-                    data-id={id}
-                    type="button"
-                    title={
-                      sidebarCollapsed
-                        ? `${label}${badge !== null ? ` (${badge})` : ""}`
-                        : undefined
-                    }
-                    className={`flex h-9 w-full items-center rounded-md text-[13px] font-medium transition-colors ${
-                      sidebarCollapsed
-                        ? "justify-center px-0 [&>div]:flex [&>div]:items-center [&>div]:justify-center"
-                        : "px-3 [&>div]:flex [&>div]:w-full [&>div]:items-center [&>div]:justify-between"
-                    } ${
-                      active
-                        ? "text-primary"
-                        : "text-text-secondary hover:bg-surface-dim/70 hover:text-foreground"
-                    }`}
-                  >
-                    <span className="relative flex items-center gap-2.5">
-                      <Icon className="size-4 shrink-0" />
-                      {sidebarCollapsed && isAlert && (
-                        <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-error" />
-                      )}
-                      {!sidebarCollapsed && <span className="truncate">{label}</span>}
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = domain === item.id;
+              const badgeVal = getNavBadge(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onDomainChange(item.id)}
+                  className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all duration-300 ${
+                    active
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-card/50 hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                  {badgeVal !== null && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono-num text-xs leading-none ${
+                        item.id === "alerting" && firingCount > 0
+                          ? "bg-error/15 text-error"
+                          : "bg-foreground/10 text-foreground"
+                      }`}
+                    >
+                      {badgeVal}
                     </span>
-                    {!sidebarCollapsed && badge !== null && (
-                      <span className="inline-flex items-center gap-1.5 font-mono-num text-xs">
-                        {isAlert && <span className="size-1.5 rounded-full bg-error" />}
-                        <span
-                          className={
-                            isAlert
-                              ? "font-semibold text-error"
-                              : active
-                                ? "text-primary"
-                                : "text-text-muted"
-                          }
-                        >
-                          {badge}
-                        </span>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </AnimatedBackground>
-          </nav>
-        </div>
-
-        <div className="space-y-3 border-t border-border pt-4">
-          {!sidebarCollapsed && (
-            <div className="space-y-1.5 px-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">系统版本</span>
-                <span className="font-mono-num">{appVer}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-text-secondary">WS 实时状态</span>
-                <span className={`font-mono-num ${wsConnected ? "text-success" : "text-warning"}`}>
-                  {wsConnected ? "已连接" : "重连中"}
-                </span>
-              </div>
-            </div>
-          )}
-
-          <div className={sidebarCollapsed ? "flex justify-center" : "px-1"}>
-            <Button
+                  )}
+                </button>
+              );
+            })}
+            <Separator orientation="vertical" className="mx-1 h-5 bg-border" />
+            <button
               type="button"
-              size={sidebarCollapsed ? "icon-sm" : "sm"}
-              variant="ghost"
-              onClick={onToggleSidebar}
-              title={sidebarCollapsed ? "展开侧边栏 (⌘B)" : "收起侧边栏 (⌘B)"}
-              aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
-              className={`text-text-secondary hover:bg-surface-dim/80 hover:text-foreground ${
-                sidebarCollapsed ? "size-8" : "h-8 w-full justify-between px-2 text-xs font-medium"
-              }`}
+              onClick={() => onNavigateSurface("public")}
+              className="flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-card/50 hover:text-foreground"
+              title="切换至公开状态页"
             >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="size-4" />
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-2">
-                    <PanelLeftClose className="size-3.5" />
-                    <span>收起侧边栏</span>
-                  </span>
-                  <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono-num text-[10px] text-text-muted">
-                    ⌘B
-                  </kbd>
-                </>
-              )}
-            </Button>
-          </div>
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>公开页</span>
+            </button>
+          </nav>
+        </header>
 
-          <Separator />
-
-          <div
-            className={`flex items-center ${
-              sidebarCollapsed ? "flex-col gap-2 px-0" : "justify-between gap-2 px-2"
-            }`}
-          >
-            <div
-              className="flex min-w-0 items-center gap-2.5"
-              title={sidebarCollapsed ? `${adminUsername} · beacon-control` : undefined}
+        {/* Floating Spatial Stage: Left Icon Rail + Frosted Main Window */}
+        <div className="mx-auto flex max-w-[1440px] items-start gap-4">
+          <aside className="spatial-light-glass sticky top-6 hidden shrink-0 flex-col items-center gap-2 rounded-full p-2 lg:flex">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-card/80 shadow-xs">
+              <BeaconLogo className="h-5 w-5" />
+            </div>
+            <Separator className="my-0.5 w-6 bg-border" />
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = domain === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.label}
+                  onClick={() => onDomainChange(item.id)}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 hover:scale-105 ${
+                    active
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              );
+            })}
+            <Separator className="my-0.5 w-6 bg-border" />
+            {onToggleConsoleStyle && (
+              <button
+                type="button"
+                title="切换极简精密风格"
+                onClick={onToggleConsoleStyle}
+                className="spatial-mint-grad flex h-10 w-10 items-center justify-center rounded-full shadow-xs transition-transform hover:scale-105"
+              >
+                <Layers className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              title={dark ? "切换浅色模式" : "切换暗色模式"}
+              onClick={onToggleDark}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
             >
-              <div className="grid size-7 shrink-0 place-items-center rounded-full border border-primary/25 bg-primary/10 text-[11px] font-bold text-primary uppercase">
-                {adminUsername.slice(0, 2)}
-              </div>
-              {!sidebarCollapsed && (
-                <div className="min-w-0">
-                  <div className="truncate text-[13px] leading-tight font-medium">
-                    {adminUsername}
-                  </div>
-                  <div className="truncate text-[11px] leading-tight text-text-muted">
-                    beacon-control
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              title={`退出登录 (${adminUsername})`}
+              onClick={onLogout}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-error/15 hover:text-error"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </aside>
+
+          {/* Main Frosted Glass Window */}
+          <div className="spatial-light-glass min-w-0 flex-1 overflow-hidden rounded-3xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5 sm:px-6">
+              <div className="flex items-center gap-3">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-card/80 shadow-xs lg:hidden">
+                  <BeaconLogo className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">
+                      {site.site_name || "Beacon 观测台"}
+                    </span>
+                    <span className="text-xs text-muted-foreground">/</span>
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {currentNav.label}
+                    </span>
                   </div>
                 </div>
-              )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-44 sm:w-56">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    ref={searchInputRef}
+                    value={searchQuery}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    placeholder="搜索节点或标签…"
+                    className="h-8 rounded-full border-border/80 bg-card/75 pl-8 pr-10 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={onOpenCommandPalette}
+                    title="打开全局命令面板 (⌘K)"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border bg-surface/80 px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                  >
+                    ⌘K
+                  </button>
+                </div>
+
+                <div
+                  className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card/75 px-2.5 py-1 text-xs"
+                  title={wsConnected ? "WebSocket 实时推送正常" : "实时通道重连中"}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      wsConnected ? "beacon-live-dot bg-success text-success" : "bg-error"
+                    }`}
+                  />
+                  <span className="hidden font-mono-num text-foreground sm:inline">
+                    {wsConnected ? "实时" : "断开"}
+                  </span>
+                </div>
+
+                {onToggleConsoleStyle && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onToggleConsoleStyle}
+                    className="h-8 rounded-full border-border/80 bg-card/75 px-3 text-xs lg:hidden"
+                  >
+                    极简风格
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={onToggleDark}
+                  className="h-8 w-8 rounded-full p-0 lg:hidden"
+                  aria-label="切换明暗"
+                >
+                  {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </Button>
+
+                <button
+                  type="button"
+                  onClick={() => onDomainChange("system")}
+                  className="spatial-mint-grad inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-xs transition-transform hover:scale-[1.02]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>接入节点</span>
+                </button>
+              </div>
             </div>
+
+            <main className="p-4 sm:p-6">
+              <div className="mx-auto max-w-[1440px]">{children}</div>
+            </main>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Minimal Mode (Notion Light-first × Apple macOS HIG)
+  return (
+    <div className="flex min-h-screen w-full bg-background text-foreground">
+      {/* Desktop Grouped Sidebar */}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-border bg-background transition-[width] duration-200 lg:flex ${
+          sidebarCollapsed ? "w-14" : "w-56"
+        }`}
+      >
+        <div className="flex h-12 items-center justify-between border-b border-border px-3">
+          {!sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={() => onDomainChange("overview")}
+              className="flex min-w-0 items-center gap-2.5 text-left"
+            >
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border">
+                <BeaconLogo className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold text-foreground">
+                  {site.site_name || "Beacon"}
+                </div>
+              </div>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onDomainChange("overview")}
+              className="mx-auto flex h-7 w-7 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border"
+              title={site.site_name || "Beacon 观测台"}
+            >
+              <BeaconLogo className="h-4 w-4" />
+            </button>
+          )}
+          {!sidebarCollapsed && (
             <Button
               type="button"
-              size="icon-xs"
               variant="ghost"
-              title="退出登录（清除会话 Cookie）"
-              aria-label="退出登录"
-              onClick={onLogout}
-              className="shrink-0 text-text-secondary hover:text-error"
+              size="icon"
+              onClick={onToggleSidebar}
+              className="h-7 w-7 text-muted-foreground hover:text-foreground"
+              title="收起侧边栏"
             >
-              <LogOut className="size-3.5" />
+              <PanelLeftClose className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+
+        {sidebarCollapsed && (
+          <div className="flex justify-center border-b border-border py-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onToggleSidebar}
+              className="h-7 w-7 text-muted-foreground hover:text-foreground"
+              title="展开侧边栏"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
             </Button>
           </div>
+        )}
+
+        <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3" aria-label="控制台导航">
+          {NAV_GROUPS.map((group) => {
+            const items = NAV_ITEMS.filter((i) => i.group === group);
+            return (
+              <div key={group} className="space-y-1">
+                {!sidebarCollapsed && (
+                  <div className="px-2 pb-1 text-xs font-medium text-text-muted">
+                    {group}
+                  </div>
+                )}
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = domain === item.id;
+                  const badgeVal = getNavBadge(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={sidebarCollapsed ? item.label : undefined}
+                      onClick={() => onDomainChange(item.id)}
+                      className={`group flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm transition-colors duration-150 ${
+                        active
+                          ? "bg-surface-dim font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-surface hover:text-foreground"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            active ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                          }`}
+                        />
+                        {!sidebarCollapsed && (
+                          <span className="truncate">{item.label}</span>
+                        )}
+                      </span>
+                      {!sidebarCollapsed && badgeVal !== null && (
+                        <Badge
+                          variant={
+                            item.id === "alerting" && firingCount > 0
+                              ? "destructive"
+                              : "secondary"
+                          }
+                          className="h-5 px-1.5 font-mono-num text-xs font-normal"
+                        >
+                          {badgeVal}
+                        </Badge>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Footer: Public Status Link + Admin & Version */}
+        <div className="space-y-2 border-t border-border p-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onNavigateSurface("public")}
+            className={`w-full justify-between rounded-md border-border bg-card text-xs text-foreground hover:bg-surface ${
+              sidebarCollapsed ? "px-0 justify-center" : "px-2.5"
+            }`}
+            title="查看公开状态页"
+          >
+            {!sidebarCollapsed && <span>查看公开状态页</span>}
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          </Button>
+
+          {!sidebarCollapsed ? (
+            <div className="flex items-center justify-between rounded-md px-2 py-1 text-xs text-muted-foreground">
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {adminUsername || "admin"}
+                </div>
+                <div className="font-mono-num text-xs text-text-muted">
+                  {appVer
+                    ? appVer.startsWith("v") || appVer === "dev"
+                      ? appVer
+                      : `v${appVer}`
+                    : "dev"}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onLogout}
+                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-error"
+                title="退出登录"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onLogout}
+              className="mx-auto flex h-8 w-8 text-muted-foreground hover:text-error"
+              title="退出登录"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </Button>
+          )}
         </div>
       </aside>
 
-      {/* 右侧主列 */}
-      <div className="flex min-w-0 flex-1 flex-col bg-background">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-border bg-background/95 px-4 backdrop-blur-sm sm:px-6">
-          <div className="flex items-center gap-5">
-            <div className="flex items-center gap-2 lg:hidden">
-              <div className="grid size-7 place-items-center rounded-md bg-foreground text-background">
-                <BeaconLogo size={15} />
-              </div>
-              <span className="text-sm font-bold">{site.site_name}</span>
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Apple Translucent Topbar */}
+        <header className="apple-glass sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border lg:hidden">
+              <BeaconLogo className="h-4 w-4" />
             </div>
-
-            <nav aria-label="视图切换" className="flex h-14 items-center gap-5">
-              <button
-                type="button"
-                onClick={() => onNavigateSurface("console")}
-                className="flex h-full items-center border-b-2 border-primary text-[13px] font-semibold text-primary"
-              >
-                管理控制台
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateSurface("public")}
-                className="flex h-full items-center border-b-2 border-transparent text-[13px] font-medium text-text-secondary transition-colors hover:text-foreground"
-              >
-                公开看板
-              </button>
-            </nav>
-
-            <div className="relative hidden w-64 md:block lg:w-72">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-muted" />
-              <Input
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                type="text"
-                placeholder="搜索节点、IP、规则或标签..."
-                className="h-8 bg-surface pr-11 pl-8 text-[13px] shadow-none"
-              />
-              <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border bg-card px-1.5 py-0.5 font-mono-num text-[10px] text-text-secondary">
-                ⌘K
-              </kbd>
+            <div className="flex items-center gap-1.5 text-sm">
+              <span className="hidden text-muted-foreground sm:inline">观测台</span>
+              <span className="hidden text-text-muted sm:inline">/</span>
+              <span className="font-medium text-foreground">{currentNav.label}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <Badge
-              variant="outline"
-              className="hidden rounded-full bg-surface px-2.5 py-1 font-mono-num text-text-secondary sm:inline-flex"
+            <div className="relative hidden w-48 sm:block md:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="搜索节点名称、IP 或标签…"
+                className="h-8 rounded-md border-border bg-card/80 pl-8 pr-10 text-xs"
+              />
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="打开全局命令面板 (⌘K)"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground transition-colors hover:bg-surface-dim hover:text-foreground"
+              >
+                ⌘K
+              </button>
+            </div>
+
+            {/* Single WS Status Pill */}
+            <div
+              className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-card/80 px-2.5 text-xs"
+              title={wsConnected ? "WebSocket 实时推送正常" : "实时通道重连中"}
             >
               <span
-                className={`mr-1.5 size-1.5 rounded-full ${
-                  wsConnected ? "beacon-live-dot bg-success text-success" : "bg-warning"
+                className={`h-2 w-2 rounded-full ${
+                  wsConnected ? "beacon-live-dot bg-success text-success" : "bg-error"
                 }`}
               />
-              {wsConnected ? "实时连接 · WS" : "重连中..."}
-            </Badge>
+              <span className="hidden text-muted-foreground sm:inline">
+                {wsConnected ? "实时连接" : "重连中"}
+              </span>
+            </div>
+
+            {onToggleConsoleStyle && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onToggleConsoleStyle}
+                className="h-8 gap-1.5 rounded-md border-border bg-card/80 px-2.5 text-xs"
+                title="切换至 Spatial Light 空间风"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                <span className="hidden md:inline">空间风</span>
+              </Button>
+            )}
 
             <Button
               type="button"
-              size="icon-sm"
               variant="outline"
+              size="icon"
               onClick={onToggleDark}
-              aria-label="切换明暗主题"
-              className="bg-surface"
+              className="h-8 w-8 rounded-md border-border bg-card/80"
+              title={dark ? "切换浅色模式" : "切换暗色模式"}
             >
-              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </Button>
 
-            <Button type="button" size="sm" onClick={() => onDomainChange("system")}>
-              <Plus className="size-4" />
-              <span className="hidden sm:inline">接入新节点</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={() => onNavigateSurface("public")}
+              className="h-8 w-8 rounded-md border-border bg-card/80 lg:hidden"
+              title="查看公开状态页"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onDomainChange("system")}
+              className="h-8 gap-1 rounded-md bg-primary px-3 text-xs font-medium text-on-primary hover:bg-primary-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">接入节点</span>
             </Button>
           </div>
         </header>
 
-        {/* 移动端导航 */}
-        <div className="flex gap-1 overflow-x-auto border-b border-border bg-surface px-4 py-2 lg:hidden">
-          {(
-            [
-              ["overview", "全局大盘"],
-              ["fleet", `基础设施(${nodeCount})`],
-              ["probes", `网络探测(${probeCount})`],
-              ["alerting", `告警中心(${firingCount})`],
-              ["system", "系统与审计"],
-            ] as const
-          ).map(([id, label]) => (
-            <Button
-              key={id}
-              type="button"
-              size="xs"
-              variant={domain === id ? "outline" : "ghost"}
-              onClick={() => onDomainChange(id)}
-              className={domain === id ? "bg-card text-primary shadow-2xs" : ""}
-            >
-              {label}
-            </Button>
-          ))}
+        {/* Mobile Bottom-of-Topbar Navigation */}
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-card px-3 py-2 lg:hidden">
+          {NAV_ITEMS.map((item) => {
+            const active = domain === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onDomainChange(item.id)}
+                className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? "bg-primary text-on-primary"
+                    : "text-muted-foreground hover:bg-surface hover:text-foreground"
+                }`}
+              >
+                {item.shortLabel}
+              </button>
+            );
+          })}
         </div>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
-          {children}
+        {/* Main Scroll Canvas */}
+        <main className="flex-1 p-4 sm:p-6">
+          <div className="mx-auto max-w-[1600px]">{children}</div>
         </main>
       </div>
     </div>

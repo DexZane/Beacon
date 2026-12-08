@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -105,9 +106,11 @@ export function NodeDetailDrawer({
   const [metricHistory, setMetricHistory] = useState<MetricPoint[]>([]);
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
     setTab("realtime");
+    setConfirmDeleteOpen(false);
   }, [node?.id, readOnly]);
 
   useEffect(() => {
@@ -205,6 +208,7 @@ export function NodeDetailDrawer({
     : "--";
 
   return (
+    <>
     <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
@@ -310,7 +314,7 @@ export function NodeDetailDrawer({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => onDeleteNode(node.id)}
+                        onClick={() => setConfirmDeleteOpen(true)}
                         className="border-error/30 text-error hover:bg-error/10"
                         title="移除该节点资产"
                       >
@@ -338,22 +342,22 @@ export function NodeDetailDrawer({
                   variant="line"
                   className="h-auto w-full justify-start gap-5 bg-transparent p-0"
                 >
-                  <TabsTrigger value="realtime" className="py-3 text-[13px]">
+                  <TabsTrigger value="realtime" className="py-3 text-sm">
                     实时与账本
                   </TabsTrigger>
-                  <TabsTrigger value="history" className="py-3 text-[13px]">
+                  <TabsTrigger value="history" className="py-3 text-sm">
                     历史负载
                   </TabsTrigger>
-                  <TabsTrigger value="probes" className="py-3 text-[13px]">
+                  <TabsTrigger value="probes" className="py-3 text-sm">
                     延迟探测 ({matchedProbes.length})
                   </TabsTrigger>
                   {!readOnly && (
-                    <TabsTrigger value="policies" className="py-3 text-[13px]">
+                    <TabsTrigger value="policies" className="py-3 text-sm">
                       命中策略 ({matchedRules.length})
                     </TabsTrigger>
                   )}
                   {!readOnly && (
-                    <TabsTrigger value="timeline" className="py-3 text-[13px]">
+                    <TabsTrigger value="timeline" className="py-3 text-sm">
                       事件时间线 ({timeline.length})
                     </TabsTrigger>
                   )}
@@ -376,7 +380,7 @@ export function NodeDetailDrawer({
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {node.live.cpu.toFixed(1)}%
                         </div>
-                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
                           Load1: {node.live.load1.toFixed(2)}
                         </div>
                       </CardContent>
@@ -391,7 +395,7 @@ export function NodeDetailDrawer({
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {ramPct.toFixed(1)}%
                         </div>
-                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
                           {formatBytes(node.live.ram_used)} / {formatBytes(node.mem_total)}
                         </div>
                       </CardContent>
@@ -406,7 +410,7 @@ export function NodeDetailDrawer({
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {diskPct.toFixed(1)}%
                         </div>
-                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
                           {formatBytes(node.live.disk_used)} / {formatBytes(node.disk_total)}
                         </div>
                       </CardContent>
@@ -421,7 +425,7 @@ export function NodeDetailDrawer({
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {formatUptime(node.live.uptime)}
                         </div>
-                        <div className="mt-0.5 font-mono-num text-[11px] text-text-muted">
+                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
                           {displayIp}
                         </div>
                       </CardContent>
@@ -491,7 +495,7 @@ export function NodeDetailDrawer({
                             {node.auto_renew && (
                               <Badge
                                 variant="secondary"
-                                className="rounded-full bg-success/10 text-[11px] text-success"
+                                className="rounded-full bg-success/10 text-xs text-success"
                               >
                                 自动续费已开启
                               </Badge>
@@ -577,13 +581,13 @@ export function NodeDetailDrawer({
                           {
                             id: "preview-cpu",
                             label: "CPU",
-                            color: spatial ? "#3cc4b4" : "#097fe8",
+                            color: "var(--chart-1)",
                             points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
                           },
                           {
                             id: "preview-ram",
                             label: "内存",
-                            color: spatial ? "#e3fbb0" : "#9c7054",
+                            color: "var(--chart-2)",
                             points: metricHistory.map((p) => ({
                               ts: p.ts,
                               value: p.ram_pct,
@@ -652,7 +656,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "in",
                                   label: "下行",
-                                  color: spatial ? "#3cc4b4" : "#097fe8",
+                                  color: "var(--chart-1)",
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
                                     value: p.net_in_bps,
@@ -661,7 +665,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "out",
                                   label: "上行",
-                                  color: spatial ? "#e3fbb0" : "#9c7054",
+                                  color: "var(--chart-2)",
                                   dashed: true,
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
@@ -680,12 +684,8 @@ export function NodeDetailDrawer({
                                         : "磁盘",
                                   color:
                                     loadMetric === "ram"
-                                      ? spatial
-                                        ? "#e3fbb0"
-                                        : "#9c7054"
-                                      : spatial
-                                        ? "#3cc4b4"
-                                        : "#097fe8",
+                                      ? "var(--chart-2)"
+                                      : "var(--chart-1)",
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
                                     value:
@@ -732,7 +732,7 @@ export function NodeDetailDrawer({
                         <CardContent className="px-3.5 font-mono-num text-xs">
                           <div className="flex items-center justify-between font-sans font-semibold">
                             <span>{ps.name}</span>
-                            <Badge variant="outline" className="font-mono-num text-[10px] uppercase">
+                            <Badge variant="outline" className="font-mono-num text-xs uppercase">
                               {ps.kind}
                             </Badge>
                           </div>
@@ -740,7 +740,7 @@ export function NodeDetailDrawer({
                             <span
                               className="text-lg font-bold"
                               style={{
-                                color: ["#097fe8", "#12833c", "#9c7054"][idx % 3],
+                                color: ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"][idx % 3],
                               }}
                             >
                               {ps.avg_ms} ms
@@ -766,7 +766,7 @@ export function NodeDetailDrawer({
                         series={probeSeries.map((ps, idx) => ({
                           id: ps.task_id,
                           label: ps.name,
-                          color: ["#097fe8", "#12833c", "#9c7054"][idx % 3],
+                          color: ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"][idx % 3],
                           points: ps.points.map((pt) => ({
                             ts: pt.ts,
                             value: pt.latency_ms < 0 ? null : pt.latency_ms,
@@ -848,14 +848,14 @@ export function NodeDetailDrawer({
                                 item.severity === "danger"
                                   ? "bg-error"
                                   : item.severity === "ok"
-                                    ? "bg-accent"
+                                    ? "bg-success"
                                     : "bg-primary"
                               }`}
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-semibold">{item.title}</span>
-                                <span className="shrink-0 font-mono-num text-[11px] text-text-muted">
+                                <span className="shrink-0 font-mono-num text-xs text-text-muted">
                                   {formatDateTime(item.ts)}
                                 </span>
                               </div>
@@ -873,5 +873,22 @@ export function NodeDetailDrawer({
         )}
       </SheetContent>
     </Sheet>
+
+    {node && onDeleteNode && (
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="确认移除节点资产"
+        description={`将永久移除节点「${node.name}」及其相关历史采样与流量账本数据，此操作不可撤销。`}
+        confirmLabel="确认移除"
+        destructive
+        onConfirm={() => {
+          const id = node.id;
+          setConfirmDeleteOpen(false);
+          onDeleteNode(id);
+        }}
+      />
+    )}
+    </>
   );
 }

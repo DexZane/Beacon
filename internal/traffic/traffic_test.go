@@ -65,3 +65,41 @@ func TestLedgerMonthlyCycleAndRebootCompensation(t *testing.T) {
 		t.Fatalf("after reset day should start fresh period: %+v", l)
 	}
 }
+
+func TestLedgerGuardsZeroGlitchOfflineCalibrationAndMinorDip(t *testing.T) {
+	resetDay := 1
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	pk := PeriodKey(now, resetDay)
+
+	// 1. Offline calibration sets LastRawIn/Out = -1; first reconnect adopts counter without inflating Acc.
+	cal := Ledger{
+		PeriodKey:   pk,
+		AccIn:       10_000,
+		AccOut:      20_000,
+		LastRawIn:   -1,
+		LastRawOut:  -1,
+		Initialized: true,
+	}
+	l := Advance(cal, 500_000, 800_000, resetDay, now)
+	if l.AccIn != 10_000 || l.AccOut != 20_000 || l.LastRawIn != 500_000 || l.LastRawOut != 800_000 {
+		t.Fatalf("offline calibration baseline leaked boot bytes: %+v", l)
+	}
+
+	// 2. Transient all-zero telemetry preserves LastRaw and Acc.
+	l = Advance(l, 0, 0, resetDay, now.Add(5*time.Second))
+	if l.AccIn != 10_000 || l.AccOut != 20_000 || l.LastRawIn != 500_000 || l.LastRawOut != 800_000 {
+		t.Fatalf("transient zero read corrupted ledger: %+v", l)
+	}
+
+	// 3. Minor downward dip (>= LastRaw/2, e.g. ephemeral NIC disappeared) must not add raw onto Acc.
+	l = Advance(l, 450_000, 750_000, resetDay, now.Add(10*time.Second))
+	if l.AccIn != 10_000 || l.AccOut != 20_000 || l.LastRawIn != 450_000 || l.LastRawOut != 750_000 {
+		t.Fatalf("minor NIC dip inflated ledger: %+v", l)
+	}
+
+	// 4. Subsequent normal increment adds exact delta from new baseline.
+	l = Advance(l, 451_500, 752_500, resetDay, now.Add(15*time.Second))
+	if l.AccIn != 11_500 || l.AccOut != 22_500 {
+		t.Fatalf("post-dip delta mismatch: %+v", l)
+	}
+}

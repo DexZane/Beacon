@@ -148,3 +148,44 @@ func TestCollectorPerDiskBreakdownAndExclude(t *testing.T) {
 		t.Fatalf("unexpected /data disk: %+v", disks[1])
 	}
 }
+
+func TestCollectorExcludesVirtualNICsByDefault(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	readFn := func() ([]gnet.IOCountersStat, error) {
+		return []gnet.IOCountersStat{
+			{Name: "eth0", BytesRecv: 1000, BytesSent: 2000},
+			{Name: "docker0", BytesRecv: 9000, BytesSent: 9000},
+			{Name: "veth1a2b3c", BytesRecv: 9000, BytesSent: 9000},
+			{Name: "br-abc123", BytesRecv: 5000, BytesSent: 5000},
+			{Name: "tailscale0", BytesRecv: 3000, BytesSent: 3000},
+			{Name: "wg0", BytesRecv: 3000, BytesSent: 3000},
+			{Name: "tun0", BytesRecv: 3000, BytesSent: 3000},
+		}, nil
+	}
+
+	c := &Collector{
+		lastNICs: make(map[string]nicCounter),
+		nowFn:    func() time.Time { return now },
+		readNICs: readFn,
+	}
+
+	_, _, totalIn, totalOut, nics := c.snapshotNICs(now)
+	if totalIn != 1000 || totalOut != 2000 {
+		t.Fatalf("virtual NICs should be excluded by default: got in=%d out=%d, want 1000/2000", totalIn, totalOut)
+	}
+	if len(nics) != 1 || nics[0].Name != "eth0" {
+		t.Fatalf("unexpected NetNICs: %+v", nics)
+	}
+
+	// Explicit -nic-include still overrides virtual NIC exclusion.
+	cExplicit := &Collector{
+		nicInclude: normalizePatterns([]string{"eth0", "wg0"}),
+		lastNICs:   make(map[string]nicCounter),
+		nowFn:      func() time.Time { return now },
+		readNICs:   readFn,
+	}
+	_, _, expIn, expOut, _ := cExplicit.snapshotNICs(now)
+	if expIn != 4000 || expOut != 5000 {
+		t.Fatalf("explicit nic-include failed: got in=%d out=%d, want 4000/5000", expIn, expOut)
+	}
+}

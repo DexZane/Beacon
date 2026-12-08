@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
+  History,
+  Key,
   KeyRound,
+  Palette,
   RotateCw,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -37,6 +41,28 @@ import type {
   ThemeInfo,
 } from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS, matchesSelector } from "../utils/format";
+
+type SystemSection =
+  | "general"
+  | "branding"
+  | "enroll"
+  | "tokens"
+  | "security"
+  | "audit";
+
+const SYSTEM_MENU: Array<{
+  id: SystemSection;
+  label: string;
+  desc: string;
+  icon: typeof SlidersHorizontal;
+}> = [
+  { id: "general", label: "常规与脱敏", desc: "站点名称、IP 与账单隐藏", icon: SlidersHorizontal },
+  { id: "branding", label: "品牌与主题", desc: "Logo、主色与公开页主题", icon: Palette },
+  { id: "enroll", label: "Agent 接入", desc: "一键安装命令与密钥轮换", icon: Terminal },
+  { id: "tokens", label: "API Token", desc: "只读外部接口访问令牌", icon: Key },
+  { id: "security", label: "安全与密码", desc: "管理员凭据与版本信息", icon: KeyRound },
+  { id: "audit", label: "操作审计", desc: "不可变控制面审计日志", icon: History },
+];
 
 interface SystemViewProps {
   authenticated: boolean;
@@ -81,11 +107,13 @@ export function SystemView({
   onAuditsReplace,
   onAuditsAppend,
 }: SystemViewProps) {
+  const [section, setSection] = useState<SystemSection>("general");
   const [siteNameDraft, setSiteNameDraft] = useState(site.site_name);
   const [installGroup, setInstallGroup] = useState<string>(PRESET_GROUPS[0]);
   const [installTags, setInstallTags] = useState("");
   const [remoteInstallCmd, setRemoteInstallCmd] = useState("");
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
 
   const [oldPasswordDraft, setOldPasswordDraft] = useState("");
   const [newPasswordDraft, setNewPasswordDraft] = useState("");
@@ -158,6 +186,7 @@ export function SystemView({
     try {
       const res = await rotateEnrollToken();
       onEnrollTokenChange(res.enroll_token);
+      setConfirmRotateOpen(false);
       toast.success("已轮换 Agent 注册密钥，旧注册令牌立即失效");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "轮换密钥失败");
@@ -184,245 +213,308 @@ export function SystemView({
     <div className="space-y-5">
       <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-[26px] leading-tight font-bold tracking-tight">系统与审计</h1>
-          <p className="mt-1 text-[13px] text-text-secondary">
-            控制面全局配置、节点一键接入与不可变操作审计
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">系统设置</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            控制面全局配置、主题外观、节点一键接入与操作审计日志
           </p>
         </div>
         <Badge
           variant="secondary"
-          className="self-start rounded-full bg-success/10 px-3 py-1 text-success"
+          className="self-start rounded-full bg-success/10 px-3 py-1 text-xs text-success"
         >
           <span className="mr-1.5 size-1.5 rounded-full bg-success" />
           配置同步正常
         </Badge>
       </div>
 
+      {/* Apple System Settings Layout: Left Sub-Nav + Right Focused Panel */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <div className="space-y-5 lg:col-span-7">
-          <Card className="py-5 shadow-none">
-            <CardContent className="space-y-4 px-5">
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2">
-                  <SlidersHorizontal className="size-4 text-primary" />
-                  <h2 className="text-base font-bold">站点设置与公开页脱敏策略</h2>
-                </div>
-                <span className="font-mono-num text-xs text-text-muted">GLOBAL_CONFIG</span>
-              </div>
+        <aside className="lg:col-span-3">
+          <Card className="apple-card border-0 p-2">
+            <nav aria-label="系统设置分类" className="space-y-1">
+              {SYSTEM_MENU.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    className={`flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-left transition-colors ${
+                      active
+                        ? "bg-surface-dim text-foreground"
+                        : "text-muted-foreground hover:bg-surface hover:text-foreground"
+                    }`}
+                  >
+                    <Icon
+                      className={`mt-0.5 size-4 shrink-0 ${
+                        active ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">{item.label}</div>
+                      <div className="truncate text-xs text-muted-foreground">{item.desc}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
+          </Card>
+        </aside>
 
-              <div>
-                <label className="mb-1.5 block text-[13px] text-text-secondary">站点名称</label>
-                <div className="flex items-center gap-2.5">
+        <div className="min-w-0 lg:col-span-9">
+          {section === "general" && (
+            <Card className="apple-card border-0 py-5">
+              <CardContent className="space-y-5 px-5">
+                <div className="flex items-center gap-2 border-b border-border pb-3">
+                  <SlidersHorizontal className="size-4 text-primary" />
+                  <h2 className="text-sm font-semibold">站点常规设置与公开脱敏</h2>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                    站点名称
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    <Input
+                      type="text"
+                      value={siteNameDraft}
+                      onChange={(e) => setSiteNameDraft(e.target.value)}
+                      className="flex-1 bg-surface/60"
+                    />
+                    <Button
+                      type="button"
+                      className="bg-primary text-on-primary hover:bg-primary-hover"
+                      onClick={() => {
+                        if (!siteNameDraft.trim()) return;
+                        void handlePatchSite(
+                          { site_name: siteNameDraft.trim() },
+                          `站点名称已更新为「${siteNameDraft.trim()}」`,
+                        );
+                      }}
+                    >
+                      保存名称
+                    </Button>
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                    公开状态页数据脱敏策略
+                  </span>
+                  <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface/50">
+                    <div className="flex items-center justify-between px-4 py-3">
+                      <div>
+                        <div className="text-sm font-medium">公开看板隐藏真实 IP</div>
+                        <div className="text-xs text-muted-foreground">
+                          公开页仅展示节点区域与脱敏段（如 137.xx.xx.189）
+                        </div>
+                      </div>
+                      <Switch
+                        checked={site.mask_ip_on_public}
+                        onCheckedChange={(next) => {
+                          void handlePatchSite(
+                            { mask_ip_on_public: next },
+                            next ? "已开启公开看板 IP 脱敏" : "已关闭公开看板 IP 脱敏",
+                          );
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between px-4 py-3">
+                      <div>
+                        <div className="text-sm font-medium">公开看板隐藏账单价格</div>
+                        <div className="text-xs text-muted-foreground">
+                          屏蔽实例月付成本与续费周期
+                        </div>
+                      </div>
+                      <Switch
+                        checked={site.mask_billing_on_public}
+                        onCheckedChange={(next) => {
+                          void handlePatchSite(
+                            { mask_billing_on_public: next },
+                            next ? "已开启公开看板账单脱敏" : "已关闭公开看板账单脱敏",
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {section === "branding" && (
+            <BrandStyleCard
+              site={site}
+              themes={themes}
+              onThemesChange={onThemesChange}
+              onPatchSite={handlePatchSite}
+            />
+          )}
+
+          {section === "enroll" && (
+            <Card className="apple-card border-0 py-5">
+              <CardContent className="space-y-4 px-5">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <Terminal className="size-4 text-primary" />
+                    <h2 className="text-sm font-semibold">一键 Agent 安装命令生成器</h2>
+                  </div>
+                  <span className="font-mono-num text-xs text-muted-foreground">
+                    已选 {installPreviewProbes.length} 项自动探测任务
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">目标分组 (--group)</span>
+                    <Select value={installGroup} onValueChange={setInstallGroup}>
+                      <SelectTrigger className="w-full bg-surface/60">
+                        <SelectValue placeholder="选择分组" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
+                          <SelectItem key={g} value={g}>
+                            {g}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">节点标签 (--tags，可多选)</span>
+                    <TagMultiSelect
+                      options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
+                      value={installTags
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean)}
+                      onChange={(next) => setInstallTags(next.join(","))}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-border bg-surface/60 p-3.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-num text-xs text-muted-foreground">
+                      接入令牌：
+                      {activeEnrollToken ? `${activeEnrollToken.slice(0, 14)}...` : "动态令牌"}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setConfirmRotateOpen(true)}
+                        title="吊销当前注册密钥并生成新密钥"
+                      >
+                        <RotateCw className="size-3.5" />
+                        <span>轮换注册密钥</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(installCommand);
+                          setCopiedCmd(true);
+                          toast.success("Agent 安装命令已复制到剪贴板");
+                          setTimeout(() => setCopiedCmd(false), 1800);
+                        }}
+                      >
+                        {copiedCmd ? (
+                          <Check className="size-3.5 text-success" />
+                        ) : (
+                          <Copy className="size-3.5" />
+                        )}
+                        <span>{copiedCmd ? "已复制" : "一键复制"}</span>
+                      </Button>
+                    </div>
+                  </div>
+                  <pre className="overflow-x-auto font-mono-num text-xs leading-relaxed">
+                    <code>{installCommand}</code>
+                  </pre>
+                </div>
+
+                <div className="text-xs text-muted-foreground">
+                  接入后将自动继承{" "}
+                  <strong className="font-mono-num text-primary">
+                    {installPreviewProbes.length}
+                  </strong>{" "}
+                  条探测任务：{installPreviewProbes.map((p) => p.name).join("、") || "无"}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {section === "tokens" && <ApiTokensCard />}
+
+          {section === "security" && (
+            <Card className="apple-card border-0 py-5">
+              <CardContent className="space-y-4 px-5">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="size-4 text-primary" />
+                    <h2 className="text-sm font-semibold">管理员凭据安全 ({adminUsername})</h2>
+                  </div>
+                  <span className="font-mono-num text-xs text-muted-foreground">
+                    服务端版本 {appVer}
+                  </span>
+                </div>
+                <form
+                  onSubmit={handleChangePassword}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                >
                   <Input
-                    type="text"
-                    value={siteNameDraft}
-                    onChange={(e) => setSiteNameDraft(e.target.value)}
-                    className="flex-1 bg-surface shadow-none"
+                    type="password"
+                    autoComplete="current-password"
+                    value={oldPasswordDraft}
+                    onChange={(e) => setOldPasswordDraft(e.target.value)}
+                    placeholder="当前密码"
+                    className="bg-surface/60"
+                  />
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPasswordDraft}
+                    onChange={(e) => setNewPasswordDraft(e.target.value)}
+                    placeholder="新密码 (至少 8 位)"
+                    className="bg-surface/60"
                   />
                   <Button
-                    type="button"
-                    onClick={() => {
-                      if (!siteNameDraft.trim()) return;
-                      void handlePatchSite(
-                        { site_name: siteNameDraft.trim() },
-                        `站点名称已更新为「${siteNameDraft.trim()}」`,
-                      );
-                    }}
+                    type="submit"
+                    className="bg-primary text-on-primary hover:bg-primary-hover"
                   >
-                    保存
+                    更新管理员密码
                   </Button>
-                </div>
-              </div>
+                </form>
+              </CardContent>
+            </Card>
+          )}
 
-              <div>
-                <span className="mb-1.5 block text-[13px] text-text-secondary">
-                  公开脱敏与默认视图策略
-                </span>
-                <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface/50">
-                  <div className="flex items-center justify-between px-4 py-3">
-                    <div>
-                      <div className="text-[13px] font-medium">公开看板隐藏真实 IP</div>
-                      <div className="text-xs text-text-secondary">
-                        公开页仅展示节点区域与脱敏段（如 137.xx.xx.189）
-                      </div>
-                    </div>
-                    <Switch
-                      checked={site.mask_ip_on_public}
-                      onCheckedChange={(next) => {
-                        void handlePatchSite(
-                          { mask_ip_on_public: next },
-                          next ? "已开启公开看板 IP 脱敏" : "已关闭公开看板 IP 脱敏",
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between px-4 py-3">
-                    <div>
-                      <div className="text-[13px] font-medium">公开看板隐藏账单价格</div>
-                      <div className="text-xs text-text-secondary">
-                        屏蔽实例月付成本与续费周期
-                      </div>
-                    </div>
-                    <Switch
-                      checked={site.mask_billing_on_public}
-                      onCheckedChange={(next) => {
-                        void handlePatchSite(
-                          { mask_billing_on_public: next },
-                          next ? "已开启公开看板账单脱敏" : "已关闭公开看板账单脱敏",
-                        );
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <BrandStyleCard
-            site={site}
-            themes={themes}
-            onThemesChange={onThemesChange}
-            onPatchSite={handlePatchSite}
-          />
-
-          <ApiTokensCard />
-
-          <Card className="py-5 shadow-none">
-            <CardContent className="space-y-4 px-5">
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2">
-                  <Terminal className="size-4 text-primary" />
-                  <h2 className="text-base font-bold">一键 Agent 安装命令生成器</h2>
-                </div>
-                <span className="font-mono-num text-xs text-primary">ENROLL_CLI</span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1 text-xs">
-                  <span className="block text-text-secondary">目标分组 (--group)</span>
-                  <Select value={installGroup} onValueChange={setInstallGroup}>
-                    <SelectTrigger className="w-full bg-surface shadow-none">
-                      <SelectValue placeholder="选择分组" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
-                        <SelectItem key={g} value={g}>
-                          {g}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1 text-xs">
-                  <span className="block text-text-secondary">节点标签 (--tags，可多选)</span>
-                  <TagMultiSelect
-                    options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
-                    value={installTags
-                      .split(",")
-                      .map((s) => s.trim())
-                      .filter(Boolean)}
-                    onChange={(next) => setInstallTags(next.join(","))}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-md border border-border bg-surface p-3.5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-num text-xs text-text-secondary">
-                    CLI · ENROLLMENT (
-                    {activeEnrollToken ? `${activeEnrollToken.slice(0, 14)}...` : "动态令牌"})
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => void handleRotateEnrollToken()}
-                      title="吊销当前注册密钥并生成新密钥"
-                    >
-                      <RotateCw className="size-3.5" />
-                      <span>轮换注册密钥</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(installCommand);
-                        setCopiedCmd(true);
-                        toast.success("Agent 安装命令已复制到剪贴板");
-                        setTimeout(() => setCopiedCmd(false), 1800);
-                      }}
-                    >
-                      {copiedCmd ? (
-                        <Check className="size-3.5 text-success" />
-                      ) : (
-                        <Copy className="size-3.5" />
-                      )}
-                      <span>{copiedCmd ? "已复制" : "一键复制"}</span>
-                    </Button>
-                  </div>
-                </div>
-                <pre className="overflow-x-auto font-mono-num text-xs leading-relaxed">
-                  <code>{installCommand}</code>
-                </pre>
-              </div>
-
-              <div className="text-xs text-text-secondary">
-                接入后将自动继承{" "}
-                <strong className="font-mono-num text-primary">
-                  {installPreviewProbes.length}
-                </strong>{" "}
-                条探测任务：{installPreviewProbes.map((p) => p.name).join("、") || "无"}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="py-5 shadow-none">
-            <CardContent className="space-y-4 px-5">
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2">
-                  <KeyRound className="size-4 text-primary" />
-                  <h2 className="text-base font-bold">管理员凭据安全 ({adminUsername})</h2>
-                </div>
-                <span className="font-mono-num text-xs text-text-muted">{appVer}</span>
-              </div>
-              <form
-                onSubmit={handleChangePassword}
-                className="grid grid-cols-1 gap-3 sm:grid-cols-3"
-              >
-                <Input
-                  type="password"
-                  autoComplete="current-password"
-                  value={oldPasswordDraft}
-                  onChange={(e) => setOldPasswordDraft(e.target.value)}
-                  placeholder="当前密码"
-                  className="bg-surface shadow-none"
-                />
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPasswordDraft}
-                  onChange={(e) => setNewPasswordDraft(e.target.value)}
-                  placeholder="新密码 (至少 8 位)"
-                  className="bg-surface shadow-none"
-                />
-                <Button type="submit">更新管理员密码</Button>
-              </form>
-            </CardContent>
-          </Card>
+          {section === "audit" && (
+            <AuditLogPanel
+              audits={audits}
+              auditNextCursor={auditNextCursor}
+              auditHasMore={auditHasMore}
+              normalizedQuery={normalizedQuery}
+              onAuditsReplace={onAuditsReplace}
+              onAuditsAppend={onAuditsAppend}
+            />
+          )}
         </div>
-
-        <AuditLogPanel
-          audits={audits}
-          auditNextCursor={auditNextCursor}
-          auditHasMore={auditHasMore}
-          normalizedQuery={normalizedQuery}
-          onAuditsReplace={onAuditsReplace}
-          onAuditsAppend={onAuditsAppend}
-        />
       </div>
+
+      <ConfirmDialog
+        open={confirmRotateOpen}
+        onOpenChange={setConfirmRotateOpen}
+        title="确认轮换 Agent 注册密钥"
+        description="生成新注册密钥后，旧安装命令中的注册令牌将立即失效，已连接的现有节点不受影响。"
+        confirmLabel="确认轮换"
+        destructive
+        onConfirm={handleRotateEnrollToken}
+      />
     </div>
   );
 }

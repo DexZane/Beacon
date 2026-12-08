@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -102,17 +109,6 @@ export function AlertRuleEditModal({
     });
   }, [rule]);
 
-  useEffect(() => {
-    if (!rule) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [rule, saving, onClose]);
-
-  if (!rule) return null;
-
   const isProbeMetric = metricMode === "ping_loss" || metricMode === "ping_ms";
   const resolvedMetric: AlertMetric | null =
     metricMode === "ext"
@@ -129,7 +125,7 @@ export function AlertRuleEditModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !resolvedMetric) return;
+    if (!rule || !name.trim() || !resolvedMetric) return;
     const threshNum = Number(threshold);
     if (Number.isNaN(threshNum)) return;
     setSaving(true);
@@ -153,52 +149,39 @@ export function AlertRuleEditModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      onClick={() => !saving && onClose()}
+    <Dialog
+      open={Boolean(rule)}
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
+      }}
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div>
-            <h2 className="text-base font-bold tracking-tight">编辑告警规则 · {rule.name}</h2>
-            <p className="mt-0.5 text-xs text-text-secondary">
-              支持 8 类观测指标（含到期天数预警）、指定拨测任务与通知渠道路由
-            </p>
-          </div>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            disabled={saving}
-            onClick={onClose}
-            aria-label="关闭弹窗"
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>编辑告警规则 · {rule?.name}</DialogTitle>
+          <DialogDescription>
+            支持 9 类观测指标（含到期天数与扩展指标）、指定拨测任务与通知渠道路由
+          </DialogDescription>
+        </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1">
-                <span className="text-text-secondary">规则名称</span>
+                <span className="text-muted-foreground">规则名称</span>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="h-8 bg-surface text-xs shadow-none"
+                  className="h-8 bg-surface/60 text-xs"
                   required
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-text-secondary">监控指标</span>
+                <span className="text-muted-foreground">监控指标</span>
                 <Select
                   value={metricMode}
                   onValueChange={(v) => setMetricMode(v as BuiltinAlertMetric | "ext")}
                 >
-                  <SelectTrigger size="sm" className="w-full bg-surface font-mono-num text-xs shadow-none">
+                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -219,31 +202,31 @@ export function AlertRuleEditModal({
             {metricMode === "ext" && (
               <div className="space-y-1.5">
                 <label className="block space-y-1">
-                  <span className="text-text-secondary">
+                  <span className="text-muted-foreground">
                     自定义指标键名（提交为 ext:&lt;key&gt;，仅限字母/数字/._-）
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <span className="rounded border border-border bg-surface px-2 py-1.5 font-mono-num text-xs text-text-muted">
+                    <span className="rounded border border-border bg-surface px-2 py-1.5 font-mono-num text-xs text-muted-foreground">
                       ext:
                     </span>
                     <Input
                       value={extKey}
                       onChange={(e) => setExtKey(e.target.value)}
                       placeholder="例如 gpu_temp"
-                      className="h-8 flex-1 bg-surface font-mono-num text-xs shadow-none"
+                      className="h-8 flex-1 bg-surface/60 font-mono-num text-xs"
                       required
                     />
                   </div>
                 </label>
                 {discoveredExtKeys.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[11px] text-text-muted">已发现指标:</span>
+                    <span className="text-xs text-muted-foreground">已发现指标:</span>
                     {discoveredExtKeys.map((k) => (
                       <button
                         key={k}
                         type="button"
                         onClick={() => setExtKey(k)}
-                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[10px] text-text-secondary hover:border-primary hover:text-primary"
+                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
                       >
                         {k}
                       </button>
@@ -255,9 +238,9 @@ export function AlertRuleEditModal({
 
             <div className="grid grid-cols-3 gap-3">
               <label className="space-y-1">
-                <span className="text-text-secondary">比较符</span>
+                <span className="text-muted-foreground">比较符</span>
                 <Select value={operator} onValueChange={(v) => setOperator(v as AlertOperator)}>
-                  <SelectTrigger size="sm" className="w-full bg-surface font-mono-num text-xs shadow-none">
+                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -269,7 +252,7 @@ export function AlertRuleEditModal({
                 </Select>
               </label>
               <label className="space-y-1">
-                <span className="text-text-secondary">
+                <span className="text-muted-foreground">
                   {metricMode === "expire_days" ? "提前预警天数" : "阈值"}
                 </span>
                 <Input
@@ -277,26 +260,26 @@ export function AlertRuleEditModal({
                   step="any"
                   value={threshold}
                   onChange={(e) => setThreshold(e.target.value)}
-                  className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                  className="h-8 bg-surface/60 font-mono-num text-xs"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-text-secondary">防抖持续 (秒)</span>
+                <span className="text-muted-foreground">防抖持续 (秒)</span>
                 <Input
                   type="number"
                   min="0"
                   value={durationSec}
                   onChange={(e) => setDurationSec(e.target.value)}
-                  className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                  className="h-8 bg-surface/60 font-mono-num text-xs"
                 />
               </label>
             </div>
 
             {isProbeMetric && (
               <label className="block space-y-1">
-                <span className="text-text-secondary">关联探测任务（可选，留空按节点全部任务聚合）</span>
+                <span className="text-muted-foreground">关联探测任务（可选，留空按节点全部任务聚合）</span>
                 <Select value={probeTaskId} onValueChange={setProbeTaskId}>
-                  <SelectTrigger size="sm" className="w-full bg-surface text-xs shadow-none">
+                  <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -313,19 +296,19 @@ export function AlertRuleEditModal({
 
             <div className="space-y-2 border-t border-border-subtle pt-4">
               <div className="flex items-center justify-between">
-                <span className="text-text-secondary">绑定通知渠道（不选则默认发往全部已启用渠道）</span>
+                <span className="text-muted-foreground">绑定通知渠道（不选则默认发往全部已启用渠道）</span>
                 {channelIds.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setChannelIds([])}
-                    className="text-[11px] text-text-muted hover:text-foreground"
+                    className="text-xs text-muted-foreground hover:text-foreground"
                   >
                     重置为全部
                   </button>
                 )}
               </div>
               {channels.length === 0 ? (
-                <div className="rounded border border-border-subtle bg-surface px-3 py-2 text-[11px] text-text-muted">
+                <div className="rounded border border-border-subtle bg-surface/50 px-3 py-2 text-xs text-muted-foreground">
                   暂无通知渠道，规则触发后将仅记录在告警事件流中
                 </div>
               ) : (
@@ -333,7 +316,7 @@ export function AlertRuleEditModal({
                   {channels.map((ch) => (
                     <label
                       key={ch.id}
-                      className="flex cursor-pointer items-center gap-2 rounded border border-border bg-surface px-3 py-2 hover:border-primary/40"
+                      className="flex cursor-pointer items-center gap-2 rounded border border-border bg-surface/50 px-3 py-2 hover:border-primary/40"
                     >
                       <Checkbox
                         checked={channelIds.includes(ch.id)}
@@ -341,7 +324,7 @@ export function AlertRuleEditModal({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-medium">{ch.name}</div>
-                        <div className="truncate font-mono-num text-[10px] text-text-muted">
+                        <div className="truncate font-mono-num text-xs text-muted-foreground">
                           {ch.kind.toUpperCase()} · {ch.target_hint}
                         </div>
                       </div>
@@ -356,33 +339,38 @@ export function AlertRuleEditModal({
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="flex items-center justify-between rounded-md border border-border bg-surface px-3.5 py-2.5">
+              <div className="flex items-center justify-between rounded-md border border-border bg-surface/50 px-3.5 py-2.5">
                 <div>
                   <div className="font-medium">恢复通知</div>
-                  <div className="text-[11px] text-text-secondary">告警恢复时推送通知</div>
+                  <div className="text-xs text-muted-foreground">告警恢复时推送通知</div>
                 </div>
                 <Switch checked={notifyRecovery} onCheckedChange={setNotifyRecovery} />
               </div>
-              <div className="flex items-center justify-between rounded-md border border-border bg-surface px-3.5 py-2.5">
+              <div className="flex items-center justify-between rounded-md border border-border bg-surface/50 px-3.5 py-2.5">
                 <div>
                   <div className="font-medium">启用规则</div>
-                  <div className="text-[11px] text-text-secondary">参与实时阈值评估</div>
+                  <div className="text-xs text-muted-foreground">参与实时阈值评估</div>
                 </div>
                 <Switch checked={enabled} onCheckedChange={setEnabled} />
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-border bg-surface/60 px-6 py-3">
+          <DialogFooter>
             <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" size="sm" disabled={saving}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={saving}
+              className="bg-primary text-on-primary hover:bg-primary-hover"
+            >
               {saving ? "保存中..." : "保存规则"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

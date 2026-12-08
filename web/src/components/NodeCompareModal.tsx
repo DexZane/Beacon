@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { GitCompareArrows, X } from "lucide-react";
+import { GitCompareArrows } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { fetchNodeMetrics } from "../api/client";
 import type { MetricPoint, NodeItem } from "../types/contract";
 import { formatBytes } from "../utils/format";
@@ -17,12 +24,12 @@ interface NodeCompareModalProps {
 type CompareMetric = "cpu" | "ram" | "disk" | "net_in" | "net_out";
 
 const SERIES_COLORS = [
-  "#097fe8",
-  "#12833c",
-  "#9c7054",
-  "#d97706",
-  "#7c3aed",
-  "#db2777",
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
 ];
 
 function extractMetric(pt: MetricPoint, metric: CompareMetric): number {
@@ -60,15 +67,6 @@ export function NodeCompareModal({
       setSelectedIds(nodes.slice(0, Math.min(3, nodes.length)).map((n) => n.id));
     }
   }, [open, initialNodeIds?.join(",")]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
 
   useEffect(() => {
     if (!open || selectedIds.length < 2) {
@@ -154,45 +152,36 @@ export function NodeCompareModal({
     return { chartSeries: series, stats: statList };
   }, [selectedIds, rawData, metric, hours, nodes]);
 
-  if (!open) return null;
-
   const isNet = metric === "net_in" || metric === "net_out";
   const formatVal = (v: number) => (isNet ? formatBytes(v, true) : `${v.toFixed(1)}%`);
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      <div
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div className="flex items-center gap-2.5">
+      <DialogContent className="max-w-4xl">
+        <DialogHeader>
+          <div className="flex items-center gap-2">
             <GitCompareArrows className="size-4 text-primary" />
-            <div>
-              <h2 className="text-base font-bold tracking-tight">多节点指标对比</h2>
-              <p className="text-xs text-text-secondary">
-                选择 2–6 台节点叠加同一指标曲线（已选 {selectedIds.length}/6）
-              </p>
-            </div>
+            <DialogTitle>多节点指标对比</DialogTitle>
           </div>
-          <Button type="button" size="icon-sm" variant="ghost" onClick={onClose} aria-label="关闭">
-            <X className="size-4" />
-          </Button>
-        </div>
+          <DialogDescription>
+            选择 2–6 台节点叠加同一指标曲线（已选 {selectedIds.length}/6）
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-          {/* 节点选择器 */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-text-secondary">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>选择对比节点（至少 2 台，最多 6 台）</span>
               {selectedIds.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedIds([])}
-                  className="text-[11px] text-text-muted hover:text-foreground"
+                  className="text-xs text-muted-foreground hover:text-foreground"
                 >
                   清空已选
                 </button>
@@ -212,7 +201,7 @@ export function NodeCompareModal({
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-40 ${
                       active
                         ? "border-primary/50 bg-primary/10 font-medium text-foreground"
-                        : "border-border bg-surface text-text-secondary hover:text-foreground"
+                        : "border-border bg-surface text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     <span
@@ -220,16 +209,15 @@ export function NodeCompareModal({
                       style={{ backgroundColor: color ?? "currentColor", opacity: active ? 1 : 0.3 }}
                     />
                     <span>{n.name}</span>
-                    <span className="font-mono-num text-[10px] text-text-muted">{n.region}</span>
+                    <span className="font-mono-num text-xs text-muted-foreground">{n.region}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* 指标与时间窗切换 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded border border-border bg-surface p-0.5">
+            <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
               {(
                 [
                   ["cpu", "CPU %"],
@@ -245,14 +233,14 @@ export function NodeCompareModal({
                   size="xs"
                   variant={metric === k ? "outline" : "ghost"}
                   onClick={() => setMetric(k)}
-                  className={metric === k ? "bg-card text-primary shadow-2xs" : ""}
+                  className={metric === k ? "bg-card text-primary shadow-xs" : ""}
                 >
                   {lbl}
                 </Button>
               ))}
             </div>
 
-            <div className="inline-flex rounded border border-border bg-surface p-0.5">
+            <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
               {([1, 4, 24] as const).map((h) => (
                 <Button
                   key={h}
@@ -260,7 +248,7 @@ export function NodeCompareModal({
                   size="xs"
                   variant={hours === h ? "outline" : "ghost"}
                   onClick={() => setHours(h)}
-                  className={`font-mono-num ${hours === h ? "bg-card text-primary shadow-2xs" : ""}`}
+                  className={`font-mono-num ${hours === h ? "bg-card text-primary shadow-xs" : ""}`}
                 >
                   {h}h
                 </Button>
@@ -268,13 +256,12 @@ export function NodeCompareModal({
             </div>
           </div>
 
-          {/* 图表区 */}
           {selectedIds.length < 2 ? (
-            <div className="flex h-[260px] items-center justify-center rounded-lg border border-dashed border-border bg-surface/50 text-xs text-text-secondary">
+            <div className="flex h-64 items-center justify-center rounded-lg border border-dashed border-border bg-surface/50 text-xs text-muted-foreground">
               请至少选择 2 台节点以叠加对比曲线
             </div>
           ) : loading ? (
-            <div className="flex h-[260px] items-center justify-center rounded-lg border border-border bg-surface/50 text-xs text-text-secondary">
+            <div className="flex h-64 items-center justify-center rounded-lg border border-border bg-surface/50 text-xs text-muted-foreground">
               正在加载对比时序数据...
             </div>
           ) : (
@@ -286,7 +273,6 @@ export function NodeCompareModal({
             />
           )}
 
-          {/* 图例与均值/峰值 */}
           {stats.length >= 2 && (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {stats.map((s) => (
@@ -301,11 +287,11 @@ export function NodeCompareModal({
                     />
                     <span className="truncate">{s.name}</span>
                   </span>
-                  <div className="flex shrink-0 items-center gap-2 font-mono-num text-[11px]">
+                  <div className="flex shrink-0 items-center gap-2 font-mono-num text-xs">
                     <Badge variant="secondary" className="bg-card px-1.5 py-0 font-normal">
                       均值 {formatVal(s.avg)}
                     </Badge>
-                    <Badge variant="outline" className="px-1.5 py-0 font-normal text-text-secondary">
+                    <Badge variant="outline" className="px-1.5 py-0 font-normal text-muted-foreground">
                       峰值 {formatVal(s.max)}
                     </Badge>
                   </div>
@@ -314,7 +300,7 @@ export function NodeCompareModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

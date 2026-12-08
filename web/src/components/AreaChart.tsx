@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import uPlot from "uplot";
 import { formatShortTime } from "../utils/format";
 
 export interface ChartSeries {
@@ -15,253 +16,314 @@ interface AreaChartProps {
   unit?: string;
   maxY?: number;
   formatValue?: (v: number) => string;
+  threshold?: {
+    value: number;
+    label?: string;
+    color?: string;
+  };
+}
+
+function resolveColor(input: string, el: HTMLElement | null, fallback: string): string {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("var(")) return trimmed || fallback;
+  const match = /^var\(\s*(--[^,\s)]+)/.exec(trimmed);
+  if (!match || !el) return fallback;
+  const computed = getComputedStyle(el).getPropertyValue(match[1]).trim();
+  return computed || fallback;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return hex;
+}
+
+function normalizeTs(ts: number): number {
+  return ts > 1_000_000_000_000 ? Math.floor(ts / 1000) : Math.floor(ts);
 }
 
 export function AreaChart({
   series,
-  height = 210,
-  unit = "%",
+  height = 172,
+  unit = "",
   maxY,
   formatValue,
+  threshold,
 }: AreaChartProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [measuredWidth, setMeasuredWidth] = useState(560);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const plotWrapRef = useRef<HTMLDivElement>(null);
+  const plotRef = useRef<uPlot | null>(null);
+  const [themeTick, setThemeTick] = useState(0);
+  const [hoverData, setHoverData] = useState<{
+    ts: number;
+    left: number;
+    top: number;
+    values: Array<{ id: string; label: string; color: string; value: number | null }>;
+  } | null>(null);
 
+  const fmtVal = useMemo(() => {
+    return (
+      formatValue ??
+      ((v: number) => `${v.toFixed(v >= 100 ? 0 : 1)}${unit ? ` ${unit}` : ""}`)
+    );
+  }, [formatValue, unit]);
+
+  // Watch html.dark class changes so Canvas colors repaint cleanly on theme switch.
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const update = () => {
-      const next = Math.max(260, Math.round(el.clientWidth));
-      setMeasuredWidth((prev) => (prev === next ? prev : next));
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
+    const root = document.documentElement;
+    const obs = new MutationObserver(() => setThemeTick((t) => t + 1));
+    obs.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
   }, []);
 
-  const firstPts = series[0]?.points ?? [];
-  if (firstPts.length === 0) {
-    return (
-      <div
-        className="flex items-center justify-center rounded-lg border border-border bg-surface text-xs text-text-secondary"
-        style={{ height }}
-      >
-        暂无时序数据
-      </div>
+  const aligned = useMemo(() => {
+    const tsSet = new Set<number>();
+    const perSeries = series.map((s) => {
+      const m = new Map<number, number | null>();
+      for (const p of s.points) {
+        const t = normalizeTs(p.ts);
+        tsSet.add(t);
+        m.set(t, p.value);
+      }
+      return m;
+    });
+    const xs = Array.from(tsSet).sort((a, b) => a - b);
+    const ys: Array<Array<number | null>> = perSeries.map((m) =>
+      xs.map((t) => (m.has(t) ? (m.get(t) ?? null) : null)),
     );
-  }
+    const hasAnyValue = ys.some((arr) => arr.some((v) => v !== null));
+    return { xs, ys, hasAnyValue };
+  }, [series]);
 
-  const W = measuredWidth;
-  const H = height;
-  const padL = 52;
-  const padR = 14;
-  const padT = 14;
-  const padB = 24;
-  const plotW = Math.max(40, W - padL - padR);
-  const plotH = Math.max(40, H - padT - padB);
+  useEffect(() => {
+    const wrap = plotWrapRef.current;
+    const host = hostRef.current;
+    if (!wrap || !host) return;
 
-  const allValues = series
-    .flatMap((s) => s.points.map((p) => p.value))
-    .filter((v): v is number => v !== null && Number.isFinite(v));
-  const computedMax =
-    maxY ?? Math.max(10, (allValues.length ? Math.max(...allValues) : 100) * 1.16);
+    if (plotRef.current) {
+      plotRef.current.destroy();
+      plotRef.current = null;
+    }
 
-  const xAt = (i: number) =>
-    padL + (firstPts.length <= 1 ? plotW / 2 : (i / (firstPts.length - 1)) * plotW);
-  const yAt = (v: number) =>
-    padT + plotH - (Math.max(0, Math.min(computedMax, v)) / computedMax) * plotH;
+    if (aligned.xs.length === 0 || !aligned.hasAnyValue) {
+      setHoverData(null);
+      return;
+    }
 
-  const fmt = (v: number) => (formatValue ? formatValue(v) : `${v.toFixed(1)}${unit}`);
+    const styles = getComputedStyle(host);
+    const fgMuted = styles.getPropertyValue("--muted-fg").trim() || "#787774";
+    const gridStroke = styles.getPropertyValue("--border").trim() || "rgba(55,53,47,0.09)";
+    const thresholdColorDefault =
+      styles.getPropertyValue("--error").trim() || "#e03e3e";
 
-  const gridRatios = [0, 0.25, 0.5, 0.75, 1];
-  const xTickIndices =
-    firstPts.length <= 2
-      ? [0, firstPts.length - 1]
-      : [0, Math.floor((firstPts.length - 1) / 2), firstPts.length - 1];
+    const resolvedSeries = series.map((s, idx) => ({
+      ...s,
+      resolvedColor: resolveColor(
+        s.color,
+        host,
+        idx === 0 ? "#2383e2" : "#0f7b6c",
+      ),
+    }));
+
+    const data: uPlot.AlignedData = [aligned.xs, ...aligned.ys] as uPlot.AlignedData;
+
+    const width = Math.max(240, Math.floor(wrap.clientWidth || 640));
+
+    const opts: uPlot.Options = {
+      width,
+      height,
+      padding: [10, 12, 0, 4],
+      legend: { show: false },
+      cursor: {
+        drag: { x: false, y: false },
+        points: {
+          size: 7,
+          width: 2,
+          fill: (_u, si) => resolvedSeries[si - 1]?.resolvedColor ?? "#2383e2",
+          stroke: styles.getPropertyValue("--card").trim() || "#ffffff",
+        },
+      },
+      scales: {
+        x: { time: true },
+        y: {
+          auto: true,
+          range: (_u, min, max) => {
+            const lo = Math.min(0, min);
+            let hi = maxY !== undefined ? Math.max(maxY, max) : max * 1.1;
+            if (threshold && threshold.value > hi) {
+              hi = threshold.value * 1.08;
+            }
+            if (hi <= lo) hi = lo + 10;
+            return [lo, hi];
+          },
+        },
+      },
+      axes: [
+        {
+          stroke: fgMuted,
+          grid: { stroke: gridStroke, width: 1 },
+          ticks: { stroke: gridStroke, width: 1, size: 4 },
+          font: "10px ui-monospace, SF Mono, Menlo, monospace",
+          values: (_u, splits) => splits.map((v) => formatShortTime(v)),
+        },
+        {
+          stroke: fgMuted,
+          size: 54,
+          grid: { stroke: gridStroke, width: 1 },
+          ticks: { show: false },
+          font: "10px ui-monospace, SF Mono, Menlo, monospace",
+          values: (_u, splits) => splits.map((v) => fmtVal(v)),
+        },
+      ],
+      series: [
+        {},
+        ...resolvedSeries.map((s) => ({
+          label: s.label,
+          stroke: s.resolvedColor,
+          width: 1.75,
+          spanGaps: false,
+          dash: s.dashed ? [5, 4] : undefined,
+          fill: s.dashed
+            ? undefined
+            : (u: uPlot) => {
+                const bbox = u.bbox;
+                const grad = u.ctx.createLinearGradient(
+                  0,
+                  bbox.top,
+                  0,
+                  bbox.top + bbox.height,
+                );
+                grad.addColorStop(0, hexToRgba(s.resolvedColor, 0.18));
+                grad.addColorStop(1, hexToRgba(s.resolvedColor, 0.01));
+                return grad;
+              },
+        })),
+      ],
+      hooks: {
+        draw: [
+          (u) => {
+            if (!threshold) return;
+            const yPos = u.valToPos(threshold.value, "y", true);
+            const { left, top, width: bw, height: bh } = u.bbox;
+            if (yPos < top || yPos > top + bh) return;
+            const ctx = u.ctx;
+            const tColor = threshold.color
+              ? resolveColor(threshold.color, host, thresholdColorDefault)
+              : thresholdColorDefault;
+            ctx.save();
+            ctx.beginPath();
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = tColor;
+            ctx.moveTo(left, yPos);
+            ctx.lineTo(left + bw, yPos);
+            ctx.stroke();
+            if (threshold.label) {
+              ctx.font = "10px ui-monospace, SF Mono, Menlo, monospace";
+              ctx.fillStyle = tColor;
+              ctx.textAlign = "right";
+              ctx.fillText(threshold.label, left + bw - 4, Math.max(top + 10, yPos - 4));
+            }
+            ctx.restore();
+          },
+        ],
+        setCursor: [
+          (u) => {
+            const idx = u.cursor.idx;
+            if (idx === null || idx === undefined || idx < 0 || idx >= aligned.xs.length) {
+              setHoverData(null);
+              return;
+            }
+            const cx = u.cursor.left ?? 0;
+            const cy = u.cursor.top ?? 0;
+            const left = Math.min(Math.max(8, cx + 12), Math.max(8, u.width - 170));
+            const top = Math.min(Math.max(6, cy - 12), Math.max(6, u.height - 64));
+            setHoverData({
+              ts: aligned.xs[idx],
+              left,
+              top,
+              values: resolvedSeries.map((s, si) => ({
+                id: s.id,
+                label: s.label,
+                color: s.resolvedColor,
+                value: aligned.ys[si]?.[idx] ?? null,
+              })),
+            });
+          },
+        ],
+      },
+    };
+
+    const plot = new uPlot(opts, data, wrap);
+    plotRef.current = plot;
+
+    const ro = new ResizeObserver(() => {
+      if (!plotWrapRef.current || !plotRef.current) return;
+      const nextW = Math.max(240, Math.floor(plotWrapRef.current.clientWidth));
+      plotRef.current.setSize({ width: nextW, height });
+    });
+    ro.observe(wrap);
+
+    return () => {
+      ro.disconnect();
+      plot.destroy();
+      plotRef.current = null;
+    };
+  }, [aligned, fmtVal, height, maxY, series, themeTick, threshold]);
 
   return (
-    <div ref={containerRef} className="relative w-full select-none" style={{ height }}>
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-full w-full overflow-visible rounded-lg border border-border bg-background"
-        onPointerMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = Math.max(
-            0,
-            Math.min(1, (((e.clientX - rect.left) / rect.width) * W - padL) / plotW),
-          );
-          setHoverIdx(Math.round(ratio * (firstPts.length - 1)));
-        }}
-        onPointerLeave={() => setHoverIdx(null)}
-      >
-        <defs>
-          {series.map((s) => (
-            <linearGradient
-              key={s.id}
-              id={`grad-${s.id}`}
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="1"
-            >
-              <stop offset="0%" stopColor={s.color} stopOpacity="0.22" />
-              <stop offset="100%" stopColor={s.color} stopOpacity="0.01" />
-            </linearGradient>
-          ))}
-        </defs>
-
-        {gridRatios.map((r) => {
-          const y = padT + plotH * (1 - r);
-          const val = computedMax * r;
-          const lbl = formatValue
-            ? formatValue(val).replace(" ", "")
-            : `${Math.round(val)}${unit}`;
-          return (
-            <g key={r}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={W - padR}
-                y2={y}
-                stroke="currentColor"
-                strokeOpacity="0.1"
-                strokeDasharray="4 4"
-              />
-              <text
-                x={padL - 8}
-                y={y + 3.5}
-                textAnchor="end"
-                fill="currentColor"
-                fillOpacity="0.58"
-                fontSize="10.5"
-                className="font-mono-num"
-              >
-                {lbl}
-              </text>
-            </g>
-          );
-        })}
-
-        {[...new Set(xTickIndices)].map((idx) => (
-          <text
-            key={idx}
-            x={xAt(idx)}
-            y={H - 6}
-            textAnchor={
-              idx === 0 ? "start" : idx === firstPts.length - 1 ? "end" : "middle"
-            }
-            fill="currentColor"
-            fillOpacity="0.58"
-            fontSize="10.5"
-            className="font-mono-num"
-          >
-            {formatShortTime(firstPts[idx].ts)}
-          </text>
-        ))}
-
-        {series.map((s, sIdx) => {
-          let d = "";
-          let penDown = false;
-          const lossX: number[] = [];
-          s.points.forEach((p, idx) => {
-            const x = xAt(idx);
-            if (p.value === null) {
-              penDown = false;
-              lossX.push(x);
-            } else {
-              const y = yAt(p.value);
-              d += `${penDown ? "L" : "M"} ${x.toFixed(1)} ${y.toFixed(1)} `;
-              penDown = true;
-            }
-          });
-
-          const okPoints = s.points
-            .map((p, idx) => ({ idx, value: p.value }))
-            .filter((p): p is { idx: number; value: number } => p.value !== null);
-          const areaPath =
-            series.length <= 2 && sIdx <= 1 && okPoints.length > 1
-              ? `${okPoints
-                  .map(
-                    (p, i) =>
-                      `${i === 0 ? "M" : "L"} ${xAt(p.idx).toFixed(1)} ${yAt(p.value).toFixed(1)}`,
-                  )
-                  .join(" ")} L ${xAt(okPoints[okPoints.length - 1].idx).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${xAt(okPoints[0].idx).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
-              : "";
-
-          return (
-            <g key={s.id}>
-              {areaPath && <path d={areaPath} fill={`url(#grad-${s.id})`} />}
-              <path
-                d={d}
-                fill="none"
-                stroke={s.color}
-                strokeWidth="2"
-                strokeDasharray={s.dashed ? "5 3" : undefined}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-              {lossX.map((x, li) => (
-                <circle
-                  key={li}
-                  cx={x}
-                  cy={padT + plotH - 3}
-                  r="2.4"
-                  fill="#db2626"
-                />
-              ))}
-            </g>
-          );
-        })}
-
-        {hoverIdx !== null && firstPts[hoverIdx] && (
-          <line
-            x1={xAt(hoverIdx)}
-            y1={padT}
-            x2={xAt(hoverIdx)}
-            y2={padT + plotH}
-            stroke="currentColor"
-            strokeOpacity="0.28"
-            strokeDasharray="3 3"
-          />
-        )}
-      </svg>
-
-      {hoverIdx !== null && firstPts[hoverIdx] && (
+    <div ref={hostRef} className="relative w-full select-none">
+      {aligned.xs.length === 0 || !aligned.hasAnyValue ? (
         <div
-          className="pointer-events-none absolute top-2.5 z-10 rounded-md border border-border bg-card/95 px-2.5 py-1.5 text-xs shadow-md backdrop-blur-sm font-mono-num"
-          style={{
-            left: hoverIdx > firstPts.length * 0.58 ? "10px" : undefined,
-            right: hoverIdx > firstPts.length * 0.58 ? undefined : "10px",
-          }}
+          className="flex items-center justify-center rounded-md border border-dashed border-border bg-surface/40 text-xs text-muted-foreground"
+          style={{ height }}
         >
-          <div className="mb-1 text-[11px] text-text-muted">
-            {formatShortTime(firstPts[hoverIdx].ts)}
+          暂无采样数据
+        </div>
+      ) : (
+        <div
+          ref={plotWrapRef}
+          className="relative w-full"
+          style={{ minHeight: height }}
+          onMouseLeave={() => setHoverData(null)}
+        />
+      )}
+
+      {hoverData && (
+        <div
+          className="pointer-events-none absolute z-10 min-w-[148px] rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-sm"
+          style={{ left: hoverData.left, top: hoverData.top }}
+        >
+          <div className="mb-1 font-mono-num text-xs text-muted-foreground">
+            {formatShortTime(hoverData.ts)}
           </div>
-          {series.map((s) => {
-            const pt = s.points[hoverIdx];
-            return (
-              <div
-                key={s.id}
-                className="flex items-center justify-between gap-3 leading-5"
-              >
-                <span className="inline-flex items-center gap-1.5 font-sans text-text-secondary">
+          <div className="space-y-0.5">
+            {hoverData.values.map((v) => (
+              <div key={v.id} className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-1.5 text-foreground">
                   <span
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: s.color }}
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ background: v.color }}
                   />
-                  {s.label}
+                  {v.label}
                 </span>
-                <span className="font-semibold text-foreground">
-                  {pt?.value === null || pt?.value === undefined
-                    ? "超时丢包"
-                    : fmt(pt.value)}
+                <span className="font-mono-num font-medium text-foreground">
+                  {v.value === null ? "丢包" : fmtVal(v.value)}
                 </span>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
       )}
     </div>

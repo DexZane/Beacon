@@ -73,28 +73,38 @@ func Advance(prev Ledger, rawIn, rawOut int64, resetDay int, now time.Time) Ledg
 		}
 	}
 
-	var deltaIn int64
-	if rawIn >= prev.LastRawIn {
-		deltaIn = rawIn - prev.LastRawIn
-	} else {
-		deltaIn = rawIn
+	// Ignore transient all-zero reads (e.g. NIC temporarily unreadable) so LastRaw stays intact.
+	if rawIn == 0 && rawOut == 0 && (prev.LastRawIn > 0 || prev.LastRawOut > 0) {
+		return prev
 	}
 
-	var deltaOut int64
-	if rawOut >= prev.LastRawOut {
-		deltaOut = rawOut - prev.LastRawOut
-	} else {
-		deltaOut = rawOut
-	}
+	deltaIn, nextLastRawIn := advanceCounter(prev.LastRawIn, rawIn)
+	deltaOut, nextLastRawOut := advanceCounter(prev.LastRawOut, rawOut)
 
 	return Ledger{
 		PeriodKey:   pk,
 		AccIn:       prev.AccIn + deltaIn,
 		AccOut:      prev.AccOut + deltaOut,
-		LastRawIn:   rawIn,
-		LastRawOut:  rawOut,
+		LastRawIn:   nextLastRawIn,
+		LastRawOut:  nextLastRawOut,
 		Initialized: true,
 	}
+}
+
+func advanceCounter(prevLastRaw, raw int64) (delta int64, nextLastRaw int64) {
+	if prevLastRaw < 0 {
+		// Calibration occurred while offline; capture first observed counter without inflating Acc.
+		return 0, raw
+	}
+	if raw >= prevLastRaw {
+		return raw - prevLastRaw, raw
+	}
+	if raw < prevLastRaw/2 {
+		// Sharp drop toward zero indicates host reboot / OS counter reset.
+		return raw, raw
+	}
+	// Minor dip (e.g. an ephemeral secondary interface vanished); adjust baseline without doubling usage.
+	return 0, raw
 }
 
 // ComputeQuota 按五种口径统一计算节点流量配额使用量与使用率。

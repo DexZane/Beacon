@@ -314,3 +314,54 @@ func TestHubUpgradeEvictAndStreamSessionDisconnect(t *testing.T) {
 		t.Fatalf("expected ErrAgentOffline after EvictNode, got %v", err)
 	}
 }
+
+func TestHubOfflineCalibrationAndSyncTrafficResetDay(t *testing.T) {
+	h, cs, _ := newTestHub(t)
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "n-cal", Group: "prod"}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	// Calibrate offline node (no telemetry in h.hot yet) to 50_000 bytes.
+	if err := h.CalibrateTraffic(n1.ID, 50_000, "sum", 1); err != nil {
+		t.Fatalf("CalibrateTraffic: %v", err)
+	}
+
+	// First telemetry reconnects with large lifetime boot counters; must not inflate Acc.
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{NetTotalIn: 1_000_000, NetTotalOut: 2_000_000},
+	})
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{NetTotalIn: 1_001_500, NetTotalOut: 2_002_500},
+	})
+
+	nodes, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("SnapshotNodes: err=%v len=%d", err, len(nodes))
+	}
+	if nodes[0].QuotaUsed != 54_000 {
+		t.Fatalf("expected QuotaUsed=54000 (50000 calibrated + 4000 delta), got %d", nodes[0].QuotaUsed)
+	}
+
+	// Change reset_day on the node and sync ledger PeriodKey so usage isn't zeroed.
+	newResetDay := 20
+	if _, _, err := cs.UpdateNode(n1.ID, core.NodePatch{TrafficResetDay: &newResetDay}); err != nil {
+		t.Fatalf("UpdateNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+	if err := h.SyncTrafficResetDay(n1.ID, newResetDay); err != nil {
+		t.Fatalf("SyncTrafficResetDay: %v", err)
+	}
+
+	nodesAfter, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(nodesAfter) != 1 {
+		t.Fatalf("SnapshotNodes after reset-day sync: err=%v len=%d", err, len(nodesAfter))
+	}
+	if nodesAfter[0].QuotaUsed != 54_000 {
+		t.Fatalf("expected QuotaUsed=54000 after reset day sync, got %d", nodesAfter[0].QuotaUsed)
+	}
+}

@@ -23,8 +23,8 @@ export function AgentVersionBadge({
           ? `Agent 版本 ${agentVersion} 落后于服务端 ${serverVersion}，建议升级`
           : `Agent 版本 ${agentVersion}`
       }
-      className={`rounded-sm font-mono-num ${
-        compact ? "px-1.5 py-0 text-[10px]" : "px-2 py-0.5 text-[11px]"
+      className={`rounded-sm font-mono-num text-xs ${
+        compact ? "px-1.5 py-0" : "px-2 py-0.5"
       } ${
         outdated
           ? "border-warning/40 bg-warning/10 text-warning"

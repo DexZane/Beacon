@@ -64,7 +64,7 @@ export function TagMultiSelect({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors outline-none hover:border-ring/60 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors outline-none hover:border-ring/60 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           {value.length === 0 ? (
@@ -74,7 +74,7 @@ export function TagMultiSelect({
               <Badge
                 key={t}
                 variant="secondary"
-                className="gap-1 rounded-sm bg-card px-1.5 py-0 text-[11px] font-normal text-foreground"
+                className="gap-1 rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
               >
                 <span>{t}</span>
                 <span

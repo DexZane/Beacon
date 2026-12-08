@@ -60,7 +60,7 @@ export function SelectorEditor({
             <button
               type="button"
               onClick={() => onChange({ ...value, groups: [] })}
-              className="text-[11px] text-text-muted hover:text-foreground"
+              className="text-xs text-muted-foreground hover:text-foreground"
             >
               清空分组
             </button>
@@ -76,7 +76,7 @@ export function SelectorEditor({
                 size="xs"
                 variant={active ? "default" : "outline"}
                 onClick={() => toggleGroup(g)}
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-xs"
               >
                 {active ? "✓ " : ""}
                 {g}
@@ -114,7 +114,7 @@ export function SelectorEditor({
               <Badge
                 key={n.id}
                 variant="secondary"
-                className="rounded-sm bg-card px-1.5 py-0 text-[11px] font-normal text-foreground"
+                className="rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
               >
                 <span
                   className={`mr-1 size-1.5 rounded-full ${
@@ -129,13 +129,13 @@ export function SelectorEditor({
               </Badge>
             ))}
             {matchedNodes.length > (compact ? 8 : 16) && (
-              <span className="self-center font-mono-num text-[11px] text-text-muted">
+              <span className="self-center font-mono-num text-xs text-muted-foreground">
                 +{matchedNodes.length - (compact ? 8 : 16)} 台
               </span>
             )}
           </div>
         ) : (
-          <div className="mt-1 text-[11px] text-warning">
+          <div className="mt-1 text-xs text-warning">
             当前选择器未命中任何已接入节点
           </div>
         )}

@@ -1,7 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CheckCircle2, Loader2, Moon, ShieldCheck, Sun } from "lucide-react";
-import { BlurFade } from "@/components/ui/blur-fade";
-import { BorderBeam } from "@/components/ui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -28,6 +26,19 @@ export function SetupWizardView({
   const [confirmPwd, setConfirmPwd] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const pwdStrength = useMemo(() => {
+    if (!password) return { level: 0, label: "未输入" };
+    let score = 0;
+    if (password.length >= 8) score++;
+    if (password.length >= 12) score++;
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score++;
+    if (/\d/.test(password) && /[^A-Za-z0-9]/.test(password)) score++;
+    if (score <= 1) return { level: 1, label: "较弱" };
+    if (score === 2) return { level: 2, label: "中等" };
+    if (score === 3) return { level: 3, label: "良好" };
+    return { level: 4, label: "强" };
+  }, [password]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,62 +70,55 @@ export function SetupWizardView({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-surface px-4 py-10 text-foreground">
-      <div className="fixed top-4 right-4 flex items-center gap-2">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10 text-foreground">
+      <div className="fixed right-4 top-4 flex items-center gap-2">
         <Button
           type="button"
           size="icon-sm"
           variant="outline"
           onClick={onToggleDark}
           aria-label="切换明暗主题"
-          className="bg-card"
+          className="h-8 w-8 rounded-md border-border bg-card"
         >
           {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
       </div>
 
-      <BlurFade delay={0.04} duration={0.35} offset={10} className="w-full max-w-[460px]">
-        <Card className="relative w-full overflow-hidden rounded-xl py-6 shadow-none">
-          <BorderBeam
-            size={110}
-            duration={10}
-            borderWidth={1.5}
-            colorFrom="#097fe8"
-            colorTo="#12833c"
-          />
+      <div className="w-full max-w-md animate-beacon-enter">
+        <Card className="apple-card w-full border-0 py-6">
           <CardContent className="space-y-5 px-6">
             <div className="space-y-2 text-center">
-              <div className="mx-auto grid size-11 place-items-center rounded-xl bg-foreground text-background">
+              <div className="mx-auto grid size-11 place-items-center rounded-xl bg-foreground text-background shadow-xs">
                 <BeaconLogo size={22} />
               </div>
-              <h1 className="text-xl font-bold tracking-tight">首次初始化 Beacon 控制面</h1>
-              <p className="text-xs text-text-secondary">
-                创建初始管理员凭据并生成高强度随机 Agent 注册令牌
+              <h1 className="text-xl font-semibold tracking-tight">首次初始化 Beacon 控制面</h1>
+              <p className="text-xs text-muted-foreground">
+                配置站点信息与管理员凭据，初始化完成后自动签发节点接入令牌
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-text-secondary">
+                <label className="block text-xs font-medium text-muted-foreground">
                   观测台站点名称
                 </label>
                 <Input
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
                   placeholder="Beacon 观测台"
-                  className="bg-surface shadow-none"
+                  className="bg-surface/70"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-text-secondary">
-                  公开看板默认视图风格
+                <span className="block text-xs font-medium text-muted-foreground">
+                  公开状态页默认风格
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
                       ["minimal", "极简专业视图"],
-                      ["spatial", "空间玻璃视图"],
+                      ["spatial", "空间浅色视图"],
                     ] as const
                   ).map(([mode, label]) => (
                     <button
@@ -124,7 +128,7 @@ export function SetupWizardView({
                       className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
                         publicViewMode === mode
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-surface text-text-secondary hover:text-foreground"
+                          : "border-border bg-surface/60 text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       <span>{label}</span>
@@ -135,7 +139,7 @@ export function SetupWizardView({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-text-secondary">
+                <label className="block text-xs font-medium text-muted-foreground">
                   管理员账号
                 </label>
                 <Input
@@ -144,13 +148,13 @@ export function SetupWizardView({
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="admin"
-                  className="bg-surface shadow-none"
+                  className="bg-surface/70"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-text-secondary">
+                  <label className="block text-xs font-medium text-muted-foreground">
                     管理员密码（至少 8 位）
                   </label>
                   <Input
@@ -159,11 +163,11 @@ export function SetupWizardView({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="输入高强度密码"
-                    className="bg-surface shadow-none"
+                    className="bg-surface/70"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-text-secondary">
+                  <label className="block text-xs font-medium text-muted-foreground">
                     确认密码
                   </label>
                   <Input
@@ -172,10 +176,32 @@ export function SetupWizardView({
                     value={confirmPwd}
                     onChange={(e) => setConfirmPwd(e.target.value)}
                     placeholder="再次输入密码"
-                    className="bg-surface shadow-none"
+                    className="bg-surface/70"
                   />
                 </div>
               </div>
+
+              {password && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <div className="flex flex-1 gap-1">
+                    {[1, 2, 3, 4].map((n) => (
+                      <span
+                        key={n}
+                        className={`h-1 flex-1 rounded-full transition-colors ${
+                          pwdStrength.level >= n
+                            ? pwdStrength.level <= 1
+                              ? "bg-error"
+                              : pwdStrength.level === 2
+                                ? "bg-warning"
+                                : "bg-success"
+                            : "bg-border"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span>密码强度：{pwdStrength.label}</span>
+                </div>
+              )}
 
               {error && (
                 <div className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
@@ -183,21 +209,23 @@ export function SetupWizardView({
                 </div>
               )}
 
-              <Button type="submit" disabled={submitting} className="w-full">
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="w-full bg-primary text-on-primary hover:bg-primary-hover"
+              >
                 {submitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
                 <span>{submitting ? "正在初始化..." : "完成初始化并进入控制台"}</span>
               </Button>
             </form>
 
-            <div className="flex items-start gap-2 rounded-md border border-border bg-surface px-3 py-2.5 text-[11px] text-text-secondary">
+            <div className="flex items-start gap-2 rounded-md border border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <p>
-                密码经 bcrypt 单向哈希存储于本地 core.db，初始化接口在完成后将永久锁定关闭。
-              </p>
+              <p>凭据完成安全加密保存后，初始引导入口将自动关闭以保障系统安全。</p>
             </div>
           </CardContent>
         </Card>
-      </BlurFade>
+      </div>
     </div>
   );
 }

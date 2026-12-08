@@ -461,6 +461,10 @@ func (h *Hub) CalibrateTraffic(nodeID string, usedBytes int64, limitType string,
 		if hn, ok := h.hot[nodeID]; ok {
 			lastRawIn = hn.live.NetTotalIn
 			lastRawOut = hn.live.NetTotalOut
+		} else {
+			// Node is offline with no telemetry yet; defer baseline until first report.
+			lastRawIn = -1
+			lastRawOut = -1
 		}
 	}
 
@@ -491,6 +495,25 @@ func (h *Hub) CalibrateTraffic(nodeID string, usedBytes int64, limitType string,
 	h.mu.Unlock()
 
 	return h.core.SaveTrafficLedger(nodeID, next)
+}
+
+// SyncTrafficResetDay aligns an existing node ledger's PeriodKey when traffic_reset_day
+// changes without explicit calibration, preventing Snapshots from resetting displayed usage to 0.
+func (h *Hub) SyncTrafficResetDay(nodeID string, resetDay int) error {
+	pk := traffic.PeriodKey(time.Now(), resetDay)
+
+	h.mu.Lock()
+	prev, ok := h.ledgers[nodeID]
+	if !ok || !prev.Initialized || prev.PeriodKey == pk {
+		h.mu.Unlock()
+		return nil
+	}
+	prev.PeriodKey = pk
+	h.ledgers[nodeID] = prev
+	delete(h.dirtyLedgers, nodeID)
+	h.mu.Unlock()
+
+	return h.core.SaveTrafficLedger(nodeID, prev)
 }
 
 // PushConfigToNode 向指定在线 Agent 推送当前匹配的探测任务与上报频率。

@@ -365,7 +365,7 @@ func (c *Collector) shouldIncludeNIC(name string) bool {
 		if !matchesAny(c.nicInclude, name) {
 			return false
 		}
-	} else if isLoopbackNIC(name) {
+	} else if isLoopbackNIC(name) || isVirtualNIC(name) {
 		return false
 	}
 	if matchesAny(c.nicExclude, name) {
@@ -415,6 +415,25 @@ func (c *Collector) collectNICCounters() (inBytes, outBytes uint64, perNIC map[s
 func isLoopbackNIC(name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
 	return n == "lo" || strings.HasPrefix(n, "lo0") || strings.Contains(n, "loopback")
+}
+
+// isVirtualNIC filters container, bridge, tunnel, and overlay interfaces by default
+// to avoid double-counting traffic alongside the underlying physical NIC.
+// Operators can explicitly opt in any interface via -nic-include.
+func isVirtualNIC(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	prefixes := []string{
+		"docker", "veth", "br-", "cni", "flannel", "cali", "cilium",
+		"virbr", "podman", "kube", "tun", "tap", "wg", "tailscale",
+		"utun", "zt", "dummy", "sit", "ip6tnl", "ifb", "gre", "ip6gre",
+		"vxlan", "weave",
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPseudoFS(fstype string) bool {

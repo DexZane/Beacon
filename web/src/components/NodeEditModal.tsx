@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Coins, Globe2, Network, Plus, RefreshCw, Tag, X } from "lucide-react";
+import { CalendarClock, Coins, Globe2, Network, Plus, RefreshCw, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -96,17 +104,6 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
     setAutoRenew(Boolean(node.auto_renew));
   }, [node?.id]);
 
-  useEffect(() => {
-    if (!node) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [node, saving, onClose]);
-
-  if (!node) return null;
-
   const toggleTag = (t: string) => {
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   };
@@ -123,7 +120,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!node || !name.trim()) return;
     setSaving(true);
     try {
       const gbVal = Math.max(0, Number(quotaGb) || 0);
@@ -160,97 +157,78 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-      onClick={() => !saving && onClose()}
+    <Dialog
+      open={Boolean(node)}
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
+      }}
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 头部 */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div>
-            <h2 className="text-base font-bold tracking-tight">
-              编辑节点配置 · {node.name}
-            </h2>
-            <p className="mt-0.5 font-mono-num text-xs text-text-secondary">
-              {node.ipv4 || "--"} · {node.os} ({node.arch})
-            </p>
-          </div>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            disabled={saving}
-            onClick={onClose}
-            aria-label="关闭编辑弹窗"
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>编辑节点配置 · {node?.name}</DialogTitle>
+          <DialogDescription className="font-mono-num">
+            {node?.ipv4 || "--"} · {node?.os} ({node?.arch})
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* 表单主体 */}
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
-            {/* 1. 基础信息 */}
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 text-xs">
             <section className="space-y-3">
-              <h3 className="text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+              <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 基础资产信息
               </h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
-                  <span className="text-text-secondary">节点名称</span>
+                  <span className="text-muted-foreground">节点名称</span>
                   <Input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="如: HK-DMIT-Tier1"
-                    className="h-8 bg-surface text-xs shadow-none"
+                    className="h-8 bg-surface/60 text-xs"
                     required
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">服务商 / 厂商</span>
+                  <span className="text-muted-foreground">服务商 / 厂商</span>
                   <Input
                     value={provider}
                     onChange={(e) => setProvider(e.target.value)}
                     placeholder="如: DMIT / 搬瓦工 / Oracle"
-                    className="h-8 bg-surface text-xs shadow-none"
+                    className="h-8 bg-surface/60 text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">地区代号</span>
+                  <span className="text-muted-foreground">地区代号</span>
                   <Input
                     value={region}
                     onChange={(e) => setRegion(e.target.value)}
                     placeholder="如: HK / JP / US / SG"
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">排序权重（越大越靠前）</span>
+                  <span className="text-muted-foreground">排序权重（越大越靠前）</span>
                   <Input
                     type="number"
                     value={sortOrder}
                     onChange={(e) => setSortOrder(e.target.value)}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
               </div>
               <label className="block space-y-1">
-                <span className="text-text-secondary">备注（仅管理后台可见）</span>
+                <span className="text-muted-foreground">备注（仅管理后台可见）</span>
                 <Input
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
                   placeholder="可记录线路特点、账号邮箱或工单说明"
-                  className="h-8 bg-surface text-xs shadow-none"
+                  className="h-8 bg-surface/60 text-xs"
                 />
               </label>
             </section>
 
-            {/* 2. 分组与标签 */}
             <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 <Globe2 className="size-3.5 text-primary" />
                 <span>分组（按地区预设或自定义）</span>
               </div>
@@ -271,11 +249,11 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                   value={group}
                   onChange={(e) => setGroup(e.target.value)}
                   placeholder="自定义分组"
-                  className="h-7 w-32 bg-surface text-xs shadow-none"
+                  className="h-7 w-32 bg-surface/60 text-xs"
                 />
               </div>
 
-              <div className="flex items-center gap-1.5 pt-1 text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+              <div className="flex items-center gap-1.5 pt-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 <Tag className="size-3.5 text-primary" />
                 <span>标签（IP 属性 / 线路 / 用途预设）</span>
               </div>
@@ -289,7 +267,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                       size="xs"
                       variant={active ? "default" : "outline"}
                       onClick={() => toggleTag(t)}
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-xs"
                     >
                       {active ? "✓ " : ""}
                       {t}
@@ -301,14 +279,14 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
               {tags.filter((t) => !PRESET_TAGS.includes(t as (typeof PRESET_TAGS)[number])).length >
                 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-text-muted">已选自定义:</span>
+                  <span className="text-xs text-muted-foreground">已选自定义:</span>
                   {tags
                     .filter((t) => !PRESET_TAGS.includes(t as (typeof PRESET_TAGS)[number]))
                     .map((t) => (
                       <Badge
                         key={t}
                         variant="secondary"
-                        className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-[11px] text-primary"
+                        className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-xs text-primary"
                         onClick={() => toggleTag(t)}
                       >
                         #{t} ×
@@ -328,7 +306,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                     }
                   }}
                   placeholder="输入自定义标签（逗号分隔，回车添加）"
-                  className="h-8 flex-1 bg-surface text-xs shadow-none"
+                  className="h-8 flex-1 bg-surface/60 text-xs"
                 />
                 <Button
                   type="button"
@@ -343,26 +321,25 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
               </div>
             </section>
 
-            {/* 3. 流量配额 */}
             <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 <Network className="size-3.5 text-primary" />
                 <span>总流量配额与统计口径</span>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
-                  <span className="text-text-secondary">月流量总额 (GB, 0=不限)</span>
+                  <span className="text-muted-foreground">月流量总额 (GB, 0=不限)</span>
                   <Input
                     type="number"
                     min="0"
                     step="any"
                     value={quotaGb}
                     onChange={(e) => setQuotaGb(e.target.value)}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">当前已用校准 (MB, 对齐面板)</span>
+                  <span className="text-muted-foreground">当前已用校准 (MB, 对齐面板)</span>
                   <Input
                     type="number"
                     min="0"
@@ -372,16 +349,16 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                       setUsedMb(e.target.value);
                       setUsedMbDirty(true);
                     }}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">计费方式（单向/双向）</span>
+                  <span className="text-muted-foreground">计费方式（单向/双向）</span>
                   <Select
                     value={limitType}
                     onValueChange={(v) => setLimitType(v as TrafficLimitType)}
                   >
-                    <SelectTrigger size="sm" className="w-full bg-surface text-xs shadow-none">
+                    <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -394,30 +371,29 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                   </Select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">每月重置日 (1-28)</span>
+                  <span className="text-muted-foreground">每月重置日 (1-28)</span>
                   <Input
                     type="number"
                     min="1"
                     max="28"
                     value={resetDay}
                     onChange={(e) => setResetDay(e.target.value)}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
               </div>
             </section>
 
-            {/* 4. 费用与到期续费 */}
             <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 <Coins className="size-3.5 text-primary" />
                 <span>费用、到期时间与自动续费</span>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <label className="space-y-1">
-                  <span className="text-text-secondary">币种</span>
+                  <span className="text-muted-foreground">币种</span>
                   <Select value={currency} onValueChange={setCurrency}>
-                    <SelectTrigger size="sm" className="w-full bg-surface font-mono-num text-xs shadow-none">
+                    <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -431,20 +407,20 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                   </Select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">费用金额</span>
+                  <span className="text-muted-foreground">费用金额</span>
                   <Input
                     type="number"
                     min="0"
                     step="0.01"
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-text-secondary">计费周期</span>
+                  <span className="text-muted-foreground">计费周期</span>
                   <Select value={billingCycle} onValueChange={setBillingCycle}>
-                    <SelectTrigger size="sm" className="w-full bg-surface text-xs shadow-none">
+                    <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -459,7 +435,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                   </Select>
                 </label>
                 <label className="space-y-1">
-                  <span className="flex items-center gap-1 text-text-secondary">
+                  <span className="flex items-center gap-1 text-muted-foreground">
                     <CalendarClock className="size-3" />
                     到期日期
                   </span>
@@ -467,17 +443,17 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                     type="date"
                     value={expiredDate}
                     onChange={(e) => setExpiredDate(e.target.value)}
-                    className="h-8 bg-surface font-mono-num text-xs shadow-none"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
               </div>
 
-              <div className="flex items-center justify-between rounded-md border border-border bg-surface px-4 py-2.5">
+              <div className="flex items-center justify-between rounded-md border border-border bg-surface/50 px-4 py-2.5">
                 <div className="flex items-center gap-2">
                   <RefreshCw className="size-3.5 text-primary" />
                   <div>
                     <div className="font-medium text-foreground">自动续费</div>
-                    <div className="text-[11px] text-text-secondary">
+                    <div className="text-xs text-muted-foreground">
                       标记该实例已开启自动续费，避免到期提醒误报
                     </div>
                   </div>
@@ -487,8 +463,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
             </section>
           </div>
 
-          {/* 底部操作栏 */}
-          <div className="flex items-center justify-end gap-2 border-t border-border bg-surface/60 px-6 py-3">
+          <DialogFooter>
             <Button
               type="button"
               size="sm"
@@ -498,12 +473,17 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
             >
               取消
             </Button>
-            <Button type="submit" size="sm" disabled={saving}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={saving}
+              className="bg-primary text-on-primary hover:bg-primary-hover"
+            >
               {saving ? "保存中..." : "保存配置"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -28,7 +28,7 @@ export function PublicFilterBar({
 
   if (isSpatial) {
     return (
-      <div className="spatial-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+      <div className="spatial-light-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {allGroups.map((g) => {
             const active = selectedGroup === g;
@@ -39,31 +39,36 @@ export function PublicFilterBar({
                 onClick={() => onSelectGroup(g)}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition-all ${
                   active
-                    ? "bg-[#8ef0d6]/20 text-[#8ef0d6] ring-1 ring-[#8ef0d6]/45"
-                    : "bg-white/8 text-white/70 hover:bg-white/15 hover:text-white"
+                    ? "spatial-mint-grad font-semibold shadow-xs"
+                    : "bg-surface/70 text-muted-foreground hover:bg-surface hover:text-foreground"
                 }`}
               >
                 {g === "__all__" ? `全部 (${totalCount})` : g}
               </button>
             );
           })}
+          {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
+            <span className="ml-1 font-mono-num text-xs text-muted-foreground">
+              命中 {filteredCount}/{totalCount}
+            </span>
+          )}
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-white/50" />
-          <input
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="搜索节点、地区或标签..."
-            className="h-8 w-full rounded-full border border-white/15 bg-black/25 pr-8 pl-8 text-xs text-white placeholder:text-white/45 outline-none focus:border-[#8ef0d6]/50"
+            className="h-8 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange("")}
               aria-label="清空搜索"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-white/55 hover:text-white"
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
               <X className="size-3.5" />
             </button>
@@ -94,7 +99,7 @@ export function PublicFilterBar({
           );
         })}
         {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-          <span className="ml-1 font-mono-num text-[11px] text-text-muted">
+          <span className="ml-1 font-mono-num text-xs text-text-muted">
             命中 {filteredCount}/{totalCount}
           </span>
         )}

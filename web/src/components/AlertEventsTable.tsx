@@ -26,15 +26,15 @@ export function AlertEventsTable({
   onResolveEvent,
 }: AlertEventsTableProps) {
   return (
-    <Card className="gap-0 overflow-hidden py-0 shadow-none">
+    <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
       <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
-          <CardTitle className="text-base font-bold">活跃告警与事件流</CardTitle>
-          <Badge variant="outline" className="bg-surface font-mono-num text-text-secondary">
+          <CardTitle className="text-sm font-semibold">活跃告警与事件流</CardTitle>
+          <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             {events.length} 条记录
           </Badge>
         </div>
-        <span className="text-xs text-text-muted">按触发时间倒序排列</span>
+        <span className="text-xs text-muted-foreground">按触发时间倒序排列</span>
       </CardHeader>
       <Table>
         <TableHeader>
@@ -47,20 +47,20 @@ export function AlertEventsTable({
             <TableHead className="pr-4 text-right text-xs text-text-secondary">快捷操作</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className="text-[13px]">
+        <TableBody className="text-sm">
           {events.map((ev) => (
             <TableRow key={ev.id} className="hover:bg-surface/70">
               <TableCell className="pl-4">
                 <Badge
                   variant="secondary"
-                  className={`rounded-full font-mono-num ${
+                  className={`rounded-full font-mono-num text-xs ${
                     ev.status === "firing"
                       ? "bg-error/10 text-error"
-                      : "bg-accent/10 text-accent"
+                      : "bg-success/10 text-success"
                   }`}
                 >
                   <span className="mr-1.5 size-1.5 rounded-full bg-current" />
-                  {ev.status}
+                  {ev.status === "firing" ? "告警中" : "已恢复"}
                 </Badge>
               </TableCell>
               <TableCell className="font-semibold">{ev.rule_name}</TableCell>
@@ -70,7 +70,7 @@ export function AlertEventsTable({
                   variant="link"
                   size="xs"
                   onClick={() => onSelectNode(ev.node_id)}
-                  className="px-0 text-[13px]"
+                  className="px-0 text-sm"
                 >
                   {ev.node_name}
                 </Button>

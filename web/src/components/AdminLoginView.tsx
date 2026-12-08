@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { ArrowLeft, Loader2, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
-import { BlurFade } from "@/components/ui/blur-fade";
-import { BorderBeam } from "@/components/ui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -44,17 +42,17 @@ export function AdminLoginView({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-surface px-4 py-10 text-foreground">
-      <div className="fixed top-4 right-4 flex items-center gap-2">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10 text-foreground">
+      <div className="fixed right-4 top-4 flex items-center gap-2">
         <Button
           type="button"
           size="sm"
           variant="outline"
           onClick={onBackToPublic}
-          className="bg-card"
+          className="h-8 rounded-md border-border bg-card text-xs"
         >
           <ArrowLeft className="size-3.5" />
-          <span>返回公开看板</span>
+          <span>返回公开状态页</span>
         </Button>
         <Button
           type="button"
@@ -62,29 +60,22 @@ export function AdminLoginView({
           variant="outline"
           onClick={onToggleDark}
           aria-label="切换明暗主题"
-          className="bg-card"
+          className="h-8 w-8 rounded-md border-border bg-card"
         >
           {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
       </div>
 
-      <BlurFade delay={0.04} duration={0.35} offset={10} className="w-full max-w-[400px]">
-        <Card className="relative w-full overflow-hidden rounded-xl py-6 shadow-none">
-          <BorderBeam
-            size={96}
-            duration={9}
-            borderWidth={1.5}
-            colorFrom="#097fe8"
-            colorTo="#9c7054"
-          />
+      <div className="w-full max-w-md animate-beacon-enter">
+        <Card className="apple-card w-full border-0 py-6">
           <CardContent className="space-y-6 px-6">
             <div className="space-y-2 text-center">
-              <div className="mx-auto grid size-11 place-items-center rounded-xl bg-foreground text-background">
+              <div className="mx-auto grid size-11 place-items-center rounded-xl bg-foreground text-background shadow-xs">
                 <BeaconLogo size={22} />
               </div>
-              <h1 className="text-xl font-bold tracking-tight">{siteName}</h1>
-              <p className="text-xs text-text-secondary">
-                管理控制面身份验证 · 登录一次后将通过持久 HttpOnly Cookie 保持会话
+              <h1 className="text-xl font-semibold tracking-tight">{siteName}</h1>
+              <p className="text-xs text-muted-foreground">
+                管理控制面登录 · 请使用管理员账号继续
               </p>
             </div>
 
@@ -92,7 +83,7 @@ export function AdminLoginView({
               <div className="space-y-1.5">
                 <label
                   htmlFor="beacon-username"
-                  className="block text-xs font-medium text-text-secondary"
+                  className="block text-xs font-medium text-muted-foreground"
                 >
                   管理员账号
                 </label>
@@ -103,14 +94,14 @@ export function AdminLoginView({
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="admin"
-                  className="bg-surface shadow-none"
+                  className="bg-surface/70"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="beacon-password"
-                  className="block text-xs font-medium text-text-secondary"
+                  className="block text-xs font-medium text-muted-foreground"
                 >
                   访问密码
                 </label>
@@ -121,19 +112,21 @@ export function AdminLoginView({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="输入管理员密码"
-                  className="bg-surface shadow-none"
+                  className="bg-surface/70"
                 />
               </div>
 
               {error && (
-                <BlurFade duration={0.2} offset={4}>
-                  <div className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
-                    {error}
-                  </div>
-                </BlurFade>
+                <div className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
+                  {error}
+                </div>
               )}
 
-              <Button type="submit" disabled={submitting} className="w-full">
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="w-full bg-primary text-on-primary hover:bg-primary-hover"
+              >
                 {submitting ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
@@ -143,15 +136,13 @@ export function AdminLoginView({
               </Button>
             </form>
 
-            <div className="flex items-start gap-2 rounded-md border border-border bg-surface px-3 py-2.5 text-[11px] text-text-secondary">
+            <div className="flex items-start gap-2 rounded-md border border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <div className="space-y-0.5">
-                <p>由 Go 后端签发同源 HttpOnly 会话 Cookie，并内置 Origin 校验与连续失败防爆破保护。</p>
-              </div>
+              <p>已启用加密会话认证与连续失败登录限流保护。</p>
             </div>
           </CardContent>
         </Card>
-      </BlurFade>
+      </div>
     </div>
   );
 }

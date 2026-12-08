@@ -40,14 +40,14 @@ export function NodeExtMetricsCard({ ext }: NodeExtMetricsCardProps) {
     grouped.length > 1 || (grouped.length === 1 && grouped[0][0] !== "默认分组");
 
   return (
-    <Card className="py-4 shadow-none">
+    <Card className="apple-card border-0 py-4">
       <CardContent className="space-y-3 px-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Gauge className="size-4 text-primary" />
-            <h3 className="text-sm font-bold">扩展指标</h3>
+            <h3 className="text-sm font-semibold">扩展指标</h3>
           </div>
-          <Badge variant="outline" className="bg-surface font-mono-num text-[11px] text-text-secondary">
+          <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             {entries.length} 项
           </Badge>
         </div>
@@ -56,7 +56,7 @@ export function NodeExtMetricsCard({ ext }: NodeExtMetricsCardProps) {
           {grouped.map(([groupName, items]) => (
             <div key={groupName} className="space-y-2">
               {showGroupHeaders && (
-                <div className="text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+                <div className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                   {groupName}
                 </div>
               )}
@@ -67,7 +67,7 @@ export function NodeExtMetricsCard({ ext }: NodeExtMetricsCardProps) {
                     title={`ext:${key}`}
                     className="rounded-md border border-border-subtle bg-surface px-3 py-2.5"
                   >
-                    <div className="truncate text-xs font-medium text-text-secondary">
+                    <div className="truncate text-xs font-medium text-muted-foreground">
                       {metric.label?.trim() || key}
                     </div>
                     <div className="mt-1 flex items-baseline gap-1 font-mono-num">
@@ -75,10 +75,10 @@ export function NodeExtMetricsCard({ ext }: NodeExtMetricsCardProps) {
                         {formatExtValue(metric.value)}
                       </span>
                       {metric.unit && (
-                        <span className="text-[11px] text-text-muted">{metric.unit}</span>
+                        <span className="text-xs text-muted-foreground">{metric.unit}</span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate font-mono-num text-[10px] text-text-muted">
+                    <div className="mt-0.5 truncate font-mono-num text-xs text-text-muted">
                       ext:{key}
                     </div>
                   </div>

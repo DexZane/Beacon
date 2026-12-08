@@ -10,8 +10,10 @@ import {
   putNode,
   setupSystem,
 } from "./api/client";
+import { CommandPalette } from "./components/CommandPalette";
 import {
   ConsoleLayout,
+  type ConsoleStyle,
   type Domain,
   type SurfaceMode,
 } from "./components/ConsoleLayout";
@@ -60,10 +62,13 @@ function resolveSurfaceFromPath(): SurfaceMode {
 export default function App() {
   const [dark, setDark] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
-    const saved = window.localStorage.getItem("beacon_theme");
-    if (saved === "dark") return true;
-    if (saved === "light") return false;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    return window.localStorage.getItem("beacon_theme") === "dark";
+  });
+  const [consoleStyle, setConsoleStyle] = useState<ConsoleStyle>(() => {
+    if (typeof window === "undefined") return "minimal";
+    return window.localStorage.getItem("beacon_console_style") === "spatial"
+      ? "spatial"
+      : "minimal";
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -76,6 +81,7 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [compareInitialIds, setCompareInitialIds] = useState<string[] | undefined>(
     undefined,
   );
@@ -97,6 +103,10 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
+    window.localStorage.setItem("beacon_console_style", consoleStyle);
+  }, [consoleStyle]);
+
+  useEffect(() => {
     window.localStorage.setItem(
       "beacon_sidebar_collapsed",
       sidebarCollapsed ? "1" : "0",
@@ -113,7 +123,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setCommandOpen((o) => !o);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarCollapsed((c) => !c);
@@ -277,7 +287,26 @@ export default function App() {
             }
           }}
         />
-        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        nodes={cp.nodes}
+        consoleStyle={consoleStyle}
+        dark={dark}
+        onSelectDomain={setDomain}
+        onSelectNode={(id) => setSelectedNodeId(id)}
+        onNavigateSurface={navigateSurface}
+        onToggleConsoleStyle={() =>
+          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
+        }
+        onToggleDark={() => setDark((d) => !d)}
+        onOpenCompare={() => {
+          setCompareInitialIds(undefined);
+          setCompareOpen(true);
+        }}
+      />
+
+      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </Suspense>
     );
   }
@@ -312,6 +341,7 @@ export default function App() {
                 site={cp.site}
                 themes={cp.themes}
                 nodes={cp.nodes}
+                events={cp.events}
                 dark={dark}
                 selectedGroup={publicGroup}
                 onSelectGroup={setPublicGroup}
@@ -340,7 +370,26 @@ export default function App() {
             onToggleMute={handleToggleMute}
           />
         </Suspense>
-        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        nodes={cp.nodes}
+        consoleStyle={consoleStyle}
+        dark={dark}
+        onSelectDomain={setDomain}
+        onSelectNode={(id) => setSelectedNodeId(id)}
+        onNavigateSurface={navigateSurface}
+        onToggleConsoleStyle={() =>
+          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
+        }
+        onToggleDark={() => setDark((d) => !d)}
+        onOpenCompare={() => {
+          setCompareInitialIds(undefined);
+          setCompareOpen(true);
+        }}
+      />
+
+      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </>
     );
   }
@@ -366,7 +415,26 @@ export default function App() {
           }}
           onBackToPublic={() => navigateSurface("public")}
         />
-        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        nodes={cp.nodes}
+        consoleStyle={consoleStyle}
+        dark={dark}
+        onSelectDomain={setDomain}
+        onSelectNode={(id) => setSelectedNodeId(id)}
+        onNavigateSurface={navigateSurface}
+        onToggleConsoleStyle={() =>
+          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
+        }
+        onToggleDark={() => setDark((d) => !d)}
+        onOpenCompare={() => {
+          setCompareInitialIds(undefined);
+          setCompareOpen(true);
+        }}
+      />
+
+      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </Suspense>
     );
   }
@@ -379,6 +447,10 @@ export default function App() {
         onDomainChange={setDomain}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+        consoleStyle={consoleStyle}
+        onToggleConsoleStyle={() =>
+          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
+        }
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         wsConnected={cp.wsConnected}
@@ -390,6 +462,7 @@ export default function App() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchInputRef={searchInputRef}
+        onOpenCommandPalette={() => setCommandOpen(true)}
         onNavigateSurface={navigateSurface}
         onLogout={() => void handleLogout()}
       >
@@ -510,6 +583,25 @@ export default function App() {
           onClose={() => setCompareOpen(false)}
         />
       </Suspense>
+      <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        nodes={cp.nodes}
+        consoleStyle={consoleStyle}
+        dark={dark}
+        onSelectDomain={setDomain}
+        onSelectNode={(id) => setSelectedNodeId(id)}
+        onNavigateSurface={navigateSurface}
+        onToggleConsoleStyle={() =>
+          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
+        }
+        onToggleDark={() => setDark((d) => !d)}
+        onOpenCompare={() => {
+          setCompareInitialIds(undefined);
+          setCompareOpen(true);
+        }}
+      />
+
       <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
     </>
   );

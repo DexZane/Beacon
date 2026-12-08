@@ -54,7 +54,7 @@ export function BrandStyleCard({
       return;
     }
     if (trimmedColor && !isValidHexColor(trimmedColor)) {
-      toast.warning("主色必须为有效的十六进制颜色（如 #097fe8 或 #3cc）");
+      toast.warning("主色必须为有效的十六进制颜色（如 #2383e2 或 #3cc）");
       return;
     }
     if (cssByteLen > MAX_CSS_BYTES) {
@@ -97,22 +97,21 @@ export function BrandStyleCard({
   };
 
   return (
-    <Card className="py-5 shadow-none">
+    <Card className="apple-card border-0 py-5">
       <CardContent className="space-y-5 px-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <Palette className="size-4 text-primary" />
-            <h2 className="text-base font-bold">品牌定制与外部主题包</h2>
+            <h2 className="text-sm font-semibold">品牌定制与外部主题包</h2>
           </div>
-          <span className="font-mono-num text-xs text-text-muted">PUBLIC_BRANDING</span>
+          <span className="text-xs text-muted-foreground">仅应用于公开状态页</span>
         </div>
 
-        {/* X2 主题包选择 */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-[13px] font-medium">公开看板主题</div>
-              <div className="text-xs text-text-secondary">
+              <div className="text-sm font-medium">公开看板默认主题</div>
+              <div className="text-xs text-muted-foreground">
                 支持内置主题与 <code className="font-mono-num">data/themes/&lt;id&gt;</code> 外部主题包
               </div>
             </div>
@@ -150,21 +149,21 @@ export function BrandStyleCard({
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
                       {!theme.builtin && <Sparkles className="size-3.5 text-primary" />}
                       {theme.name}
                     </span>
                     <Badge
                       variant={selected ? "default" : "secondary"}
-                      className="rounded-sm px-1.5 py-0 font-mono-num text-[10px]"
+                      className="rounded-sm px-1.5 py-0 font-mono-num text-xs"
                     >
                       {theme.builtin ? "内置" : `v${theme.version || "1.0"}`}
                     </Badge>
                   </div>
-                  <div className="line-clamp-1 text-xs text-text-secondary">
+                  <div className="line-clamp-1 text-xs text-muted-foreground">
                     {theme.description || theme.id}
                   </div>
-                  <div className="font-mono-num text-[10px] text-text-muted">
+                  <div className="font-mono-num text-xs text-text-muted">
                     id: {theme.id}
                     {theme.author ? ` · ${theme.author}` : ""}
                   </div>
@@ -192,18 +191,17 @@ export function BrandStyleCard({
           )}
         </div>
 
-        {/* X1 品牌与自定义样式 */}
         <form onSubmit={handleSaveBrand} className="space-y-3.5 border-t border-border-subtle pt-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-[13px] text-text-secondary">站点 Logo URL</label>
+              <label className="block text-xs font-medium text-muted-foreground">站点 Logo URL</label>
               <div className="flex items-center gap-2">
                 <Input
                   type="text"
                   value={logoUrl}
                   onChange={(e) => setLogoUrl(e.target.value)}
                   placeholder="https://example.com/logo.png 或 /logo.svg"
-                  className="flex-1 bg-surface font-mono-num text-xs shadow-none"
+                  className="flex-1 bg-surface/60 font-mono-num text-xs"
                 />
                 {isSafeLogoUrl(logoUrl) && (
                   <img
@@ -216,14 +214,14 @@ export function BrandStyleCard({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-[13px] text-text-secondary">
+              <label className="block text-xs font-medium text-muted-foreground">
                 公开看板主色 (Hex)
               </label>
               <div className="flex items-center gap-2">
                 <input
                   type="color"
                   aria-label="选择主色"
-                  value={isValidHexColor(primaryColor) ? primaryColor.trim() : "#097fe8"}
+                  value={isValidHexColor(primaryColor) ? primaryColor.trim() : "#2383E2"}
                   onChange={(e) => setPrimaryColor(e.target.value)}
                   className="h-9 w-10 shrink-0 cursor-pointer rounded border border-border bg-surface p-0.5"
                 />
@@ -231,8 +229,8 @@ export function BrandStyleCard({
                   type="text"
                   value={primaryColor}
                   onChange={(e) => setPrimaryColor(e.target.value)}
-                  placeholder="#097fe8 (留空使用默认)"
-                  className="flex-1 bg-surface font-mono-num text-xs shadow-none"
+                  placeholder="#2383E2 (留空使用默认)"
+                  className="flex-1 bg-surface/60 font-mono-num text-xs"
                 />
                 {primaryColor && (
                   <Button
@@ -249,11 +247,11 @@ export function BrandStyleCard({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[13px]">
-              <label className="text-text-secondary">公开看板自定义 CSS</label>
+            <div className="flex items-center justify-between text-xs">
+              <label className="font-medium text-muted-foreground">公开看板自定义 CSS</label>
               <span
-                className={`font-mono-num text-[11px] ${
-                  cssByteLen > MAX_CSS_BYTES ? "text-error" : "text-text-muted"
+                className={`font-mono-num text-xs ${
+                  cssByteLen > MAX_CSS_BYTES ? "text-error" : "text-muted-foreground"
                 }`}
               >
                 {cssByteLen} / {MAX_CSS_BYTES} B
@@ -263,16 +261,21 @@ export function BrandStyleCard({
               value={customCss}
               onChange={(e) => setCustomCss(e.target.value)}
               rows={4}
-              placeholder="/* 仅注入公开看板（极简风/空间玻璃风），不会影响 /admin 管理后台 */"
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono-num text-xs leading-relaxed outline-none focus:border-primary"
+              placeholder="/* 仅注入公开看板，不会影响 /admin 管理后台 */"
+              className="w-full rounded-md border border-border bg-surface/60 px-3 py-2 font-mono-num text-xs leading-relaxed outline-none focus:border-primary"
             />
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-text-muted">
-              样式仅在公开看板挂载时生效，进入 /admin 时自动隔离卸载
+            <span className="text-xs text-muted-foreground">
+              样式仅在公开看板挂载时生效，进入控制台时自动隔离
             </span>
-            <Button type="submit" size="sm" disabled={savingBrand}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={savingBrand}
+              className="bg-primary text-on-primary hover:bg-primary-hover"
+            >
               {savingBrand ? "保存中..." : "保存品牌与样式"}
             </Button>
           </div>

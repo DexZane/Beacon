@@ -120,7 +120,7 @@ export function AuditLogPanel({
   };
 
   return (
-    <Card className="gap-0 overflow-hidden py-0 shadow-none lg:col-span-5">
+    <Card className="apple-card gap-0 overflow-hidden border-0 py-0 lg:col-span-5">
       <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5">
         <div className="flex items-center gap-2">
           <History className="size-4 text-primary" />
@@ -177,7 +177,7 @@ export function AuditLogPanel({
           />
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono-num text-[11px] text-text-muted">
+          <span className="font-mono-num text-xs text-muted-foreground">
             已加载 {displayedAudits.length} 条
           </span>
           <div className="flex items-center gap-1.5">
@@ -222,20 +222,20 @@ export function AuditLogPanel({
                 </span>
                 <Badge
                   variant="secondary"
-                  className={`rounded font-mono-num text-[11px] ${
+                  className={`rounded font-mono-num text-xs ${
                     a.actor === "admin"
                       ? "bg-primary/10 text-primary"
-                      : "bg-surface text-text-secondary"
+                      : "bg-surface text-muted-foreground"
                   }`}
                 >
                   {a.actor}
                 </Badge>
               </div>
-              <Badge variant="outline" className="bg-surface font-mono-num text-[11px]">
+              <Badge variant="outline" className="bg-surface font-mono-num text-xs">
                 {a.action}
               </Badge>
             </div>
-            <div className="text-[13px]">{a.summary}</div>
+            <div className="text-sm">{a.summary}</div>
           </div>
         ))}
       </div>

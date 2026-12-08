@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -49,6 +57,19 @@ interface ProbesViewProps {
   onSelectNode: (id: string) => void;
 }
 
+function latencyTier(avgMs: number, lossPct: number) {
+  if (lossPct >= 10 || avgMs >= 300) {
+    return { badge: "高延迟/异常", cls: "bg-error/10 text-error" };
+  }
+  if (lossPct >= 2 || avgMs >= 150) {
+    return { badge: "轻微抖动", cls: "bg-warning/10 text-warning" };
+  }
+  if (avgMs >= 50) {
+    return { badge: "正常", cls: "bg-primary/10 text-primary" };
+  }
+  return { badge: "优秀", cls: "bg-success/10 text-success" };
+}
+
 export function ProbesView({
   active,
   nodes,
@@ -60,6 +81,8 @@ export function ProbesView({
   const [probeKindFilter, setProbeKindFilter] = useState<"all" | ProbeKind>("all");
   const [selectedProbeId, setSelectedProbeId] = useState<string>("");
   const [editingProbe, setEditingProbe] = useState<ProbeTask | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [deletingProbe, setDeletingProbe] = useState<ProbeTask | null>(null);
 
   const [newProbeName, setNewProbeName] = useState("");
   const [newProbeKind, setNewProbeKind] = useState<ProbeKind>("tcp");
@@ -70,6 +93,7 @@ export function ProbesView({
     groups: [],
     tags: [],
   });
+  const [creating, setCreating] = useState(false);
 
   const [matrixRows, setMatrixRows] = useState<ProbeMatrixItem[]>([]);
   const [matrixLoading, setMatrixLoading] = useState(false);
@@ -98,7 +122,6 @@ export function ProbesView({
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  // M4 P4: Single request GET /api/v1/probes/{id}/matrix
   useEffect(() => {
     if (!active || !activeProbe) {
       setMatrixRows([]);
@@ -129,6 +152,7 @@ export function ProbesView({
       toast.warning("请填写完整的探测任务名称与目标地址");
       return;
     }
+    setCreating(true);
     try {
       const task = await createProbe({
         name: newProbeName.trim(),
@@ -144,9 +168,12 @@ export function ProbesView({
       setNewProbeName("");
       setNewProbeTarget("");
       setNewProbeSelector({ groups: [], tags: [] });
+      setCreateOpen(false);
       toast.success(`探测任务「${task.name}」已创建并下发至 ${matched} 台节点`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建探测任务失败");
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -164,10 +191,13 @@ export function ProbesView({
     }
   };
 
-  const handleDeleteProbe = async (probeId: string) => {
+  const handleDeleteProbe = async () => {
+    if (!deletingProbe) return;
+    const targetId = deletingProbe.id;
     try {
-      await deleteProbe(probeId);
-      onProbesChange((prev) => prev.filter((p) => p.id !== probeId));
+      await deleteProbe(targetId);
+      onProbesChange((prev) => prev.filter((p) => p.id !== targetId));
+      setDeletingProbe(null);
       toast.success("已删除探测任务并重算下发策略");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除探测任务失败");
@@ -178,266 +208,217 @@ export function ProbesView({
     <div className="space-y-5">
       <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
         <div>
-          <h1 className="text-[26px] leading-tight font-bold tracking-tight">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             网络探测 · 多点拨测
           </h1>
-          <p className="mt-1 text-[13px] text-text-secondary">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             基于声明式标签选择器下发 ICMP / TCP / HTTP 拨测策略与链路延迟矩阵
           </p>
         </div>
-        <div className="inline-flex items-center rounded border border-border bg-surface p-0.5">
-          {(["all", "icmp", "tcp", "http"] as const).map((k) => (
-            <Button
-              key={k}
-              type="button"
-              size="xs"
-              variant={probeKindFilter === k ? "outline" : "ghost"}
-              onClick={() => setProbeKindFilter(k)}
-              className={`font-mono-num uppercase ${
-                probeKindFilter === k ? "bg-card text-primary shadow-2xs" : ""
-              }`}
-            >
-              {k === "all" ? "全部" : k}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-md border border-border bg-card p-0.5">
+            {(["all", "icmp", "tcp", "http"] as const).map((k) => (
+              <Button
+                key={k}
+                type="button"
+                size="xs"
+                variant={probeKindFilter === k ? "outline" : "ghost"}
+                onClick={() => setProbeKindFilter(k)}
+                className={`font-mono-num uppercase ${
+                  probeKindFilter === k ? "bg-surface-dim text-primary" : ""
+                }`}
+              >
+                {k === "all" ? "全部" : k}
+              </Button>
+            ))}
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setCreateOpen(true)}
+            className="h-8 gap-1.5 bg-primary text-xs text-on-primary hover:bg-primary-hover"
+          >
+            <Plus className="size-3.5" />
+            <span>新建探测</span>
+          </Button>
         </div>
       </div>
 
-      {/* 新建探测任务（M6 F5 多分组/多标签 + 实时命中预览） */}
-      <Card className="bg-surface py-4 shadow-none">
-        <CardContent className="px-4">
-          <form onSubmit={handleCreateProbe} className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-              <Input
-                value={newProbeName}
-                onChange={(e) => setNewProbeName(e.target.value)}
-                placeholder="任务名称 (如: 东京ICMP)"
-                className="bg-card shadow-none sm:col-span-2"
-              />
-              <Select
-                value={newProbeKind}
-                onValueChange={(v) => setNewProbeKind(v as ProbeKind)}
-              >
-                <SelectTrigger className="w-full bg-card font-mono-num shadow-none">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="tcp">TCP</SelectItem>
-                  <SelectItem value="icmp">ICMP</SelectItem>
-                  <SelectItem value="http">HTTP</SelectItem>
-                </SelectContent>
-              </Select>
-              <Input
-                value={newProbeTarget}
-                onChange={(e) => setNewProbeTarget(e.target.value)}
-                placeholder="目标 (如: 1.1.1.1 或 URL)"
-                className="bg-card font-mono-num shadow-none sm:col-span-2"
-              />
-              <Button type="submit">新建并自动下发</Button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Input
-                type="number"
-                min="5"
-                value={newProbeInterval}
-                onChange={(e) => setNewProbeInterval(e.target.value)}
-                placeholder="周期(秒)"
-                className="h-8 bg-card font-mono-num text-xs shadow-none"
-              />
-              <Input
-                type="number"
-                min="200"
-                value={newProbeTimeout}
-                onChange={(e) => setNewProbeTimeout(e.target.value)}
-                placeholder="超时(毫秒)"
-                className="h-8 bg-card font-mono-num text-xs shadow-none"
-              />
-            </div>
-
-            <SelectorEditor
-              value={newProbeSelector}
-              onChange={setNewProbeSelector}
-              nodes={nodes}
-              compact
-            />
-          </form>
-        </CardContent>
-      </Card>
-
-      {/* 声明式探测任务列表 */}
-      <Card className="gap-0 overflow-hidden py-0 shadow-none">
+      {/* Declarative Probe List */}
+      <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
         <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
-            <CardTitle className="text-base font-bold">声明式探测任务列表</CardTitle>
+            <CardTitle className="text-sm font-semibold">声明式探测任务列表</CardTitle>
             <Badge
               variant="secondary"
-              className="rounded-full bg-primary/10 font-mono-num text-primary"
+              className="rounded-full bg-primary/10 font-mono-num text-xs text-primary"
             >
               {filteredProbes.length} 个任务
             </Badge>
           </div>
-          <span className="font-mono-num text-xs text-text-muted">
+          <span className="font-mono-num text-xs text-muted-foreground">
             点击任意行查看规则预览与延迟矩阵
           </span>
         </CardHeader>
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-surface hover:bg-surface">
-              <TableHead className="pl-4 text-xs text-text-secondary">任务名称</TableHead>
-              <TableHead className="text-xs text-text-secondary">协议</TableHead>
-              <TableHead className="text-xs text-text-secondary">探测目标地址</TableHead>
-              <TableHead className="text-xs text-text-secondary">周期 / 超时</TableHead>
-              <TableHead className="text-xs text-text-secondary">声明式标签选择器</TableHead>
-              <TableHead className="text-xs text-text-secondary">下发同步</TableHead>
-              <TableHead className="pr-4 text-right text-xs text-text-secondary">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="text-[13px]">
-            {filteredProbes.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-xs text-text-secondary">
-                  未找到匹配的探测任务
-                </TableCell>
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-surface/60 hover:bg-surface/60">
+                <TableHead className="pl-4 text-xs font-medium text-muted-foreground">任务名称</TableHead>
+                <TableHead className="text-xs font-medium text-muted-foreground">协议</TableHead>
+                <TableHead className="text-xs font-medium text-muted-foreground">探测目标地址</TableHead>
+                <TableHead className="text-xs font-medium text-muted-foreground">周期 / 超时</TableHead>
+                <TableHead className="text-xs font-medium text-muted-foreground">声明式选择器</TableHead>
+                <TableHead className="text-xs font-medium text-muted-foreground">下发同步</TableHead>
+                <TableHead className="pr-4 text-right text-xs font-medium text-muted-foreground">操作</TableHead>
               </TableRow>
-            )}
-            {filteredProbes.map((p) => {
-              const matched = nodes.filter((n) => matchesSelector(n, p.selector));
-              // M4 L3: count matched nodes with synced_version >= config_version
-              const syncedCount = matched.filter(
-                (n) => n.synced_version >= n.config_version,
-              ).length;
-              const allSynced = matched.length === 0 || syncedCount === matched.length;
-              const isSelected = activeProbe?.id === p.id;
-              const selectorText =
-                [
-                  p.selector.groups.length
-                    ? `groups: ${p.selector.groups.join(",")}`
-                    : "",
-                  p.selector.tags.length ? `tags: ${p.selector.tags.join(",")}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(", ") || "all nodes";
-              return (
-                <TableRow
-                  key={p.id}
-                  onClick={() => setSelectedProbeId(p.id)}
-                  className={`cursor-pointer ${
-                    isSelected ? "bg-primary/5" : "hover:bg-surface/70"
-                  }`}
-                >
-                  <TableCell className="pl-4 font-semibold">
-                    <span
-                      className={`inline-flex items-center gap-2 ${
-                        isSelected ? "text-primary" : ""
-                      }`}
-                    >
-                      <span
-                        className={`size-1.5 rounded-full ${
-                          p.enabled ? "bg-success" : "bg-text-muted"
-                        }`}
-                      />
-                      {p.name}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="secondary"
-                      className={`rounded-sm font-mono-num uppercase ${
-                        p.kind === "http"
-                          ? "bg-success/10 text-success"
-                          : p.kind === "tcp"
-                            ? "bg-accent/10 text-accent"
-                            : "bg-primary/10 text-primary"
-                      }`}
-                    >
-                      {p.kind}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="font-mono-num">{p.target}</TableCell>
-                  <TableCell className="font-mono-num text-text-secondary">
-                    {p.interval_sec}s / {p.timeout_ms}ms
-                  </TableCell>
-                  <TableCell>
-                    <code className="rounded border border-border bg-surface px-2 py-0.5 font-mono-num text-[11px]">
-                      {selectorText}
-                    </code>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="secondary"
-                      className={`rounded-full font-mono-num ${
-                        allSynced
-                          ? "bg-success/10 text-success"
-                          : "bg-warning/10 text-warning"
-                      }`}
-                    >
-                      {syncedCount}/{matched.length} {allSynced ? "synced" : "pending"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell
-                    className="pr-4 text-right"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="inline-flex items-center gap-1.5">
-                      <Switch
-                        checked={p.enabled}
-                        onCheckedChange={async (checked) => {
-                          try {
-                            await toggleProbe(p.id, checked);
-                            onProbesChange((prev) =>
-                              prev.map((x) =>
-                                x.id === p.id ? { ...x, enabled: checked } : x,
-                              ),
-                            );
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : "切换失败");
-                          }
-                        }}
-                      />
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        title="编辑探测任务"
-                        onClick={() => setEditingProbe(p)}
-                        className="text-text-muted hover:text-primary"
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        title="删除探测任务"
-                        onClick={() => void handleDeleteProbe(p.id)}
-                        className="text-text-muted hover:text-error"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
+            </TableHeader>
+            <TableBody className="text-sm">
+              {filteredProbes.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
+                    未找到匹配的探测任务
                   </TableCell>
                 </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+              )}
+              {filteredProbes.map((p) => {
+                const matched = nodes.filter((n) => matchesSelector(n, p.selector));
+                const syncedCount = matched.filter(
+                  (n) => n.synced_version >= n.config_version,
+                ).length;
+                const allSynced = matched.length === 0 || syncedCount === matched.length;
+                const isSelected = activeProbe?.id === p.id;
+                const selectorText =
+                  [
+                    p.selector.groups.length
+                      ? `分组: ${p.selector.groups.join(",")}`
+                      : "",
+                    p.selector.tags.length ? `标签: ${p.selector.tags.join(",")}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "全部节点";
+
+                return (
+                  <TableRow
+                    key={p.id}
+                    onClick={() => setSelectedProbeId(p.id)}
+                    className={`cursor-pointer ${
+                      isSelected ? "bg-primary/5" : "hover:bg-surface/70"
+                    }`}
+                  >
+                    <TableCell className="pl-4 font-semibold">
+                      <span
+                        className={`inline-flex items-center gap-2 ${
+                          isSelected ? "text-primary" : ""
+                        }`}
+                      >
+                        <span
+                          className={`size-1.5 rounded-full ${
+                            p.enabled ? "bg-success" : "bg-muted-foreground"
+                          }`}
+                        />
+                        {p.name}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className={`rounded-sm font-mono-num text-xs uppercase ${
+                          p.kind === "http"
+                            ? "bg-success/10 text-success"
+                            : p.kind === "tcp"
+                              ? "bg-primary/10 text-primary"
+                              : "bg-warning/10 text-warning"
+                        }`}
+                      >
+                        {p.kind}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="font-mono-num text-xs">{p.target}</TableCell>
+                    <TableCell className="font-mono-num text-xs text-muted-foreground">
+                      {p.interval_sec}s / {p.timeout_ms}ms
+                    </TableCell>
+                    <TableCell>
+                      <code className="rounded border border-border bg-surface px-2 py-0.5 font-mono-num text-xs">
+                        {selectorText}
+                      </code>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className={`rounded-full font-mono-num text-xs ${
+                          allSynced
+                            ? "bg-success/10 text-success"
+                            : "bg-warning/10 text-warning"
+                        }`}
+                      >
+                        {syncedCount}/{matched.length} {allSynced ? "已同步" : "待下发"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell
+                      className="pr-4 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="inline-flex items-center gap-1.5">
+                        <Switch
+                          checked={p.enabled}
+                          onCheckedChange={async (checked) => {
+                            try {
+                              await toggleProbe(p.id, checked);
+                              onProbesChange((prev) =>
+                                prev.map((x) =>
+                                  x.id === p.id ? { ...x, enabled: checked } : x,
+                                ),
+                              );
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "切换失败");
+                            }
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          title="编辑探测任务"
+                          onClick={() => setEditingProbe(p)}
+                          className="text-muted-foreground hover:text-primary"
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          title="删除探测任务"
+                          onClick={() => setDeletingProbe(p)}
+                          className="text-muted-foreground hover:text-error"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       </Card>
 
       {activeProbe && (
         <section className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-          <Card className="py-4 shadow-none lg:col-span-4">
+          <Card className="apple-card border-0 py-4 lg:col-span-4">
             <CardContent className="space-y-4 px-4">
               <div className="border-b border-border pb-3">
-                <h2 className="text-base font-bold">声明式规则与命中预览</h2>
+                <h2 className="text-sm font-semibold">声明式规则与命中预览</h2>
                 <p className="mt-0.5 text-xs text-primary">当前选中: {activeProbe.name}</p>
               </div>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-text-secondary">编译后下发表达式</span>
-                  <span className="text-text-muted">自动匹配</span>
+                  <span className="text-muted-foreground">编译后下发表达式</span>
+                  <span className="text-muted-foreground">自动匹配</span>
                 </div>
-                <pre className="overflow-x-auto rounded border border-border bg-surface p-3 font-mono-num text-xs text-primary">
+                <pre className="overflow-x-auto rounded-md border border-border bg-surface p-3 font-mono-num text-xs text-primary">
                   <code>
                     {[
                       activeProbe.selector.groups.length
@@ -448,24 +429,24 @@ export function ProbesView({
                         : "",
                     ]
                       .filter(Boolean)
-                      .join(" && ") || "* (all online agents)"}
+                      .join(" && ") || "* (全部在线节点)"}
                   </code>
                 </pre>
               </div>
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-text-secondary">实时命中节点列表</span>
+                  <span className="text-muted-foreground">实时命中节点列表</span>
                   <span className="font-mono-num text-primary">
                     已命中 {activeProbeMatchedNodes.length}/{nodes.length} 台
                   </span>
                 </div>
-                <div className="divide-y divide-border-subtle rounded border border-border bg-surface/50">
+                <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface/50">
                   {activeProbeMatchedNodes.map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => onSelectNode(m.id)}
-                      className="flex w-full items-center justify-between px-3 py-2 text-left text-[13px] hover:bg-surface"
+                      className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-surface"
                     >
                       <span className="flex items-center gap-2 font-medium">
                         <span
@@ -473,12 +454,12 @@ export function ProbesView({
                             m.status === "online" ? "bg-success" : "bg-warning"
                           }`}
                         />
-                        {m.name} ({m.region})
+                        {m.name} ({m.region || "默认区"})
                       </span>
-                      <span className="font-mono-num text-xs text-text-secondary">
+                      <span className="font-mono-num text-xs text-muted-foreground">
                         {m.synced_version >= m.config_version
-                          ? `v${m.synced_version}`
-                          : `pending v${m.config_version}`}
+                          ? `已同步 v${m.synced_version}`
+                          : `待下发 v${m.config_version}`}
                       </span>
                     </button>
                   ))}
@@ -487,56 +468,56 @@ export function ProbesView({
             </CardContent>
           </Card>
 
-          <Card className="gap-0 overflow-hidden py-0 shadow-none lg:col-span-8">
+          <Card className="apple-card gap-0 overflow-hidden border-0 py-0 lg:col-span-8">
             <CardHeader className="border-b border-border px-4 py-3">
-              <CardTitle className="text-base font-bold">多节点实时延迟与丢包矩阵</CardTitle>
-              <p className="font-mono-num text-xs text-text-secondary">
+              <CardTitle className="text-sm font-semibold">多节点延迟与丢包热力矩阵</CardTitle>
+              <p className="font-mono-num text-xs text-muted-foreground">
                 目标: {activeProbe.target} ({activeProbe.kind.toUpperCase()}) · 最近 1 小时采样
               </p>
             </CardHeader>
             <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
               {matrixLoading ? (
-                <div className="col-span-full py-8 text-center text-xs text-text-secondary">
+                <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
                   正在加载延迟矩阵...
                 </div>
               ) : matrixRows.length === 0 ? (
-                <div className="col-span-full py-8 text-center text-xs text-text-secondary">
+                <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
                   暂无命中节点的探测采样数据
                 </div>
               ) : (
                 matrixRows.map((row) => {
                   const matchedNode = nodeMap.get(row.node_id);
+                  const tier = latencyTier(row.avg_ms, row.loss_pct);
                   return (
                     <button
                       key={row.node_id}
                       type="button"
                       onClick={() => onSelectNode(row.node_id)}
-                      className="rounded border border-border bg-surface p-3.5 text-left transition-colors hover:border-primary/40"
+                      className="rounded-md border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
                     >
-                      <div className="flex items-center justify-between text-xs text-text-secondary">
-                        <span className="truncate">
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="truncate font-medium text-foreground">
                           {row.node_name}
                           {matchedNode?.region ? ` (${matchedNode.region})` : ""}
                         </span>
                         <span
-                          className={`shrink-0 font-mono-num ${
-                            row.loss_pct >= 2 ? "text-warning" : "text-success"
-                          }`}
+                          className={`shrink-0 rounded-sm px-1.5 py-0.5 font-mono-num text-xs font-medium ${tier.cls}`}
                         >
-                          {row.loss_pct}% 丢包
+                          {tier.badge}
                         </span>
                       </div>
-                      <div
-                        className={`mt-2 font-mono-num text-[22px] font-bold ${
-                          row.avg_ms >= 80 ? "text-warning" : ""
-                        }`}
-                      >
-                        {row.avg_ms} ms
+                      <div className="mt-2.5 flex items-baseline justify-between font-mono-num">
+                        <span className="text-xl font-semibold text-foreground">
+                          {row.avg_ms} ms
+                        </span>
+                        <span
+                          className={`text-xs ${
+                            row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
+                          }`}
+                        >
+                          丢包 {row.loss_pct}%
+                        </span>
                       </div>
-                      <Progress
-                        value={Math.min(100, Math.max(10, row.avg_ms))}
-                        className="mt-2 h-1.5 bg-surface-container"
-                      />
                     </button>
                   );
                 })
@@ -546,11 +527,127 @@ export function ProbesView({
         </section>
       )}
 
+      {/* New Probe Dialog */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>新建声明式网络探测</DialogTitle>
+            <DialogDescription>
+              创建后将按标签选择器自动匹配并下发至对应在线节点。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateProbe} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-medium text-muted-foreground">任务名称</label>
+                <Input
+                  value={newProbeName}
+                  onChange={(e) => setNewProbeName(e.target.value)}
+                  placeholder="例如：东京 ICMP 拨测"
+                  className="bg-surface/60"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">协议类型</label>
+                <Select
+                  value={newProbeKind}
+                  onValueChange={(v) => setNewProbeKind(v as ProbeKind)}
+                >
+                  <SelectTrigger className="w-full bg-surface/60 font-mono-num">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="tcp">TCP</SelectItem>
+                    <SelectItem value="icmp">ICMP</SelectItem>
+                    <SelectItem value="http">HTTP</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground">探测目标地址</label>
+              <Input
+                value={newProbeTarget}
+                onChange={(e) => setNewProbeTarget(e.target.value)}
+                placeholder="例如：1.1.1.1 或 https://example.com/health"
+                className="bg-surface/60 font-mono-num"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">采样周期（秒）</label>
+                <Input
+                  type="number"
+                  min="5"
+                  value={newProbeInterval}
+                  onChange={(e) => setNewProbeInterval(e.target.value)}
+                  className="bg-surface/60 font-mono-num"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">超时时间（毫秒）</label>
+                <Input
+                  type="number"
+                  min="200"
+                  value={newProbeTimeout}
+                  onChange={(e) => setNewProbeTimeout(e.target.value)}
+                  className="bg-surface/60 font-mono-num"
+                />
+              </div>
+            </div>
+
+            <SelectorEditor
+              value={newProbeSelector}
+              onChange={setNewProbeSelector}
+              nodes={nodes}
+              compact
+            />
+
+            <DialogFooter className="-mx-5 -mb-4 mt-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={creating}
+                className="bg-primary text-on-primary hover:bg-primary-hover"
+              >
+                {creating ? "创建中..." : "新建并自动下发"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       <ProbeEditModal
         probe={editingProbe}
         nodes={nodes}
         onClose={() => setEditingProbe(null)}
         onSave={handleSaveProbe}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingProbe)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingProbe(null);
+        }}
+        title="确认删除探测任务"
+        description={
+          deletingProbe
+            ? `删除探测任务「${deletingProbe.name}」后将同步下发配置移除对应节点采集项，历史探测采样统计不再展示。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        destructive
+        onConfirm={handleDeleteProbe}
       />
     </div>
   );

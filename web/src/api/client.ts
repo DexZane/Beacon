@@ -8,6 +8,7 @@ import type {
   AuditLogItem,
   AuditLogPage,
   AuditLogQuery,
+  BackupSnapshotItem,
   BootstrapPayload,
   ChannelConfig,
   ChannelKind,
@@ -18,6 +19,7 @@ import type {
   MetricPoint,
   NodeItem,
   NodePatch,
+  NodeUptimeSummary,
   NotificationChannel,
   ProbeKind,
   ProbeMatrixItem,
@@ -154,6 +156,14 @@ export function upgradeNodeAgent(
   });
 }
 
+export function fetchNodesUptime(
+  days = 30,
+): Promise<Record<string, NodeUptimeSummary>> {
+  return apiFetch<Record<string, NodeUptimeSummary>>(
+    `/api/v1/nodes/uptime?days=${days}`,
+  );
+}
+
 export function runNodeDiag(
   nodeId: string,
   req: { kind: string; target: string; timeout_ms?: number },
@@ -170,6 +180,34 @@ export function runNodeDiag(
   return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}/diag`, {
     method: "POST",
     body: JSON.stringify(req),
+  });
+}
+
+export function runNodeOps(
+  nodeId: string,
+  req: { action: string; target?: string; timeout_sec?: number },
+): Promise<{
+  id: string;
+  action: string;
+  target?: string;
+  ok: boolean;
+  duration_ms: number;
+  output: string;
+  error?: string;
+}> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}/ops`, {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export function fetchSystemBackups(): Promise<BackupSnapshotItem[]> {
+  return apiFetch<BackupSnapshotItem[]>("/api/v1/system/backups");
+}
+
+export function createSystemBackup(): Promise<BackupSnapshotItem> {
+  return apiFetch<BackupSnapshotItem>("/api/v1/system/backups", {
+    method: "POST",
   });
 }
 

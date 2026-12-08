@@ -57,6 +57,30 @@ export interface SiteSettings {
   logo_url?: string;
   primary_color?: string;
   custom_css?: string;
+  announcement?: string;
+  announcement_tone?: "info" | "warning" | "danger" | "";
+  backup_enabled?: boolean;
+  backup_interval_hours?: number;
+  backup_retain_count?: number;
+}
+
+export interface UptimeDayBucket {
+  date: string;
+  pct: number;
+  samples: number;
+}
+
+export interface NodeUptimeSummary {
+  node_id: string;
+  uptime_7d: number;
+  uptime_30d: number;
+  days: UptimeDayBucket[];
+}
+
+export interface BackupSnapshotItem {
+  name: string;
+  size: number;
+  created_at: number;
 }
 
 export interface ThemeInfo {

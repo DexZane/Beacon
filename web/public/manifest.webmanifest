@@ -1,0 +1,18 @@
+{
+  "name": "Beacon 观测台",
+  "short_name": "Beacon",
+  "description": "轻量大厂级服务器观测与声明式控制面",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

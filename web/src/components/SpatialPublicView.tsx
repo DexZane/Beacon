@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -15,8 +15,15 @@ import {
   Sun,
 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
+import { fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
-import type { AlertEvent, NodeItem, SiteSettings, ThemeInfo } from "../types/contract";
+import type {
+  AlertEvent,
+  NodeItem,
+  NodeUptimeSummary,
+  SiteSettings,
+  ThemeInfo,
+} from "../types/contract";
 import {
   formatBytes,
   formatDateTime,
@@ -27,6 +34,10 @@ import {
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 import { PublicFilterBar } from "./PublicFilterBar";
+import {
+  PublicAnnouncementBanner,
+  PublicUptimeBar,
+} from "./PublicUptimeBar";
 
 interface SpatialPublicViewProps {
   site: SiteSettings;
@@ -61,6 +72,19 @@ export function SpatialPublicView({
 }: SpatialPublicViewProps) {
   usePublicBranding(site);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNodesUptime(30)
+      .then((res) => {
+        if (!cancelled && res) setUptimeMap(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const externalThemes = useMemo(() => themes.filter((t) => !t.builtin), [themes]);
   const groups = useMemo(
@@ -227,6 +251,7 @@ export function SpatialPublicView({
 
         {/* Main Frosted Glass Window */}
         <main className="spatial-light-glass min-w-0 flex-1 space-y-5 rounded-3xl p-4 sm:p-6">
+          <PublicAnnouncementBanner site={site} />
           {/* Top Mint-Gradient Health Hero + Summary Tiles */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="spatial-mint-grad flex flex-col justify-between gap-4 rounded-2xl p-5 shadow-xs lg:col-span-5">
@@ -500,6 +525,7 @@ export function SpatialPublicView({
                         </span>
                       </div>
                     </div>
+                    <PublicUptimeBar uptime={uptimeMap[node.id]} />
                   </button>
                 );
               })}

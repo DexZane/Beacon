@@ -29,6 +29,7 @@ import (
 	"beacon/internal/hooks"
 	"beacon/internal/hub"
 	"beacon/internal/matcher"
+	"beacon/internal/ops"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
@@ -199,11 +200,15 @@ func (s *Server) startMaintenance() {
 	go func() {
 		defer s.wg.Done()
 		ticker := time.NewTicker(2 * time.Minute)
+		backupTicker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
+		defer backupTicker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				s.loginLimiter.evictExpired(time.Now())
+			case <-backupTicker.C:
+				s.maybeRunScheduledBackup()
 			case <-s.stopCh:
 				return
 			}
@@ -411,12 +416,14 @@ func (s *Server) registerRoutes() {
 
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
+	s.mux.HandleFunc("GET /api/v1/nodes/uptime", s.requireReadScope(scopeMetricsRead, s.handleNodesUptime))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.requireReadScope(scopeNodesRead, s.handleGetNode))
 	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.requireReadScope(scopeProbesRead, s.handleNodeProbes))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuthOrReadScope(scopeEventsRead, s.handleNodeTimeline))
@@ -454,6 +461,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
 	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
+	s.mux.HandleFunc("GET /api/v1/system/backups", s.requireAuth(s.handleListBackups))
+	s.mux.HandleFunc("POST /api/v1/system/backups", s.requireAuth(s.handleCreateBackup))
+	s.mux.HandleFunc("GET /api/v1/system/backups/{name}", s.requireAuth(s.handleDownloadBackupFile))
 	s.mux.HandleFunc("GET /api/v1/system/latest-release", s.requireAuth(s.handleLatestRelease))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
 
@@ -953,6 +963,67 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAudit(actor, "node.diag", "node", id, fmt.Sprintf("在节点 %s 执行 %s 诊断 (%s)", node.Name, strings.ToUpper(res.Kind), res.Target))
+	writeOK(w, http.StatusOK, res)
+}
+
+func (s *Server) handleNodesUptime(w http.ResponseWriter, r *http.Request) {
+	days := int(queryInt64(r, "days", 30))
+	res, err := s.ts.QueryNodesUptime(days)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, res)
+}
+
+func (s *Server) handleNodeOps(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	var body struct {
+		Action     string `json:"action"`
+		Target     string `json:"target"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	if err := ops.Validate(body.Action, body.Target); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+		return
+	}
+	timeoutSec := body.TimeoutSec
+	if timeoutSec <= 0 || timeoutSec > 25 {
+		timeoutSec = 12
+	}
+	reqID := "ops-" + core.RandomHex(6)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec+3)*time.Second)
+	defer cancel()
+
+	res, err := s.hub.RunNodeOps(ctx, id, protocol.AgentOpsRequest{
+		ID:         reqID,
+		Action:     strings.ToLower(strings.TrimSpace(body.Action)),
+		Target:     strings.TrimSpace(body.Target),
+		TimeoutSec: timeoutSec,
+	})
+	if errors.Is(err, hub.ErrAgentOffline) {
+		writeErr(w, http.StatusConflict, protocol.ErrConflict, "目标节点当前不在线，无法执行远程指令")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusGatewayTimeout, protocol.ErrInternal, fmt.Sprintf("指令执行超时或失败: %v", err))
+		return
+	}
+	summary := fmt.Sprintf("在节点 %s 执行受控指令 %s", node.Name, res.Action)
+	if res.Target != "" {
+		summary += " (" + res.Target + ")"
+	}
+	s.recordAudit(actor, "node.ops", "node", id, summary)
 	writeOK(w, http.StatusOK, res)
 }
 
@@ -1728,6 +1799,28 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	if v, ok := patch["report_interval_ms"].(float64); ok && v >= 1000 && v <= 60000 {
 		cur.ReportIntervalMs = int(v)
 	}
+	if v, ok := patch["announcement"].(string); ok {
+		cleaned := strings.TrimSpace(v)
+		if len(cleaned) > 500 {
+			cleaned = cleaned[:500]
+		}
+		cur.Announcement = cleaned
+	}
+	if v, ok := patch["announcement_tone"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "", "info", "warning", "danger":
+			cur.AnnouncementTone = strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	if v, ok := patch["backup_enabled"].(bool); ok {
+		cur.BackupEnabled = v
+	}
+	if v, ok := patch["backup_interval_hours"].(float64); ok && v >= 1 && v <= 720 {
+		cur.BackupIntervalHours = int(v)
+	}
+	if v, ok := patch["backup_retain_count"].(float64); ok && v >= 1 && v <= 100 {
+		cur.BackupRetainCount = int(v)
+	}
 	if err := s.core.SaveSettings(cur); err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -1824,6 +1917,11 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			var res protocol.AgentDiagResult
 			if err := json.Unmarshal(raw, &res); err == nil {
 				s.hub.HandleDiagResult(res)
+			}
+		case "ops.res":
+			var res protocol.AgentOpsResult
+			if err := json.Unmarshal(raw, &res); err == nil {
+				s.hub.HandleOpsResult(res)
 			}
 		}
 	}

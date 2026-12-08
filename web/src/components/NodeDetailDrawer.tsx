@@ -44,6 +44,7 @@ import {
   fetchNodeProbes,
   fetchNodeTimeline,
   runNodeDiag,
+  runNodeOps,
   upgradeNodeAgent,
 } from "../api/client";
 import { computeTrafficForecast } from "../utils/forecast";
@@ -60,6 +61,7 @@ import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
 import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
+import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
 
 interface NodeDetailDrawerProps {
@@ -406,7 +408,7 @@ export function NodeDetailDrawer({
                   </TabsTrigger>
                   {!readOnly && (
                     <TabsTrigger value="diag" className="py-3 text-sm">
-                      远程诊断
+                      诊断与运维
                     </TabsTrigger>
                   )}
                   {!readOnly && (
@@ -877,11 +879,15 @@ export function NodeDetailDrawer({
                 </TabsContent>
 
                 {!readOnly && (
-                  <TabsContent value="diag" className="animate-beacon-enter mt-0">
+                  <TabsContent value="diag" className="animate-beacon-enter mt-0 space-y-4">
                     <NodeDiagPanel
                       nodeId={node.id}
                       online={node.status === "online" || node.status === "muted"}
                       onRun={(req) => runNodeDiag(node.id, req)}
+                    />
+                    <NodeOpsPanel
+                      online={node.status === "online" || node.status === "muted"}
+                      onRun={(req) => runNodeOps(node.id, req)}
                     />
                   </TabsContent>
                 )}

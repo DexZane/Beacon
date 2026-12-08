@@ -69,6 +69,7 @@ type Hub struct {
 	prevStatus        map[string]string
 	prevQuotaExceeded map[string]bool
 	pendingDiag       map[string]chan protocol.AgentDiagResult
+	pendingOps        map[string]chan protocol.AgentOpsResult
 	certDays          map[ts.NodeTaskKey]int
 
 	cacheMu        sync.RWMutex
@@ -100,6 +101,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		prevStatus:        make(map[string]string),
 		prevQuotaExceeded: make(map[string]bool),
 		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
+		pendingOps:        make(map[string]chan protocol.AgentOpsResult),
 		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
 		stopCh:            make(chan struct{}),
@@ -460,6 +462,53 @@ func (h *Hub) HandleDiagResult(res protocol.AgentDiagResult) {
 	}
 	h.mu.RLock()
 	ch, ok := h.pendingDiag[res.ID]
+	h.mu.RUnlock()
+	if ok {
+		select {
+		case ch <- res:
+		default:
+		}
+	}
+}
+
+// RunNodeOps dispatches a whitelisted operational action to an online agent and awaits its result.
+func (h *Hub) RunNodeOps(ctx context.Context, nodeID string, req protocol.AgentOpsRequest) (protocol.AgentOpsResult, error) {
+	h.mu.Lock()
+	ac, ok := h.agents[nodeID]
+	if !ok {
+		h.mu.Unlock()
+		return protocol.AgentOpsResult{}, ErrAgentOffline
+	}
+	ch := make(chan protocol.AgentOpsResult, 1)
+	h.pendingOps[req.ID] = ch
+	h.mu.Unlock()
+
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingOps, req.ID)
+		h.mu.Unlock()
+	}()
+
+	req.Type = "ops.req"
+	if err := ac.sendJSON(req); err != nil {
+		return protocol.AgentOpsResult{}, err
+	}
+
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-ctx.Done():
+		return protocol.AgentOpsResult{}, ctx.Err()
+	}
+}
+
+// HandleOpsResult routes an agent's ops.res frame to its awaiting caller.
+func (h *Hub) HandleOpsResult(res protocol.AgentOpsResult) {
+	if res.ID == "" {
+		return
+	}
+	h.mu.RLock()
+	ch, ok := h.pendingOps[res.ID]
 	h.mu.RUnlock()
 	if ok {
 		select {

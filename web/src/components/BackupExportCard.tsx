@@ -1,9 +1,19 @@
-import { useRef, useState } from "react";
-import { DatabaseBackup, Download, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Clock, DatabaseBackup, Download, Plus, Upload } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import type { NodeItem, TrafficLimitType } from "../types/contract";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { createSystemBackup, fetchSystemBackups } from "../api/client";
+import type {
+  BackupSnapshotItem,
+  NodeItem,
+  SiteSettings,
+  TrafficLimitType,
+} from "../types/contract";
+import { formatBytes, formatDateTime } from "../utils/format";
 
 export interface NodeAssetExportItem {
   id: string;
@@ -26,6 +36,8 @@ export interface NodeAssetExportItem {
 
 interface BackupExportCardProps {
   nodes: NodeItem[];
+  site: SiteSettings;
+  onPatchSite: (patch: Partial<SiteSettings>, successMsg?: string) => Promise<void>;
   onDownloadBackup: () => Promise<void>;
   onImportAssets: (
     items: NodeAssetExportItem[],
@@ -34,14 +46,42 @@ interface BackupExportCardProps {
 
 export function BackupExportCard({
   nodes,
+  site,
+  onPatchSite,
   onDownloadBackup,
   onImportAssets,
 }: BackupExportCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [creatingSnap, setCreatingSnap] = useState(false);
+  const [snapshots, setSnapshots] = useState<BackupSnapshotItem[]>([]);
+  const [intervalHours, setIntervalHours] = useState(
+    String(site.backup_interval_hours || 24),
+  );
+  const [retainCount, setRetainCount] = useState(
+    String(site.backup_retain_count || 7),
+  );
   const [previewItems, setPreviewItems] = useState<NodeAssetExportItem[] | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIntervalHours(String(site.backup_interval_hours || 24));
+    setRetainCount(String(site.backup_retain_count || 7));
+  }, [site.backup_interval_hours, site.backup_retain_count]);
+
+  const loadSnapshots = async () => {
+    try {
+      const items = await fetchSystemBackups();
+      setSnapshots(items ?? []);
+    } catch {
+      // ignore initial load error
+    }
+  };
+
+  useEffect(() => {
+    void loadSnapshots();
+  }, []);
 
   const handleBackup = async () => {
     setDownloading(true);
@@ -49,6 +89,20 @@ export function BackupExportCard({
       await onDownloadBackup();
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleCreateSnapshot = async () => {
+    if (creatingSnap) return;
+    setCreatingSnap(true);
+    try {
+      const created = await createSystemBackup();
+      toast.success(`已创建服务端快照 ${created.name}`);
+      await loadSnapshots();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "创建服务端快照失败");
+    } finally {
+      setCreatingSnap(false);
     }
   };
 
@@ -126,11 +180,11 @@ export function BackupExportCard({
 
   return (
     <Card className="apple-card border-0 py-5">
-      <CardContent className="space-y-4 px-5">
+      <CardContent className="space-y-5 px-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <DatabaseBackup className="size-4 text-primary" />
-            <h2 className="text-base font-bold">数据备份与资产配置导入导出</h2>
+            <h2 className="text-base font-bold">数据备份、定时快照与资产导入导出</h2>
           </div>
           <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             BACKUP_OPS
@@ -138,7 +192,7 @@ export function BackupExportCard({
         </div>
 
         <p className="text-xs text-muted-foreground">
-          支持一键下载 SQLite 控制面核心数据库在线快照（core.db），以及批量导出/导入节点的账单、分组、标签与流量配额配置。
+          支持一键下载 SQLite 控制面核心数据库在线快照（core.db）、配置服务端定时自动备份与保留份数轮转，以及批量导出/导入节点资产配置。
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -150,7 +204,17 @@ export function BackupExportCard({
             onClick={() => void handleBackup()}
           >
             <DatabaseBackup className="size-3.5 text-primary" />
-            <span>{downloading ? "正在生成快照..." : "下载数据库在线备份"}</span>
+            <span>{downloading ? "正在生成快照..." : "立即下载在线备份"}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={creatingSnap}
+            onClick={() => void handleCreateSnapshot()}
+          >
+            <Plus className="size-3.5" />
+            <span>{creatingSnap ? "保存中..." : "保存服务端快照"}</span>
           </Button>
           <Button
             type="button"
@@ -178,6 +242,107 @@ export function BackupExportCard({
             onChange={(e) => void handleFileSelected(e)}
             className="hidden"
           />
+        </div>
+
+        {/* 定时自动备份配置 */}
+        <div className="space-y-3 rounded-lg border border-border bg-surface/50 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs">
+              <Clock className="size-3.5 text-primary" />
+              <div>
+                <div className="font-semibold text-foreground">定时自动备份（本地轮转）</div>
+                <div className="text-muted-foreground">
+                  按间隔自动生成 core.db 快照并保存在数据目录 backups/ 下，超出份数自动清理
+                </div>
+              </div>
+            </div>
+            <Switch
+              checked={Boolean(site.backup_enabled)}
+              onCheckedChange={(checked) =>
+                void onPatchSite(
+                  {
+                    backup_enabled: checked,
+                    backup_interval_hours: Math.max(1, Number(intervalHours) || 24),
+                    backup_retain_count: Math.max(1, Number(retainCount) || 7),
+                  },
+                  checked ? "已开启服务端定时自动备份" : "已关闭服务端定时自动备份",
+                )
+              }
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <label className="space-y-1 text-xs">
+              <span className="text-muted-foreground">备份间隔（小时，1-720）</span>
+              <Input
+                type="number"
+                min={1}
+                max={720}
+                value={intervalHours}
+                onChange={(e) => setIntervalHours(e.target.value)}
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="text-muted-foreground">保留快照份数（1-100）</span>
+              <Input
+                type="number"
+                min={1}
+                max={100}
+                value={retainCount}
+                onChange={(e) => setRetainCount(e.target.value)}
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+            <div className="flex items-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 w-full text-xs"
+                onClick={() =>
+                  void onPatchSite(
+                    {
+                      backup_interval_hours: Math.min(720, Math.max(1, Number(intervalHours) || 24)),
+                      backup_retain_count: Math.min(100, Math.max(1, Number(retainCount) || 7)),
+                    },
+                    "已保存定时备份策略",
+                  )
+                }
+              >
+                保存策略
+              </Button>
+            </div>
+          </div>
+
+          {snapshots.length > 0 && (
+            <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                服务端已保存快照 ({snapshots.length})
+              </div>
+              <div className="max-h-44 space-y-1 overflow-y-auto">
+                {snapshots.map((snap) => (
+                  <div
+                    key={snap.name}
+                    className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-card px-2.5 py-1.5 font-mono-num text-xs"
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="text-foreground">{snap.name}</span>
+                      <span className="ml-2 text-muted-foreground">
+                        {formatBytes(snap.size)} · {formatDateTime(snap.created_at)}
+                      </span>
+                    </div>
+                    <a
+                      href={`/api/v1/system/backups/${encodeURIComponent(snap.name)}`}
+                      className="shrink-0 text-primary hover:underline"
+                    >
+                      下载
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {previewItems && (

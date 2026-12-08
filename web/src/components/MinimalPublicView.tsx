@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,8 +12,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
-import type { AlertEvent, NodeItem, SiteSettings, ThemeInfo } from "../types/contract";
+import type {
+  AlertEvent,
+  NodeItem,
+  NodeUptimeSummary,
+  SiteSettings,
+  ThemeInfo,
+} from "../types/contract";
 import {
   formatBytes,
   formatDateTime,
@@ -22,6 +29,10 @@ import {
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 import { PublicFilterBar } from "./PublicFilterBar";
+import {
+  PublicAnnouncementBanner,
+  PublicUptimeBar,
+} from "./PublicUptimeBar";
 
 interface MinimalPublicViewProps {
   site: SiteSettings;
@@ -54,6 +65,19 @@ export function MinimalPublicView({
   onOpenConsole,
 }: MinimalPublicViewProps) {
   usePublicBranding(site);
+  const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNodesUptime(30)
+      .then((res) => {
+        if (!cancelled && res) setUptimeMap(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const groups = useMemo(() => {
     const s = new Set<string>();
@@ -165,6 +189,7 @@ export function MinimalPublicView({
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+        <PublicAnnouncementBanner site={site} />
         {/* Open Editorial Hero */}
         <section className="flex flex-col justify-between gap-4 border-b border-border pb-6 md:flex-row md:items-end">
           <div className="space-y-2.5">
@@ -345,6 +370,7 @@ export function MinimalPublicView({
                         </div>
                       )}
                     </div>
+                    <PublicUptimeBar uptime={uptimeMap[n.id]} />
                   </CardContent>
                 </Card>
               );

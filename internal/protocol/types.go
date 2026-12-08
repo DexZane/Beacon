@@ -36,6 +36,30 @@ type SiteSettings struct {
 	LogoURL             string `json:"logo_url"`
 	PrimaryColor        string `json:"primary_color"`
 	CustomCSS           string `json:"custom_css"`
+	Announcement        string `json:"announcement,omitempty"`
+	AnnouncementTone    string `json:"announcement_tone,omitempty"` // info | warning | danger
+	BackupEnabled       bool   `json:"backup_enabled,omitempty"`
+	BackupIntervalHours int    `json:"backup_interval_hours,omitempty"`
+	BackupRetainCount   int    `json:"backup_retain_count,omitempty"`
+}
+
+type UptimeDayBucket struct {
+	Date    string  `json:"date"`    // YYYY-MM-DD (UTC)
+	Pct     float64 `json:"pct"`     // 0-100, -1 means no data
+	Samples int     `json:"samples"`
+}
+
+type NodeUptimeSummary struct {
+	NodeID    string            `json:"node_id"`
+	Uptime7d  float64           `json:"uptime_7d"`
+	Uptime30d float64           `json:"uptime_30d"`
+	Days      []UptimeDayBucket `json:"days"`
+}
+
+type BackupSnapshotItem struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 type ThemeInfo struct {
@@ -379,6 +403,25 @@ type AgentDiagResult struct {
 	Output       string `json:"output"`
 	CertDaysLeft *int   `json:"cert_days_left,omitempty"`
 	Error        string `json:"error,omitempty"`
+}
+
+type AgentOpsRequest struct {
+	Type       string `json:"type"` // "ops.req"
+	ID         string `json:"id"`
+	Action     string `json:"action"` // uptime | df | free | top_procs | service_status | service_logs | service_restart
+	Target     string `json:"target,omitempty"`
+	TimeoutSec int    `json:"timeout_sec,omitempty"`
+}
+
+type AgentOpsResult struct {
+	Type       string `json:"type"` // "ops.res"
+	ID         string `json:"id"`
+	Action     string `json:"action"`
+	Target     string `json:"target,omitempty"`
+	OK         bool   `json:"ok"`
+	DurationMs int64  `json:"duration_ms"`
+	Output     string `json:"output"`
+	Error      string `json:"error,omitempty"`
 }
 
 type AgentProbeResult struct {

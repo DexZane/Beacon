@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.3.0 (M11 — Status Page SLA, Controlled Remote Ops, Auto-Backup & PWA)
+- **Public Status Page SLA & Maintenance Announcements**: Added `GET /api/v1/nodes/uptime?days=30` aggregating 5-minute time-series buckets into 7d/30d uptime percentages and 30-day health bars (`PublicUptimeBar`), plus configurable maintenance/incident banners (`announcement`, `announcement_tone`) rendered on both Minimal and Spatial public views.
+- **Controlled Remote Quick-Ops**: Added strict shell-free allowlisted operational runner (`internal/ops/ops.go`) supporting `uptime`, `df`, `free`, `top_procs`, `service_status`, `service_logs`, and `service_restart` over WebSocket (`ops.req`/`ops.res`), exposed via `POST /api/v1/nodes/{id}/ops` with full audit logging and `NodeOpsPanel` in `NodeDetailDrawer`.
+- **Scheduled Local Auto-Backup & Snapshot Rotation**: Added background scheduled SQLite online backup with configurable interval and retention (`backup_enabled`, `backup_interval_hours`, `backup_retain_count`), snapshot listing/creation/download endpoints (`/api/v1/system/backups`), and UI controls in `BackupExportCard`.
+- **Mobile & Installable PWA**: Added `manifest.webmanifest`, offline shell `sw.js`, and mobile viewport/web-app meta tags.
+
 ### v2.2.0 (M10 — Operational Closure & SSL Alerting)
 - **One-Click Agent Upgrade UI**: Added `GET /api/v1/system/latest-release` (fetching latest GitHub Release assets and `checksums.txt` with 5-minute caching) and one-click/batch upgrade controls in `FleetView` and `NodeDetailDrawer` with automatic OS/Arch matching and SHA-256 verification.
 - **Periodic SSL Certificate Monitoring & Alerting**: Attached cached TLS certificate expiry inspection to periodic HTTPS probes, exposed `cert_days_left` in probe series/matrix responses and `NodeDetailDrawer`, and added the built-in `cert_days` alert metric.

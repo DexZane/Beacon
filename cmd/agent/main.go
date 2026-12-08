@@ -21,6 +21,7 @@ import (
 
 	"beacon/internal/collector"
 	"beacon/internal/diag"
+	"beacon/internal/ops"
 	"beacon/internal/probe"
 	"beacon/internal/protocol"
 	"beacon/internal/version"
@@ -384,6 +385,33 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 						Output:       res.Output,
 						CertDaysLeft: res.CertDaysLeft,
 						Error:        res.Error,
+					}
+					writeMu.Lock()
+					_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+					_ = conn.WriteJSON(msg)
+					writeMu.Unlock()
+				}(req)
+			case "ops.req":
+				var req protocol.AgentOpsRequest
+				if err := json.Unmarshal(raw, &req); err != nil {
+					continue
+				}
+				go func(r protocol.AgentOpsRequest) {
+					res := ops.Run(ctx, ops.Request{
+						ID:         r.ID,
+						Action:     r.Action,
+						Target:     r.Target,
+						TimeoutSec: r.TimeoutSec,
+					})
+					msg := protocol.AgentOpsResult{
+						Type:       "ops.res",
+						ID:         res.ID,
+						Action:     res.Action,
+						Target:     res.Target,
+						OK:         res.OK,
+						DurationMs: res.DurationMs,
+						Output:     res.Output,
+						Error:      res.Error,
 					}
 					writeMu.Lock()
 					_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))

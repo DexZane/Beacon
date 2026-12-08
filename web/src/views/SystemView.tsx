@@ -124,6 +124,10 @@ export function SystemView({
 }: SystemViewProps) {
   const [section, setSection] = useState<SystemSection>("general");
   const [siteNameDraft, setSiteNameDraft] = useState(site.site_name);
+  const [announcementDraft, setAnnouncementDraft] = useState(site.announcement || "");
+  const [announcementTone, setAnnouncementTone] = useState<"info" | "warning" | "danger">(
+    (site.announcement_tone as "info" | "warning" | "danger") || "info",
+  );
   const [installGroup, setInstallGroup] = useState<string>(PRESET_GROUPS[0]);
   const [installTags, setInstallTags] = useState("");
   const [installDocker, setInstallDocker] = useState(false);
@@ -138,7 +142,11 @@ export function SystemView({
 
   useEffect(() => {
     setSiteNameDraft(site.site_name);
-  }, [site.site_name]);
+    setAnnouncementDraft(site.announcement || "");
+    setAnnouncementTone(
+      (site.announcement_tone as "info" | "warning" | "danger") || "info",
+    );
+  }, [site.site_name, site.announcement, site.announcement_tone]);
 
   useEffect(() => {
     if (!authenticated || !initialized) return;
@@ -387,6 +395,51 @@ export function SystemView({
                     </div>
                   </div>
                 </div>
+
+                <div className="space-y-2 border-t border-border-subtle pt-4">
+                  <span className="block text-xs font-medium text-muted-foreground">
+                    公开页维护 / 故障公告横幅（留空不显示）
+                  </span>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <Select
+                      value={announcementTone}
+                      onValueChange={(v) =>
+                        setAnnouncementTone(v as "info" | "warning" | "danger")
+                      }
+                    >
+                      <SelectTrigger className="w-full bg-surface/60 sm:w-32">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="info">常规通知</SelectItem>
+                        <SelectItem value="warning">维护预警</SelectItem>
+                        <SelectItem value="danger">故障通告</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      type="text"
+                      value={announcementDraft}
+                      onChange={(e) => setAnnouncementDraft(e.target.value)}
+                      placeholder="例如：今晚 02:00-03:00 进行东京机房网络割接维护"
+                      className="flex-1 bg-surface/60"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        void handlePatchSite(
+                          {
+                            announcement: announcementDraft.trim(),
+                            announcement_tone: announcementTone,
+                          },
+                          announcementDraft.trim() ? "已发布公开页公告" : "已清空公开页公告",
+                        );
+                      }}
+                    >
+                      保存公告
+                    </Button>
+                  </div>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -526,6 +579,8 @@ export function SystemView({
           {section === "backup" && (
             <BackupExportCard
               nodes={nodes}
+              site={site}
+              onPatchSite={handlePatchSite}
               onDownloadBackup={async () => {
                 try {
                   await downloadSystemBackup();

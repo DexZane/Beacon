@@ -16,6 +16,7 @@ import (
 )
 
 func TestAlertDebounceWebhookAndRecovery(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "1")
 	var webhookHits int32
 	var lastSig string
 	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +117,7 @@ func TestAlertDebounceWebhookAndRecovery(t *testing.T) {
 }
 
 func TestAlertPerTaskProbeMutedRecoveryExpireDaysAndCache(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "1")
 	var webhookHits int32
 	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&webhookHits, 1)

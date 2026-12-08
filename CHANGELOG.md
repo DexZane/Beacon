@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.3.1 (Security Hardening)
+- **SSRF Protection**: Added `internal/netutil/safeclient.go` blocking loopback, private, link-local/metadata, CGNAT, and multicast IPs on dial and redirects for alert webhooks and event hooks (opt-in override via `-allow-private-webhooks` / `BEACON_ALLOW_PRIVATE_WEBHOOKS=1`).
+- **Encrypted Channel URLs**: Extended AES-256-GCM storage encryption (`internal/store/core/crypto.go`) to cover `WebhookURL` (protecting Bark/Feishu/DingTalk/WeCom/ServerChan embedded tokens).
+- **Hardened Agent Upgrade & Remote Ops**: Enforced HTTPS + 64-char SHA-256 checksum on remote upgrades by default (`-allow-insecure-upgrade` opt-in), gated `service_restart` behind explicit `-allow-ops-restart`, and added `BEACON_ENROLL_TOKEN` environment variable support.
+- **HTTP, WS & Public Surface Hardening**: Added global security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`), `Sec-Fetch-Site` CSRF guard, `X-Beacon-Request` header, `2 MiB` API body limit, WebSocket read limits, stricter `custom_css` filtering, anonymous alert message redaction, and `0700`/`0600` backup permissions with download auditing.
+
 ### v2.3.0 (M11 — Status Page SLA, Controlled Remote Ops, Auto-Backup & PWA)
 - **Public Status Page SLA & Maintenance Announcements**: Added `GET /api/v1/nodes/uptime?days=30` aggregating 5-minute time-series buckets into 7d/30d uptime percentages and 30-day health bars (`PublicUptimeBar`), plus configurable maintenance/incident banners (`announcement`, `announcement_tone`) rendered on both Minimal and Spatial public views.
 - **Controlled Remote Quick-Ops**: Added strict shell-free allowlisted operational runner (`internal/ops/ops.go`) supporting `uptime`, `df`, `free`, `top_procs`, `service_status`, `service_logs`, and `service_restart` over WebSocket (`ops.req`/`ops.res`), exposed via `POST /api/v1/nodes/{id}/ops` with full audit logging and `NodeOpsPanel` in `NodeDetailDrawer`.

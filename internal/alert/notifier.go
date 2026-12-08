@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"beacon/internal/netutil"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 )
@@ -27,7 +28,7 @@ type Notifier struct {
 
 func NewNotifier() *Notifier {
 	return &Notifier{
-		client: &http.Client{Timeout: 8 * time.Second},
+		client: netutil.NewSafeHTTPClient(8 * time.Second),
 	}
 }
 

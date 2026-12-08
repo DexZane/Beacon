@@ -44,8 +44,9 @@ func TestUpgraderSHA256SuccessAndMismatch(t *testing.T) {
 	}
 
 	u := &Upgrader{
-		HTTPClient:     srv.Client(),
-		ExecutablePath: func() (string, error) { return exePath, nil },
+		HTTPClient:        srv.Client(),
+		ExecutablePath:    func() (string, error) { return exePath, nil },
+		AllowInsecureHTTP: true,
 	}
 
 	// Mismatch must fail and preserve original binary.
@@ -97,8 +98,9 @@ func TestUpgraderEd25519Verification(t *testing.T) {
 
 	// Signature provided without configured public key -> reject.
 	noKeyUpgrader := &Upgrader{
-		HTTPClient:     srv.Client(),
-		ExecutablePath: func() (string, error) { return exePath, nil },
+		HTTPClient:        srv.Client(),
+		ExecutablePath:    func() (string, error) { return exePath, nil },
+		AllowInsecureHTTP: true,
 	}
 	if err := noKeyUpgrader.Apply(context.Background(), protocol.AgentUpgradeMessage{
 		Type:      "agent.upgrade",
@@ -112,9 +114,10 @@ func TestUpgraderEd25519Verification(t *testing.T) {
 
 	// Public key configured but signature missing -> reject.
 	signedUpgrader := &Upgrader{
-		HTTPClient:     srv.Client(),
-		PublicKey:      base64.StdEncoding.EncodeToString(pub),
-		ExecutablePath: func() (string, error) { return exePath, nil },
+		HTTPClient:        srv.Client(),
+		PublicKey:         base64.StdEncoding.EncodeToString(pub),
+		ExecutablePath:    func() (string, error) { return exePath, nil },
+		AllowInsecureHTTP: true,
 	}
 	if err := signedUpgrader.Apply(context.Background(), protocol.AgentUpgradeMessage{
 		Type:    "agent.upgrade",
@@ -227,8 +230,9 @@ func TestRunSessionHelloAndUpgrade(t *testing.T) {
 			return collector.PublicIPResult{IPv4: "203.0.113.10", IPv6: "2001:db8::10"}
 		},
 		Upgrader: &Upgrader{
-			HTTPClient:     binSrv.Client(),
-			ExecutablePath: func() (string, error) { return exePath, nil },
+			HTTPClient:        binSrv.Client(),
+			ExecutablePath:    func() (string, error) { return exePath, nil },
+			AllowInsecureHTTP: true,
 		},
 	})
 	if !errors.Is(err, errUpgradeRestart) {

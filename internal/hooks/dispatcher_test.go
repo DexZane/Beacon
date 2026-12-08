@@ -15,6 +15,7 @@ import (
 )
 
 func TestDispatcherHMACRetryAndDeliveryLog(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "1")
 	store, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +87,7 @@ func TestDispatcherHMACRetryAndDeliveryLog(t *testing.T) {
 }
 
 func TestDispatcherTestDeliveryFailure(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "1")
 	store, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
 	if err != nil {
 		t.Fatal(err)

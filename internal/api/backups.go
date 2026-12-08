@@ -64,7 +64,7 @@ func (s *Server) createAndRotateBackup(retain int) (protocol.BackupSnapshotItem,
 	_ = s.hub.FlushDirty()
 
 	dir := s.backupsDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return protocol.BackupSnapshotItem{}, err
 	}
 	name := fmt.Sprintf("beacon-core-%s.db", time.Now().Format("20060102-150405"))
@@ -72,6 +72,7 @@ func (s *Server) createAndRotateBackup(retain int) (protocol.BackupSnapshotItem,
 	if err := s.core.Backup(outPath); err != nil {
 		return protocol.BackupSnapshotItem{}, err
 	}
+	_ = os.Chmod(outPath, 0o600)
 	info, err := os.Stat(outPath)
 	if err != nil {
 		return protocol.BackupSnapshotItem{}, err
@@ -148,6 +149,7 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDownloadBackupFile(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
 	name := strings.TrimSpace(r.PathValue("name"))
 	if !isValidBackupFilename(name) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "非法的备份文件名")
@@ -165,6 +167,7 @@ func (s *Server) handleDownloadBackupFile(w http.ResponseWriter, r *http.Request
 	}
 	defer f.Close()
 
+	s.recordAudit(actor, "system.backup_download", "system", name, fmt.Sprintf("下载历史备份快照 %s", name))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, name))
 	w.WriteHeader(http.StatusOK)

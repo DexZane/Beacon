@@ -140,7 +140,11 @@ func validateCustomCSS(raw string) (string, bool) {
 	if len(raw) > maxCustomCSSLen {
 		return "", false
 	}
-	if strings.Contains(strings.ToLower(raw), "</style") {
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "</style") ||
+		strings.Contains(lower, "@import") ||
+		strings.Contains(lower, "expression(") ||
+		strings.Contains(lower, "javascript:") {
 		return "", false
 	}
 	return raw, true

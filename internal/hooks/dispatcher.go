@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"beacon/internal/netutil"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 )
@@ -77,7 +78,7 @@ type Dispatcher struct {
 func NewDispatcher(c *core.Store) *Dispatcher {
 	d := &Dispatcher{
 		core:        c,
-		client:      &http.Client{Timeout: 8 * time.Second},
+		client:      netutil.NewSafeHTTPClient(8 * time.Second),
 		maxAttempts: 3,
 		baseBackoff: 1 * time.Second,
 		queue:       make(chan dispatchJob, 256),

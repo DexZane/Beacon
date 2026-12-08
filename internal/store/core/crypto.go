@@ -113,6 +113,9 @@ func decryptSecret(key []byte, stored string) (string, error) {
 func (s *Store) encryptChannelConfig(cfg protocol.ChannelConfig) (protocol.ChannelConfig, error) {
 	out := cfg
 	var err error
+	if out.WebhookURL, err = encryptSecret(s.secretKey, out.WebhookURL); err != nil {
+		return out, err
+	}
 	if out.WebhookSecret, err = encryptSecret(s.secretKey, out.WebhookSecret); err != nil {
 		return out, err
 	}
@@ -128,6 +131,9 @@ func (s *Store) encryptChannelConfig(cfg protocol.ChannelConfig) (protocol.Chann
 func (s *Store) decryptChannelConfig(cfg protocol.ChannelConfig) (protocol.ChannelConfig, error) {
 	out := cfg
 	var err error
+	if out.WebhookURL, err = decryptSecret(s.secretKey, out.WebhookURL); err != nil {
+		return out, err
+	}
 	if out.WebhookSecret, err = decryptSecret(s.secretKey, out.WebhookSecret); err != nil {
 		return out, err
 	}

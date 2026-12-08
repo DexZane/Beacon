@@ -33,16 +33,17 @@ type savedState struct {
 }
 
 type sessionConfig struct {
-	WSURL       string
-	EnrollToken string
-	Name        string
-	Group       string
-	Tags        []string
-	Region      string
-	StatePath   string
-	DetectIP    bool
-	IPDetector  func(ctx context.Context) collector.PublicIPResult
-	Upgrader    *Upgrader
+	WSURL           string
+	EnrollToken     string
+	Name            string
+	Group           string
+	Tags            []string
+	Region          string
+	StatePath       string
+	DetectIP        bool
+	AllowOpsRestart bool
+	IPDetector      func(ctx context.Context) collector.PublicIPResult
+	Upgrader        *Upgrader
 }
 
 func normalizeArgs(args []string) []string {
@@ -91,6 +92,8 @@ func main() {
 	dockerSocket := flag.String("docker-socket", "/var/run/docker.sock", "Docker Unix Socket 路径")
 	servicesRaw := flag.String("services", "", "要观测存活状态的 systemd/OpenRC 服务列表（逗号分隔）")
 	enableThermal := flag.Bool("thermal", false, "启用 Linux 硬件温度传感器观测")
+	allowOpsRestart := flag.Bool("allow-ops-restart", false, "允许控制面通过受控指令远程重启系统服务（默认关闭）")
+	allowInsecureUpgrade := flag.Bool("allow-insecure-upgrade", false, "允许通过明文 HTTP 下载远程升级包（默认仅允许 HTTPS）")
 	flag.Parse()
 
 	if *showVersion {
@@ -117,6 +120,11 @@ func main() {
 		log.Fatalf("invalid server url: %v", err)
 	}
 
+	enrollTok := strings.TrimSpace(*enrollToken)
+	if enrollTok == "" {
+		enrollTok = strings.TrimSpace(os.Getenv("BEACON_ENROLL_TOKEN"))
+	}
+
 	col := collector.NewWithOptions(collector.Options{
 		NICInclude:         splitCSV(*nicIncludeRaw),
 		NICExclude:         splitCSV(*nicExcludeRaw),
@@ -132,16 +140,18 @@ func main() {
 	})
 
 	sessCfg := sessionConfig{
-		WSURL:       wsURL,
-		EnrollToken: strings.TrimSpace(*enrollToken),
-		Name:        hostName,
-		Group:       *group,
-		Tags:        tags,
-		Region:      *region,
-		StatePath:   *stateFile,
-		DetectIP:    *detectIP,
+		WSURL:           wsURL,
+		EnrollToken:     enrollTok,
+		Name:            hostName,
+		Group:           *group,
+		Tags:            tags,
+		Region:          *region,
+		StatePath:       *stateFile,
+		DetectIP:        *detectIP,
+		AllowOpsRestart: *allowOpsRestart,
 		Upgrader: &Upgrader{
-			PublicKey: strings.TrimSpace(*upgradePubKey),
+			PublicKey:         strings.TrimSpace(*upgradePubKey),
+			AllowInsecureHTTP: *allowInsecureUpgrade,
 		},
 	}
 
@@ -398,10 +408,11 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 				}
 				go func(r protocol.AgentOpsRequest) {
 					res := ops.Run(ctx, ops.Request{
-						ID:         r.ID,
-						Action:     r.Action,
-						Target:     r.Target,
-						TimeoutSec: r.TimeoutSec,
+						ID:           r.ID,
+						Action:       r.Action,
+						Target:       r.Target,
+						TimeoutSec:   r.TimeoutSec,
+						AllowRestart: cfg.AllowOpsRestart,
 					})
 					msg := protocol.AgentOpsResult{
 						Type:       "ops.res",

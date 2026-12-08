@@ -15,6 +15,7 @@ import (
 
 	"beacon/internal/api"
 	"beacon/internal/hub"
+	"beacon/internal/netutil"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
 	"beacon/internal/version"
@@ -55,12 +56,16 @@ func main() {
 	dataDir := flag.String("data", "./data", "SQLite data directory")
 	webDir := flag.String("web", "", "Optional external SPA directory override (defaults to embedded web/dist)")
 	trustedProxies := flag.String("trusted-proxies", "", "Comma-separated trusted reverse proxy CIDRs or IPs (e.g. 127.0.0.1/32,10.0.0.0/8)")
+	allowPrivateWebhooks := flag.Bool("allow-private-webhooks", false, "Allow outbound alert webhooks and event hooks to target private/loopback IPs")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
 
 	if *showVersion {
 		fmt.Println(version.String("beacon-server"))
 		return
+	}
+	if *allowPrivateWebhooks {
+		netutil.SetAllowPrivateWebhooks(true)
 	}
 
 	coreStore, err := core.Open(filepath.Join(*dataDir, "core.db"))
@@ -91,6 +96,7 @@ func main() {
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

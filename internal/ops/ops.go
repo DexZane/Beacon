@@ -18,10 +18,11 @@ var serviceNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,63}$`)
 
 // Request describes a whitelisted remote operational action.
 type Request struct {
-	ID         string
-	Action     string
-	Target     string
-	TimeoutSec int
+	ID           string
+	Action       string
+	Target       string
+	TimeoutSec   int
+	AllowRestart bool
 }
 
 // Result captures the output of an executed operational action.
@@ -64,6 +65,11 @@ func Run(ctx context.Context, req Request) Result {
 	}
 	if err := Validate(action, target); err != nil {
 		res.Error = err.Error()
+		res.DurationMs = time.Since(start).Milliseconds()
+		return res
+	}
+	if action == "service_restart" && !req.AllowRestart {
+		res.Error = "该节点未启用远程重启权限（需在 Agent 启动参数开启 -allow-ops-restart）"
 		res.DurationMs = time.Since(start).Milliseconds()
 		return res
 	}

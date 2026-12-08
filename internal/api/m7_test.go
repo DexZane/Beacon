@@ -189,6 +189,7 @@ func TestM7X1X2BrandAndExternalThemes(t *testing.T) {
 }
 
 func TestM7X3X4X5ExtAlertHooksAndReadOnlyTokens(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "1")
 	apiSrv, httpSrv, cookies, cleanup := setupAuthedTestServer(t)
 	defer cleanup()
 

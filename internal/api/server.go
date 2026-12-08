@@ -29,6 +29,7 @@ import (
 	"beacon/internal/hooks"
 	"beacon/internal/hub"
 	"beacon/internal/matcher"
+	"beacon/internal/netutil"
 	"beacon/internal/ops"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
@@ -252,10 +253,21 @@ func (s *Server) SetTrustedProxies(cidrs []string) error {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 管理端与所有写操作强制同源 Origin 校验（满足 beacon.md §6.4 安全基线）
+		// 全局安全响应头
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+
+		// 管理端与所有写操作强制同源校验与请求体大小上限（2 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 			if _, hasBearer := extractBearerToken(r); hasBearer {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "跨站写请求被拒绝（Sec-Fetch-Site 校验未通过）")
 				return
 			}
 			if !isSameOriginRequest(r) {
@@ -892,8 +904,18 @@ func (s *Server) handleUpgradeNode(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Version = strings.TrimSpace(body.Version)
 	body.URL = strings.TrimSpace(body.URL)
+	body.SHA256 = strings.ToLower(strings.TrimSpace(body.SHA256))
 	if body.Version == "" || body.URL == "" {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "version 与 url 必填")
+		return
+	}
+	parsedURL, parseErr := url.Parse(body.URL)
+	if parseErr != nil || parsedURL.Host == "" || (parsedURL.Scheme != "https" && !(netutil.AllowPrivateWebhooks() && parsedURL.Scheme == "http")) {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "升级包 URL 必须为合法 https:// 地址", "url")
+		return
+	}
+	if len(body.SHA256) != 64 {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "sha256 必须为 64 位十六进制校验和", "sha256")
 		return
 	}
 	err = s.hub.SendUpgrade(id, protocol.AgentUpgradeMessage{
@@ -1670,6 +1692,16 @@ func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	_, authed := s.currentActor(r)
+	if !authed && !s.hasValidBearerScope(r, scopeEventsRead) {
+		for i := range evs {
+			if evs[i].Status == "firing" {
+				evs[i].Message = "触发状态异常告警"
+			} else {
+				evs[i].Message = "告警已恢复正常"
+			}
+		}
+	}
 	writeOK(w, http.StatusOK, evs)
 }
 
@@ -1844,6 +1876,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(1 << 20)
 
 	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var hello protocol.AgentHello
@@ -1934,6 +1967,7 @@ func (s *Server) handleStreamWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(64 << 10)
 
 	client := s.hub.RegisterStream(conn, authed, sessionHash)
 	defer s.hub.UnregisterStream(client)

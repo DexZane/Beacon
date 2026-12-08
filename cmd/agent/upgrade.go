@@ -31,10 +31,11 @@ const defaultMaxUpgradeBytes int64 = 200 << 20 // 200 MiB
 
 // Upgrader downloads, verifies, and atomically replaces the agent executable.
 type Upgrader struct {
-	HTTPClient     *http.Client
-	PublicKey      string
-	ExecutablePath func() (string, error)
-	MaxBytes       int64
+	HTTPClient        *http.Client
+	PublicKey         string
+	ExecutablePath    func() (string, error)
+	MaxBytes          int64
+	AllowInsecureHTTP bool
 }
 
 func defaultExecutablePath() (string, error) {
@@ -54,8 +55,11 @@ func defaultExecutablePath() (string, error) {
 func (u *Upgrader) Apply(ctx context.Context, msg protocol.AgentUpgradeMessage) error {
 	targetURL := strings.TrimSpace(msg.URL)
 	parsed, err := url.Parse(targetURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || parsed.Host == "" {
 		return fmt.Errorf("invalid upgrade url: %q", msg.URL)
+	}
+	if parsed.Scheme != "https" && !(u.AllowInsecureHTTP && parsed.Scheme == "http") {
+		return fmt.Errorf("upgrade url must use https: %q", msg.URL)
 	}
 
 	expectedSHAHex := strings.ToLower(strings.TrimSpace(msg.SHA256))

@@ -40,6 +40,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      "X-Beacon-Request": "1",
       ...(init?.headers ?? {}),
     },
     ...init,

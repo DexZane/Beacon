@@ -50,7 +50,11 @@ func formatAlertText(ev protocol.AlertEvent) (subject string, body string) {
 }
 
 func (n *Notifier) Send(ctx context.Context, ch core.ChannelRecord, ev protocol.AlertEvent) error {
-	switch strings.ToLower(ch.Kind) {
+	kind := strings.ToLower(strings.TrimSpace(ch.Kind))
+	if IsPresetKind(kind) {
+		return SendPreset(ctx, n.client, kind, ch.Config, ev)
+	}
+	switch kind {
 	case "webhook":
 		return n.sendWebhook(ctx, ch.Config, ev)
 	case "telegram":

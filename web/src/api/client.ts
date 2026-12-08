@@ -153,6 +153,53 @@ export function upgradeNodeAgent(
   });
 }
 
+export function runNodeDiag(
+  nodeId: string,
+  req: { kind: string; target: string; timeout_ms?: number },
+): Promise<{
+  id: string;
+  kind: string;
+  target: string;
+  ok: boolean;
+  duration_ms: number;
+  output: string;
+  cert_days_left?: number | null;
+  error?: string;
+}> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}/diag`, {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
+}
+
+export async function downloadSystemBackup(): Promise<void> {
+  const res = await fetch("/api/v1/system/backup", {
+    method: "GET",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    let msg = `备份下载失败 (${res.status})`;
+    try {
+      const payload = (await res.json()) as ApiResponse<unknown>;
+      if (payload?.error?.message) msg = payload.error.message;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const d = new Date();
+  const dateStr = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `beacon-core-${dateStr}.db`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function batchPatchNodes(patch: {
   ids: string[];
   group?: string;

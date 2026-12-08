@@ -20,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"beacon/internal/collector"
+	"beacon/internal/diag"
 	"beacon/internal/probe"
 	"beacon/internal/protocol"
 	"beacon/internal/version"
@@ -85,6 +86,10 @@ func main() {
 	upgradePubKey := flag.String("upgrade-pubkey", UpgradePublicKey, "远程升级 Ed25519 公钥（hex 或 base64，可选）")
 	collectorsDir := flag.String("collectors-dir", "", "自定义指标采集目录（默认 <state目录>/collectors.d，未设置时回退 /etc/beacon/collectors.d）")
 	collectorsInterval := flag.Duration("collectors-interval", collector.DefaultExtInterval, "自定义指标采集最小间隔（默认 10s）")
+	enableDocker := flag.Bool("docker", false, "启用本地 Docker 容器原生状态观测")
+	dockerSocket := flag.String("docker-socket", "/var/run/docker.sock", "Docker Unix Socket 路径")
+	servicesRaw := flag.String("services", "", "要观测存活状态的 systemd/OpenRC 服务列表（逗号分隔）")
+	enableThermal := flag.Bool("thermal", false, "启用 Linux 硬件温度传感器观测")
 	flag.Parse()
 
 	if *showVersion {
@@ -117,6 +122,12 @@ func main() {
 		DiskExclude:        splitCSV(*diskExcludeRaw),
 		CollectorsDir:      resolveCollectorsDir(*collectorsDir, *stateFile),
 		CollectorsInterval: *collectorsInterval,
+		Native: collector.NativeOptions{
+			EnableDocker:  *enableDocker,
+			DockerSocket:  *dockerSocket,
+			Services:      splitCSV(*servicesRaw),
+			EnableThermal: *enableThermal,
+		},
 	})
 
 	sessCfg := sessionConfig{
@@ -345,6 +356,34 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 					log.Printf("agent upgrade to %s applied successfully", cmd.Version)
 					done <- errUpgradeRestart
 				}(msg)
+			case "diag.req":
+				var req protocol.AgentDiagRequest
+				if err := json.Unmarshal(raw, &req); err != nil {
+					continue
+				}
+				go func(r protocol.AgentDiagRequest) {
+					res := diag.Run(ctx, diag.Request{
+						ID:         r.ID,
+						Kind:       r.Kind,
+						Target:     r.Target,
+						TimeoutSec: r.TimeoutSec,
+					})
+					msg := protocol.AgentDiagResult{
+						Type:         "diag.res",
+						ID:           res.ID,
+						Kind:         res.Kind,
+						Target:       res.Target,
+						OK:           res.OK,
+						DurationMs:   res.DurationMs,
+						Output:       res.Output,
+						CertDaysLeft: res.CertDaysLeft,
+						Error:        res.Error,
+					}
+					writeMu.Lock()
+					_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+					_ = conn.WriteJSON(msg)
+					writeMu.Unlock()
+				}(req)
 			}
 		}
 	}()

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -67,6 +68,7 @@ type Hub struct {
 	streams           map[*StreamClient]struct{}
 	prevStatus        map[string]string
 	prevQuotaExceeded map[string]bool
+	pendingDiag       map[string]chan protocol.AgentDiagResult
 
 	cacheMu        sync.RWMutex
 	nodesCache     []protocol.NodeItem
@@ -96,6 +98,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		streams:           make(map[*StreamClient]struct{}),
 		prevStatus:        make(map[string]string),
 		prevQuotaExceeded: make(map[string]bool),
+		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
 		nodeByID:          make(map[string]protocol.NodeItem),
 		stopCh:            make(chan struct{}),
 	}
@@ -385,6 +388,53 @@ func (h *Hub) SendUpgrade(nodeID string, msg protocol.AgentUpgradeMessage) error
 	}
 	msg.Type = "agent.upgrade"
 	return ac.sendJSON(msg)
+}
+
+// RunNodeDiag dispatches an on-demand diagnostic command to an online agent and awaits its result.
+func (h *Hub) RunNodeDiag(ctx context.Context, nodeID string, req protocol.AgentDiagRequest) (protocol.AgentDiagResult, error) {
+	h.mu.Lock()
+	ac, ok := h.agents[nodeID]
+	if !ok {
+		h.mu.Unlock()
+		return protocol.AgentDiagResult{}, ErrAgentOffline
+	}
+	ch := make(chan protocol.AgentDiagResult, 1)
+	h.pendingDiag[req.ID] = ch
+	h.mu.Unlock()
+
+	defer func() {
+		h.mu.Lock()
+		delete(h.pendingDiag, req.ID)
+		h.mu.Unlock()
+	}()
+
+	req.Type = "diag.req"
+	if err := ac.sendJSON(req); err != nil {
+		return protocol.AgentDiagResult{}, err
+	}
+
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-ctx.Done():
+		return protocol.AgentDiagResult{}, ctx.Err()
+	}
+}
+
+// HandleDiagResult routes an agent's diag.res frame to its awaiting caller.
+func (h *Hub) HandleDiagResult(res protocol.AgentDiagResult) {
+	if res.ID == "" {
+		return
+	}
+	h.mu.RLock()
+	ch, ok := h.pendingDiag[res.ID]
+	h.mu.RUnlock()
+	if ok {
+		select {
+		case ch <- res:
+		default:
+		}
+	}
 }
 
 // HandleTelemetry 处理 Agent 上报的遥测与探测结果，并在内存中推进月度流量账本（每 30s 批量落库）。

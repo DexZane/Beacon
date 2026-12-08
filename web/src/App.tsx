@@ -7,9 +7,11 @@ import {
   deleteNode,
   loginAdmin,
   logoutAdmin,
+  patchNode,
   putNode,
   setupSystem,
 } from "./api/client";
+import type { NodeAssetExportItem } from "./components/BackupExportCard";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   ConsoleLayout,
@@ -19,7 +21,7 @@ import {
 } from "./components/ConsoleLayout";
 import { MinimalPublicView } from "./components/MinimalPublicView";
 import { useControlPlane } from "./hooks/useControlPlane";
-import type { NodePatch } from "./types/contract";
+import type { NodeItem, NodePatch } from "./types/contract";
 import { AlertingView } from "./views/AlertingView";
 import { FleetView } from "./views/FleetView";
 import { OverviewView, type OverviewTimeWindow } from "./views/OverviewView";
@@ -222,6 +224,65 @@ export default function App() {
       toast.error(err instanceof Error ? err.message : "保存节点配置失败");
       throw err;
     }
+  };
+
+  const handleRenewNode = async (node: NodeItem) => {
+    const cycleDays = node.billing_cycle && node.billing_cycle > 0 ? node.billing_cycle : 30;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const baseSec = node.expired_at && node.expired_at > nowSec ? node.expired_at : nowSec;
+    const nextExpired = baseSec + cycleDays * 86400;
+    try {
+      const updated = await patchNode(node.id, { expired_at: nextExpired });
+      cp.setNodes((prev) => prev.map((n) => (n.id === node.id ? updated : n)));
+      toast.success(`已为「${node.name}」续期 ${cycleDays} 天`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "续期更新失败");
+    }
+  };
+
+  const handleImportAssets = async (
+    items: NodeAssetExportItem[],
+  ): Promise<{ updated: number; skipped: number }> => {
+    let updated = 0;
+    let skipped = 0;
+    const updatedMap = new Map<string, NodeItem>();
+    for (const item of items) {
+      const target = cp.nodes.find(
+        (n) => n.id === item.id || (item.name && n.name === item.name),
+      );
+      if (!target) {
+        skipped++;
+        continue;
+      }
+      try {
+        const res = await patchNode(target.id, {
+          name: item.name || target.name,
+          group: item.group || target.group,
+          tags: item.tags,
+          region: item.region || target.region,
+          provider: item.provider,
+          remark: item.remark,
+          sort_order: item.sort_order,
+          traffic_limit: item.traffic_limit,
+          traffic_limit_type: item.traffic_limit_type,
+          traffic_reset_day: item.traffic_reset_day,
+          billing_cycle: item.billing_cycle,
+          price: item.price,
+          currency: item.currency,
+          expired_at: item.expired_at,
+          auto_renew: item.auto_renew,
+        });
+        updatedMap.set(res.id, res);
+        updated++;
+      } catch {
+        skipped++;
+      }
+    }
+    if (updatedMap.size > 0) {
+      cp.setNodes((prev) => prev.map((n) => updatedMap.get(n.id) ?? n));
+      toast.success(`已成功导入 ${updated} 台节点资产配置`);
+    }
+    return { updated, skipped };
   };
 
   const handleDeleteNode = async (nodeId: string) => {
@@ -486,6 +547,7 @@ export default function App() {
               onTimeWindowChange={setTimeWindow}
               onClearSearch={() => setSearchQuery("")}
               onSelectNode={setSelectedNodeId}
+              onRenewNode={handleRenewNode}
               onOpenCompare={() => handleOpenCompare()}
               onNavigateDomain={setDomain}
             />,
@@ -533,6 +595,7 @@ export default function App() {
               appVer={cp.appVer}
               site={cp.site}
               themes={cp.themes}
+              nodes={cp.nodes}
               groups={groups}
               allTags={allTags}
               probes={cp.probes}
@@ -544,6 +607,7 @@ export default function App() {
               onSiteChange={cp.setSite}
               onThemesChange={cp.setThemes}
               onEnrollTokenChange={cp.setActiveEnrollToken}
+              onImportAssets={handleImportAssets}
               onAuditsReplace={cp.replaceAudits}
               onAuditsAppend={cp.appendAudits}
             />,

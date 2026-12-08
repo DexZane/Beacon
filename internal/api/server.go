@@ -25,6 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"beacon/internal/alert"
+	"beacon/internal/diag"
 	"beacon/internal/hooks"
 	"beacon/internal/hub"
 	"beacon/internal/matcher"
@@ -414,6 +415,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.requireReadScope(scopeProbesRead, s.handleNodeProbes))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuthOrReadScope(scopeEventsRead, s.handleNodeTimeline))
@@ -450,6 +452,7 @@ func (s *Server) registerRoutes() {
 	// 审计日志、主题包、事件 Hook、API Token 与系统设置
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
+	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
 
 	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))
@@ -901,6 +904,76 @@ func (s *Server) handleUpgradeNode(w http.ResponseWriter, r *http.Request) {
 		"version": body.Version,
 		"status":  "dispatched",
 	})
+}
+
+func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil || node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	var body struct {
+		Kind       string `json:"kind"`
+		Target     string `json:"target"`
+		TimeoutSec int    `json:"timeout_sec"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	if err := diag.ValidateTarget(body.Kind, body.Target); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+		return
+	}
+	timeoutSec := body.TimeoutSec
+	if timeoutSec <= 0 || timeoutSec > 25 {
+		timeoutSec = 15
+	}
+	reqID := "diag-" + core.RandomHex(6)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec+3)*time.Second)
+	defer cancel()
+
+	res, err := s.hub.RunNodeDiag(ctx, id, protocol.AgentDiagRequest{
+		ID:         reqID,
+		Kind:       strings.ToLower(strings.TrimSpace(body.Kind)),
+		Target:     strings.TrimSpace(body.Target),
+		TimeoutSec: timeoutSec,
+	})
+	if errors.Is(err, hub.ErrAgentOffline) {
+		writeErr(w, http.StatusConflict, protocol.ErrConflict, "目标节点当前不在线，无法发起实时诊断")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusGatewayTimeout, protocol.ErrInternal, fmt.Sprintf("诊断超时或失败: %v", err))
+		return
+	}
+	s.recordAudit(actor, "node.diag", "node", id, fmt.Sprintf("在节点 %s 执行 %s 诊断 (%s)", node.Name, strings.ToUpper(res.Kind), res.Target))
+	writeOK(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSystemBackup(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	_ = s.hub.FlushDirty()
+	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("beacon-core-backup-%s.db", core.RandomHex(6)))
+	defer os.Remove(tmpFile)
+	if err := s.core.Backup(tmpFile); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, fmt.Sprintf("生成数据库快照失败: %v", err))
+		return
+	}
+	f, err := os.Open(tmpFile)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	defer f.Close()
+	fileName := fmt.Sprintf("beacon-core-%s.db", time.Now().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, fileName))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+	s.recordAudit(actor, "system.backup", "system", "core.db", "下载控制面 SQLite 在线备份快照")
 }
 
 func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
@@ -1377,18 +1450,18 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "渠道名称不能为空", "name")
 		return
 	}
-	switch body.Kind {
-	case "webhook":
+	switch {
+	case body.Kind == "webhook" || alert.IsPresetKind(body.Kind):
 		if strings.TrimSpace(body.Config.WebhookURL) == "" {
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "Webhook URL 不能为空", "webhook_url")
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "推送地址 / Key 不能为空", "webhook_url")
 			return
 		}
-	case "telegram":
+	case body.Kind == "telegram":
 		if strings.TrimSpace(body.Config.BotToken) == "" || strings.TrimSpace(body.Config.ChatID) == "" {
 			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "Telegram Bot Token 与 Chat ID 必填")
 			return
 		}
-	case "email":
+	case body.Kind == "email":
 		if strings.TrimSpace(body.Config.SMTPHost) == "" || strings.TrimSpace(body.Config.ToAddr) == "" {
 			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "SMTP 主机与收件人邮箱必填")
 			return
@@ -1422,7 +1495,7 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	body.Kind = strings.ToLower(strings.TrimSpace(body.Kind))
-	if body.Kind != "" && body.Kind != "webhook" && body.Kind != "telegram" && body.Kind != "email" {
+	if body.Kind != "" && body.Kind != "webhook" && body.Kind != "telegram" && body.Kind != "email" && !alert.IsPresetKind(body.Kind) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的通知渠道类型", "kind")
 		return
 	}
@@ -1668,14 +1741,16 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	var issuedToken string
 
 	if hello.NodeToken != "" {
-		n, err := s.core.FindNodeByToken(hello.NodeToken)
-		if err != nil || n == nil {
+		if n, err := s.core.FindNodeByToken(hello.NodeToken); err == nil && n != nil {
+			nodeID = n.ID
+			_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
+			s.hub.InvalidateNodesCache()
+		}
+	}
+	if nodeID == "" {
+		if !s.core.ValidateEnrollToken(hello.EnrollToken) {
 			return
 		}
-		nodeID = n.ID
-		_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
-		s.hub.InvalidateNodesCache()
-	} else if s.core.ValidateEnrollToken(hello.EnrollToken) {
 		n, rawToken, err := s.core.EnrollNode(hello, remoteIP)
 		if err != nil {
 			return
@@ -1694,8 +1769,6 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			"ipv4":      n.IPv4,
 			"ipv6":      n.IPv6,
 		})
-	} else {
-		return
 	}
 
 	_ = conn.WriteJSON(protocol.AgentWelcome{
@@ -1709,12 +1782,27 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		var rep protocol.TelemetryReport
-		if err := conn.ReadJSON(&rep); err != nil {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
 			return
 		}
-		if rep.Type == "telemetry.report" {
-			s.hub.HandleTelemetry(nodeID, rep)
+		var env struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			continue
+		}
+		switch env.Type {
+		case "telemetry.report":
+			var rep protocol.TelemetryReport
+			if err := json.Unmarshal(raw, &rep); err == nil {
+				s.hub.HandleTelemetry(nodeID, rep)
+			}
+		case "diag.res":
+			var res protocol.AgentDiagResult
+			if err := json.Unmarshal(raw, &res); err == nil {
+				s.hub.HandleDiagResult(res)
+			}
 		}
 	}
 }

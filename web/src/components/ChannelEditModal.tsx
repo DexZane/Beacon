@@ -64,7 +64,14 @@ export function ChannelEditModal({ channel, onClose, onSave }: ChannelEditModalP
     setSaving(true);
     try {
       const config: ChannelConfig = {};
-      if (channel.kind === "webhook") {
+      if (
+        channel.kind === "webhook" ||
+        channel.kind === "bark" ||
+        channel.kind === "feishu" ||
+        channel.kind === "dingtalk" ||
+        channel.kind === "wecom" ||
+        channel.kind === "serverchan"
+      ) {
         if (webhookUrl.trim()) config.webhook_url = webhookUrl.trim();
         if (webhookSecret.trim()) config.webhook_secret = webhookSecret.trim();
       } else if (channel.kind === "telegram") {
@@ -124,10 +131,15 @@ export function ChannelEditModal({ channel, onClose, onSave }: ChannelEditModalP
               敏感凭据（Secret / Bot Token / SMTP 密码）与未改动字段留空即可保留原加密配置。
             </div>
 
-            {channel?.kind === "webhook" && (
+            {(channel?.kind === "webhook" ||
+              channel?.kind === "bark" ||
+              channel?.kind === "feishu" ||
+              channel?.kind === "dingtalk" ||
+              channel?.kind === "wecom" ||
+              channel?.kind === "serverchan") && (
               <>
                 <label className="block space-y-1">
-                  <span className="text-muted-foreground">Webhook URL（留空保持不变）</span>
+                  <span className="text-muted-foreground">推送地址 / 密钥（留空保持不变）</span>
                   <Input
                     value={webhookUrl}
                     onChange={(e) => setWebhookUrl(e.target.value)}
@@ -135,16 +147,20 @@ export function ChannelEditModal({ channel, onClose, onSave }: ChannelEditModalP
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>
-                <label className="block space-y-1">
-                  <span className="text-muted-foreground">HMAC Secret（留空保持原密钥）</span>
-                  <Input
-                    type="password"
-                    value={webhookSecret}
-                    onChange={(e) => setWebhookSecret(e.target.value)}
-                    placeholder="••••••••（留空不修改）"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
+                {(channel.kind === "webhook" ||
+                  channel.kind === "feishu" ||
+                  channel.kind === "dingtalk") && (
+                  <label className="block space-y-1">
+                    <span className="text-muted-foreground">签名密钥 Secret（留空保持原密钥）</span>
+                    <Input
+                      type="password"
+                      value={webhookSecret}
+                      onChange={(e) => setWebhookSecret(e.target.value)}
+                      placeholder="••••••••（留空不修改）"
+                      className="h-8 bg-surface/60 font-mono-num text-xs"
+                    />
+                  </label>
+                )}
               </>
             )}
 

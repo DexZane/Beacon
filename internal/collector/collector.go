@@ -36,6 +36,7 @@ type Options struct {
 	DiskExclude        []string
 	CollectorsDir      string
 	CollectorsInterval time.Duration
+	Native             NativeOptions
 }
 
 type nicCounter struct {
@@ -51,6 +52,7 @@ type Collector struct {
 	nicExclude   []string
 	diskExclude  []string
 	extCollector *ExtCollector
+	nativeOpts   NativeOptions
 
 	lastNetIn  uint64
 	lastNetOut uint64
@@ -111,6 +113,7 @@ func NewWithOptions(opts Options) *Collector {
 		nicInclude:  normalizePatterns(opts.NICInclude),
 		nicExclude:  normalizePatterns(opts.NICExclude),
 		diskExclude: normalizePatterns(opts.DiskExclude),
+		nativeOpts:  opts.Native,
 		lastNICs:    make(map[string]nicCounter),
 		nowFn:       time.Now,
 		readNICs: func() ([]gnet.IOCountersStat, error) {
@@ -218,10 +221,18 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		uptimeSec = int64(up)
 	}
 
-	// 8. 自定义扩展指标采集（textfile JSON 与可执行脚本）
+	// 8. 自定义扩展指标与原生容器/服务/温度采集
 	var ext map[string]protocol.ExtMetric
 	if c.extCollector != nil {
 		ext = c.extCollector.Collect(ctx)
+	}
+	if nativeExt := CollectNativeExt(ctx, c.nativeOpts); len(nativeExt) > 0 {
+		if ext == nil {
+			ext = make(map[string]protocol.ExtMetric, len(nativeExt))
+		}
+		for k, v := range nativeExt {
+			ext[k] = v
+		}
 	}
 
 	return protocol.LiveSnapshot{

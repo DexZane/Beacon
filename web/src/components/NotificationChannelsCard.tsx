@@ -34,6 +34,56 @@ interface NotificationChannelsCardProps {
   ) => void;
 }
 
+const PRESET_CHANNEL_KINDS: ChannelKind[] = [
+  "bark",
+  "feishu",
+  "dingtalk",
+  "wecom",
+  "serverchan",
+];
+
+function isPresetKind(kind: ChannelKind): boolean {
+  return PRESET_CHANNEL_KINDS.includes(kind);
+}
+
+function channelField1Placeholder(kind: ChannelKind): string {
+  switch (kind) {
+    case "webhook":
+      return "https://hooks.example.com/...";
+    case "telegram":
+      return "Telegram Bot Token";
+    case "email":
+      return "SMTP 主机与端口 (如 smtp.qq.com:465)";
+    case "bark":
+      return "Bark URL 或 Device Key (如 https://api.day.app/<key>)";
+    case "feishu":
+      return "飞书自定义机器人 Webhook URL";
+    case "dingtalk":
+      return "钉钉自定义机器人 Webhook URL";
+    case "wecom":
+      return "企业微信群机器人 Webhook URL";
+    case "serverchan":
+      return "Server酱 SendKey 或完整推送 URL";
+  }
+}
+
+function channelField2Placeholder(kind: ChannelKind): string {
+  switch (kind) {
+    case "webhook":
+      return "HMAC 签名密钥 Secret (可选)";
+    case "telegram":
+      return "Telegram Chat ID";
+    case "email":
+      return "收件人邮箱 (多个逗号分隔)";
+    case "feishu":
+      return "飞书签名校验密钥 Secret (可选)";
+    case "dingtalk":
+      return "钉钉加签密钥 SEC... (可选)";
+    default:
+      return "";
+  }
+}
+
 export function NotificationChannelsCard({
   channels,
   onChannelsChange,
@@ -54,13 +104,18 @@ export function NotificationChannelsCard({
       return;
     }
     const cfg: ChannelConfig = {};
-    if (newChKind === "webhook") {
+    if (newChKind === "webhook" || isPresetKind(newChKind)) {
       if (!newChField1.trim()) {
-        toast.warning("请输入 Webhook URL");
+        toast.warning("请输入推送地址或密钥");
         return;
       }
       cfg.webhook_url = newChField1.trim();
-      if (newChField2.trim()) cfg.webhook_secret = newChField2.trim();
+      if (
+        (newChKind === "webhook" || newChKind === "feishu" || newChKind === "dingtalk") &&
+        newChField2.trim()
+      ) {
+        cfg.webhook_secret = newChField2.trim();
+      }
     } else if (newChKind === "telegram") {
       if (!newChField1.trim() || !newChField2.trim()) {
         toast.warning("请输入 Telegram Bot Token 与 Chat ID");
@@ -144,12 +199,19 @@ export function NotificationChannelsCard({
     }
   };
 
+  const showField2 =
+    newChKind === "webhook" ||
+    newChKind === "telegram" ||
+    newChKind === "email" ||
+    newChKind === "feishu" ||
+    newChKind === "dingtalk";
+
   return (
     <>
       <Card className="apple-card border-0 py-5">
         <CardContent className="space-y-4 px-5">
           <div className="flex items-center justify-between border-b border-border pb-3">
-            <h2 className="text-sm font-semibold">通知渠道 (Webhook / TG / SMTP)</h2>
+            <h2 className="text-sm font-semibold">通知渠道 (Webhook / TG / 国内推送 / SMTP)</h2>
             <span className="font-mono-num text-xs text-muted-foreground">{channels.length} 个</span>
           </div>
           <form
@@ -173,6 +235,11 @@ export function NotificationChannelsCard({
                 <SelectContent>
                   <SelectItem value="webhook">Webhook</SelectItem>
                   <SelectItem value="telegram">Telegram Bot</SelectItem>
+                  <SelectItem value="bark">Bark (iOS 推送)</SelectItem>
+                  <SelectItem value="feishu">飞书机器人</SelectItem>
+                  <SelectItem value="dingtalk">钉钉机器人</SelectItem>
+                  <SelectItem value="wecom">企业微信机器人</SelectItem>
+                  <SelectItem value="serverchan">Server酱</SelectItem>
                   <SelectItem value="email">SMTP 邮件</SelectItem>
                 </SelectContent>
               </Select>
@@ -180,27 +247,17 @@ export function NotificationChannelsCard({
             <Input
               value={newChField1}
               onChange={(e) => setNewChField1(e.target.value)}
-              placeholder={
-                newChKind === "webhook"
-                  ? "https://hooks.example.com/..."
-                  : newChKind === "telegram"
-                    ? "Telegram Bot Token"
-                    : "SMTP 主机与端口 (如 smtp.qq.com:465)"
-              }
+              placeholder={channelField1Placeholder(newChKind)}
               className="h-8 bg-card font-mono-num text-xs"
             />
-            <Input
-              value={newChField2}
-              onChange={(e) => setNewChField2(e.target.value)}
-              placeholder={
-                newChKind === "webhook"
-                  ? "HMAC 签名密钥 Secret (可选)"
-                  : newChKind === "telegram"
-                    ? "Telegram Chat ID"
-                    : "收件人邮箱 (多个逗号分隔)"
-              }
-              className="h-8 bg-card font-mono-num text-xs"
-            />
+            {showField2 && (
+              <Input
+                value={newChField2}
+                onChange={(e) => setNewChField2(e.target.value)}
+                placeholder={channelField2Placeholder(newChKind)}
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            )}
             {newChKind === "email" && (
               <Input
                 type="password"

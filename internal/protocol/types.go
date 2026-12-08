@@ -359,6 +359,26 @@ type AgentUpgradeMessage struct {
 	Signature string `json:"signature,omitempty"`
 }
 
+type AgentDiagRequest struct {
+	Type       string `json:"type"` // "diag.req"
+	ID         string `json:"id"`
+	Kind       string `json:"kind"` // dns | tcp | http | traceroute
+	Target     string `json:"target"`
+	TimeoutSec int    `json:"timeout_sec,omitempty"`
+}
+
+type AgentDiagResult struct {
+	Type         string `json:"type"` // "diag.res"
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Target       string `json:"target"`
+	OK           bool   `json:"ok"`
+	DurationMs   int64  `json:"duration_ms"`
+	Output       string `json:"output"`
+	CertDaysLeft *int   `json:"cert_days_left,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
 type AgentProbeResult struct {
 	TaskID    string  `json:"task_id"`
 	TS        int64   `json:"ts"`

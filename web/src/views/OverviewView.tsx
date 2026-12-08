@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { BillingSummaryCard } from "../components/BillingSummaryCard";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { formatBytes, formatDateTime, trafficTypeLabel } from "../utils/format";
 
@@ -40,6 +41,7 @@ interface OverviewViewProps {
   onTimeWindowChange: (w: OverviewTimeWindow) => void;
   onClearSearch: () => void;
   onSelectNode: (id: string) => void;
+  onRenewNode?: (node: NodeItem) => Promise<void>;
   onOpenCompare: () => void;
   onNavigateDomain: (domain: "fleet" | "alerting") => void;
 }
@@ -70,6 +72,7 @@ export function OverviewView({
   onTimeWindowChange,
   onClearSearch,
   onSelectNode,
+  onRenewNode,
   onOpenCompare,
   onNavigateDomain,
 }: OverviewViewProps) {
@@ -416,6 +419,13 @@ export function OverviewView({
           </CardContent>
         </Card>
       )}
+
+      {/* Billing & Traffic Exhaustion Forecast Overview */}
+      <BillingSummaryCard
+        nodes={nodes}
+        onSelectNode={onSelectNode}
+        onRenewNode={onRenewNode}
+      />
 
       {/* Main Content Split: Snapshot Table + Recent Events */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

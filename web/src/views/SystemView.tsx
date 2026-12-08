@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
+  DatabaseBackup,
   History,
   Key,
   KeyRound,
@@ -26,16 +27,22 @@ import {
 import { Switch } from "@/components/ui/switch";
 import {
   changeAdminPassword,
+  downloadSystemBackup,
   fetchInstallScript,
   patchSettings,
   rotateEnrollToken,
 } from "../api/client";
 import { ApiTokensCard } from "../components/ApiTokensCard";
 import { AuditLogPanel } from "../components/AuditLogPanel";
+import {
+  BackupExportCard,
+  type NodeAssetExportItem,
+} from "../components/BackupExportCard";
 import { BrandStyleCard } from "../components/BrandStyleCard";
 import { TagMultiSelect } from "../components/TagMultiSelect";
 import type {
   AuditLogItem,
+  NodeItem,
   ProbeTask,
   SiteSettings,
   ThemeInfo,
@@ -47,6 +54,7 @@ type SystemSection =
   | "branding"
   | "enroll"
   | "tokens"
+  | "backup"
   | "security"
   | "audit";
 
@@ -60,6 +68,7 @@ const SYSTEM_MENU: Array<{
   { id: "branding", label: "品牌与主题", desc: "Logo、主色与公开页主题", icon: Palette },
   { id: "enroll", label: "Agent 接入", desc: "一键安装命令与密钥轮换", icon: Terminal },
   { id: "tokens", label: "API Token", desc: "只读外部接口访问令牌", icon: Key },
+  { id: "backup", label: "备份与导入", desc: "数据库快照与资产配置", icon: DatabaseBackup },
   { id: "security", label: "安全与密码", desc: "管理员凭据与版本信息", icon: KeyRound },
   { id: "audit", label: "操作审计", desc: "不可变控制面审计日志", icon: History },
 ];
@@ -71,6 +80,7 @@ interface SystemViewProps {
   appVer: string;
   site: SiteSettings;
   themes: ThemeInfo[];
+  nodes: NodeItem[];
   groups: string[];
   allTags: string[];
   probes: ProbeTask[];
@@ -82,6 +92,9 @@ interface SystemViewProps {
   onSiteChange: (next: SiteSettings) => void;
   onThemesChange: (themes: ThemeInfo[]) => void;
   onEnrollTokenChange: (token: string) => void;
+  onImportAssets: (
+    items: NodeAssetExportItem[],
+  ) => Promise<{ updated: number; skipped: number }>;
   onAuditsReplace: (items: AuditLogItem[], nextCursor: number, hasMore: boolean) => void;
   onAuditsAppend: (items: AuditLogItem[], nextCursor: number, hasMore: boolean) => void;
 }
@@ -93,6 +106,7 @@ export function SystemView({
   appVer,
   site,
   themes,
+  nodes,
   groups,
   allTags,
   probes,
@@ -104,6 +118,7 @@ export function SystemView({
   onSiteChange,
   onThemesChange,
   onEnrollTokenChange,
+  onImportAssets,
   onAuditsReplace,
   onAuditsAppend,
 }: SystemViewProps) {
@@ -449,6 +464,21 @@ export function SystemView({
           )}
 
           {section === "tokens" && <ApiTokensCard />}
+
+          {section === "backup" && (
+            <BackupExportCard
+              nodes={nodes}
+              onDownloadBackup={async () => {
+                try {
+                  await downloadSystemBackup();
+                  toast.success("数据库在线快照已开始下载");
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "下载备份失败");
+                }
+              }}
+              onImportAssets={onImportAssets}
+            />
+          )}
 
           {section === "security" && (
             <Card className="apple-card border-0 py-5">

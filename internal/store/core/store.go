@@ -1667,11 +1667,18 @@ func DeriveChannelHint(kind string, cfg protocol.ChannelConfig) string {
 			return cfg.ToAddr
 		}
 		return cfg.SMTPHost
-	default: // webhook
-		if u, err := url.Parse(cfg.WebhookURL); err == nil && u.Host != "" {
+	default: // webhook & 国内推送模板 (bark / feishu / dingtalk / wecom / serverchan)
+		raw := strings.TrimSpace(cfg.WebhookURL)
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
 			return u.Scheme + "://" + u.Host + "/..."
 		}
-		return cfg.WebhookURL
+		if len(raw) > 8 {
+			return raw[:4] + "****" + raw[len(raw)-4:]
+		}
+		if raw != "" {
+			return "****"
+		}
+		return kind
 	}
 }
 

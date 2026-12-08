@@ -40,7 +40,9 @@ import {
   fetchNodeMetrics,
   fetchNodeProbes,
   fetchNodeTimeline,
+  runNodeDiag,
 } from "../api/client";
+import { computeTrafficForecast } from "../utils/forecast";
 import {
   formatBytes,
   formatDateTime,
@@ -52,7 +54,9 @@ import {
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
+import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
+import { NodeServicesCard } from "./NodeServicesCard";
 
 interface NodeDetailDrawerProps {
   node: NodeItem | null;
@@ -70,7 +74,7 @@ interface NodeDetailDrawerProps {
   onDeleteNode?: (nodeId: string) => void;
 }
 
-type DetailTab = "realtime" | "history" | "probes" | "policies" | "timeline";
+type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
 
 function operatorSymbol(op: string): string {
   switch (op) {
@@ -352,6 +356,11 @@ export function NodeDetailDrawer({
                     延迟探测 ({matchedProbes.length})
                   </TabsTrigger>
                   {!readOnly && (
+                    <TabsTrigger value="diag" className="py-3 text-sm">
+                      远程诊断
+                    </TabsTrigger>
+                  )}
+                  {!readOnly && (
                     <TabsTrigger value="policies" className="py-3 text-sm">
                       命中策略 ({matchedRules.length})
                     </TabsTrigger>
@@ -474,6 +483,31 @@ export function NodeDetailDrawer({
                           </span>
                         </div>
                       </div>
+                      {node.traffic_limit > 0 && (() => {
+                        const fc = computeTrafficForecast(
+                          node.quota_used,
+                          node.traffic_limit,
+                          node.traffic_reset_day || 1,
+                        );
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-3 py-1.5 font-mono-num text-xs">
+                            <span className="text-text-secondary">
+                              日均消耗 {formatBytes(fc.dailyAvgBytes)}/天 · 周期预计 {fc.projectedPct}%
+                            </span>
+                            {fc.daysUntilExhausted === 0 ? (
+                              <span className="font-semibold text-error">当月配额已用尽</span>
+                            ) : fc.willExceed && fc.daysUntilExhausted > 0 ? (
+                              <span className="font-semibold text-warning">
+                                预计约 {fc.daysUntilExhausted} 天后耗尽
+                              </span>
+                            ) : (
+                              <span className="text-success">
+                                周期剩余 {fc.daysRemaining} 天 · 配额充足
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </CardContent>
                   </Card>
 
@@ -539,6 +573,7 @@ export function NodeDetailDrawer({
                     );
                   })()}
 
+                  <NodeServicesCard ext={node.live.ext} />
                   <NodeExtMetricsCard ext={node.live.ext} />
 
                   <Card className="py-4 shadow-none">
@@ -776,6 +811,16 @@ export function NodeDetailDrawer({
                     </CardContent>
                   </Card>
                 </TabsContent>
+
+                {!readOnly && (
+                  <TabsContent value="diag" className="animate-beacon-enter mt-0">
+                    <NodeDiagPanel
+                      nodeId={node.id}
+                      online={node.status === "online" || node.status === "muted"}
+                      onRun={(req) => runNodeDiag(node.id, req)}
+                    />
+                  </TabsContent>
+                )}
 
                 {!readOnly && (
                   <TabsContent value="policies" className="animate-beacon-enter mt-0 space-y-4">

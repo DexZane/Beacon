@@ -45,7 +45,7 @@ export function AdminLoginView({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10 text-foreground">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-14 text-foreground">
       <div className="fixed right-4 top-4 flex items-center gap-2">
         <Button
           type="button"

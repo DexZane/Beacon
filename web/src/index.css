@@ -441,8 +441,48 @@ body {
   font-family: var(--font-sans);
   background-color: var(--bg);
   color: var(--fg);
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 639px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 767px) {
+  html[data-design="apple"] body {
+    background-attachment: scroll;
+  }
+}
+
+@media (max-width: 1023px) {
+  [data-sonner-toaster] {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom)) !important;
+  }
 }
 
 .font-mono-num {

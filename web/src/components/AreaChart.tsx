@@ -179,7 +179,7 @@ export function AreaChart({
         },
         {
           stroke: fgMuted,
-          size: 54,
+          size: width < 400 ? 44 : 54,
           grid: { stroke: gridStroke, width: 1 },
           ticks: { show: false },
           font: "10px ui-monospace, SF Mono, Menlo, monospace",
@@ -294,7 +294,7 @@ export function AreaChart({
       ) : (
         <div
           ref={plotWrapRef}
-          className="relative w-full"
+          className="relative w-full touch-pan-y"
           style={{ minHeight: height }}
           onMouseLeave={() => setHoverData(null)}
         />

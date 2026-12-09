@@ -147,20 +147,20 @@ export function MinimalPublicView({
   const isApple = resolvedDesign === "apple";
 
   return (
-    <div className="beacon-public-root min-h-screen bg-background text-foreground">
+    <div className="beacon-public-root min-h-dvh bg-background text-foreground">
       {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
       <header
         className={
           isApple
-            ? "sticky top-3 z-30 mx-auto max-w-6xl px-4 pt-3 sm:px-6"
+            ? "sticky top-3 z-30 mx-auto max-w-6xl px-3 pt-3 sm:px-6"
             : "apple-glass sticky top-0 z-30 border-b border-border"
         }
       >
         <div
           className={
             isApple
-              ? "apple-glass flex h-14 items-center justify-between gap-4 rounded-full border border-white/65 px-4 dark:border-white/15 sm:px-5"
-              : "mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6"
+              ? "apple-glass flex h-14 items-center justify-between gap-2 rounded-full border border-white/65 px-3.5 dark:border-white/15 sm:gap-4 sm:px-5"
+              : "mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6"
           }
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -468,7 +468,7 @@ export function MinimalPublicView({
         </section>
       </main>
 
-      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 text-xs text-muted-foreground sm:px-6">
+      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
         <span className="font-mono-num">
           © {site.site_name || "Beacon Status"} ·{" "}
           {summary.latestSeen > 0

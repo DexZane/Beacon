@@ -41,8 +41,8 @@ export function PublicFilterBar({
 
   if (isSpatial) {
     return (
-      <div className="spatial-light-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="spatial-light-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
           {allGroups.map((g) => {
             const active = selectedGroup === g;
             return (
@@ -50,7 +50,7 @@ export function PublicFilterBar({
                 key={g}
                 type="button"
                 onClick={() => onSelectGroup(g)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-all ${
+                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all ${
                   active
                     ? "spatial-mint-grad font-semibold shadow-xs"
                     : "bg-surface/70 text-muted-foreground hover:bg-surface hover:text-foreground"
@@ -61,7 +61,7 @@ export function PublicFilterBar({
             );
           })}
           {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-            <span className="ml-1 font-mono-num text-xs text-muted-foreground">
+            <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground">
               命中 {filteredCount}/{totalCount}
             </span>
           )}
@@ -72,7 +72,7 @@ export function PublicFilterBar({
               variant="ghost"
               onClick={copyScopedLink}
               title="复制当前分组独立公开状态页链接"
-              className="h-6 gap-1 rounded-full px-2 text-xs text-primary"
+              className="h-6 shrink-0 gap-1 rounded-full px-2 text-xs text-primary"
             >
               {copiedScope ? <Check className="size-3" /> : <Link2 className="size-3" />}
               <span>{copiedScope ? "已复制" : "分享链接"}</span>
@@ -87,7 +87,7 @@ export function PublicFilterBar({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="搜索节点、地区或标签..."
-            className="h-8 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground"
+            className="h-9 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
           />
           {searchQuery && (
             <button
@@ -105,8 +105,8 @@ export function PublicFilterBar({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+      <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
         {allGroups.map((g) => {
           const active = selectedGroup === g;
           return (
@@ -116,7 +116,7 @@ export function PublicFilterBar({
               size="xs"
               variant={active ? "secondary" : "outline"}
               onClick={() => onSelectGroup(g)}
-              className={`whitespace-nowrap rounded-lg px-3 text-xs ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 text-xs ${
                 active
                   ? "border-transparent bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
                   : "border-border bg-transparent text-text-secondary hover:bg-surface hover:text-foreground"
@@ -127,7 +127,7 @@ export function PublicFilterBar({
           );
         })}
         {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-          <span className="ml-1 whitespace-nowrap font-mono-num text-xs text-text-muted">
+          <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-text-muted">
             命中 {filteredCount}/{totalCount}
           </span>
         )}
@@ -138,7 +138,7 @@ export function PublicFilterBar({
             variant="ghost"
             onClick={copyScopedLink}
             title="复制当前分组独立公开状态页链接"
-            className="h-6 gap-1 rounded-full px-2 text-xs text-primary"
+            className="h-6 shrink-0 gap-1 rounded-full px-2 text-xs text-primary"
           >
             {copiedScope ? <Check className="size-3" /> : <Link2 className="size-3" />}
             <span>{copiedScope ? "已复制" : "分享链接"}</span>
@@ -153,7 +153,7 @@ export function PublicFilterBar({
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="搜索节点、地区或标签..."
-          className="h-8 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-7 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card"
+          className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-8 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
         />
         {searchQuery && (
           <button

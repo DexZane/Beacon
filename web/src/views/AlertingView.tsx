@@ -367,33 +367,35 @@ export function AlertingView({
 
       {/* 4-Tab Workspace */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
-          <TabsList className="underline-tabs h-auto gap-5 rounded-none border-0 bg-transparent p-0">
-            <TabsTrigger
-              value="events"
-              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
-            >
-              告警事件 ({events.length})
-            </TabsTrigger>
-            <TabsTrigger
-              value="rules"
-              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
-            >
-              告警规则 ({rules.length})
-            </TabsTrigger>
-            <TabsTrigger
-              value="channels"
-              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
-            >
-              通知渠道 ({channels.length})
-            </TabsTrigger>
-            <TabsTrigger
-              value="hooks"
-              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
-            >
-              Event Hook
-            </TabsTrigger>
-          </TabsList>
+        <div className="flex flex-col gap-3 border-b border-border lg:flex-row lg:items-center lg:justify-between">
+          <div className="overflow-x-auto no-scrollbar">
+            <TabsList className="underline-tabs h-auto w-max min-w-full justify-start gap-4 rounded-none border-0 bg-transparent p-0 sm:gap-5">
+              <TabsTrigger
+                value="events"
+                className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              >
+                告警事件 ({events.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="rules"
+                className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              >
+                告警规则 ({rules.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="channels"
+                className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              >
+                通知渠道 ({channels.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="hooks"
+                className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              >
+                Event Hook
+              </TabsTrigger>
+            </TabsList>
+          </div>
           <div className="flex items-center gap-2 pb-2">
             <Button
               type="button"
@@ -429,11 +431,100 @@ export function AlertingView({
           <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
             <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
               <CardTitle className="text-sm font-semibold">声明式告警规则</CardTitle>
-              <span className="text-xs text-muted-foreground">
+              <span className="hidden text-xs text-muted-foreground sm:inline">
                 支持 9 类指标（含到期预警与扩展指标 ext:*）与渠道路由
               </span>
             </CardHeader>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Card List */}
+            <div className="divide-y divide-border md:hidden">
+              {rules.length === 0 && (
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  暂无告警规则，请在上方创建阈值规则
+                </div>
+              )}
+              {rules.map((r) => (
+                <div key={r.id} className="space-y-2 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-semibold">{r.name}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Switch
+                        checked={r.enabled}
+                        onCheckedChange={async (checked) => {
+                          try {
+                            await toggleAlertRule(r.id, checked);
+                            onRulesChange((prev) =>
+                              prev.map((x) =>
+                                x.id === r.id ? { ...x, enabled: checked } : x,
+                              ),
+                            );
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "切换失败");
+                          }
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        title="编辑告警规则"
+                        onClick={() => setEditingRule(r)}
+                        className="text-muted-foreground hover:text-primary"
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        title="删除告警规则"
+                        onClick={() => setDeletingRule(r)}
+                        className="text-muted-foreground hover:text-error"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="bg-surface font-mono-num text-[11px] text-primary">
+                      {r.metric}{" "}
+                      {r.operator === "gt"
+                        ? ">"
+                        : r.operator === "lt"
+                          ? "<"
+                          : r.operator === "lte"
+                            ? "≤"
+                            : "≥"}{" "}
+                      {r.threshold}
+                    </Badge>
+                    <span className="font-mono-num text-muted-foreground">
+                      防抖 {r.duration_sec}s
+                      {r.probe_task_id
+                        ? ` · ${probeMap.get(r.probe_task_id) ?? r.probe_task_id}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span className="font-mono-num">
+                      {[
+                        r.selector.groups.length ? `分组:${r.selector.groups.join(",")}` : "",
+                        r.selector.tags.length ? `标签:${r.selector.tags.join(",")}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || "全部节点"}
+                    </span>
+                    <span>
+                      {!r.channel_ids || r.channel_ids.length === 0
+                        ? "全部渠道"
+                        : r.channel_ids.map((cid) => channelMap.get(cid) ?? cid).join(", ")}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-surface/60 hover:bg-surface/60">

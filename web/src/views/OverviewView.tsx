@@ -248,8 +248,8 @@ export function OverviewView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-full border border-border bg-card p-0.5">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5">
             {(["Live", "15m", "1h", "6h", "24h"] as OverviewTimeWindow[]).map((w) => {
               const selected = timeWindow === w;
               return (
@@ -257,7 +257,7 @@ export function OverviewView({
                   key={w}
                   type="button"
                   onClick={() => onTimeWindowChange(w)}
-                  className={`whitespace-nowrap rounded-full px-3 py-1 font-mono-num text-xs transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-mono-num text-xs transition-colors ${
                     selected
                       ? "bg-primary-container font-semibold text-on-primary-container"
                       : "text-muted-foreground hover:text-foreground"
@@ -463,7 +463,82 @@ export function OverviewView({
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+                {/* Mobile Compact Node Snapshot Cards */}
+                <div className="divide-y divide-border md:hidden">
+                  {searchFilteredNodes.map((n) => {
+                    const sp = statusPill(n.status);
+                    const ramPct =
+                      n.mem_total > 0
+                        ? Math.min(100, (n.live.ram_used / n.mem_total) * 100)
+                        : 0;
+                    const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+                    const unlimited = n.traffic_limit <= 0;
+
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => onSelectNode(n.id)}
+                        className="block w-full space-y-2 p-3.5 text-left transition-colors hover:bg-surface/70"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <RegionFlag region={n.region} size="sm" />
+                            <span className="truncate text-sm font-medium text-foreground">
+                              {n.name}
+                            </span>
+                            <AgentVersionBadge
+                              agentVersion={n.agent_version}
+                              serverVersion={serverVersion}
+                              compact
+                            />
+                          </div>
+                          <span
+                            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium ${sp.tone}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
+                            {sp.label}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
+                          <div>
+                            <div className="text-[11px] text-muted-foreground">
+                              CPU {n.live.cpu.toFixed(0)}%
+                            </div>
+                            <Progress value={Math.min(100, n.live.cpu)} className="mt-1 h-1" />
+                          </div>
+                          <div>
+                            <div className="text-[11px] text-muted-foreground">
+                              内存 {ramPct.toFixed(0)}%
+                            </div>
+                            <Progress value={ramPct} className="mt-1 h-1" />
+                          </div>
+                          <div className="text-right text-[11px]">
+                            <div className="text-foreground">↓ {formatBytes(n.live.net_in_bps, true)}</div>
+                            <div className="text-muted-foreground">↑ {formatBytes(n.live.net_out_bps, true)}</div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
+                          <span>
+                            {n.region || "默认区"}
+                            {n.group ? ` · ${n.group}` : ""}
+                          </span>
+                          <span>
+                            {unlimited
+                              ? `月用 ${formatBytes(periodUsed)}`
+                              : `${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${n.quota_pct.toFixed(0)}%)`}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Snapshot Table */}
+                <div className="hidden overflow-x-auto md:block">
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-surface/60 hover:bg-surface/60">
@@ -570,6 +645,7 @@ export function OverviewView({
                   </TableBody>
                 </Table>
               </div>
+              </>
             )}
           </CardContent>
         </Card>

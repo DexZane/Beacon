@@ -96,25 +96,25 @@ export function SystemView({
         onValueChange={(v) => setSection(v as SystemSection)}
         className="space-y-4"
       >
-        <div className="border-b border-border">
-          <TabsList className="underline-tabs h-auto gap-5 rounded-none border-0 bg-transparent p-0">
+        <div className="overflow-x-auto no-scrollbar border-b border-border">
+          <TabsList className="underline-tabs h-auto w-max min-w-full justify-start gap-5 rounded-none border-0 bg-transparent p-0">
             <TabsTrigger
               value="general"
-              className="gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              className="shrink-0 gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
             >
               <SlidersHorizontal className="size-3.5" />
               <span>常规与脱敏</span>
             </TabsTrigger>
             <TabsTrigger
               value="branding"
-              className="gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              className="shrink-0 gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
             >
               <Palette className="size-3.5" />
               <span>品牌与主题</span>
             </TabsTrigger>
             <TabsTrigger
               value="backup"
-              className="gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              className="shrink-0 gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
             >
               <DatabaseBackup className="size-3.5" />
               <span>备份与导入</span>

@@ -55,7 +55,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[28px] border border-border bg-[var(--md-sys-color-surface-container-high)] shadow-xl outline-none duration-200 data-[state=open]:animate-beacon-enter",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[22px] border border-border bg-[var(--md-sys-color-surface-container-high)] shadow-xl outline-none duration-200 data-[state=open]:animate-beacon-enter sm:w-[calc(100%-2rem)] sm:rounded-[28px]",
           className,
         )}
         {...props}
@@ -63,7 +63,7 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
-            className="absolute right-4 top-4 rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-surface-container hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute right-3.5 top-3.5 rounded-full p-2 text-muted-foreground transition-colors hover:bg-surface-container hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:right-4 sm:top-4 sm:p-1.5"
             aria-label="关闭"
           >
             <XIcon className="h-4 w-4" />
@@ -79,7 +79,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-header"
       className={cn(
-        "flex flex-col gap-1 border-b border-border px-5 py-4 pr-10",
+        "flex flex-col gap-1 border-b border-border px-4 py-3.5 pr-11 sm:px-5 sm:py-4 sm:pr-10",
         className,
       )}
       {...props}
@@ -92,7 +92,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5",
+        "flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3.5 sm:pb-3.5",
         className,
       )}
       {...props}

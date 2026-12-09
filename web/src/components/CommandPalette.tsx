@@ -303,7 +303,10 @@ export function CommandPalette({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="max-w-xl p-0">
+      <DialogContent
+        showCloseButton={false}
+        className="top-[10%] max-w-xl translate-y-0 p-0 sm:top-1/2 sm:-translate-y-1/2"
+      >
         <DialogTitle className="sr-only">全局命令面板</DialogTitle>
         <DialogDescription className="sr-only">
           搜索节点、切换视图或执行快捷操作

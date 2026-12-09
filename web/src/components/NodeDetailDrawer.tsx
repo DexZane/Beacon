@@ -262,7 +262,7 @@ export function NodeDetailDrawer({
           <>
             {/* 头部资产概要 */}
             <SheetHeader
-              className={`shrink-0 border-b border-border px-6 pt-5 pb-4 pr-12 ${
+              className={`shrink-0 border-b border-border px-4 pt-4 pb-3 pr-11 sm:px-6 sm:pt-5 sm:pb-4 sm:pr-12 ${
                 spatial ? "bg-white/[0.03]" : "bg-background"
               }`}
             >
@@ -395,35 +395,35 @@ export function NodeDetailDrawer({
               className="flex min-h-0 flex-1 flex-col gap-0"
             >
               <div
-                className={`shrink-0 border-b border-border px-6 ${
+                className={`shrink-0 overflow-x-auto no-scrollbar border-b border-border px-4 sm:px-6 ${
                   spatial ? "bg-white/[0.02]" : "bg-surface/60"
                 }`}
               >
                 <TabsList
                   variant="line"
-                  className="h-auto w-full justify-start gap-5 bg-transparent p-0"
+                  className="h-auto w-max min-w-full justify-start gap-4 bg-transparent p-0 sm:gap-5"
                 >
-                  <TabsTrigger value="realtime" className="py-3 text-sm">
+                  <TabsTrigger value="realtime" className="shrink-0 whitespace-nowrap py-3 text-sm">
                     实时与账本
                   </TabsTrigger>
-                  <TabsTrigger value="history" className="py-3 text-sm">
+                  <TabsTrigger value="history" className="shrink-0 whitespace-nowrap py-3 text-sm">
                     历史负载
                   </TabsTrigger>
-                  <TabsTrigger value="probes" className="py-3 text-sm">
+                  <TabsTrigger value="probes" className="shrink-0 whitespace-nowrap py-3 text-sm">
                     延迟探测 ({matchedProbes.length})
                   </TabsTrigger>
                   {!readOnly && (
-                    <TabsTrigger value="diag" className="py-3 text-sm">
+                    <TabsTrigger value="diag" className="shrink-0 whitespace-nowrap py-3 text-sm">
                       诊断与运维
                     </TabsTrigger>
                   )}
                   {!readOnly && (
-                    <TabsTrigger value="policies" className="py-3 text-sm">
+                    <TabsTrigger value="policies" className="shrink-0 whitespace-nowrap py-3 text-sm">
                       命中策略 ({matchedRules.length})
                     </TabsTrigger>
                   )}
                   {!readOnly && (
-                    <TabsTrigger value="timeline" className="py-3 text-sm">
+                    <TabsTrigger value="timeline" className="shrink-0 whitespace-nowrap py-3 text-sm">
                       事件时间线 ({timeline.length})
                     </TabsTrigger>
                   )}
@@ -431,7 +431,7 @@ export function NodeDetailDrawer({
               </div>
 
               <div
-                className={`flex-1 overflow-y-auto p-6 ${
+                className={`flex-1 overflow-y-auto p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 ${
                   spatial ? "bg-transparent" : "bg-surface/40"
                 }`}
               >

@@ -361,10 +361,10 @@ export function FleetView({
       </div>
 
       {/* Single-Row Dropdown Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Select value={fleetGroup} onValueChange={setFleetGroup}>
-            <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
               <span className="text-muted-foreground">分组:</span>
               <SelectValue />
             </SelectTrigger>
@@ -380,7 +380,7 @@ export function FleetView({
 
           {allTags.length > 0 && (
             <Select value={fleetTag} onValueChange={setFleetTag}>
-              <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+              <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
                 <span className="text-muted-foreground">标签:</span>
                 <SelectValue />
               </SelectTrigger>
@@ -399,7 +399,7 @@ export function FleetView({
             value={fleetStatus}
             onValueChange={(v) => setFleetStatus(v as typeof fleetStatus)}
           >
-            <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
               <span className="text-muted-foreground">状态:</span>
               <SelectValue />
             </SelectTrigger>
@@ -416,7 +416,7 @@ export function FleetView({
             value={fleetSort}
             onValueChange={(v) => setFleetSort(v as typeof fleetSort)}
           >
-            <SelectTrigger size="sm" className="h-8 w-auto min-w-[125px] rounded-full bg-card px-3 text-xs">
+            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[125px]">
               <span className="text-muted-foreground">排序:</span>
               <SelectValue />
             </SelectTrigger>
@@ -440,7 +440,7 @@ export function FleetView({
                 setFleetStatus("__all__");
                 setFleetSort("default");
               }}
-              className="h-8 whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              className="col-span-2 h-8 justify-self-start whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground sm:col-span-1"
             >
               <FilterX className="size-3.5" />
               <span>重置</span>
@@ -448,7 +448,7 @@ export function FleetView({
           )}
         </div>
 
-        <span className="font-mono-num text-xs text-muted-foreground">
+        <span className="self-end font-mono-num text-xs text-muted-foreground sm:self-auto">
           共 {filteredFleetNodes.length} 个节点
         </span>
       </div>
@@ -528,9 +528,225 @@ export function FleetView({
         </Card>
       )}
 
-      {/* Node Fleet Table */}
+      {/* Node Fleet Table & Mobile Cards */}
       <Card className="m3-outlined-card overflow-hidden py-0">
-        <div className="overflow-x-auto">
+        {/* Mobile Card List */}
+        <div className="divide-y divide-border md:hidden">
+          {filteredFleetNodes.length === 0 && (
+            <Empty className="py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Server className="size-4" />
+                </EmptyMedia>
+                <EmptyTitle className="text-sm">当前筛选条件下暂无节点</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    onClearSearch();
+                    setFleetGroup("__all__");
+                    setFleetTag("__all__");
+                    setFleetStatus("__all__");
+                  }}
+                >
+                  重置全部筛选
+                </Button>
+              </EmptyContent>
+            </Empty>
+          )}
+          {filteredFleetNodes.map((n) => {
+            const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
+            const isChecked = checkedIds.includes(n.id);
+            const isMuted = n.muted_until > nowUnix;
+            const isSynced = n.synced_version >= n.config_version;
+            const unlimited = n.traffic_limit <= 0;
+            const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+            const exp = formatExpiry(n.expired_at);
+            const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
+
+            return (
+              <div
+                key={n.id}
+                className={`space-y-2.5 p-3.5 ${isChecked ? "bg-primary/5" : ""}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <Checkbox
+                      checked={isChecked}
+                      className="mt-1"
+                      onCheckedChange={(checked) =>
+                        setCheckedIds((prev) =>
+                          checked ? [...prev, n.id] : prev.filter((x) => x !== n.id),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onSelectNode(n.id)}
+                      className="min-w-0 text-left"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                        <RegionFlag region={n.region} size="sm" />
+                        <span className="truncate">{n.name}</span>
+                        <AgentVersionBadge
+                          agentVersion={n.agent_version}
+                          serverVersion={serverVersion}
+                          compact
+                        />
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono-num text-[11px] text-muted-foreground">
+                        <OsIcon os={n.os} size="xs" />
+                        <span>
+                          {n.ipv4 || "--"} · {n.region || "默认区"}
+                          {n.provider ? ` · ${n.provider}` : ""}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Badge
+                      variant="secondary"
+                      className={`rounded-full text-[11px] ${
+                        isMuted
+                          ? "bg-surface-dim text-muted-foreground"
+                          : n.status === "online"
+                            ? "bg-success/10 text-success"
+                            : n.status === "grace"
+                              ? "bg-warning/10 text-warning"
+                              : "bg-error/10 text-error"
+                      }`}
+                    >
+                      <span className="mr-1 size-1.5 rounded-full bg-current" />
+                      {isMuted
+                        ? "已静默"
+                        : n.status === "online"
+                          ? "在线"
+                          : n.status === "grace"
+                            ? "宽限期"
+                            : "离线"}
+                    </Badge>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          title="节点操作"
+                          className="text-muted-foreground hover:text-primary"
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40 text-xs">
+                        <DropdownMenuItem onClick={() => onSelectNode(n.id)}>
+                          <Eye className="size-3.5" />
+                          <span>查看详情</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onEditNode(n.id)}>
+                          <Pencil className="size-3.5" />
+                          <span>编辑配置</span>
+                        </DropdownMenuItem>
+                        {nodes.length >= 2 && (
+                          <DropdownMenuItem onClick={() => onOpenCompare([n.id])}>
+                            <GitCompareArrows className="size-3.5" />
+                            <span>多节点对比</span>
+                          </DropdownMenuItem>
+                        )}
+                        {(n.status === "online" || n.status === "muted") && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={upgradingBatch}
+                              onClick={() => void handleBatchUpgrade([n.id])}
+                            >
+                              <ArrowUpCircle className="size-3.5" />
+                              <span>升级探针</span>
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 rounded-lg border border-border-subtle bg-surface/50 px-3 py-2 font-mono-num text-xs">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted-foreground">CPU</span>
+                      <span>{Math.round(n.live.cpu)}%</span>
+                    </div>
+                    <Progress value={Math.min(100, n.live.cpu)} className="h-1.5 bg-surface-container" />
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted-foreground">MEM</span>
+                      <span>{Math.round(ramPct)}%</span>
+                    </div>
+                    <Progress
+                      value={Math.min(100, ramPct)}
+                      className="h-1.5 bg-surface-container [&_[data-slot=progress-indicator]]:bg-success"
+                    />
+                  </div>
+                  <div className="flex flex-col justify-between text-right">
+                    <div>
+                      <div className="text-primary">↑ {formatBytes(n.live.net_out_bps, true)}</div>
+                      <div className="text-success">↓ {formatBytes(n.live.net_in_bps, true)}</div>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {unlimited
+                        ? `月流量 ${formatBytes(periodUsed)}`
+                        : `${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)}`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Badge variant="outline" className="rounded-sm bg-card px-1.5 py-0 text-[11px]">
+                      {n.group}
+                    </Badge>
+                    {n.tags.slice(0, 3).map((t) => (
+                      <Badge
+                        key={t}
+                        variant="secondary"
+                        className="rounded-sm bg-surface px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+                      >
+                        {t}
+                      </Badge>
+                    ))}
+                    {(priceText || exp.dateStr) && (
+                      <span className={`font-mono-num ${exp.urgent ? "text-warning" : "text-muted-foreground"}`}>
+                        {priceText ? `${priceText} ` : ""}
+                        {exp.dateStr ? `· ${exp.label}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <Badge
+                    variant="secondary"
+                    className={`font-mono-num text-[11px] ${
+                      isMuted
+                        ? "bg-surface-dim text-muted-foreground"
+                        : isSynced
+                          ? "bg-success/10 text-success"
+                          : "bg-warning/10 text-warning"
+                    }`}
+                  >
+                    {isMuted
+                      ? "已静默"
+                      : isSynced
+                        ? `v${n.synced_version}`
+                        : `待下发 v${n.config_version}`}
+                  </Badge>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow className="bg-surface/60 hover:bg-surface/60">

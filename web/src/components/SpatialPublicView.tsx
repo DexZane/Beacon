@@ -147,10 +147,10 @@ export function SpatialPublicView({
   const nowUnix = Math.floor(Date.now() / 1000);
 
   return (
-    <div className="beacon-public-root spatial-light-bg relative min-h-screen w-full overflow-x-hidden px-3 pb-12 pt-5 text-foreground sm:px-6">
+    <div className="beacon-public-root spatial-light-bg relative min-h-dvh w-full overflow-x-hidden px-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 text-foreground sm:px-6 sm:pb-12 sm:pt-5">
       {/* Top Floating Pill Bar (HAVEN Spatial Light style) */}
-      <header className="mx-auto mb-5 flex max-w-6xl flex-wrap items-center justify-center">
-        <div className="spatial-light-glass flex flex-wrap items-center justify-between gap-2 rounded-full px-3 py-1.5 sm:px-4">
+      <header className="mx-auto mb-4 flex max-w-6xl flex-wrap items-center justify-center sm:mb-5">
+        <div className="spatial-light-glass flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 sm:w-auto sm:rounded-full sm:px-4 sm:py-1.5">
           <div className="flex items-center gap-2 pr-2">
             <div className="grid size-8 place-items-center overflow-hidden rounded-full bg-card/90 shadow-xs">
               {isSafeLogoUrl(site.logo_url) && !logoFailed ? (
@@ -306,8 +306,8 @@ export function SpatialPublicView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-7">
-              <div className="spatial-light-card flex flex-col justify-between rounded-2xl p-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-7">
+              <div className="spatial-light-card col-span-2 flex flex-col justify-between rounded-2xl p-4 sm:col-span-1">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>在线节点</span>
                   <Server className="size-4 text-primary" />

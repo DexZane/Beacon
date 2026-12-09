@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -33,6 +34,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
@@ -123,6 +131,7 @@ export function ConsoleLayout({
   const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
 
   const pollUntilRestarted = async (targetVersion: string) => {
@@ -239,12 +248,12 @@ export function ConsoleLayout({
 
   return (
     <div
-      className="min-h-screen w-full bg-background text-foreground"
+      className="min-h-dvh w-full bg-background text-foreground"
       style={isApple ? { perspective: "1800px" } : undefined}
     >
       <div
         ref={stageRef}
-        className="flex min-h-screen w-full will-change-transform"
+        className="flex min-h-dvh w-full will-change-transform"
       >
       {/* Desktop Navigation Drawer (M3 Tonal or Apple Floating Liquid Glass) */}
       <aside
@@ -461,24 +470,38 @@ export function ConsoleLayout({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
         <header
-          className={`apple-glass sticky z-30 flex h-14 shrink-0 items-center justify-between gap-3 px-4 sm:px-6 ${
+          className={`apple-glass sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 ${
             isApple
-              ? "top-4 mx-4 mt-4 rounded-full border border-white/65 dark:border-white/15 sm:mx-6"
+              ? "top-3 mx-3 mt-3 rounded-full border border-white/65 dark:border-white/15 sm:top-4 sm:mx-6 sm:mt-4"
               : "top-0 border-b border-border"
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border lg:hidden">
               <BeaconLogo className="h-4 w-4" />
             </div>
-            <div className="flex items-center gap-1.5 whitespace-nowrap text-sm">
+            <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
               <span className="hidden text-muted-foreground sm:inline">观测台</span>
               <span className="hidden text-text-muted sm:inline">/</span>
-              <span className="font-semibold text-foreground">{currentNav.label}</span>
+              <span className="truncate font-semibold text-foreground">{currentNav.label}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {onOpenCommandPalette && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={onOpenCommandPalette}
+                className="h-9 w-9 rounded-full border-border bg-card sm:hidden"
+                title="搜索节点或命令"
+                aria-label="搜索节点或命令"
+              >
+                <Search className="h-4 w-4" />
+              </Button>
+            )}
+
             <div className="relative hidden w-48 sm:block md:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -500,7 +523,7 @@ export function ConsoleLayout({
 
             {/* Single WS Status Pill */}
             <div
-              className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-3 text-xs"
+              className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 text-xs sm:h-8 sm:px-3"
               title={wsConnected ? "WebSocket 实时推送正常" : "实时通道重连中"}
             >
               <span
@@ -519,7 +542,7 @@ export function ConsoleLayout({
                 variant="outline"
                 size="sm"
                 onClick={onCycleDesignPref}
-                className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
+                className="h-9 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs sm:h-8 sm:px-3"
                 title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / Apple 空间玻璃）`}
               >
                 <Layers className="h-3.5 w-3.5 text-primary" />
@@ -538,10 +561,11 @@ export function ConsoleLayout({
               variant="outline"
               size="icon"
               onClick={onToggleDark}
-              className="h-8 w-8 rounded-full border-border bg-card"
+              className="h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
               title={dark ? "切换浅色模式" : "切换暗色模式"}
+              aria-label={dark ? "切换浅色模式" : "切换暗色模式"}
             >
-              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {dark ? <Sun className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> : <Moon className="h-4 w-4 sm:h-3.5 sm:w-3.5" />}
             </Button>
 
             <Button
@@ -549,7 +573,7 @@ export function ConsoleLayout({
               variant="outline"
               size="icon"
               onClick={() => onNavigateSurface("public")}
-              className="h-8 w-8 rounded-full border-border bg-card lg:hidden"
+              className="hidden h-8 w-8 rounded-full border-border bg-card sm:inline-flex lg:hidden"
               title="查看公开状态页"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -559,39 +583,221 @@ export function ConsoleLayout({
               type="button"
               size="sm"
               onClick={() => onDomainChange("enroll")}
-              className="h-8 gap-1 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs font-medium text-on-primary hover:bg-primary-hover"
+              className="h-9 gap-1 whitespace-nowrap rounded-full bg-primary px-3 text-xs font-medium text-on-primary hover:bg-primary-hover sm:h-8 sm:px-3.5"
+              title="接入节点"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">接入节点</span>
             </Button>
           </div>
         </header>
 
-        {/* Mobile Bottom-of-Topbar Navigation */}
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-border bg-card px-3 py-2 lg:hidden">
-          {NAV_ITEMS.map((item) => {
-            const active = domain === item.id;
+        {/* Main Scroll Canvas */}
+        <main className="flex-1 p-3.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:p-6 lg:pb-6">
+          <div className="mx-auto max-w-[1600px]">{children}</div>
+        </main>
+
+        {/* Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="移动端主导航"
+          className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] lg:hidden ${
+            isApple
+              ? "apple-glass border-white/50 dark:border-white/15"
+              : "border-border bg-[var(--md-sys-color-surface-container)]"
+          }`}
+        >
+          {(["overview", "fleet", "probes", "alerting"] as const).map((id) => {
+            const item = NAV_ITEMS.find((n) => n.id === id)!;
+            const Icon = item.icon;
+            const active = domain === id;
+            const showFiringBadge = id === "alerting" && firingCount > 0;
             return (
               <button
-                key={item.id}
+                key={id}
                 type="button"
-                onClick={() => onDomainChange(item.id)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-primary-container text-on-primary-container font-semibold"
-                    : "text-muted-foreground hover:bg-surface hover:text-foreground"
-                }`}
+                onClick={() => onDomainChange(id)}
+                className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] transition-colors"
               >
-                {item.shortLabel}
+                <span
+                  className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                    active
+                      ? isApple
+                        ? "bg-white/90 text-primary shadow-xs dark:bg-white/15"
+                        : "bg-primary-container text-on-primary-container"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {showFiringBadge && (
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-error px-1 font-mono-num text-[10px] font-semibold text-white">
+                      {firingCount > 99 ? "99+" : firingCount}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={
+                    active
+                      ? "font-semibold text-foreground"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {item.shortLabel}
+                </span>
               </button>
             );
           })}
-        </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] transition-colors"
+          >
+            <span
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
+                  ? isApple
+                    ? "bg-white/90 text-primary shadow-xs dark:bg-white/15"
+                    : "bg-primary-container text-on-primary-container"
+                  : "text-muted-foreground"
+              }`}
+            >
+              <Menu className="h-4 w-4" />
+              {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
+                <span className="absolute right-2.5 top-1 h-2 w-2 rounded-full bg-primary" />
+              )}
+            </span>
+            <span
+              className={
+                (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
+                  ? "font-semibold text-foreground"
+                  : "text-muted-foreground"
+              }
+            >
+              更多
+            </span>
+          </button>
+        </nav>
 
-        {/* Main Scroll Canvas */}
-        <main className="flex-1 p-4 sm:p-6">
-          <div className="mx-auto max-w-[1600px]">{children}</div>
-        </main>
+        {/* Mobile More Navigation Sheet */}
+        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <SheetContent
+            side="bottom"
+            className="max-h-[85dvh] rounded-t-3xl border-t border-border p-0 pb-[max(1rem,env(safe-area-inset-bottom))]"
+          >
+            <SheetHeader className="border-b border-border px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-card ring-1 ring-border">
+                  <BeaconLogo className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 text-left">
+                  <SheetTitle className="truncate text-sm font-semibold">
+                    {site.site_name || "Beacon 观测台"}
+                  </SheetTitle>
+                  <SheetDescription className="font-mono-num text-xs">
+                    {adminUsername || "admin"} ·{" "}
+                    {appVer
+                      ? appVer.startsWith("v") || appVer === "dev"
+                        ? appVer
+                        : `v${appVer}`
+                      : "dev"}
+                  </SheetDescription>
+                </div>
+              </div>
+            </SheetHeader>
+
+            <div className="space-y-4 overflow-y-auto px-4 py-4">
+              {NAV_GROUPS.map((group) => {
+                const items = NAV_ITEMS.filter((i) => i.group === group);
+                return (
+                  <div key={group} className="space-y-1.5">
+                    <div className="px-1 text-xs font-medium text-text-muted">{group}</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {items.map((item) => {
+                        const Icon = item.icon;
+                        const active = domain === item.id;
+                        const badgeVal = getNavBadge(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              onDomainChange(item.id);
+                              setMobileNavOpen(false);
+                            }}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
+                              active
+                                ? "border-primary/40 bg-primary-container font-semibold text-on-primary-container"
+                                : "border-border bg-surface/60 text-foreground hover:bg-surface"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Icon className="h-4 w-4 shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {badgeVal !== null && (
+                              <Badge
+                                variant={
+                                  item.id === "alerting" && firingCount > 0
+                                    ? "destructive"
+                                    : "secondary"
+                                }
+                                className="h-5 rounded-full px-1.5 font-mono-num text-[11px]"
+                              >
+                                {badgeVal}
+                              </Badge>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="grid grid-cols-3 gap-2 border-t border-border pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    onNavigateSurface("public");
+                  }}
+                  className="h-9 gap-1.5 rounded-xl text-xs"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>公开页</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingUpdate}
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    void handleCheckUpdate();
+                  }}
+                  className="relative h-9 gap-1.5 rounded-xl text-xs"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                  <span>检查更新</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    onLogout();
+                  }}
+                  className="h-9 gap-1.5 rounded-xl border-error/30 text-xs text-error hover:bg-error/10"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>退出</span>
+                </Button>
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
       </div>
 
       <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>

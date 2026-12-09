@@ -244,7 +244,7 @@ export function ProbesView({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
+          <div className="inline-flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5">
             {(["all", "icmp", "tcp", "http"] as const).map((k) => (
               <Button
                 key={k}
@@ -252,7 +252,7 @@ export function ProbesView({
                 size="xs"
                 variant={probeKindFilter === k ? "secondary" : "ghost"}
                 onClick={() => setProbeKindFilter(k)}
-                className={`whitespace-nowrap rounded-full px-3 font-mono-num uppercase ${
+                className={`shrink-0 whitespace-nowrap rounded-full px-3 font-mono-num uppercase ${
                   probeKindFilter === k
                     ? "bg-primary-container font-semibold text-on-primary-container hover:bg-primary-container/90"
                     : "text-muted-foreground hover:text-foreground"
@@ -262,7 +262,7 @@ export function ProbesView({
               </Button>
             ))}
           </div>
-          <div className="relative w-44 sm:w-52">
+          <div className="relative flex-1 sm:w-52 sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={taskSearch}
@@ -295,11 +295,120 @@ export function ProbesView({
               {filteredProbes.length} 个任务
             </Badge>
           </div>
-          <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
+          <span className="hidden whitespace-nowrap font-mono-num text-xs text-muted-foreground sm:inline">
             点击任意行查看规则预览与延迟矩阵
           </span>
         </CardHeader>
-        <div className="overflow-x-auto">
+
+        {/* Mobile Card List */}
+        <div className="divide-y divide-border md:hidden">
+          {filteredProbes.length === 0 && (
+            <div className="py-10 text-center text-xs text-muted-foreground">
+              未找到匹配的探测任务
+            </div>
+          )}
+          {filteredProbes.map((p) => {
+            const matched = nodes.filter((n) => matchesSelector(n, p.selector));
+            const syncedCount = matched.filter(
+              (n) => n.synced_version >= n.config_version,
+            ).length;
+            const allSynced = matched.length === 0 || syncedCount === matched.length;
+            const isSelected = activeProbe?.id === p.id;
+            const selectorText =
+              [
+                p.selector.groups.length ? `分组: ${p.selector.groups.join(",")}` : "",
+                p.selector.tags.length ? `标签: ${p.selector.tags.join(",")}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "全部节点";
+
+            return (
+              <div
+                key={p.id}
+                onClick={() => setSelectedProbeId(p.id)}
+                className={`cursor-pointer space-y-2 p-3.5 text-xs ${isSelected ? "bg-primary/5" : ""}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={`size-1.5 shrink-0 rounded-full ${p.enabled ? "bg-success" : "bg-muted-foreground"}`}
+                    />
+                    <span className={`truncate text-sm font-semibold ${isSelected ? "text-primary" : ""}`}>
+                      {p.name}
+                    </span>
+                    <Badge
+                      variant="secondary"
+                      className={`shrink-0 rounded-sm font-mono-num text-[11px] uppercase ${
+                        p.kind === "http"
+                          ? "bg-success/10 text-success"
+                          : p.kind === "tcp"
+                            ? "bg-primary/10 text-primary"
+                            : "bg-warning/10 text-warning"
+                      }`}
+                    >
+                      {p.kind}
+                    </Badge>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <Switch
+                      checked={p.enabled}
+                      onCheckedChange={async (checked) => {
+                        try {
+                          await toggleProbe(p.id, checked);
+                          onProbesChange((prev) =>
+                            prev.map((x) => (x.id === p.id ? { ...x, enabled: checked } : x)),
+                          );
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "切换失败");
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      title="编辑探测任务"
+                      onClick={() => setEditingProbe(p)}
+                      className="text-muted-foreground hover:text-primary"
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      title="删除探测任务"
+                      onClick={() => setDeletingProbe(p)}
+                      className="text-muted-foreground hover:text-error"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-muted-foreground">
+                  <span className="truncate">{p.target}</span>
+                  <span className="shrink-0">{p.interval_sec}s / {p.timeout_ms}ms</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <code className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px]">
+                    {selectorText}
+                  </code>
+                  <Badge
+                    variant="secondary"
+                    className={`rounded-full font-mono-num text-[11px] ${
+                      allSynced ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
+                    }`}
+                  >
+                    {syncedCount}/{matched.length} {allSynced ? "已同步" : "待下发"}
+                  </Badge>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow className="bg-surface/60 hover:bg-surface/60">

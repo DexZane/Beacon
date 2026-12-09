@@ -34,9 +34,70 @@ export function AlertEventsTable({
             {events.length} 条记录
           </Badge>
         </div>
-        <span className="text-xs text-muted-foreground">按触发时间倒序排列</span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">按触发时间倒序排列</span>
       </CardHeader>
-      <Table>
+
+      {/* Mobile Card List */}
+      <div className="divide-y divide-border md:hidden">
+        {events.map((ev) => (
+          <div key={ev.id} className="space-y-2 p-3.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <Badge
+                variant="secondary"
+                className={`rounded-full font-mono-num text-xs ${
+                  ev.status === "firing"
+                    ? "bg-error/10 text-error"
+                    : "bg-success/10 text-success"
+                }`}
+              >
+                <span className="mr-1.5 size-1.5 rounded-full bg-current" />
+                {ev.status === "firing" ? "告警中" : "已恢复"}
+              </Badge>
+              <span className="font-mono-num text-text-muted">
+                {formatDateTime(ev.started_at)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-sm font-semibold">{ev.rule_name}</span>
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                onClick={() => onSelectNode(ev.node_id)}
+                className="h-auto px-0 text-xs"
+              >
+                {ev.node_name}
+              </Button>
+            </div>
+            <p className="text-text-secondary">{ev.message}</p>
+            {ev.status === "firing" && (
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onToggleMute(ev.node_id)}
+                >
+                  静默 2h
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onResolveEvent(ev.id)}
+                  className="text-primary"
+                >
+                  标记恢复
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden overflow-x-auto md:block">
+        <Table>
         <TableHeader>
           <TableRow className="bg-surface hover:bg-surface">
             <TableHead className="pl-4 text-xs text-text-secondary">状态</TableHead>
@@ -107,7 +168,8 @@ export function AlertEventsTable({
             </TableRow>
           ))}
         </TableBody>
-      </Table>
+        </Table>
+      </div>
     </Card>
   );
 }

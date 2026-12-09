@@ -8,6 +8,7 @@ import {
   Coins,
   Cpu,
   HardDrive,
+  Loader2,
   Network,
   Pencil,
   Radar,
@@ -121,6 +122,7 @@ export function NodeDetailDrawer({
   const [metricHistory, setMetricHistory] = useState<MetricPoint[]>([]);
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
+  const [loadingCharts, setLoadingCharts] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
@@ -167,13 +169,15 @@ export function NodeDetailDrawer({
       setMetricHistory([]);
       setProbeSeries([]);
       setRemoteTimeline(null);
+      setLoadingCharts(false);
       return;
     }
     let cancelled = false;
+    setLoadingCharts(true);
     const toTS = Math.floor(Date.now() / 1000);
     const fromTS = toTS - hours * 3600;
 
-    fetchNodeMetrics(node.id, fromTS, toTS)
+    const p1 = fetchNodeMetrics(node.id, fromTS, toTS)
       .then((pts) => {
         if (!cancelled) setMetricHistory(pts ?? []);
       })
@@ -181,13 +185,17 @@ export function NodeDetailDrawer({
         if (!cancelled) setMetricHistory([]);
       });
 
-    fetchNodeProbes(node.id, fromTS, toTS)
+    const p2 = fetchNodeProbes(node.id, fromTS, toTS)
       .then((series) => {
         if (!cancelled) setProbeSeries(series ?? []);
       })
       .catch(() => {
         if (!cancelled) setProbeSeries([]);
       });
+
+    Promise.all([p1, p2]).finally(() => {
+      if (!cancelled) setLoadingCharts(false);
+    });
 
     if (!readOnly) {
       fetchNodeTimeline(node.id, 50)
@@ -531,6 +539,7 @@ export function NodeDetailDrawer({
                       </div>
                       <Progress
                         value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : 14}
+                        variant="traffic"
                         className="h-2 bg-surface-container"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
@@ -669,21 +678,29 @@ export function NodeDetailDrawer({
                             </span>
                           </div>
                         </div>
-                        <div className="inline-flex items-center rounded border border-border bg-surface p-0.5">
-                          {([1, 4, 24] as const).map((h) => (
-                            <Button
-                              key={h}
-                              type="button"
-                              size="xs"
-                              variant={hours === h ? "outline" : "ghost"}
-                              onClick={() => setHours(h)}
-                              className={`font-mono-num ${
-                                hours === h ? "bg-card text-primary shadow-2xs" : ""
-                              }`}
-                            >
-                              {h}h
-                            </Button>
-                          ))}
+                        <div className="flex items-center gap-2">
+                          {loadingCharts && (
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <Loader2 className="size-3 animate-spin" />
+                              <span>加载中</span>
+                            </span>
+                          )}
+                          <div className="inline-flex items-center rounded border border-border bg-surface p-0.5">
+                            {([1, 4, 24] as const).map((h) => (
+                              <Button
+                                key={h}
+                                type="button"
+                                size="xs"
+                                variant={hours === h ? "outline" : "ghost"}
+                                onClick={() => setHours(h)}
+                                className={`font-mono-num ${
+                                  hours === h ? "bg-card text-primary shadow-2xs" : ""
+                                }`}
+                              >
+                                {h}h
+                              </Button>
+                            ))}
+                          </div>
                         </div>
                       </div>
                       <AreaChart
@@ -738,21 +755,29 @@ export function NodeDetailDrawer({
                             </Button>
                           ))}
                         </div>
-                        <div className="inline-flex rounded border border-border bg-surface p-0.5">
-                          {([1, 4, 24] as const).map((h) => (
-                            <Button
-                              key={h}
-                              type="button"
-                              size="xs"
-                              variant={hours === h ? "outline" : "ghost"}
-                              onClick={() => setHours(h)}
-                              className={`font-mono-num ${
-                                hours === h ? "bg-card text-primary shadow-2xs" : ""
-                              }`}
-                            >
-                              {h}h
-                            </Button>
-                          ))}
+                        <div className="flex items-center gap-2">
+                          {loadingCharts && (
+                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                              <Loader2 className="size-3 animate-spin" />
+                              <span>加载中</span>
+                            </span>
+                          )}
+                          <div className="inline-flex rounded border border-border bg-surface p-0.5">
+                            {([1, 4, 24] as const).map((h) => (
+                              <Button
+                                key={h}
+                                type="button"
+                                size="xs"
+                                variant={hours === h ? "outline" : "ghost"}
+                                onClick={() => setHours(h)}
+                                className={`font-mono-num ${
+                                  hours === h ? "bg-card text-primary shadow-2xs" : ""
+                                }`}
+                              >
+                                {h}h
+                              </Button>
+                            ))}
+                          </div>
                         </div>
                       </div>
 
@@ -820,21 +845,29 @@ export function NodeDetailDrawer({
                     <div className="text-xs text-text-secondary">
                       以下探测任务由标签/分组选择器自动匹配并下发至该节点
                     </div>
-                    <div className="inline-flex rounded border border-border bg-surface p-0.5">
-                      {([1, 4, 24] as const).map((h) => (
-                        <Button
-                          key={h}
-                          type="button"
-                          size="xs"
-                          variant={hours === h ? "outline" : "ghost"}
-                          onClick={() => setHours(h)}
-                          className={`font-mono-num ${
-                            hours === h ? "bg-card text-primary shadow-2xs" : ""
-                          }`}
-                        >
-                          {h}h
-                        </Button>
-                      ))}
+                    <div className="flex items-center gap-2">
+                      {loadingCharts && (
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <Loader2 className="size-3 animate-spin" />
+                          <span>加载中</span>
+                        </span>
+                      )}
+                      <div className="inline-flex rounded border border-border bg-surface p-0.5">
+                        {([1, 4, 24] as const).map((h) => (
+                          <Button
+                            key={h}
+                            type="button"
+                            size="xs"
+                            variant={hours === h ? "outline" : "ghost"}
+                            onClick={() => setHours(h)}
+                            className={`font-mono-num ${
+                              hours === h ? "bg-card text-primary shadow-2xs" : ""
+                            }`}
+                          >
+                            {h}h
+                          </Button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 

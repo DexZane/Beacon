@@ -714,14 +714,15 @@ export function FleetView({
                       <span className="text-muted-foreground">CPU</span>
                       <span>{Math.round(n.live.cpu)}%</span>
                     </div>
-                    <Progress value={Math.min(100, n.live.cpu)} className="h-1.5 bg-surface-container" />
+                    <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 bg-surface-container" />
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted-foreground">MEM</span>
                       <span>{Math.round(ramPct)}%</span>
                     </div>
                     <Progress
                       value={Math.min(100, ramPct)}
-                      className="h-1.5 bg-surface-container [&_[data-slot=progress-indicator]]:bg-success"
+                      variant="ram"
+                      className="h-1.5 bg-surface-container"
                     />
                   </div>
                   <div className="flex flex-col justify-between text-right">
@@ -853,9 +854,10 @@ export function FleetView({
                 return (
                   <TableRow
                     key={n.id}
-                    className={isChecked ? "bg-primary/5" : "hover:bg-surface/70"}
+                    onClick={() => onSelectNode(n.id)}
+                    className={`cursor-pointer transition-colors ${isChecked ? "bg-primary/5" : "hover:bg-surface/70"}`}
                   >
-                    <TableCell className="pl-4">
+                    <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
                       <Checkbox
                         checked={isChecked}
                         onCheckedChange={(checked) =>
@@ -866,11 +868,7 @@ export function FleetView({
                       />
                     </TableCell>
                     <TableCell>
-                      <button
-                        type="button"
-                        onClick={() => onSelectNode(n.id)}
-                        className="group text-left"
-                      >
+                      <div className="group text-left">
                         <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
                           <RegionFlag region={n.region} size="sm" />
                           <span>{n.name}</span>
@@ -906,7 +904,7 @@ export function FleetView({
                             {n.provider ? ` · ${n.provider}` : ""}
                           </span>
                         </div>
-                      </button>
+                      </div>
                     </TableCell>
                     <TableCell className="font-mono-num text-xs">
                       {priceText || exp.dateStr ? (
@@ -972,6 +970,7 @@ export function FleetView({
                           <span className="w-7 text-muted-foreground">CPU</span>
                           <Progress
                             value={Math.min(100, n.live.cpu)}
+                            variant="cpu"
                             className="h-1.5 flex-1 bg-surface-container"
                           />
                           <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
@@ -980,7 +979,8 @@ export function FleetView({
                           <span className="w-7 text-muted-foreground">MEM</span>
                           <Progress
                             value={Math.min(100, ramPct)}
-                            className="h-1.5 flex-1 bg-surface-container [&_[data-slot=progress-indicator]]:bg-success"
+                            variant="ram"
+                            className="h-1.5 flex-1 bg-surface-container"
                           />
                           <span className="w-8 text-right">{Math.round(ramPct)}%</span>
                         </div>
@@ -1006,6 +1006,7 @@ export function FleetView({
                           </div>
                           <Progress
                             value={Math.min(100, n.quota_pct)}
+                            variant="traffic"
                             className="h-1.5 bg-surface-container"
                           />
                           <div className="text-muted-foreground">
@@ -1014,7 +1015,7 @@ export function FleetView({
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="pr-4 text-right">
+                    <TableCell className="pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <div className="text-right">
                           <Badge

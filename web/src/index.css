@@ -666,6 +666,47 @@ html.dark .spatial-light-glass {
   overflow: visible;
 }
 
+/* Global accessible keyboard focus ring */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Public status page readability boost when custom image/video wallpaper is active */
+.beacon-public-root.has-media-bg .m3-outlined-card,
+.beacon-public-root.has-media-bg .apple-card,
+.beacon-public-root.has-media-bg .public-surface-bar {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 10px 30px -14px rgba(15, 23, 42, 0.22);
+}
+
+html.dark .beacon-public-root.has-media-bg .m3-outlined-card,
+html.dark .beacon-public-root.has-media-bg .apple-card,
+html.dark .beacon-public-root.has-media-bg .public-surface-bar {
+  background: rgba(18, 20, 26, 0.78);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px -14px rgba(0, 0, 0, 0.55);
+}
+
+.beacon-public-root.has-media-bg footer {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 12px 12px 0 0;
+}
+
+html.dark .beacon-public-root.has-media-bg footer {
+  background: rgba(18, 20, 26, 0.72);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-beacon-enter,
   .beacon-live-dot::after {

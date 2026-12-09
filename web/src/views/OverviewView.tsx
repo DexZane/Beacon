@@ -33,9 +33,9 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
-import { BillingSummaryCard } from "../components/BillingSummaryCard";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { RegionFlag } from "../components/RegionFlag";
+import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { computeBillingSummary } from "../utils/forecast";
 import {
@@ -97,6 +97,7 @@ export function OverviewView({
   onOpenCompare,
   onNavigateDomain,
 }: OverviewViewProps) {
+  const { t } = useI18n();
   const [histByNode, setHistByNode] = useState<Record<string, HistSummary>>({});
   const [loadingHist, setLoadingHist] = useState(false);
   const [billingDialogOpen, setBillingDialogOpen] = useState(false);
@@ -241,11 +242,11 @@ export function OverviewView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            基础设施总览
+            {t("overview.title")}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {timeWindow === "Live"
-              ? "实时遥测数据流 · 秒级状态同步"
+              ? t("overview.liveSub")
               : `窗口均值统计 · 过去 ${timeWindow}`}
           </p>
         </div>
@@ -286,7 +287,7 @@ export function OverviewView({
             className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
           >
             <GitCompareArrows className="h-3.5 w-3.5" />
-            <span>节点对比</span>
+            <span>{t("overview.compare")}</span>
           </Button>
         </div>
       </div>
@@ -296,7 +297,7 @@ export function OverviewView({
         <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">在线节点</span>
+              <span className="whitespace-nowrap">{t("overview.kpi.online")}</span>
               <Server className="h-4 w-4 shrink-0 text-muted-foreground" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
@@ -316,7 +317,7 @@ export function OverviewView({
                 }`}
               >
                 {metrics.offlineCount === 0
-                  ? "全网在线"
+                  ? t("overview.kpi.allOnline")
                   : `${metrics.offlineCount} 台离线`}
               </span>
               <button
@@ -338,7 +339,7 @@ export function OverviewView({
         <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">平均资源水位</span>
+              <span className="whitespace-nowrap">{t("overview.kpi.load")}</span>
               <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
@@ -348,9 +349,9 @@ export function OverviewView({
               <span className="whitespace-nowrap text-xs text-muted-foreground">CPU</span>
             </div>
             <div className="mt-2.5 space-y-1">
-              <Progress value={Math.min(100, metrics.avgCpu)} className="h-1.5" />
+              <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
               <div className="flex justify-between font-mono-num text-xs text-muted-foreground">
-                <span className="whitespace-nowrap">内存均值</span>
+                <span className="whitespace-nowrap">{t("overview.kpi.ramAvg")}</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
               </div>
             </div>
@@ -360,7 +361,7 @@ export function OverviewView({
         <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">全网聚合吞吐</span>
+              <span className="whitespace-nowrap">{t("overview.kpi.throughput")}</span>
               <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
                 {probes.length} 项探测
               </span>
@@ -389,7 +390,7 @@ export function OverviewView({
         >
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">资产价值与到期</span>
+              <span className="whitespace-nowrap">{t("overview.kpi.billing")}</span>
               {billingSummary.expiringSoon.length > 0 ? (
                 <span className="whitespace-nowrap rounded-full bg-error/10 px-2 py-0.5 text-[11px] font-medium text-error">
                   {billingSummary.expiringSoon.length} 台即将到期
@@ -419,14 +420,46 @@ export function OverviewView({
                   : `${billingSummary.trafficWarnings.length} 项流量预警`}
               </span>
               <span className="whitespace-nowrap font-medium text-primary">
-                查看明细 →
+                {t("overview.kpi.viewDetail")}
               </span>
             </div>
           </CardContent>
         </Card>
       </div>
 
-      <BillingSummaryCard nodes={nodes} onSelectNode={onSelectNode} />
+      {/* Compact single-line renewal / traffic warning strip */}
+      {(billingSummary.expiringSoon.length > 0 || billingSummary.trafficWarnings.length > 0) && (
+        <button
+          type="button"
+          onClick={() => setBillingDialogOpen(true)}
+          className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/8 px-4 py-2.5 text-left text-xs transition-colors hover:bg-warning/12"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            {billingSummary.expiringSoon.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-warning">
+                <CalendarClock className="size-3.5 shrink-0" />
+                <span>
+                  {billingSummary.expiringSoon.length} 台节点即将到期：{" "}
+                  {billingSummary.expiringSoon
+                    .slice(0, 3)
+                    .map((x) => x.node.name)
+                    .join("、")}
+                  {billingSummary.expiringSoon.length > 3 ? " 等" : ""}
+                </span>
+              </span>
+            )}
+            {billingSummary.trafficWarnings.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-error">
+                <Flame className="size-3.5 shrink-0" />
+                <span>{billingSummary.trafficWarnings.length} 台节点流量配额预警</span>
+              </span>
+            )}
+          </div>
+          <span className="shrink-0 font-medium text-primary">
+            {t("overview.kpi.viewDetail")}
+          </span>
+        </button>
+      )}
 
       {/* GPU Cluster Summary Strip (shown only when GPU nodes exist) */}
       {(() => {
@@ -480,7 +513,7 @@ export function OverviewView({
         <Card className="m3-outlined-card py-0 xl:col-span-8">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
             <div>
-              <CardTitle className="text-sm font-semibold">节点实时快照</CardTitle>
+              <CardTitle className="text-sm font-semibold">{t("overview.snapshot")}</CardTitle>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 展示 {searchFilteredNodes.length} 台主机运行与配额使用情况
               </p>
@@ -492,7 +525,7 @@ export function OverviewView({
               onClick={() => onNavigateDomain("fleet")}
               className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
             >
-              管理全部节点 →
+              {t("overview.manageAll")}
             </Button>
           </CardHeader>
           <CardContent className="p-0">
@@ -558,13 +591,13 @@ export function OverviewView({
                             <div className="text-[11px] text-muted-foreground">
                               CPU {n.live.cpu.toFixed(0)}%
                             </div>
-                            <Progress value={Math.min(100, n.live.cpu)} className="mt-1 h-1" />
+                            <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="mt-1 h-1" />
                           </div>
                           <div>
                             <div className="text-[11px] text-muted-foreground">
                               内存 {ramPct.toFixed(0)}%
                             </div>
-                            <Progress value={ramPct} className="mt-1 h-1" />
+                            <Progress value={ramPct} variant="ram" className="mt-1 h-1" />
                           </div>
                           <div className="text-right text-[11px]">
                             <div className="text-foreground">↓ {formatBytes(n.live.net_in_bps, true)}</div>
@@ -645,13 +678,13 @@ export function OverviewView({
                           <TableCell className="py-2.5 font-mono-num text-xs">
                             <div className="w-20 space-y-1">
                               <div>{n.live.cpu.toFixed(1)}%</div>
-                              <Progress value={Math.min(100, n.live.cpu)} className="h-1" />
+                              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
                             </div>
                           </TableCell>
                           <TableCell className="py-2.5 font-mono-num text-xs">
                             <div className="w-20 space-y-1">
                               <div>{ramPct.toFixed(1)}%</div>
-                              <Progress value={ramPct} className="h-1" />
+                              <Progress value={ramPct} variant="ram" className="h-1" />
                             </div>
                           </TableCell>
                           <TableCell className="whitespace-nowrap py-2.5 font-mono-num text-xs">
@@ -685,6 +718,7 @@ export function OverviewView({
                                 </div>
                                 <Progress
                                   value={Math.min(100, n.quota_pct)}
+                                  variant="traffic"
                                   className="h-1"
                                 />
                               </div>
@@ -704,7 +738,7 @@ export function OverviewView({
         {/* Recent Events Card */}
         <Card className="m3-outlined-card py-0 xl:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">最近事件流</CardTitle>
+            <CardTitle className="text-sm font-semibold">{t("overview.recentEvents")}</CardTitle>
             <Button
               type="button"
               variant="ghost"
@@ -712,14 +746,14 @@ export function OverviewView({
               onClick={() => onNavigateDomain("alerting")}
               className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
             >
-              全部事件 →
+              {t("overview.allEvents")}
             </Button>
           </CardHeader>
           <CardContent className="p-4">
             {recentEvents.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                 <CheckCircle2 className="h-7 w-7 text-success" />
-                <p className="text-sm font-medium text-foreground">暂无近期告警事件</p>
+                <p className="text-sm font-medium text-foreground">{t("overview.noEvents")}</p>
                 <p className="text-xs text-muted-foreground">
                   所有监控规则与探针指标均处于正常阈值内
                 </p>

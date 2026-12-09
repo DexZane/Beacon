@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import {
   Activity,
+  AlertTriangle,
   BellRing,
   Check,
   Copy,
@@ -138,7 +139,17 @@ export function ConsoleLayout({
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [showWsOfflineBanner, setShowWsOfflineBanner] = useState(false);
   const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
+
+  useEffect(() => {
+    if (wsConnected) {
+      setShowWsOfflineBanner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowWsOfflineBanner(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [wsConnected]);
 
   const pollUntilRestarted = async (targetVersion: string) => {
     await new Promise((r) => setTimeout(r, 1500));
@@ -201,66 +212,10 @@ export function ConsoleLayout({
 
   // Unified Console Layout (Material Design 3 or Apple visionOS Spatial Liquid Glass)
   const isApple = resolvedDesign === "apple";
-  const stageRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    if (!isApple) {
-      el.style.transform = "";
-      return;
-    }
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || window.innerWidth < 1024) {
-      el.style.transform = "";
-      return;
-    }
-
-    let targetX = 0;
-    let targetY = 0;
-    let curX = 0;
-    let curY = 0;
-    let rafId = 0;
-
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      targetX = (e.clientX / window.innerWidth - 0.5) * 2;
-      targetY = (e.clientY / window.innerHeight - 0.5) * 2;
-    };
-
-    const onLeave = () => {
-      targetX = 0;
-      targetY = 0;
-    };
-
-    const tick = () => {
-      curX += (targetX - curX) * 0.05;
-      curY += (targetY - curY) * 0.05;
-      el.style.transform = `rotateY(${(curX * 1.1).toFixed(3)}deg) rotateX(${(-curY * 0.85).toFixed(3)}deg) translate3d(${(-curX * 4).toFixed(2)}px, ${(-curY * 3).toFixed(2)}px, 0)`;
-      rafId = requestAnimationFrame(tick);
-    };
-
-    window.addEventListener("pointermove", onMove, { passive: true });
-    document.addEventListener("mouseleave", onLeave);
-    rafId = requestAnimationFrame(tick);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener("pointermove", onMove);
-      document.removeEventListener("mouseleave", onLeave);
-      el.style.transform = "";
-    };
-  }, [isApple]);
 
   return (
-    <div
-      className="min-h-dvh w-full bg-background text-foreground"
-      style={isApple ? { perspective: "1800px" } : undefined}
-    >
-      <div
-        ref={stageRef}
-        className="flex min-h-dvh w-full will-change-transform"
-      >
+    <div className="min-h-dvh w-full bg-background text-foreground">
+      <div className="flex min-h-dvh w-full">
       {/* Desktop Navigation Drawer (M3 Tonal or Apple Floating Liquid Glass) */}
       <aside
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
@@ -609,6 +564,24 @@ export function ConsoleLayout({
             </Button>
           </div>
         </header>
+
+        {showWsOfflineBanner && (
+          <div className="animate-beacon-enter mx-3 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2 text-xs text-warning sm:mx-6">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("topbar.ws.disconnectedBanner")}</span>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => window.location.reload()}
+              className="h-6 rounded-full border-warning/40 bg-card/80 px-2.5 text-[11px] text-warning hover:bg-warning/15"
+            >
+              {t("topbar.ws.reload")}
+            </Button>
+          </div>
+        )}
 
         {/* Main Scroll Canvas */}
         <main className="flex-1 p-3.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:p-6 lg:pb-6">

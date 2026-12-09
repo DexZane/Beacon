@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Sparkles, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, ChevronDown, Sparkles, X } from "lucide-react";
 import { isSafeLogoUrl } from "../hooks/usePublicBranding";
 import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
 
@@ -8,13 +8,14 @@ interface BecaMascotProps {
   dark: boolean;
   nodes: NodeItem[];
   events: AlertEvent[];
+  onSelectNode?: (id: string) => void;
 }
 
 type MascotMood = "normal" | "warning" | "offline" | "night";
 
 const COLLAPSE_KEY = "beacon.mascot.collapsed";
 
-export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
+export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMascotProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === "1";
@@ -25,6 +26,7 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
   const [bubbleOpen, setBubbleOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const lastAlertSigRef = useRef<string>("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -39,18 +41,40 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
     let online = 0;
     let offline = 0;
     let grace = 0;
+    const attentionNodes: NodeItem[] = [];
+    const firingNodeIds = new Set(
+      events.filter((e) => e.status === "firing").map((e) => e.node_id),
+    );
     for (const n of nodes) {
-      if (n.status === "offline") offline++;
-      else if (n.status === "grace") {
+      if (n.status === "offline") {
+        offline++;
+        attentionNodes.push(n);
+      } else if (n.status === "grace") {
         grace++;
         online++;
+        attentionNodes.push(n);
       } else {
         online++;
+        if (firingNodeIds.has(n.id)) {
+          attentionNodes.push(n);
+        }
       }
     }
     const firing = events.filter((e) => e.status === "firing").length;
-    return { online, offline, grace, firing, total: nodes.length };
+    return { online, offline, grace, firing, total: nodes.length, attentionNodes };
   }, [nodes, events]);
+
+  // Auto-open bubble once when a new offline node or firing alert appears
+  useEffect(() => {
+    if (collapsed) return;
+    const sig = stats.attentionNodes.map((n) => `${n.id}:${n.status}`).join(",");
+    if (sig && sig !== lastAlertSigRef.current) {
+      lastAlertSigRef.current = sig;
+      setBubbleOpen(true);
+    } else if (!sig) {
+      lastAlertSigRef.current = "";
+    }
+  }, [collapsed, stats.attentionNodes]);
 
   const mood: MascotMood = useMemo(() => {
     if (stats.offline > 0) return "offline";
@@ -102,7 +126,7 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
     offline: {
       label: "节点离线",
       dotClass: "bg-error",
-      defaultMsg: `检测到 ${stats.offline} 台节点离线，点击卡片查看详情`,
+      defaultMsg: `检测到 ${stats.offline} 台节点离线，点击下方直达详情`,
     },
     night: {
       label: "夜间值守",
@@ -136,6 +160,11 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
           <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
           <Sparkles className="size-3 text-primary" />
           <span>{mascotName}</span>
+          {stats.attentionNodes.length > 0 && (
+            <span className="rounded-full bg-error px-1.5 py-0.2 font-mono-num text-[10px] text-white">
+              {stats.attentionNodes.length}
+            </span>
+          )}
         </button>
       </div>
     );
@@ -144,7 +173,7 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
   return (
     <div className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5">
       {bubbleOpen && (
-        <div className="pointer-events-auto apple-glass w-64 rounded-2xl border border-border p-3 text-xs shadow-lg">
+        <div className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-foreground">
               <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
@@ -163,8 +192,33 @@ export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
             </button>
           </div>
           <p className="mt-1.5 leading-relaxed text-muted-foreground">
-            {site.mascot_greeting?.trim() || moodMeta.defaultMsg}
+            {mood === "normal" || mood === "night"
+              ? site.mascot_greeting?.trim() || moodMeta.defaultMsg
+              : moodMeta.defaultMsg}
           </p>
+          {onSelectNode && stats.attentionNodes.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
+              {stats.attentionNodes.slice(0, 3).map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    setBubbleOpen(false);
+                    onSelectNode(n.id);
+                  }}
+                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-card/80 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                >
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      n.status === "offline" ? "bg-error" : "bg-warning"
+                    }`}
+                  />
+                  <span className="truncate">{n.name}</span>
+                  <ArrowUpRight className="size-3 shrink-0 opacity-70" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

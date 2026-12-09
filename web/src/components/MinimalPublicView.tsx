@@ -157,9 +157,10 @@ export function MinimalPublicView({
   const recentEvents = useMemo(() => events.slice(0, 6), [events]);
 
   const isApple = resolvedDesign === "apple";
+  const hasMediaBg = Boolean(site.bg_type && site.bg_type !== "none" && site.bg_url);
 
   return (
-    <div className="beacon-public-root relative min-h-dvh bg-background text-foreground">
+    <div className={`beacon-public-root relative min-h-dvh bg-background text-foreground ${hasMediaBg ? "has-media-bg" : ""}`}>
       <PublicBackgroundLayer site={site} dark={dark} />
       {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
       <header
@@ -282,7 +283,7 @@ export function MinimalPublicView({
           </section>
         )}
         {/* Compact Single-Row Status Summary Bar */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+        <section className="public-surface-bar flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-xs font-medium">
               {allHealthy ? (
@@ -310,7 +311,7 @@ export function MinimalPublicView({
 
           <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs text-muted-foreground">
             <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
-              在线 <span className="font-semibold text-foreground">{summary.online}</span> /{" "}
+              {t("public.online")} <span className="font-semibold text-foreground">{summary.online}</span> /{" "}
               {nodes.length}
             </div>
             <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
@@ -319,10 +320,10 @@ export function MinimalPublicView({
             <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
               <Clock className="h-3.5 w-3.5 shrink-0" />
               <span>
-                同步:{" "}
+                {t("public.sync")}:{" "}
                 {summary.latestSeen > 0
                   ? formatDateTime(summary.latestSeen)
-                  : "等待探针上报"}
+                  : t("public.waiting")}
               </span>
             </div>
           </div>
@@ -374,12 +375,12 @@ export function MinimalPublicView({
                       : "bg-error text-error";
               const statusLabel =
                 n.status === "online"
-                  ? "在线"
+                  ? t("public.status.online")
                   : n.status === "grace"
-                    ? "波动"
+                    ? t("public.status.grace")
                     : n.status === "muted"
-                      ? "维护"
-                      : "离线";
+                      ? t("public.status.muted")
+                      : t("public.status.offline");
 
               return (
                 <Card
@@ -415,24 +416,24 @@ export function MinimalPublicView({
                     <div className="grid grid-cols-3 gap-2 rounded-md bg-surface/70 p-2.5 font-mono-num text-xs">
                       <div className="space-y-1">
                         <div className="flex justify-between text-muted-foreground">
-                          <span>CPU</span>
+                          <span>{t("public.cpu")}</span>
                           <span className="text-foreground">{n.live.cpu.toFixed(0)}%</span>
                         </div>
-                        <Progress value={Math.min(100, n.live.cpu)} className="h-1" />
+                        <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
                       </div>
                       <div className="space-y-1">
                         <div className="flex justify-between text-muted-foreground">
-                          <span>内存</span>
+                          <span>{t("public.ram")}</span>
                           <span className="text-foreground">{ramPct.toFixed(0)}%</span>
                         </div>
-                        <Progress value={ramPct} className="h-1" />
+                        <Progress value={ramPct} variant="ram" className="h-1" />
                       </div>
                       <div className="space-y-1">
                         <div className="flex justify-between text-muted-foreground">
-                          <span>磁盘</span>
+                          <span>{t("public.disk")}</span>
                           <span className="text-foreground">{diskPct.toFixed(0)}%</span>
                         </div>
-                        <Progress value={diskPct} className="h-1" />
+                        <Progress value={diskPct} variant="disk" className="h-1" />
                       </div>
                     </div>
 
@@ -456,30 +457,30 @@ export function MinimalPublicView({
                         ↓ {formatBytes(n.live.net_in_bps, true)} · ↑{" "}
                         {formatBytes(n.live.net_out_bps, true)}
                       </span>
-                      <span>在线 {formatUptime(n.live.uptime)}</span>
+                      <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
                     </div>
 
                     {/* Traffic Quota */}
                     <div className="border-t border-border pt-2.5 font-mono-num text-xs">
                       {unlimited ? (
                         <div className="flex items-center justify-between text-muted-foreground">
-                          <span>月度流量</span>
+                          <span>{t("public.monthlyTraffic")}</span>
                           <span className="text-foreground">
-                            {formatBytes(periodUsed)} / 不限
+                            {formatBytes(periodUsed)} / {t("public.unlimited")}
                           </span>
                         </div>
                       ) : (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-muted-foreground">
                             <span>
-                              配额 ({trafficTypeLabel(n.traffic_limit_type)})
+                              {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
                             </span>
                             <span className="text-foreground">
                               {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} (
                               {n.quota_pct.toFixed(0)}%)
                             </span>
                           </div>
-                          <Progress value={Math.min(100, n.quota_pct)} className="h-1" />
+                          <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1" />
                         </div>
                       )}
                     </div>
@@ -493,12 +494,12 @@ export function MinimalPublicView({
 
         {/* Recent Incidents Section */}
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-foreground">近期事件通告</h2>
+          <h2 className="text-sm font-semibold text-foreground">{t("public.recentEvents")}</h2>
           {recentEvents.length === 0 ? (
             <Card className="apple-card border-0">
               <CardContent className="flex items-center gap-2.5 px-4 py-4 text-xs text-muted-foreground">
                 <CheckCircle2 className="h-4 w-4 text-success" />
-                <span>近期暂无告警或故障中断记录</span>
+                <span>{t("public.noEvents")}</span>
               </CardContent>
             </Card>
           ) : (
@@ -540,8 +541,8 @@ export function MinimalPublicView({
         <span className="font-mono-num">
           © {site.site_name || "Beacon Status"} ·{" "}
           {summary.latestSeen > 0
-            ? `持续更新于 ${formatDateTime(summary.latestSeen)}`
-            : "等待探针上报"}
+            ? `${t("public.sync")} ${formatDateTime(summary.latestSeen)}`
+            : t("public.waiting")}
         </span>
         <div className="flex flex-wrap items-center gap-3">
           {(site.custom_links ?? []).map((lnk, idx) => (
@@ -555,10 +556,10 @@ export function MinimalPublicView({
               {lnk.label}
             </a>
           ))}
-          <span>实时状态监测 · 多节点观测</span>
+          <span>{t("public.footerTagline")}</span>
         </div>
       </footer>
-      <BecaMascot site={site} dark={dark} nodes={nodes} events={events} />
+      <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
     </div>
   );
 }

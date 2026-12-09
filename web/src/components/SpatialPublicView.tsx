@@ -14,6 +14,15 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
@@ -361,31 +370,44 @@ export function SpatialPublicView({
           )}
 
           {nodes.length === 0 ? (
-            <div className="spatial-light-card rounded-2xl px-6 py-14 text-center">
-              <Activity className="mx-auto mb-2 size-6 text-muted-foreground" />
-              <div className="text-sm font-semibold text-foreground">暂无已接入节点</div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                控制面已就绪，运行{" "}
-                <code className="rounded bg-surface px-1.5 py-0.5 font-mono-num">
-                  beacon-agent enroll
-                </code>{" "}
-                后节点将实时出现在此空间看板。
-              </p>
-            </div>
+            <Empty className="spatial-light-card rounded-2xl px-6 py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Activity className="size-5" />
+                </EmptyMedia>
+                <EmptyTitle className="text-sm">暂无已接入节点</EmptyTitle>
+                <EmptyDescription className="text-xs">
+                  控制面已就绪，运行{" "}
+                  <code className="rounded bg-surface px-1.5 py-0.5 font-mono-num">
+                    beacon-agent enroll
+                  </code>{" "}
+                  后节点将实时出现在此空间看板。
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : filteredNodes.length === 0 ? (
-            <div className="spatial-light-card rounded-2xl px-6 py-12 text-center text-xs text-muted-foreground">
-              <div>当前筛选条件下没有匹配的节点</div>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectGroup("__all__");
-                  onSearchChange("");
-                }}
-                className="mt-3 rounded-full border border-border bg-card px-3 py-1 font-medium text-foreground hover:bg-surface"
-              >
-                清空筛选
-              </button>
-            </div>
+            <Empty className="spatial-light-card rounded-2xl px-6 py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Server className="size-5" />
+                </EmptyMedia>
+                <EmptyTitle className="text-sm">当前筛选条件下没有匹配的节点</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    onSelectGroup("__all__");
+                    onSearchChange("");
+                  }}
+                  className="rounded-full"
+                >
+                  清空筛选
+                </Button>
+              </EmptyContent>
+            </Empty>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {filteredNodes.map((node) => {

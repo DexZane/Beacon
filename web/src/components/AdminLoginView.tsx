@@ -1,8 +1,11 @@
 import { useState } from "react";
-import { ArrowLeft, Loader2, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { BeaconLogo } from "./BeaconLogo";
 
 interface AdminLoginViewProps {
@@ -81,12 +84,12 @@ export function AdminLoginView({
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <label
+                <Label
                   htmlFor="beacon-username"
-                  className="block text-xs font-medium text-muted-foreground"
+                  className="text-xs font-medium text-muted-foreground"
                 >
                   管理员账号
-                </label>
+                </Label>
                 <Input
                   id="beacon-username"
                   type="text"
@@ -99,12 +102,12 @@ export function AdminLoginView({
               </div>
 
               <div className="space-y-1.5">
-                <label
+                <Label
                   htmlFor="beacon-password"
-                  className="block text-xs font-medium text-muted-foreground"
+                  className="text-xs font-medium text-muted-foreground"
                 >
                   访问密码
-                </label>
+                </Label>
                 <Input
                   id="beacon-password"
                   type="password"
@@ -117,9 +120,14 @@ export function AdminLoginView({
               </div>
 
               {error && (
-                <div className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
-                  {error}
-                </div>
+                <Alert
+                  variant="destructive"
+                  className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+                >
+                  <AlertDescription className="text-xs text-error">
+                    {error}
+                  </AlertDescription>
+                </Alert>
               )}
 
               <Button
@@ -128,7 +136,7 @@ export function AdminLoginView({
                 className="w-full bg-primary text-on-primary hover:bg-primary-hover"
               >
                 {submitting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Spinner className="size-3.5" />
                 ) : (
                   <Lock className="size-3.5" />
                 )}

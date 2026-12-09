@@ -21,7 +21,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
+import { OsIcon } from "./OsIcon";
 import { PRESET_REGIONS, RegionFlag } from "./RegionFlag";
+
+const PRESET_REGION_CODES = new Set<string>(PRESET_REGIONS.map((r) => r.code));
 
 interface NodeEditModalProps {
   node: NodeItem | null;
@@ -52,6 +55,7 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
 
   const [name, setName] = useState("");
   const [region, setRegion] = useState("");
+  const [customRegionMode, setCustomRegionMode] = useState(false);
   const [provider, setProvider] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [remark, setRemark] = useState("");
@@ -77,7 +81,12 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
   useEffect(() => {
     if (!node) return;
     setName(node.name);
-    setRegion(node.region || "");
+    const rawRegion = (node.region || "").trim();
+    const upperRegion = rawRegion.toUpperCase() === "UK" ? "GB" : rawRegion.toUpperCase();
+    setRegion(rawRegion);
+    setCustomRegionMode(
+      Boolean(rawRegion) && upperRegion !== "LOCAL" && !PRESET_REGION_CODES.has(upperRegion),
+    );
     setProvider(node.provider || "");
     setSortOrder(String(node.sort_order ?? 0));
     setRemark(node.remark || "");
@@ -172,8 +181,11 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>编辑节点配置 · {node?.name}</DialogTitle>
-          <DialogDescription className="font-mono-num">
-            {node?.ipv4 || "--"} · {node?.os} ({node?.arch})
+          <DialogDescription className="flex items-center gap-1.5 font-mono-num">
+            <OsIcon os={node?.os} size="xs" />
+            <span>
+              {node?.ipv4 || "--"} · {node?.os} ({node?.arch})
+            </span>
           </DialogDescription>
         </DialogHeader>
 
@@ -205,35 +217,76 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                 </label>
                 <div className="space-y-1.5">
                   <span className="text-muted-foreground">地区代号</span>
-                  <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
-                      <RegionFlag region={region} size="sm" />
-                    </div>
-                    <Input
-                      value={region}
-                      onChange={(e) => setRegion(e.target.value)}
-                      placeholder="如: HK / JP / US / SG"
-                      className="h-8 bg-surface/60 font-mono-num text-xs"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {PRESET_REGIONS.slice(0, 8).map((r) => (
-                      <button
-                        key={r.code}
-                        type="button"
-                        onClick={() => setRegion(r.code)}
-                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono-num text-[11px] transition-colors ${
-                          region.trim().toUpperCase() === r.code
-                            ? "border-primary/50 bg-primary/10 text-primary"
-                            : "border-border bg-surface/60 text-muted-foreground hover:text-foreground"
-                        }`}
-                        title={r.label}
-                      >
-                        <RegionFlag region={r.code} size="xs" />
-                        <span>{r.code}</span>
-                      </button>
-                    ))}
-                  </div>
+                  {(() => {
+                    const trimmed = region.trim();
+                    const upper = trimmed.toUpperCase() === "UK" ? "GB" : trimmed.toUpperCase();
+                    const selectVal = customRegionMode
+                      ? "__custom__"
+                      : !trimmed || upper === "LOCAL"
+                        ? "__local__"
+                        : PRESET_REGION_CODES.has(upper)
+                          ? upper
+                          : "__custom__";
+                    return (
+                      <>
+                        <Select
+                          value={selectVal}
+                          onValueChange={(val) => {
+                            if (val === "__local__") {
+                              setCustomRegionMode(false);
+                              setRegion("LOCAL");
+                            } else if (val === "__custom__") {
+                              setCustomRegionMode(true);
+                            } else {
+                              setCustomRegionMode(false);
+                              setRegion(val);
+                            }
+                          }}
+                        >
+                          <SelectTrigger size="sm" className="h-8 w-full bg-surface/60 text-xs">
+                            <SelectValue placeholder="选择国家或地区" />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-64">
+                            <SelectItem value="__local__">
+                              <span className="inline-flex items-center gap-2">
+                                <RegionFlag region="LOCAL" size="xs" />
+                                <span className="font-mono-num">LOCAL</span>
+                                <span className="text-muted-foreground">默认区 / 未指定</span>
+                              </span>
+                            </SelectItem>
+                            {PRESET_REGIONS.map((r) => (
+                              <SelectItem key={r.code} value={r.code}>
+                                <span className="inline-flex items-center gap-2">
+                                  <RegionFlag region={r.code} size="xs" />
+                                  <span className="font-mono-num font-medium">{r.code}</span>
+                                  <span className="text-muted-foreground">{r.label}</span>
+                                </span>
+                              </SelectItem>
+                            ))}
+                            <SelectItem value="__custom__">
+                              <span className="inline-flex items-center gap-2 text-muted-foreground">
+                                <Globe2 className="size-3.5" />
+                                <span>自定义地区代号...</span>
+                              </span>
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {selectVal === "__custom__" && (
+                          <div className="flex items-center gap-2">
+                            <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
+                              <RegionFlag region={region} size="sm" />
+                            </div>
+                            <Input
+                              value={region}
+                              onChange={(e) => setRegion(e.target.value)}
+                              placeholder="输入自定义地区，如: Tokyo, JP"
+                              className="h-8 bg-surface/60 font-mono-num text-xs"
+                            />
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <label className="space-y-1">
                   <span className="text-muted-foreground">排序权重（越大越靠前）</span>

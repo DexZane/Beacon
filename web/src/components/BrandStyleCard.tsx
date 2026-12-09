@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { fetchThemes } from "../api/client";
 import { isSafeLogoUrl, isValidHexColor } from "../hooks/usePublicBranding";
 import type { SiteSettings, ThemeInfo } from "../types/contract";
@@ -257,12 +258,12 @@ export function BrandStyleCard({
                 {cssByteLen} / {MAX_CSS_BYTES} B
               </span>
             </div>
-            <textarea
+            <Textarea
               value={customCss}
               onChange={(e) => setCustomCss(e.target.value)}
               rows={4}
               placeholder="/* 仅注入公开看板，不会影响 /admin 管理后台 */"
-              className="w-full rounded-md border border-border bg-surface/60 px-3 py-2 font-mono-num text-xs leading-relaxed outline-none focus:border-primary"
+              className="bg-surface/60 font-mono-num text-xs leading-relaxed"
             />
           </div>
 

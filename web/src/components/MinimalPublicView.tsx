@@ -6,11 +6,18 @@ import {
   Layers,
   LayoutDashboard,
   Moon,
+  Server,
   Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
@@ -284,8 +291,15 @@ export function MinimalPublicView({
         {/* 3-Column Precision Node Cards */}
         {filteredNodes.length === 0 ? (
           <Card className="apple-card border-0">
-            <CardContent className="py-12 text-center text-sm text-muted-foreground">
-              当前筛选条件下暂无匹配节点
+            <CardContent className="p-0">
+              <Empty className="py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Server className="size-4" />
+                  </EmptyMedia>
+                  <EmptyTitle className="text-sm">当前筛选条件下暂无匹配节点</EmptyTitle>
+                </EmptyHeader>
+              </Empty>
             </CardContent>
           </Card>
         ) : (

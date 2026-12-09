@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Loader2, RefreshCw, ShieldAlert, TerminalSquare } from "lucide-react";
+import { RefreshCw, ShieldAlert, TerminalSquare } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 
 export type OpsAction =
   | "uptime"
@@ -83,7 +85,7 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
                 onClick={() => void execute(item.action)}
                 className="h-7 text-xs"
               >
-                {runningAction === item.action && <Loader2 className="size-3 animate-spin" />}
+                {runningAction === item.action && <Spinner className="size-3" />}
                 <span>{item.label}</span>
               </Button>
             ))}
@@ -131,16 +133,23 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
           </div>
 
           {!online && (
-            <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-              当前节点不在线，无法通过 Agent 隧道执行受控运维指令。
-            </div>
+            <Alert className="rounded-md border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+              <AlertDescription className="text-xs text-warning">
+                当前节点不在线，无法通过 Agent 隧道执行受控运维指令。
+              </AlertDescription>
+            </Alert>
           )}
 
           {errMsg && (
-            <div className="flex items-center gap-1.5 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+            <Alert
+              variant="destructive"
+              className="rounded-md border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+            >
               <ShieldAlert className="size-3.5 shrink-0" />
-              <span>{errMsg}</span>
-            </div>
+              <AlertDescription className="text-xs text-error">
+                {errMsg}
+              </AlertDescription>
+            </Alert>
           )}
 
           {result && (

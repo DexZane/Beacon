@@ -1,4 +1,11 @@
 import { AlertTriangle, Info, Megaphone } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { NodeUptimeSummary, SiteSettings } from "../types/contract";
 
 interface PublicAnnouncementBannerProps {
@@ -20,13 +27,15 @@ export function PublicAnnouncementBanner({ site }: PublicAnnouncementBannerProps
   const Icon = tone === "danger" || tone === "warning" ? AlertTriangle : tone === "info" ? Megaphone : Info;
 
   return (
-    <div
+    <Alert
       role="status"
-      className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed ${styles}`}
+      className={`rounded-xl px-4 py-3 text-xs leading-relaxed ${styles}`}
     >
-      <Icon className="mt-0.5 size-4 shrink-0" />
-      <div className="min-w-0 flex-1 font-medium text-foreground">{msg}</div>
-    </div>
+      <Icon className="size-4 shrink-0" />
+      <AlertDescription className="min-w-0 text-xs font-medium text-foreground">
+        {msg}
+      </AlertDescription>
+    </Alert>
   );
 }
 
@@ -45,29 +54,36 @@ export function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
           {uptime.uptime_30d > 0 ? `${uptime.uptime_30d.toFixed(2)}%` : "--"}
         </span>
       </div>
-      <div className="flex h-3.5 items-end gap-[2px]">
-        {uptime.days.map((d) => {
-          const color =
-            d.pct < 0
-              ? "bg-border/60"
-              : d.pct >= 99
-                ? "bg-success"
-                : d.pct >= 95
-                  ? "bg-warning"
-                  : "bg-error";
-          const tip =
-            d.pct < 0
-              ? `${d.date}: 无采样`
-              : `${d.date}: ${d.pct.toFixed(2)}% 在线`;
-          return (
-            <span
-              key={d.date}
-              title={tip}
-              className={`h-full flex-1 rounded-[1px] transition-opacity hover:opacity-75 ${color}`}
-            />
-          );
-        })}
-      </div>
+      <TooltipProvider delayDuration={80}>
+        <div className="flex h-3.5 items-end gap-[2px]">
+          {uptime.days.map((d) => {
+            const color =
+              d.pct < 0
+                ? "bg-border/60"
+                : d.pct >= 99
+                  ? "bg-success"
+                  : d.pct >= 95
+                    ? "bg-warning"
+                    : "bg-error";
+            const tip =
+              d.pct < 0
+                ? `${d.date} · 无采样`
+                : `${d.date} · ${d.pct.toFixed(2)}% 在线`;
+            return (
+              <Tooltip key={d.date}>
+                <TooltipTrigger asChild>
+                  <span
+                    className={`h-full flex-1 rounded-[1px] transition-opacity hover:opacity-75 ${color}`}
+                  />
+                </TooltipTrigger>
+                <TooltipContent className="font-mono-num text-[11px]">
+                  {tip}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </TooltipProvider>
     </div>
   );
 }

@@ -33,6 +33,7 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { RegionFlag } from "./RegionFlag";
 import { PublicFilterBar } from "./PublicFilterBar";
 import {
   PublicAnnouncementBanner,
@@ -432,6 +433,7 @@ export function SpatialPublicView({
                                     : "bg-error"
                             }`}
                           />
+                          <RegionFlag region={node.region} size="sm" />
                           <span className="truncate text-sm font-semibold text-foreground">
                             {node.name}
                           </span>

@@ -21,6 +21,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
+import { PRESET_REGIONS, RegionFlag } from "./RegionFlag";
 
 interface NodeEditModalProps {
   node: NodeItem | null;
@@ -202,15 +203,38 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                     className="h-8 bg-surface/60 text-xs"
                   />
                 </label>
-                <label className="space-y-1">
+                <div className="space-y-1.5">
                   <span className="text-muted-foreground">地区代号</span>
-                  <Input
-                    value={region}
-                    onChange={(e) => setRegion(e.target.value)}
-                    placeholder="如: HK / JP / US / SG"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
+                      <RegionFlag region={region} size="sm" />
+                    </div>
+                    <Input
+                      value={region}
+                      onChange={(e) => setRegion(e.target.value)}
+                      placeholder="如: HK / JP / US / SG"
+                      className="h-8 bg-surface/60 font-mono-num text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {PRESET_REGIONS.slice(0, 8).map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => setRegion(r.code)}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono-num text-[11px] transition-colors ${
+                          region.trim().toUpperCase() === r.code
+                            ? "border-primary/50 bg-primary/10 text-primary"
+                            : "border-border bg-surface/60 text-muted-foreground hover:text-foreground"
+                        }`}
+                        title={r.label}
+                      >
+                        <RegionFlag region={r.code} size="xs" />
+                        <span>{r.code}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <label className="space-y-1">
                   <span className="text-muted-foreground">排序权重（越大越靠前）</span>
                   <Input

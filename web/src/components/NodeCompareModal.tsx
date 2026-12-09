@@ -13,6 +13,7 @@ import { fetchNodeMetrics } from "../api/client";
 import type { MetricPoint, NodeItem } from "../types/contract";
 import { formatBytes } from "../utils/format";
 import { AreaChart, type ChartSeries } from "./AreaChart";
+import { RegionFlag } from "./RegionFlag";
 
 interface NodeCompareModalProps {
   open: boolean;
@@ -208,6 +209,7 @@ export function NodeCompareModal({
                       className="size-2 rounded-full"
                       style={{ backgroundColor: color ?? "currentColor", opacity: active ? 1 : 0.3 }}
                     />
+                    <RegionFlag region={n.region} size="xs" />
                     <span>{n.name}</span>
                     <span className="font-mono-num text-xs text-muted-foreground">{n.region}</span>
                   </button>

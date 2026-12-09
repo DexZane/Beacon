@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { RegionFlag } from "../components/RegionFlag";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { computeBillingSummary } from "../utils/forecast";
 import {
@@ -492,6 +493,7 @@ export function OverviewView({
                         >
                           <TableCell className="py-2.5 pl-4">
                             <div className="flex items-center gap-2">
+                              <RegionFlag region={n.region} size="sm" />
                               <span className="whitespace-nowrap font-medium text-foreground">
                                 {n.name}
                               </span>

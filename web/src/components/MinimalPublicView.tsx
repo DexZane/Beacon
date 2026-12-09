@@ -29,6 +29,7 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { RegionFlag } from "./RegionFlag";
 import { PublicFilterBar } from "./PublicFilterBar";
 import {
   PublicAnnouncementBanner,
@@ -323,8 +324,11 @@ export function MinimalPublicView({
                   <CardContent className="space-y-3.5 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-foreground">
-                          {n.name}
+                        <div className="flex items-center gap-2">
+                          <RegionFlag region={n.region} size="sm" />
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {n.name}
+                          </span>
                         </div>
                         <div className="mt-0.5 truncate text-xs text-muted-foreground">
                           {n.region || "未知地域"}

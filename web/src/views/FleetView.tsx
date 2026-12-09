@@ -39,6 +39,7 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
 import {
   formatBytes,
@@ -594,6 +595,7 @@ export function FleetView({
                         className="group text-left"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
+                          <RegionFlag region={n.region} size="sm" />
                           <span>{n.name}</span>
                           <AgentVersionBadge
                             agentVersion={n.agent_version}

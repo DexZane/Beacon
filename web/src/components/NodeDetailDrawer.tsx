@@ -63,6 +63,7 @@ import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
+import { RegionFlag } from "./RegionFlag";
 
 interface NodeDetailDrawerProps {
   node: NodeItem | null;
@@ -267,8 +268,9 @@ export function NodeDetailDrawer({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" className="rounded bg-surface font-mono-num">
-                      {node.region}
+                    <Badge variant="outline" className="gap-1.5 rounded bg-surface font-mono-num">
+                      <RegionFlag region={node.region} size="xs" />
+                      <span>{node.region || "默认区"}</span>
                     </Badge>
                     <SheetTitle className="truncate text-xl font-bold tracking-tight">
                       {node.name}

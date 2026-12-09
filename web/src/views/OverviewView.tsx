@@ -543,9 +543,14 @@ export function OverviewView({
                                 <div className="text-muted-foreground">不限配额</div>
                               </div>
                             ) : (
-                              <div className="w-28 space-y-1">
-                                <div className="flex justify-between">
-                                  <span>{formatBytes(n.quota_used)}</span>
+                              <div className="min-w-44 space-y-1 whitespace-nowrap">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>
+                                    <span className="text-foreground">{formatBytes(n.quota_used)}</span>
+                                    <span className="text-muted-foreground">
+                                      {" "}/ {formatBytes(n.traffic_limit)} ({trafficTypeLabel(n.traffic_limit_type)})
+                                    </span>
+                                  </span>
                                   <span className="text-muted-foreground">
                                     {n.quota_pct.toFixed(0)}%
                                   </span>
@@ -554,9 +559,6 @@ export function OverviewView({
                                   value={Math.min(100, n.quota_pct)}
                                   className="h-1"
                                 />
-                                <div className="whitespace-nowrap text-muted-foreground">
-                                  / {formatBytes(n.traffic_limit)} ({trafficTypeLabel(n.traffic_limit_type)})
-                                </div>
                               </div>
                             )}
                           </TableCell>

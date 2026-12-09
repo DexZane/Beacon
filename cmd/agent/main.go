@@ -71,6 +71,8 @@ func splitCSV(raw string) []string {
 }
 
 func main() {
+	rawArgs := append([]string(nil), os.Args...)
+	execPath, _ := defaultExecutablePath()
 	os.Args = normalizeArgs(os.Args)
 
 	showVersion := flag.Bool("version", false, "打印版本信息并退出")
@@ -167,7 +169,14 @@ func main() {
 		connectedAt := time.Now()
 		err := runSession(ctx, col, sessCfg)
 		if errors.Is(err, errUpgradeRestart) {
-			log.Println("beacon-agent upgraded cleanly, exiting for supervisor restart")
+			if execPath != "" {
+				log.Printf("beacon-agent upgraded cleanly, restarting via %s", execPath)
+				if execErr := reexecSelf(execPath, rawArgs); execErr != nil {
+					log.Printf("re-exec failed (%v), exiting for supervisor restart", execErr)
+				}
+			} else {
+				log.Println("beacon-agent upgraded cleanly, exiting for supervisor restart")
+			}
 			return
 		}
 		if ctx.Err() != nil {

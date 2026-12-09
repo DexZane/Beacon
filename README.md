@@ -53,7 +53,17 @@ Beacon 在不引入 Go 原生 `plugin` 的前提下提供五项扩展能力，�
 
 仓库根目录的 `install.sh` 采用纯 POSIX `sh` 编写（无需 `bash`），自动识别 `OpenRC`（Alpine）与 `systemd`（Debian/Ubuntu/CentOS），自动完成架构识别、SHA-256 校验及系统常驻服务注册：
 
-1. 将仓库中的 `install.sh` 获取到目标服务器（国内服务器可先设置 `export GH_PROXY=https://gh-proxy.com/` 加速拉取 Release 资产）。
+1. **下载 `install.sh` 到目标服务器**（国内服务器可先设置 `export GH_PROXY=https://gh-proxy.com/` 加速拉取脚本与 Release 资产）：
+   ```sh
+   # 海外服务器（GitHub 直连）
+   curl -fsSL [https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh](https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh) -o install.sh
+   # 或使用 wget：
+   # wget -qO install.sh [https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh](https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh)
+
+   # 国内服务器（通过镜像加速）
+   export GH_PROXY=[https://gh-proxy.com/](https://gh-proxy.com/)
+   curl -fsSL ${GH_PROXY}[https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh](https://raw.githubusercontent.com/DexZane/Beacon/main/install.sh) -o install.sh
+
 2. **安装控制面服务端（Server）**：
    ```sh
    sh install.sh server --addr :8080 --data /var/lib/beacon

@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -17,7 +18,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import type { NodeItem, ProbeKind, ProbeTask, SelectorRule } from "../types/contract";
+import type {
+  NodeItem,
+  ProbeIPFamily,
+  ProbeKind,
+  ProbeTask,
+  SelectorRule,
+} from "../types/contract";
 import { SelectorEditor } from "./SelectorEditor";
 
 interface ProbeEditModalProps {
@@ -30,6 +37,7 @@ interface ProbeEditModalProps {
       name: string;
       kind: ProbeKind;
       target: string;
+      ip_family: ProbeIPFamily;
       interval_sec: number;
       timeout_ms: number;
       selector: SelectorRule;
@@ -42,6 +50,7 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<ProbeKind>("tcp");
+  const [ipFamily, setIpFamily] = useState<ProbeIPFamily>("auto");
   const [target, setTarget] = useState("");
   const [intervalSec, setIntervalSec] = useState("60");
   const [timeoutMs, setTimeoutMs] = useState("3000");
@@ -52,6 +61,7 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
     if (!probe) return;
     setName(probe.name);
     setKind(probe.kind);
+    setIpFamily(probe.ip_family || "auto");
     setTarget(probe.target);
     setIntervalSec(String(probe.interval_sec || 60));
     setTimeoutMs(String(probe.timeout_ms || 3000));
@@ -71,6 +81,7 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
         name: name.trim(),
         kind,
         target: target.trim(),
+        ip_family: ipFamily,
         interval_sec: Math.max(5, Math.round(Number(intervalSec) || 60)),
         timeout_ms: Math.max(200, Math.round(Number(timeoutMs) || 3000)),
         selector,
@@ -99,18 +110,18 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-muted-foreground">任务名称</span>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">任务名称</Label>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="h-8 bg-surface/60 text-xs"
                   required
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted-foreground">探测协议</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">探测协议</Label>
                 <Select value={kind} onValueChange={(v) => setKind(v as ProbeKind)}>
                   <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
@@ -121,11 +132,24 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                     <SelectItem value="http">HTTP</SelectItem>
                   </SelectContent>
                 </Select>
-              </label>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">IP 协议族</Label>
+                <Select value={ipFamily} onValueChange={(v) => setIpFamily(v as ProbeIPFamily)}>
+                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动 (双栈)</SelectItem>
+                    <SelectItem value="ipv4">仅 IPv4</SelectItem>
+                    <SelectItem value="ipv6">仅 IPv6</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-muted-foreground">目标地址</span>
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">目标地址</Label>
               <Input
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
@@ -133,11 +157,11 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 className="h-8 bg-surface/60 font-mono-num text-xs"
                 required
               />
-            </label>
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-muted-foreground">采样周期 (秒)</span>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">采样周期 (秒)</Label>
                 <Input
                   type="number"
                   min="5"
@@ -145,9 +169,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                   onChange={(e) => setIntervalSec(e.target.value)}
                   className="h-8 bg-surface/60 font-mono-num text-xs"
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted-foreground">单次超时 (毫秒)</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">单次超时 (毫秒)</Label>
                 <Input
                   type="number"
                   min="200"
@@ -155,7 +179,7 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                   onChange={(e) => setTimeoutMs(e.target.value)}
                   className="h-8 bg-surface/60 font-mono-num text-xs"
                 />
-              </label>
+              </div>
             </div>
 
             <div className="border-t border-border-subtle pt-4">

@@ -26,20 +26,32 @@ import (
 var icmpSeq uint32
 var pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
 
+func normalizeIPFamily(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ipv4", "v4", "4":
+		return "ipv4"
+	case "ipv6", "v6", "6":
+		return "ipv6"
+	default:
+		return "auto"
+	}
+}
+
 // Run 执行单次网络拨测（支持 http / tcp / icmp），返回毫秒级延迟；超时或失败返回 -1。
 func Run(p protocol.AgentProbeSpec) float64 {
 	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
+	family := normalizeIPFamily(p.IPFamily)
 
 	switch strings.ToLower(strings.TrimSpace(p.Kind)) {
 	case "http":
-		return runHTTP(p.Target, timeout)
+		return runHTTP(p.Target, family, timeout)
 	case "icmp":
-		return runICMP(p.Target, timeout)
+		return runICMP(p.Target, family, timeout)
 	default: // "tcp"
-		return runTCP(p.Target, timeout)
+		return runTCP(p.Target, family, timeout)
 	}
 }
 
@@ -51,12 +63,32 @@ func roundMs(d time.Duration) float64 {
 	return ms
 }
 
-func runHTTP(target string, timeout time.Duration) float64 {
+func tcpNetwork(family string) string {
+	switch family {
+	case "ipv4":
+		return "tcp4"
+	case "ipv6":
+		return "tcp6"
+	default:
+		return "tcp"
+	}
+}
+
+func runHTTP(target, family string, timeout time.Duration) float64 {
 	target = strings.TrimSpace(target)
 	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
 		target = "https://" + target
 	}
-	client := &http.Client{Timeout: timeout}
+	dialer := &net.Dialer{Timeout: timeout}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if family == "ipv4" || family == "ipv6" {
+				network = tcpNetwork(family)
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+	}
+	client := &http.Client{Timeout: timeout, Transport: transport}
 	start := time.Now()
 	resp, err := client.Get(target)
 	if err != nil {
@@ -69,13 +101,13 @@ func runHTTP(target string, timeout time.Duration) float64 {
 	return roundMs(time.Since(start))
 }
 
-func runTCP(target string, timeout time.Duration) float64 {
+func runTCP(target, family string, timeout time.Duration) float64 {
 	target = strings.TrimSpace(target)
 	if _, _, err := net.SplitHostPort(target); err != nil {
 		target = net.JoinHostPort(strings.Trim(target, "[]"), "80")
 	}
 	start := time.Now()
-	c, err := net.DialTimeout("tcp", target, timeout)
+	c, err := net.DialTimeout(tcpNetwork(family), target, timeout)
 	if err != nil {
 		return -1
 	}
@@ -96,7 +128,7 @@ func extractHost(raw string) string {
 	return strings.Trim(s, "[]")
 }
 
-func runICMP(target string, timeout time.Duration) float64 {
+func runICMP(target, family string, timeout time.Duration) float64 {
 	host := extractHost(target)
 	if host == "" {
 		return -1
@@ -105,11 +137,18 @@ func runICMP(target string, timeout time.Duration) float64 {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	ips, err := resolver.LookupIPAddr(ctx, host)
+	lookupNet := "ip"
+	switch family {
+	case "ipv4":
+		lookupNet = "ip4"
+	case "ipv6":
+		lookupNet = "ip6"
+	}
+	ips, err := resolver.LookupNetIP(ctx, lookupNet, host)
 	if err != nil || len(ips) == 0 {
 		return -1
 	}
-	ipAddr := ips[0]
+	ipAddr := net.IPAddr{IP: net.IP(ips[0].AsSlice()), Zone: ips[0].Zone()}
 
 	// 1. 优先尝试非特权 UDP-ICMP Socket（macOS 与开启 ping_group_range 的 Linux 无需 root）
 	if lat, ok := pingSocket(ipAddr, false, timeout); ok {

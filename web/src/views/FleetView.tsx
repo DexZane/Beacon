@@ -4,10 +4,13 @@ import {
   BellOff,
   CheckCircle2,
   ExternalLink,
+  Eye,
   FilterX,
   GitCompareArrows,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
+  Server,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -15,6 +18,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -545,22 +562,30 @@ export function FleetView({
             <TableBody className="text-sm">
               {filteredFleetNodes.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-10 text-center text-xs text-muted-foreground">
-                    当前筛选条件下暂无节点
-                    <Button
-                      type="button"
-                      variant="link"
-                      size="xs"
-                      onClick={() => {
-                        onClearSearch();
-                        setFleetGroup("__all__");
-                        setFleetTag("__all__");
-                        setFleetStatus("__all__");
-                      }}
-                      className="ml-2 px-1"
-                    >
-                      重置全部筛选
-                    </Button>
+                  <TableCell colSpan={9} className="p-0">
+                    <Empty className="py-10">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <Server className="size-4" />
+                        </EmptyMedia>
+                        <EmptyTitle className="text-sm">当前筛选条件下暂无节点</EmptyTitle>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => {
+                            onClearSearch();
+                            setFleetGroup("__all__");
+                            setFleetTag("__all__");
+                            setFleetStatus("__all__");
+                          }}
+                        >
+                          重置全部筛选
+                        </Button>
+                      </EmptyContent>
+                    </Empty>
                   </TableCell>
                 </TableRow>
               )}
@@ -743,16 +768,47 @@ export function FleetView({
                             {formatClock(n.last_seen_at)}
                           </div>
                         </div>
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          title="编辑节点自定义配置"
-                          onClick={() => onEditNode(n.id)}
-                          className="text-muted-foreground hover:text-primary"
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              title="节点操作"
+                              className="text-muted-foreground hover:text-primary"
+                            >
+                              <MoreHorizontal className="size-3.5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-40 text-xs">
+                            <DropdownMenuItem onClick={() => onSelectNode(n.id)}>
+                              <Eye className="size-3.5" />
+                              <span>查看详情</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => onEditNode(n.id)}>
+                              <Pencil className="size-3.5" />
+                              <span>编辑配置</span>
+                            </DropdownMenuItem>
+                            {nodes.length >= 2 && (
+                              <DropdownMenuItem onClick={() => onOpenCompare([n.id])}>
+                                <GitCompareArrows className="size-3.5" />
+                                <span>多节点对比</span>
+                              </DropdownMenuItem>
+                            )}
+                            {(n.status === "online" || n.status === "muted") && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  disabled={upgradingBatch}
+                                  onClick={() => void handleBatchUpgrade([n.id])}
+                                >
+                                  <ArrowUpCircle className="size-3.5" />
+                                  <span>升级探针</span>
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </TableCell>
                   </TableRow>

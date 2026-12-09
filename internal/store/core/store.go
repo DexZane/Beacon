@@ -319,6 +319,9 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 	if err := s.ensureAlertRuleColumnsLocked(); err != nil {
 		return err
 	}
+	if err := s.ensureProbeTaskColumnsLocked(); err != nil {
+		return err
+	}
 	return s.ensureTrafficLedgerColumnsLocked()
 }
 
@@ -385,6 +388,34 @@ func (s *Store) ensureAlertRuleColumnsLocked() error {
 	}
 	if !existing["probe_task_id"] {
 		if _, err := s.db.Exec(`ALTER TABLE alert_rules ADD COLUMN probe_task_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) ensureProbeTaskColumnsLocked() error {
+	rows, err := s.db.Query(`PRAGMA table_info(probe_tasks)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !existing["ip_family"] {
+		if _, err := s.db.Exec(`ALTER TABLE probe_tasks ADD COLUMN ip_family TEXT NOT NULL DEFAULT 'auto'`); err != nil {
 			return err
 		}
 	}
@@ -1464,9 +1495,20 @@ func (s *Store) UpdateNode(id string, p NodePatch) (*protocol.NodeItem, bool, er
 
 // ---------- 探测任务 ----------
 
+func normalizeProbeIPFamily(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ipv4":
+		return "ipv4"
+	case "ipv6":
+		return "ipv6"
+	default:
+		return "auto"
+	}
+}
+
 func (s *Store) ListProbes() ([]protocol.ProbeTask, error) {
 	rows, err := s.db.Query(`
-		SELECT id, name, kind, target, interval_sec, timeout_ms, selector_json, enabled, created_at
+		SELECT id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at
 		FROM probe_tasks ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -1478,9 +1520,10 @@ func (s *Store) ListProbes() ([]protocol.ProbeTask, error) {
 		var p protocol.ProbeTask
 		var selJSON string
 		var enabled int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IPFamily, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt); err != nil {
 			return nil, err
 		}
+		p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
 		_ = json.Unmarshal([]byte(selJSON), &p.Selector)
 		if p.Selector.Groups == nil {
 			p.Selector.Groups = []string{}
@@ -1499,6 +1542,7 @@ func (s *Store) CreateProbe(p protocol.ProbeTask) error {
 	if p.CreatedAt == 0 {
 		p.CreatedAt = now
 	}
+	p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
 	if p.IntervalSec <= 0 {
 		p.IntervalSec = 60
 	}
@@ -1515,9 +1559,9 @@ func (s *Store) CreateProbe(p protocol.ProbeTask) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`
-		INSERT INTO probe_tasks(id, name, kind, target, interval_sec, timeout_ms, selector_json, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, p.ID, p.Name, p.Kind, p.Target, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), p.CreatedAt, now)
+		INSERT INTO probe_tasks(id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, p.ID, p.Name, p.Kind, p.Target, p.IPFamily, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), p.CreatedAt, now)
 	return err
 }
 
@@ -1526,15 +1570,16 @@ func (s *Store) GetProbe(id string) (*protocol.ProbeTask, error) {
 	var selJSON string
 	var enabled int
 	err := s.db.QueryRow(`
-		SELECT id, name, kind, target, interval_sec, timeout_ms, selector_json, enabled, created_at
+		SELECT id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at
 		FROM probe_tasks WHERE id = ?
-	`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt)
+	`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IPFamily, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
 	_ = json.Unmarshal([]byte(selJSON), &p.Selector)
 	if p.Selector.Groups == nil {
 		p.Selector.Groups = []string{}
@@ -1547,6 +1592,7 @@ func (s *Store) GetProbe(id string) (*protocol.ProbeTask, error) {
 }
 
 func (s *Store) UpdateProbe(p protocol.ProbeTask) (bool, error) {
+	p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
 	if p.IntervalSec <= 0 {
 		p.IntervalSec = 60
 	}
@@ -1564,9 +1610,9 @@ func (s *Store) UpdateProbe(p protocol.ProbeTask) (bool, error) {
 	defer s.writeMu.Unlock()
 	res, err := s.db.Exec(`
 		UPDATE probe_tasks
-		SET name = ?, kind = ?, target = ?, interval_sec = ?, timeout_ms = ?, selector_json = ?, enabled = ?, updated_at = ?
+		SET name = ?, kind = ?, target = ?, ip_family = ?, interval_sec = ?, timeout_ms = ?, selector_json = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
-	`, p.Name, p.Kind, p.Target, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), time.Now().Unix(), p.ID)
+	`, p.Name, p.Kind, p.Target, p.IPFamily, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), time.Now().Unix(), p.ID)
 	if err != nil {
 		return false, err
 	}

@@ -25,6 +25,7 @@ export type PublicViewMode = string;
 export type NodeStatus = "online" | "grace" | "offline" | "muted";
 export type TrafficLimitType = "sum" | "max" | "min" | "up" | "down";
 export type ProbeKind = "icmp" | "tcp" | "http";
+export type ProbeIPFamily = "auto" | "ipv4" | "ipv6";
 export type AlertOperator = "gt" | "gte" | "lt" | "lte";
 export type ChannelKind =
   | "telegram"
@@ -236,6 +237,7 @@ export interface ProbeTask {
   name: string;
   kind: ProbeKind;
   target: string;
+  ip_family?: ProbeIPFamily;
   interval_sec: number;
   timeout_ms: number;
   selector: SelectorRule;

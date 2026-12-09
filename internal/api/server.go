@@ -506,6 +506,10 @@ func (s *Server) registerRoutes() {
 	// Agent 一键安装脚本
 	s.mux.HandleFunc("GET /install.sh", s.handleServeInstallScript)
 
+	// Prometheus 指标导出与 SSE 实时事件流
+	s.mux.HandleFunc("GET /metrics", s.requireAuthOrReadScope(scopeMetricsRead, s.handlePrometheusMetrics))
+	s.mux.HandleFunc("GET /api/v1/stream", s.handleStreamSSE)
+
 	// WebSocket 通道
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
 	s.mux.HandleFunc("/ws/stream", s.handleStreamWS)
@@ -1255,6 +1259,12 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 	default:
 		body.Kind = "tcp"
 	}
+	switch strings.ToLower(strings.TrimSpace(body.IPFamily)) {
+	case "ipv4", "ipv6":
+		body.IPFamily = strings.ToLower(strings.TrimSpace(body.IPFamily))
+	default:
+		body.IPFamily = "auto"
+	}
 	body.ID = "probe-" + core.RandomHex(5)
 	body.Enabled = true
 	body.CreatedAt = time.Now().Unix()
@@ -1286,6 +1296,7 @@ func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
 		Name        string                 `json:"name"`
 		Kind        string                 `json:"kind"`
 		Target      string                 `json:"target"`
+		IPFamily    string                 `json:"ip_family"`
 		IntervalSec int                    `json:"interval_sec"`
 		TimeoutMs   int                    `json:"timeout_ms"`
 		Selector    *protocol.SelectorRule `json:"selector"`
@@ -1308,6 +1319,15 @@ func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
 			updated.Kind = strings.ToLower(body.Kind)
 		default:
 			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的探测类型", "kind")
+			return
+		}
+	}
+	if body.IPFamily != "" {
+		switch strings.ToLower(strings.TrimSpace(body.IPFamily)) {
+		case "auto", "ipv4", "ipv6":
+			updated.IPFamily = strings.ToLower(strings.TrimSpace(body.IPFamily))
+		default:
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的 IP 协议族", "ip_family")
 			return
 		}
 	}

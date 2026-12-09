@@ -185,6 +185,7 @@ type ProbeTask struct {
 	Name        string       `json:"name"`
 	Kind        string       `json:"kind"` // icmp | tcp | http
 	Target      string       `json:"target"`
+	IPFamily    string       `json:"ip_family,omitempty"` // auto | ipv4 | ipv6
 	IntervalSec int          `json:"interval_sec"`
 	TimeoutMs   int          `json:"timeout_ms"`
 	Selector    SelectorRule `json:"selector"`
@@ -342,6 +343,7 @@ type AgentProbeSpec struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"`
 	Target      string `json:"target"`
+	IPFamily    string `json:"ip_family,omitempty"`
 	IntervalSec int    `json:"interval_sec"`
 	TimeoutMs   int    `json:"timeout_ms"`
 }

@@ -208,6 +208,49 @@ export function AlertingView({
     }
   };
 
+  const handleCreateTieredTrafficRules = async () => {
+    try {
+      const created: AlertRule[] = [];
+      if (!rules.some((r) => r.metric === "traffic_pct" && r.threshold === 80)) {
+        created.push(
+          await createAlertRule({
+            name: "月度流量 80% 预警",
+            metric: "traffic_pct",
+            operator: "gte",
+            threshold: 80,
+            duration_sec: 60,
+            selector: { groups: [], tags: [] },
+            channel_ids: [],
+            notify_recovery: true,
+          }),
+        );
+      }
+      if (!rules.some((r) => r.metric === "traffic_pct" && r.threshold === 95)) {
+        created.push(
+          await createAlertRule({
+            name: "月度流量 95% 严重告警",
+            metric: "traffic_pct",
+            operator: "gte",
+            threshold: 95,
+            duration_sec: 30,
+            selector: { groups: [], tags: [] },
+            channel_ids: [],
+            notify_recovery: true,
+          }),
+        );
+      }
+      if (created.length === 0) {
+        toast.info("已存在 80% / 95% 阶梯流量配额规则");
+        return;
+      }
+      onRulesChange((prev) => [...prev, ...created]);
+      setActiveTab("rules");
+      toast.success(`已一键创建 ${created.length} 条阶梯流量配额告警规则`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "创建阶梯流量规则失败");
+    }
+  };
+
   const handleResolveEvent = async (eventId: string) => {
     try {
       await resolveAlertEvent(eventId);
@@ -351,7 +394,16 @@ export function AlertingView({
               Event Hook
             </TabsTrigger>
           </TabsList>
-          <div className="pb-2">
+          <div className="flex items-center gap-2 pb-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleCreateTieredTrafficRules()}
+              className="h-8 whitespace-nowrap rounded-full px-3 text-xs"
+            >
+              一键阶梯流量预警 (80%/95%)
+            </Button>
             <Button
               type="button"
               size="sm"

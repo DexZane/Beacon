@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchThemes } from "../api/client";
 import { isSafeLogoUrl, isValidHexColor } from "../hooks/usePublicBranding";
@@ -195,7 +196,7 @@ export function BrandStyleCard({
         <form onSubmit={handleSaveBrand} className="space-y-3.5 border-t border-border-subtle pt-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-muted-foreground">站点 Logo URL</label>
+              <Label className="text-xs font-medium text-muted-foreground">站点 Logo URL</Label>
               <div className="flex items-center gap-2">
                 <Input
                   type="text"
@@ -215,9 +216,9 @@ export function BrandStyleCard({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-muted-foreground">
+              <Label className="text-xs font-medium text-muted-foreground">
                 公开看板主色 (Hex)
-              </label>
+              </Label>
               <div className="flex items-center gap-2">
                 <input
                   type="color"
@@ -249,7 +250,7 @@ export function BrandStyleCard({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <label className="font-medium text-muted-foreground">公开看板自定义 CSS</label>
+              <Label className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
               <span
                 className={`font-mono-num text-xs ${
                   cssByteLen > MAX_CSS_BYTES ? "text-error" : "text-muted-foreground"

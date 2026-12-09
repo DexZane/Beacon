@@ -736,6 +736,7 @@ func (h *Hub) PushConfigToNode(nodeID string) error {
 				ID:          p.ID,
 				Kind:        p.Kind,
 				Target:      p.Target,
+				IPFamily:    p.IPFamily,
 				IntervalSec: p.IntervalSec,
 				TimeoutMs:   p.TimeoutMs,
 			})

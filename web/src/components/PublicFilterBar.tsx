@@ -1,4 +1,6 @@
-import { Search, X } from "lucide-react";
+import { useState } from "react";
+import { Check, Link2, Search, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -23,8 +25,19 @@ export function PublicFilterBar({
   totalCount,
   filteredCount,
 }: PublicFilterBarProps) {
+  const [copiedScope, setCopiedScope] = useState(false);
   const isSpatial = variant === "spatial";
   const allGroups = ["__all__", ...groups];
+
+  const copyScopedLink = () => {
+    if (selectedGroup === "__all__") return;
+    const url = `${window.location.origin}/s/${encodeURIComponent(selectedGroup)}`;
+    void navigator.clipboard?.writeText(url).then(() => {
+      setCopiedScope(true);
+      toast.success(`已复制「${selectedGroup}」独立状态页链接`);
+      setTimeout(() => setCopiedScope(false), 1800);
+    });
+  };
 
   if (isSpatial) {
     return (
@@ -51,6 +64,19 @@ export function PublicFilterBar({
             <span className="ml-1 font-mono-num text-xs text-muted-foreground">
               命中 {filteredCount}/{totalCount}
             </span>
+          )}
+          {selectedGroup !== "__all__" && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={copyScopedLink}
+              title="复制当前分组独立公开状态页链接"
+              className="h-6 gap-1 rounded-full px-2 text-xs text-primary"
+            >
+              {copiedScope ? <Check className="size-3" /> : <Link2 className="size-3" />}
+              <span>{copiedScope ? "已复制" : "分享链接"}</span>
+            </Button>
           )}
         </div>
 
@@ -104,6 +130,19 @@ export function PublicFilterBar({
           <span className="ml-1 whitespace-nowrap font-mono-num text-xs text-text-muted">
             命中 {filteredCount}/{totalCount}
           </span>
+        )}
+        {selectedGroup !== "__all__" && (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={copyScopedLink}
+            title="复制当前分组独立公开状态页链接"
+            className="h-6 gap-1 rounded-full px-2 text-xs text-primary"
+          >
+            {copiedScope ? <Check className="size-3" /> : <Link2 className="size-3" />}
+            <span>{copiedScope ? "已复制" : "分享链接"}</span>
+          </Button>
         )}
       </div>
 

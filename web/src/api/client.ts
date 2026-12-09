@@ -21,6 +21,7 @@ import type {
   NodePatch,
   NodeUptimeSummary,
   NotificationChannel,
+  ProbeIPFamily,
   ProbeKind,
   ProbeMatrixItem,
   ProbeSeries,
@@ -294,6 +295,7 @@ export function createProbe(input: {
   name: string;
   kind: ProbeKind;
   target: string;
+  ip_family?: ProbeIPFamily;
   interval_sec?: number;
   timeout_ms?: number;
   selector: SelectorRule;
@@ -320,6 +322,7 @@ export function updateProbe(
     name: string;
     kind: ProbeKind;
     target: string;
+    ip_family?: ProbeIPFamily;
     interval_sec: number;
     timeout_ms: number;
     selector: SelectorRule;
@@ -593,15 +596,50 @@ export function connectStream(
 ): () => void {
   let closed = false;
   let ws: WebSocket | null = null;
+  let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let wsFailures = 0;
 
-  const open = () => {
+  const openSSE = () => {
+    if (closed) return;
+    if (typeof EventSource === "undefined") {
+      retryTimer = setTimeout(openWS, 3000);
+      return;
+    }
+    es = new EventSource("/api/v1/stream", { withCredentials: true });
+    es.onopen = () => {
+      onStatus?.(true);
+    };
+    const handleSnapshot = (ev: MessageEvent) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as WsStreamMessage;
+        onMessage(msg);
+      } catch {
+        // ignore malformed frames
+      }
+    };
+    es.addEventListener("snapshot", handleSnapshot);
+    es.onmessage = handleSnapshot;
+    es.onerror = () => {
+      onStatus?.(false);
+      es?.close();
+      es = null;
+      if (!closed) {
+        retryTimer = setTimeout(openWS, 3500);
+      }
+    };
+  };
+
+  const openWS = () => {
     if (closed) return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/ws/stream`;
+    let opened = false;
     ws = new WebSocket(url);
 
     ws.onopen = () => {
+      opened = true;
+      wsFailures = 0;
       onStatus?.(true);
     };
     ws.onmessage = (ev) => {
@@ -614,8 +652,15 @@ export function connectStream(
     };
     ws.onclose = () => {
       onStatus?.(false);
-      if (!closed) {
-        retryTimer = setTimeout(open, 2500);
+      if (closed) return;
+      if (!opened) {
+        wsFailures += 1;
+      }
+      if (wsFailures >= 2) {
+        wsFailures = 0;
+        openSSE();
+      } else {
+        retryTimer = setTimeout(openWS, 2500);
       }
     };
     ws.onerror = () => {
@@ -623,11 +668,12 @@ export function connectStream(
     };
   };
 
-  open();
+  openWS();
 
   return () => {
     closed = true;
     if (retryTimer) clearTimeout(retryTimer);
     ws?.close();
+    es?.close();
   };
 }

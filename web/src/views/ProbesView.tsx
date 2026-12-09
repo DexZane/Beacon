@@ -41,6 +41,7 @@ import { ProbeEditModal } from "../components/ProbeEditModal";
 import { SelectorEditor } from "../components/SelectorEditor";
 import type {
   NodeItem,
+  ProbeIPFamily,
   ProbeKind,
   ProbeMatrixItem,
   ProbeTask,
@@ -105,6 +106,7 @@ export function ProbesView({
 
   const [newProbeName, setNewProbeName] = useState("");
   const [newProbeKind, setNewProbeKind] = useState<ProbeKind>("tcp");
+  const [newProbeIPFamily, setNewProbeIPFamily] = useState<ProbeIPFamily>("auto");
   const [newProbeTarget, setNewProbeTarget] = useState("");
   const [newProbeInterval, setNewProbeInterval] = useState("60");
   const [newProbeTimeout, setNewProbeTimeout] = useState("3000");
@@ -179,6 +181,7 @@ export function ProbesView({
         name: newProbeName.trim(),
         kind: newProbeKind,
         target: newProbeTarget.trim(),
+        ip_family: newProbeIPFamily,
         interval_sec: Math.max(5, Math.round(Number(newProbeInterval) || 60)),
         timeout_ms: Math.max(200, Math.round(Number(newProbeTimeout) || 3000)),
         selector: newProbeSelector,
@@ -187,6 +190,7 @@ export function ProbesView({
       setSelectedProbeId(task.id);
       const matched = nodes.filter((n) => matchesSelector(n, task.selector)).length;
       setNewProbeName("");
+      setNewProbeIPFamily("auto");
       setNewProbeTarget("");
       setNewProbeSelector({ groups: [], tags: [] });
       setCreateOpen(false);
@@ -356,18 +360,28 @@ export function ProbesView({
                       </span>
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={`rounded-sm font-mono-num text-xs uppercase ${
-                          p.kind === "http"
-                            ? "bg-success/10 text-success"
-                            : p.kind === "tcp"
-                              ? "bg-primary/10 text-primary"
-                              : "bg-warning/10 text-warning"
-                        }`}
-                      >
-                        {p.kind}
-                      </Badge>
+                      <div className="inline-flex items-center gap-1">
+                        <Badge
+                          variant="secondary"
+                          className={`rounded-sm font-mono-num text-xs uppercase ${
+                            p.kind === "http"
+                              ? "bg-success/10 text-success"
+                              : p.kind === "tcp"
+                                ? "bg-primary/10 text-primary"
+                                : "bg-warning/10 text-warning"
+                          }`}
+                        >
+                          {p.kind}
+                        </Badge>
+                        {p.ip_family && p.ip_family !== "auto" && (
+                          <Badge
+                            variant="outline"
+                            className="rounded-sm font-mono-num text-[10px] uppercase text-muted-foreground"
+                          >
+                            {p.ip_family}
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="font-mono-num text-xs">{p.target}</TableCell>
                     <TableCell className="font-mono-num text-xs text-muted-foreground">
@@ -580,7 +594,7 @@ export function ProbesView({
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateProbe} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <div className="space-y-1 sm:col-span-2">
                 <label className="text-xs font-medium text-muted-foreground">任务名称</label>
                 <Input
@@ -603,6 +617,22 @@ export function ProbesView({
                     <SelectItem value="tcp">TCP</SelectItem>
                     <SelectItem value="icmp">ICMP</SelectItem>
                     <SelectItem value="http">HTTP</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">IP 协议族</label>
+                <Select
+                  value={newProbeIPFamily}
+                  onValueChange={(v) => setNewProbeIPFamily(v as ProbeIPFamily)}
+                >
+                  <SelectTrigger className="w-full bg-surface/60 font-mono-num">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动 (双栈)</SelectItem>
+                    <SelectItem value="ipv4">仅 IPv4</SelectItem>
+                    <SelectItem value="ipv6">仅 IPv6</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

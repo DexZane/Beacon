@@ -306,8 +306,9 @@ func (e *Engine) EvaluateWithCerts(
 	now := time.Now().Unix()
 
 	type dispatchJob struct {
-		rule protocol.AlertRule
-		ev   protocol.AlertEvent
+		rule  protocol.AlertRule
+		ev    protocol.AlertEvent
+		group string
 	}
 	var jobs []dispatchJob
 
@@ -355,7 +356,7 @@ func (e *Engine) EvaluateWithCerts(
 					}
 					if err := e.core.CreateAlertEvent(ev); err == nil {
 						st.firingEvent = &ev
-						jobs = append(jobs, dispatchJob{rule: rule, ev: ev})
+						jobs = append(jobs, dispatchJob{rule: rule, ev: ev, group: node.Group})
 					}
 				}
 			} else {
@@ -367,7 +368,7 @@ func (e *Engine) EvaluateWithCerts(
 					_ = e.core.ResolveAlertEvent(ev.ID)
 					st.firingEvent = nil
 					if rule.NotifyRecovery && !isMuted {
-						jobs = append(jobs, dispatchJob{rule: rule, ev: ev})
+						jobs = append(jobs, dispatchJob{rule: rule, ev: ev, group: node.Group})
 					} else if e.onEvent != nil {
 						// 即便不发外部恢复通知，也通知前端面板刷新状态为 resolved
 						e.onEvent(ev)
@@ -378,10 +379,49 @@ func (e *Engine) EvaluateWithCerts(
 	}
 	e.mu.Unlock()
 
+	// 分组级告警风暴抑制：同一规则 + 同一分组在同一轮同时触发 >= 3 台离线告警时，合并为 1 条汇总通知
+	type stormKey struct {
+		ruleID string
+		group  string
+	}
+	stormGroups := make(map[stormKey][]dispatchJob)
+	for _, job := range jobs {
+		if job.ev.Status == "firing" && job.rule.Metric == "offline" && job.group != "" {
+			sk := stormKey{ruleID: job.rule.ID, group: job.group}
+			stormGroups[sk] = append(stormGroups[sk], job)
+		}
+	}
+
+	suppressed := make(map[string]bool)
+	for sk, groupJobs := range stormGroups {
+		if len(groupJobs) < 3 {
+			continue
+		}
+		names := make([]string, 0, len(groupJobs))
+		for _, gj := range groupJobs {
+			suppressed[gj.ev.ID] = true
+			names = append(names, gj.ev.NodeName)
+		}
+		summaryEv := protocol.AlertEvent{
+			ID:        "evt-grp-" + core.RandomHex(5),
+			RuleID:    sk.ruleID,
+			RuleName:  groupJobs[0].rule.Name + "（分组聚合）",
+			NodeID:    "group:" + sk.group,
+			NodeName:  fmt.Sprintf("分组 %s（%d 台）", sk.group, len(groupJobs)),
+			Status:    "firing",
+			Value:     float64(len(groupJobs)),
+			Message:   fmt.Sprintf("分组「%s」共 %d 台节点同时离线（已合并告警风暴）：%s", sk.group, len(groupJobs), strings.Join(names, "、")),
+			StartedAt: now,
+		}
+		e.dispatchNotifications(groupJobs[0].rule, summaryEv)
+	}
+
 	for _, job := range jobs {
 		if e.onEvent != nil {
 			e.onEvent(job.ev)
 		}
-		e.dispatchNotifications(job.rule, job.ev)
+		if !suppressed[job.ev.ID] {
+			e.dispatchNotifications(job.rule, job.ev)
+		}
 	}
 }

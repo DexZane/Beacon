@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -302,5 +304,86 @@ func TestAlertExtCustomMetricFiringAndRecovery(t *testing.T) {
 	eng.Evaluate([]protocol.NodeItem{node}, nil)
 	if len(events) != 2 || events[1].Status != "resolved" {
 		t.Fatalf("expected ext:gpu_temp resolved event, got %+v", events)
+	}
+}
+
+func TestAlertGroupOfflineStormSuppression(t *testing.T) {
+	cs, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+
+	existing, _ := cs.ListAlertRules()
+	for _, r := range existing {
+		_ = cs.DeleteAlertRule(r.ID)
+	}
+	ch, err := cs.CreateChannel("InMem Hook", "webhook", protocol.ChannelConfig{
+		WebhookURL: "https://example.invalid/hook",
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID:          "rule-offline-storm",
+		Name:        "节点离线",
+		Metric:      "offline",
+		Operator:    "gte",
+		Threshold:   1,
+		DurationSec: 0,
+		ChannelIDs:  []string{ch.ID},
+		Enabled:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var sentMu sync.Mutex
+	var sentBodies []string
+	var events []protocol.AlertEvent
+	eng := NewEngine(cs, func(ev protocol.AlertEvent) {
+		events = append(events, ev)
+	})
+	eng.notifier.client = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			sentMu.Lock()
+			sentBodies = append(sentBodies, string(b))
+			sentMu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("ok")),
+			}, nil
+		}),
+	}
+
+	nodes := []protocol.NodeItem{
+		{ID: "n1", Name: "HK-1", Group: "asia", Status: "offline"},
+		{ID: "n2", Name: "HK-2", Group: "asia", Status: "offline"},
+		{ID: "n3", Name: "HK-3", Group: "asia", Status: "offline"},
+	}
+	eng.Evaluate(nodes, nil)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		sentMu.Lock()
+		n := len(sentBodies)
+		sentMu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+
+	if len(events) != 3 {
+		t.Fatalf("expected 3 individual firing events persisted, got %d", len(events))
+	}
+	sentMu.Lock()
+	defer sentMu.Unlock()
+	if len(sentBodies) != 1 {
+		t.Fatalf("expected 1 aggregated storm notification, got %d", len(sentBodies))
+	}
+	if !strings.Contains(sentBodies[0], "分组聚合") || !strings.Contains(sentBodies[0], "asia") {
+		t.Fatalf("expected aggregated group summary in notification body, got %s", sentBodies[0])
 	}
 }

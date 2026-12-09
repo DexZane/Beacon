@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { TransitionPanel } from "@/components/ui/transition-panel";
 import {
@@ -72,6 +73,21 @@ function resolveSurfaceFromPath(): SurfaceMode {
   return window.location.pathname.startsWith("/admin") ? "console" : "public";
 }
 
+function resolveInitialPublicGroup(): string {
+  if (typeof window === "undefined") return "__all__";
+  const match = window.location.pathname.match(/^\/s\/([^/]+)\/?$/);
+  if (match && match[1]) {
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+  const params = new URLSearchParams(window.location.search);
+  const scoped = params.get("scope") || params.get("group");
+  return scoped?.trim() ? scoped.trim() : "__all__";
+}
+
 export default function App() {
   const [dark, setDark] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -102,9 +118,9 @@ export default function App() {
     undefined,
   );
 
-  // Console search & shared public filter state (M6 O1)
+  // Console search & shared public filter state (M6 O1 + Scoped Status Page)
   const [searchQuery, setSearchQuery] = useState("");
-  const [publicGroup, setPublicGroup] = useState<string>("__all__");
+  const [publicGroup, setPublicGroup] = useState<string>(resolveInitialPublicGroup);
   const [publicSearch, setPublicSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -349,8 +365,31 @@ export default function App() {
 
   if (cp.bootstrapping) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface text-xs text-text-secondary">
-        正在连接控制面...
+      <div className="min-h-screen bg-background px-4 py-6 sm:px-6">
+        <div className="mx-auto max-w-6xl space-y-5">
+          <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-7 rounded-lg" />
+              <Skeleton className="h-4 w-36" />
+            </div>
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-8 w-24 rounded-full" />
+              <Skeleton className="size-8 rounded-full" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {[1, 2, 3].map((idx) => (
+              <div key={idx} className="space-y-3 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-5 w-14 rounded-full" />
+                </div>
+                <Skeleton className="h-12 w-full rounded-md" />
+                <Skeleton className="h-4 w-3/4" />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

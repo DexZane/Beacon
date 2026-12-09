@@ -5,6 +5,8 @@ import {
   Check,
   Copy,
   ExternalLink,
+  History,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -17,6 +19,7 @@ import {
   Server,
   Settings2,
   Sun,
+  Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +40,7 @@ import { copyToClipboard } from "../utils/clipboard";
 import { isAgentOutdated } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
 
-export type Domain = "overview" | "fleet" | "probes" | "alerting" | "system";
+export type Domain = "overview" | "fleet" | "probes" | "alerting" | "enroll" | "security" | "audit" | "system";
 export type SurfaceMode = "console" | "public";
 
 interface ConsoleLayoutProps {
@@ -80,7 +83,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: "fleet", label: "基础设施", shortLabel: "节点", group: "观测", icon: Server },
   { id: "probes", label: "网络探测", shortLabel: "探测", group: "观测", icon: Activity },
   { id: "alerting", label: "告警中心", shortLabel: "告警", group: "响应", icon: BellRing },
-  { id: "system", label: "系统设置", shortLabel: "系统", group: "配置", icon: Settings2 },
+  { id: "enroll", label: "接入节点", shortLabel: "接入", group: "配置", icon: Terminal },
+  { id: "security", label: "凭证与安全", shortLabel: "安全", group: "配置", icon: KeyRound },
+  { id: "audit", label: "操作审计", shortLabel: "审计", group: "配置", icon: History },
+  { id: "system", label: "系统设置", shortLabel: "设置", group: "配置", icon: Settings2 },
 ];
 
 const NAV_GROUPS: Array<"观测" | "响应" | "配置"> = ["观测", "响应", "配置"];
@@ -552,7 +558,7 @@ export function ConsoleLayout({
             <Button
               type="button"
               size="sm"
-              onClick={() => onDomainChange("system")}
+              onClick={() => onDomainChange("enroll")}
               className="h-8 gap-1 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs font-medium text-on-primary hover:bg-primary-hover"
             >
               <Plus className="h-3.5 w-3.5" />

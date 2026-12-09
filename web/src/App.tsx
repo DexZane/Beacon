@@ -27,9 +27,12 @@ import {
   type DesignPreference,
 } from "./utils/browserEngine";
 import { AlertingView } from "./views/AlertingView";
+import { AuditView } from "./views/AuditView";
+import { EnrollView } from "./views/EnrollView";
 import { FleetView } from "./views/FleetView";
 import { OverviewView, type OverviewTimeWindow } from "./views/OverviewView";
 import { ProbesView } from "./views/ProbesView";
+import { SecurityView } from "./views/SecurityView";
 import { SystemView } from "./views/SystemView";
 
 const AdminLoginView = lazy(() =>
@@ -48,7 +51,16 @@ const NodeCompareModal = lazy(() =>
   import("./components/NodeCompareModal").then((m) => ({ default: m.NodeCompareModal })),
 );
 
-const DOMAIN_ORDER: Domain[] = ["overview", "fleet", "probes", "alerting", "system"];
+const DOMAIN_ORDER: Domain[] = [
+  "overview",
+  "fleet",
+  "probes",
+  "alerting",
+  "enroll",
+  "security",
+  "audit",
+  "system",
+];
 const PANEL_VARIANTS = {
   enter: { opacity: 0, y: 8, filter: "blur(4px)" },
   center: { opacity: 1, y: 0, filter: "blur(0px)" },
@@ -556,7 +568,7 @@ export default function App() {
               onSelectNode={setSelectedNodeId}
               onEditNode={setEditingNodeId}
               onOpenCompare={handleOpenCompare}
-              onNavigateSystem={() => setDomain("system")}
+              onNavigateSystem={() => setDomain("enroll")}
             />,
             <ProbesView
               key="probes"
@@ -580,29 +592,38 @@ export default function App() {
               onSelectNode={setSelectedNodeId}
               onToggleMute={handleToggleMute}
             />,
-            <SystemView
-              key="system"
+            <EnrollView
+              key="enroll"
               authenticated={cp.authenticated}
               initialized={cp.initialized}
-              adminUsername={cp.adminUsername}
-              appVer={cp.appVer}
-              site={cp.site}
-              themes={cp.themes}
-              nodes={cp.nodes}
               groups={groups}
               allTags={allTags}
               probes={cp.probes}
+              activeEnrollToken={cp.activeEnrollToken}
+              onEnrollTokenChange={cp.setActiveEnrollToken}
+            />,
+            <SecurityView
+              key="security"
+              adminUsername={cp.adminUsername}
+              appVer={cp.appVer}
+            />,
+            <AuditView
+              key="audit"
               audits={cp.audits}
               auditNextCursor={cp.auditNextCursor}
               auditHasMore={cp.auditHasMore}
-              activeEnrollToken={cp.activeEnrollToken}
               normalizedQuery={normalizedQuery}
-              onSiteChange={cp.setSite}
-              onThemesChange={cp.setThemes}
-              onEnrollTokenChange={cp.setActiveEnrollToken}
-              onImportAssets={handleImportAssets}
               onAuditsReplace={cp.replaceAudits}
               onAuditsAppend={cp.appendAudits}
+            />,
+            <SystemView
+              key="system"
+              site={cp.site}
+              themes={cp.themes}
+              nodes={cp.nodes}
+              onSiteChange={cp.setSite}
+              onThemesChange={cp.setThemes}
+              onImportAssets={handleImportAssets}
             />,
           ]}
         </TransitionPanel>

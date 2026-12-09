@@ -41,6 +41,18 @@ type SiteSettings struct {
 	BackupEnabled       bool   `json:"backup_enabled,omitempty"`
 	BackupIntervalHours int    `json:"backup_interval_hours,omitempty"`
 	BackupRetainCount   int    `json:"backup_retain_count,omitempty"`
+	BgType              string `json:"bg_type"`            // none | image | video
+	BgURL               string `json:"bg_url"`             // 公开页背景资源 URL
+	BgPosterURL         string `json:"bg_poster_url"`      // 视频背景封面/降级图 URL
+	BgBlur              int    `json:"bg_blur"`            // 背景模糊半径 (0-24 px)
+	BgOverlayOpacity    int    `json:"bg_overlay_opacity"` // 背景遮罩透明度 (0-90 %)
+	MascotEnabled       bool   `json:"mascot_enabled"`
+	MascotName          string `json:"mascot_name"`
+	MascotNormalURL     string `json:"mascot_normal_url"`
+	MascotWarningURL    string `json:"mascot_warning_url"`
+	MascotOfflineURL    string `json:"mascot_offline_url"`
+	MascotNightURL      string `json:"mascot_night_url"`
+	MascotGreeting      string `json:"mascot_greeting,omitempty"`
 }
 
 type UptimeDayBucket struct {
@@ -112,6 +124,19 @@ type ExtMetric struct {
 	Group string  `json:"group,omitempty"`
 }
 
+type GPUStat struct {
+	Index       int     `json:"index"`
+	Name        string  `json:"name"`
+	UUID        string  `json:"uuid,omitempty"`
+	TempC       float64 `json:"temp_c"`
+	UtilPct     float64 `json:"util_pct"`
+	MemUsedMB   int64   `json:"mem_used_mb"`
+	MemTotalMB  int64   `json:"mem_total_mb"`
+	PowerW      float64 `json:"power_w,omitempty"`
+	PowerLimitW float64 `json:"power_limit_w,omitempty"`
+	TopProc     string  `json:"top_proc,omitempty"`
+}
+
 type LiveSnapshot struct {
 	TS          int64                `json:"ts"`
 	CPU         float64              `json:"cpu"`
@@ -125,6 +150,7 @@ type LiveSnapshot struct {
 	Uptime      int64                `json:"uptime"`
 	NICs        []NICStat            `json:"nics,omitempty"`
 	Disks       []DiskStat           `json:"disks,omitempty"`
+	GPUs        []GPUStat            `json:"gpus,omitempty"`
 	Ext         map[string]ExtMetric `json:"ext,omitempty"`
 }
 

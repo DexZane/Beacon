@@ -480,14 +480,7 @@ func (s *Store) seedDefaults() error {
 		return err
 	}
 	if cnt == 0 {
-		def := protocol.SiteSettings{
-			SiteName:            "Beacon 观测台",
-			Description:         "轻量大厂级服务器观测与声明式控制面",
-			PublicViewMode:      "minimal",
-			MaskIPOnPublic:      true,
-			MaskBillingOnPublic: true,
-			ReportIntervalMs:    2000,
-		}
+		def := defaultSiteSettings()
 		raw, _ := json.Marshal(def)
 		s.writeMu.Lock()
 		_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES ('site', ?)`, string(raw))
@@ -632,14 +625,7 @@ func (s *Store) SetupInitialSystem(req protocol.SetupRequest, sessionTTL time.Du
 
 	curSite, err := s.GetSettings()
 	if err != nil {
-		curSite = protocol.SiteSettings{
-			SiteName:            "Beacon 观测台",
-			Description:         "轻量大厂级服务器观测与声明式控制面",
-			PublicViewMode:      "minimal",
-			MaskIPOnPublic:      true,
-			MaskBillingOnPublic: true,
-			ReportIntervalMs:    2000,
-		}
+		curSite = defaultSiteSettings()
 	}
 	if v := strings.TrimSpace(req.SiteName); v != "" {
 		curSite.SiteName = v
@@ -882,6 +868,54 @@ func (s *Store) RotateEnrollToken() (string, error) {
 
 // ---------- 站点设置 ----------
 
+func defaultSiteSettings() protocol.SiteSettings {
+	return protocol.SiteSettings{
+		SiteName:            "Beacon 观测台",
+		Description:         "轻量大厂级服务器观测与声明式控制面",
+		PublicViewMode:      "minimal",
+		MaskIPOnPublic:      true,
+		MaskBillingOnPublic: true,
+		ReportIntervalMs:    2000,
+		BgType:              "video",
+		BgURL:               "/branding/kyoto-bg.mp4",
+		BgPosterURL:         "/branding/kyoto-bg-poster.jpg",
+		BgBlur:              4,
+		BgOverlayOpacity:    35,
+		MascotEnabled:       true,
+		MascotName:          "Beca",
+		MascotNormalURL:     "/branding/beca-normal.gif",
+		MascotWarningURL:    "/branding/beca-warning.gif",
+		MascotOfflineURL:    "/branding/beca-offline.gif",
+		MascotNightURL:      "/branding/beca-night.gif",
+	}
+}
+
+func applyPersonalizationDefaults(cfg *protocol.SiteSettings) {
+	if cfg.BgType == "" {
+		cfg.BgType = "video"
+		if cfg.BgURL == "" {
+			cfg.BgURL = "/branding/kyoto-bg.mp4"
+		}
+		if cfg.BgPosterURL == "" {
+			cfg.BgPosterURL = "/branding/kyoto-bg-poster.jpg"
+		}
+		if cfg.BgBlur == 0 {
+			cfg.BgBlur = 4
+		}
+		if cfg.BgOverlayOpacity == 0 {
+			cfg.BgOverlayOpacity = 35
+		}
+		if !cfg.MascotEnabled && cfg.MascotName == "" && cfg.MascotNormalURL == "" {
+			cfg.MascotEnabled = true
+			cfg.MascotName = "Beca"
+			cfg.MascotNormalURL = "/branding/beca-normal.gif"
+			cfg.MascotWarningURL = "/branding/beca-warning.gif"
+			cfg.MascotOfflineURL = "/branding/beca-offline.gif"
+			cfg.MascotNightURL = "/branding/beca-night.gif"
+		}
+	}
+}
+
 func (s *Store) GetSettings() (protocol.SiteSettings, error) {
 	var raw string
 	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'site'`).Scan(&raw)
@@ -895,6 +929,7 @@ func (s *Store) GetSettings() (protocol.SiteSettings, error) {
 	if cfg.ReportIntervalMs < 1000 {
 		cfg.ReportIntervalMs = 2000
 	}
+	applyPersonalizationDefaults(&cfg)
 	return cfg, nil
 }
 

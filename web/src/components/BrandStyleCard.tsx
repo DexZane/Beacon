@@ -1,13 +1,23 @@
-import { useEffect, useState } from "react";
-import { ExternalLink, Palette, RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Bot,
+  ExternalLink,
+  Film,
+  Image as ImageIcon,
+  Palette,
+  RefreshCw,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { fetchThemes } from "../api/client";
+import { fetchThemes, uploadBrandingAsset } from "../api/client";
 import { isSafeLogoUrl, isValidHexColor } from "../hooks/usePublicBranding";
 import type { SiteSettings, ThemeInfo } from "../types/contract";
 
@@ -20,6 +30,14 @@ interface BrandStyleCardProps {
 
 const MAX_CSS_BYTES = 16384;
 
+type UploadTarget =
+  | "bg_url"
+  | "bg_poster_url"
+  | "mascot_normal_url"
+  | "mascot_warning_url"
+  | "mascot_offline_url"
+  | "mascot_night_url";
+
 export function BrandStyleCard({
   site,
   themes,
@@ -29,18 +47,101 @@ export function BrandStyleCard({
   const [logoUrl, setLogoUrl] = useState(site.logo_url ?? "");
   const [primaryColor, setPrimaryColor] = useState(site.primary_color ?? "");
   const [customCss, setCustomCss] = useState(site.custom_css ?? "");
+
+  const [bgType, setBgType] = useState<"none" | "image" | "video">(
+    (site.bg_type as "none" | "image" | "video") || "none",
+  );
+  const [bgUrl, setBgUrl] = useState(site.bg_url ?? "");
+  const [bgPosterUrl, setBgPosterUrl] = useState(site.bg_poster_url ?? "");
+  const [bgBlur, setBgBlur] = useState<number>(site.bg_blur ?? 4);
+  const [bgOverlayOpacity, setBgOverlayOpacity] = useState<number>(
+    site.bg_overlay_opacity ?? 35,
+  );
+
+  const [mascotEnabled, setMascotEnabled] = useState<boolean>(
+    Boolean(site.mascot_enabled),
+  );
+  const [mascotName, setMascotName] = useState(site.mascot_name ?? "Beca");
+  const [mascotNormalUrl, setMascotNormalUrl] = useState(site.mascot_normal_url ?? "");
+  const [mascotWarningUrl, setMascotWarningUrl] = useState(site.mascot_warning_url ?? "");
+  const [mascotOfflineUrl, setMascotOfflineUrl] = useState(site.mascot_offline_url ?? "");
+  const [mascotNightUrl, setMascotNightUrl] = useState(site.mascot_night_url ?? "");
+  const [mascotGreeting, setMascotGreeting] = useState(site.mascot_greeting ?? "");
+
   const [savingBrand, setSavingBrand] = useState(false);
   const [refreshingThemes, setRefreshingThemes] = useState(false);
+  const [uploadingField, setUploadingField] = useState<UploadTarget | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadTargetRef = useRef<UploadTarget>("bg_url");
 
   useEffect(() => {
     setLogoUrl(site.logo_url ?? "");
     setPrimaryColor(site.primary_color ?? "");
     setCustomCss(site.custom_css ?? "");
-  }, [site.logo_url, site.primary_color, site.custom_css]);
+    setBgType(((site.bg_type as "none" | "image" | "video") || "none"));
+    setBgUrl(site.bg_url ?? "");
+    setBgPosterUrl(site.bg_poster_url ?? "");
+    setBgBlur(site.bg_blur ?? 4);
+    setBgOverlayOpacity(site.bg_overlay_opacity ?? 35);
+    setMascotEnabled(Boolean(site.mascot_enabled));
+    setMascotName(site.mascot_name ?? "Beca");
+    setMascotNormalUrl(site.mascot_normal_url ?? "");
+    setMascotWarningUrl(site.mascot_warning_url ?? "");
+    setMascotOfflineUrl(site.mascot_offline_url ?? "");
+    setMascotNightUrl(site.mascot_night_url ?? "");
+    setMascotGreeting(site.mascot_greeting ?? "");
+  }, [site]);
 
   const cssByteLen = new TextEncoder().encode(customCss).length;
   const activeTheme = themes.find((t) => t.id === site.public_view_mode);
   const isExternalThemeActive = Boolean(activeTheme && !activeTheme.builtin);
+
+  const triggerUpload = (target: UploadTarget) => {
+    uploadTargetRef.current = target;
+    fileInputRef.current?.click();
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const target = uploadTargetRef.current;
+    setUploadingField(target);
+    try {
+      const res = await uploadBrandingAsset(file);
+      switch (target) {
+        case "bg_url":
+          setBgUrl(res.url);
+          if (/\.(mp4|webm)$/i.test(res.filename)) {
+            setBgType("video");
+          } else {
+            setBgType("image");
+          }
+          break;
+        case "bg_poster_url":
+          setBgPosterUrl(res.url);
+          break;
+        case "mascot_normal_url":
+          setMascotNormalUrl(res.url);
+          break;
+        case "mascot_warning_url":
+          setMascotWarningUrl(res.url);
+          break;
+        case "mascot_offline_url":
+          setMascotOfflineUrl(res.url);
+          break;
+        case "mascot_night_url":
+          setMascotNightUrl(res.url);
+          break;
+      }
+      toast.success(`已上传 ${res.filename}，点击下方保存生效`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "上传失败");
+    } finally {
+      setUploadingField(null);
+    }
+  };
 
   const handleSaveBrand = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +169,25 @@ export function BrandStyleCard({
       return;
     }
 
+    const urlChecks: Array<[string, string]> = [
+      ["背景资源 URL", bgUrl.trim()],
+      ["背景封面 URL", bgPosterUrl.trim()],
+      ["角色常规态 URL", mascotNormalUrl.trim()],
+      ["角色告警态 URL", mascotWarningUrl.trim()],
+      ["角色离线态 URL", mascotOfflineUrl.trim()],
+      ["角色夜间态 URL", mascotNightUrl.trim()],
+    ];
+    for (const [label, val] of urlChecks) {
+      if (val && !isSafeLogoUrl(val)) {
+        toast.warning(`${label} 必须以 http://、https:// 或 / 开头`);
+        return;
+      }
+      if (val.length > 512) {
+        toast.warning(`${label} 长度不能超过 512 个字符`);
+        return;
+      }
+    }
+
     setSavingBrand(true);
     try {
       await onPatchSite(
@@ -75,8 +195,20 @@ export function BrandStyleCard({
           logo_url: trimmedLogo,
           primary_color: trimmedColor,
           custom_css: customCss,
+          bg_type: bgType,
+          bg_url: bgUrl.trim(),
+          bg_poster_url: bgPosterUrl.trim(),
+          bg_blur: Math.min(24, Math.max(0, bgBlur)),
+          bg_overlay_opacity: Math.min(90, Math.max(0, bgOverlayOpacity)),
+          mascot_enabled: mascotEnabled,
+          mascot_name: mascotName.trim() || "Beca",
+          mascot_normal_url: mascotNormalUrl.trim(),
+          mascot_warning_url: mascotWarningUrl.trim(),
+          mascot_offline_url: mascotOfflineUrl.trim(),
+          mascot_night_url: mascotNightUrl.trim(),
+          mascot_greeting: mascotGreeting.trim(),
         },
-        "品牌与公开看板样式已保存",
+        "品牌、背景与虚拟角色配置已保存",
       );
     } finally {
       setSavingBrand(false);
@@ -101,10 +233,18 @@ export function BrandStyleCard({
   return (
     <Card className="apple-card border-0 py-5">
       <CardContent className="space-y-5 px-5">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
+          className="hidden"
+          onChange={(e) => void handleFileSelected(e)}
+        />
+
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <Palette className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">品牌定制与外部主题包</h2>
+            <h2 className="text-sm font-semibold">品牌定制、背景与虚拟角色</h2>
           </div>
           <span className="text-xs text-muted-foreground">仅应用于公开状态页</span>
         </div>
@@ -193,7 +333,8 @@ export function BrandStyleCard({
           )}
         </div>
 
-        <form onSubmit={handleSaveBrand} className="space-y-3.5 border-t border-border-subtle pt-4">
+        <form onSubmit={handleSaveBrand} className="space-y-5 border-t border-border-subtle pt-4">
+          {/* Logo & 主色 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-muted-foreground">站点 Logo URL</Label>
@@ -248,6 +389,260 @@ export function BrandStyleCard({
             </div>
           </div>
 
+          {/* 公开页背景设置 */}
+          <div className="space-y-3 rounded-lg border border-border bg-surface/35 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Film className="size-4 text-primary" />
+                <span className="text-xs font-semibold">公开页自定义背景（图片 / 视频）</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setBgType("video");
+                    setBgUrl("/branding/kyoto-bg.mp4");
+                    setBgPosterUrl("/branding/kyoto-bg-poster.jpg");
+                    setBgBlur(4);
+                    setBgOverlayOpacity(35);
+                  }}
+                >
+                  京都红叶视频
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setBgType("video");
+                    setBgUrl("/branding/aurora-bg.mp4");
+                    setBgPosterUrl("");
+                    setBgBlur(6);
+                    setBgOverlayOpacity(30);
+                  }}
+                >
+                  极光薄荷视频
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setBgType("none")}
+                >
+                  无背景
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(["none", "image", "video"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setBgType(mode)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    bgType === mode
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {mode === "image" && <ImageIcon className="size-3" />}
+                  {mode === "video" && <Film className="size-3" />}
+                  <span>
+                    {mode === "none" ? "关闭" : mode === "image" ? "静态图片" : "循环视频"}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {bgType !== "none" && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">
+                    背景资源 URL（支持上传 .png/.jpg/.webp/.mp4/.webm）
+                  </Label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="text"
+                      value={bgUrl}
+                      onChange={(e) => setBgUrl(e.target.value)}
+                      placeholder="/branding/kyoto-bg.mp4"
+                      className="flex-1 bg-card font-mono-num text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={uploadingField === "bg_url"}
+                      onClick={() => triggerUpload("bg_url")}
+                    >
+                      <Upload className="size-3" />
+                      <span>{uploadingField === "bg_url" ? "上传中" : "上传"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">
+                    视频封面 / 省流降级图 URL
+                  </Label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="text"
+                      value={bgPosterUrl}
+                      onChange={(e) => setBgPosterUrl(e.target.value)}
+                      placeholder="/branding/kyoto-bg-poster.jpg"
+                      className="flex-1 bg-card font-mono-num text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={uploadingField === "bg_poster_url"}
+                      onClick={() => triggerUpload("bg_poster_url")}
+                    >
+                      <Upload className="size-3" />
+                      <span>{uploadingField === "bg_poster_url" ? "上传中" : "上传"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>背景模糊半径</span>
+                    <span className="font-mono-num text-foreground">{bgBlur} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    step={1}
+                    value={bgBlur}
+                    onChange={(e) => setBgBlur(Number(e.target.value))}
+                    className="w-full accent-primary"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>可读性遮罩浓度</span>
+                    <span className="font-mono-num text-foreground">{bgOverlayOpacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={90}
+                    step={5}
+                    value={bgOverlayOpacity}
+                    onChange={(e) => setBgOverlayOpacity(Number(e.target.value))}
+                    className="w-full accent-primary"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 品牌虚拟角色设置 */}
+          <div className="space-y-3 rounded-lg border border-border bg-surface/35 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="size-4 text-primary" />
+                <span className="text-xs font-semibold">品牌虚拟角色（状态联动看板娘）</span>
+                <Switch
+                  checked={mascotEnabled}
+                  onCheckedChange={setMascotEnabled}
+                  aria-label="启用虚拟角色"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setMascotEnabled(true);
+                    setMascotName("Beca");
+                    setMascotNormalUrl("/branding/beca-normal.gif");
+                    setMascotWarningUrl("/branding/beca-warning.gif");
+                    setMascotOfflineUrl("/branding/beca-offline.gif");
+                    setMascotNightUrl("/branding/beca-night.gif");
+                  }}
+                >
+                  Beca 默认套装
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setMascotEnabled(false)}
+                >
+                  停用角色
+                </Button>
+              </div>
+            </div>
+
+            {mascotEnabled && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">角色名称</Label>
+                    <Input
+                      type="text"
+                      value={mascotName}
+                      onChange={(e) => setMascotName(e.target.value)}
+                      placeholder="Beca"
+                      className="bg-card text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs text-muted-foreground">自定义迎宾语（留空自动播报集群状态）</Label>
+                    <Input
+                      type="text"
+                      value={mascotGreeting}
+                      onChange={(e) => setMascotGreeting(e.target.value)}
+                      placeholder="例如：节点全速运转中~"
+                      className="bg-card text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {(
+                    [
+                      ["mascot_normal_url", "常规巡检态 URL", mascotNormalUrl, setMascotNormalUrl],
+                      ["mascot_warning_url", "告警 / 波动 URL", mascotWarningUrl, setMascotWarningUrl],
+                      ["mascot_offline_url", "节点离线态 URL", mascotOfflineUrl, setMascotOfflineUrl],
+                      ["mascot_night_url", "夜间暗色态 URL", mascotNightUrl, setMascotNightUrl],
+                    ] as const
+                  ).map(([fieldKey, label, val, setter]) => (
+                    <div key={fieldKey} className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">{label}</Label>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="text"
+                          value={val}
+                          onChange={(e) => setter(e.target.value)}
+                          className="flex-1 bg-card font-mono-num text-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={uploadingField === fieldKey}
+                          onClick={() => triggerUpload(fieldKey)}
+                        >
+                          <Upload className="size-3" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <Label className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
@@ -270,7 +665,7 @@ export function BrandStyleCard({
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
-              样式仅在公开看板挂载时生效，进入控制台时自动隔离
+              样式、背景与角色仅在公开看板挂载时生效，进入控制台时自动隔离
             </span>
             <Button
               type="submit"

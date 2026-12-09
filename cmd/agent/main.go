@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -41,7 +42,9 @@ type sessionConfig struct {
 	Region          string
 	StatePath       string
 	DetectIP        bool
+	FallbackLANIP   bool
 	AllowOpsRestart bool
+	ProxyFn         func(*http.Request) (*url.URL, error)
 	IPDetector      func(ctx context.Context) collector.PublicIPResult
 	Upgrader        *Upgrader
 }
@@ -70,10 +73,27 @@ func splitCSV(raw string) []string {
 	return out
 }
 
+func buildProxyFunc(proxyRaw string) (func(*http.Request) (*url.URL, error), error) {
+	p := strings.TrimSpace(proxyRaw)
+	if p == "" {
+		return http.ProxyFromEnvironment, nil
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("invalid -proxy url %q", proxyRaw)
+	}
+	return http.ProxyURL(u), nil
+}
+
 func main() {
 	rawArgs := append([]string(nil), os.Args...)
 	execPath, _ := defaultExecutablePath()
-	os.Args = normalizeArgs(os.Args)
+	isRelaySubcmd := len(os.Args) > 1 && strings.EqualFold(strings.TrimSpace(os.Args[1]), "relay")
+	if isRelaySubcmd {
+		os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+	} else {
+		os.Args = normalizeArgs(os.Args)
+	}
 
 	showVersion := flag.Bool("version", false, "打印版本信息并退出")
 	serverURL := flag.String("server", "http://localhost:8080", "Beacon 服务端地址")
@@ -87,6 +107,11 @@ func main() {
 	nicExcludeRaw := flag.String("nic-exclude", "", "排除匹配的网卡名称（逗号分隔，支持通配符如 docker*,veth*）")
 	diskExcludeRaw := flag.String("disk-exclude", "", "排除匹配的磁盘挂载点或文件系统（逗号分隔，如 /boot,/snap*,tmpfs）")
 	detectIP := flag.Bool("detect-ip", true, "启动时探测公网 IPv4/IPv6 并上报")
+	fallbackLANIP := flag.Bool("lan-ip", true, "无公网 IP 时回退上报内网私有 IPv4（适合科研内网集群）")
+	proxyURL := flag.String("proxy", "", "出向代理地址（支持 http://, https://, socks5://，用于内网节点通过跳板出网）")
+	relayListen := flag.String("relay-listen", "", "启动内网轻量中继监听地址（如 :8090），将内网节点请求转发至 -server")
+	gpuMode := flag.String("gpu", "auto", "NVIDIA GPU 采集模式（auto | on | off，默认 auto）")
+	gpuInterval := flag.Duration("gpu-interval", collector.DefaultGPUInterval, "GPU 指标采集最小间隔（默认 5s）")
 	upgradePubKey := flag.String("upgrade-pubkey", UpgradePublicKey, "远程升级 Ed25519 公钥（hex 或 base64，可选）")
 	collectorsDir := flag.String("collectors-dir", "", "自定义指标采集目录（默认 <state目录>/collectors.d，未设置时回退 /etc/beacon/collectors.d）")
 	collectorsInterval := flag.Duration("collectors-interval", collector.DefaultExtInterval, "自定义指标采集最小间隔（默认 10s）")
@@ -101,6 +126,25 @@ func main() {
 	if *showVersion {
 		fmt.Println(versionString())
 		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	listenAddr := strings.TrimSpace(*relayListen)
+	if isRelaySubcmd || listenAddr != "" {
+		if listenAddr == "" {
+			listenAddr = ":8090"
+		}
+		if err := runRelayServer(ctx, listenAddr, *serverURL, *proxyURL); err != nil {
+			log.Fatalf("relay exited with error: %v", err)
+		}
+		return
+	}
+
+	proxyFn, err := buildProxyFunc(*proxyURL)
+	if err != nil {
+		log.Fatalf("%v", err)
 	}
 
 	hostName := strings.TrimSpace(*name)
@@ -133,6 +177,8 @@ func main() {
 		DiskExclude:        splitCSV(*diskExcludeRaw),
 		CollectorsDir:      resolveCollectorsDir(*collectorsDir, *stateFile),
 		CollectorsInterval: *collectorsInterval,
+		GPUMode:            *gpuMode,
+		GPUInterval:        *gpuInterval,
 		Native: collector.NativeOptions{
 			EnableDocker:  *enableDocker,
 			DockerSocket:  *dockerSocket,
@@ -150,15 +196,14 @@ func main() {
 		Region:          *region,
 		StatePath:       *stateFile,
 		DetectIP:        *detectIP,
+		FallbackLANIP:   *fallbackLANIP,
 		AllowOpsRestart: *allowOpsRestart,
+		ProxyFn:         proxyFn,
 		Upgrader: &Upgrader{
 			PublicKey:         strings.TrimSpace(*upgradePubKey),
 			AllowInsecureHTTP: *allowInsecureUpgrade,
 		},
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	backoff := 2 * time.Second
 	for {
@@ -256,6 +301,11 @@ func toAgentWSURL(raw string) (string, error) {
 func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig) error {
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = 10 * time.Second
+	if cfg.ProxyFn != nil {
+		dialer.Proxy = cfg.ProxyFn
+	} else {
+		dialer.Proxy = http.ProxyFromEnvironment
+	}
 	conn, _, err := dialer.DialContext(ctx, cfg.WSURL, nil)
 	if err != nil {
 		return err
@@ -272,6 +322,9 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		} else {
 			pubIPs = collector.DetectPublicIPs(ctx, 3*time.Second)
 		}
+	}
+	if pubIPs.IPv4 == "" && cfg.FallbackLANIP {
+		pubIPs.IPv4 = collector.FindPrivateIPv4()
 	}
 
 	hello := protocol.AgentHello{

@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { RegionFlag } from "../components/RegionFlag";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { computeBillingSummary } from "../utils/forecast";
@@ -423,6 +424,53 @@ export function OverviewView({
           </CardContent>
         </Card>
       </div>
+
+      {/* GPU Cluster Summary Strip (shown only when GPU nodes exist) */}
+      {(() => {
+        let totalCards = 0;
+        let gpuNodes = 0;
+        let usedMB = 0;
+        let totalMB = 0;
+        let maxTemp = 0;
+        let idleCards = 0;
+        for (const n of nodes) {
+          const s = summarizeNodeGPUs(n.live.gpus);
+          if (!s || !n.live.gpus) continue;
+          gpuNodes++;
+          totalCards += s.count;
+          usedMB += s.usedMB;
+          totalMB += s.totalMB;
+          if (s.maxTemp > maxTemp) maxTemp = s.maxTemp;
+          for (const g of n.live.gpus) {
+            if (g.mem_total_mb > 0 && g.mem_used_mb / g.mem_total_mb < 0.1) {
+              idleCards++;
+            }
+          }
+        }
+        if (totalCards === 0) return null;
+        const pct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
+        return (
+          <Card className="m3-outlined-card py-0">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="rounded-full bg-primary/10 font-mono-num text-primary">
+                  GPU 算力集群 · {gpuNodes} 台 / {totalCards} 卡
+                </Badge>
+                <span className="font-mono-num text-muted-foreground">
+                  显存已用 <strong className="text-foreground">{(usedMB / 1024).toFixed(1)}</strong> /{" "}
+                  {(totalMB / 1024).toFixed(1)} GB ({pct}%)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 font-mono-num">
+                <span className="text-success">空闲卡 (&lt;10% 显存): {idleCards} 张</span>
+                <span className={maxTemp >= 80 ? "text-error" : maxTemp >= 65 ? "text-warning" : "text-muted-foreground"}>
+                  集群最高温度: {maxTemp.toFixed(0)}°C
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {/* Main Content Split: Snapshot Table + Recent Events */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

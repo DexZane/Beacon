@@ -32,6 +32,18 @@ export const DEFAULT_SITE: SiteSettings = {
   logo_url: "",
   primary_color: "",
   custom_css: "",
+  bg_type: "video",
+  bg_url: "/branding/kyoto-bg.mp4",
+  bg_poster_url: "/branding/kyoto-bg-poster.jpg",
+  bg_blur: 4,
+  bg_overlay_opacity: 35,
+  mascot_enabled: true,
+  mascot_name: "Beca",
+  mascot_normal_url: "/branding/beca-normal.gif",
+  mascot_warning_url: "/branding/beca-warning.gif",
+  mascot_offline_url: "/branding/beca-offline.gif",
+  mascot_night_url: "/branding/beca-night.gif",
+  mascot_greeting: "",
 };
 
 const BUILTIN_THEMES_FALLBACK: ThemeInfo[] = [

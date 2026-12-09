@@ -42,6 +42,9 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { BecaMascot } from "./BecaMascot";
+import { summarizeNodeGPUs } from "./NodeGpuCard";
+import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
 import { PublicFilterBar } from "./PublicFilterBar";
 import {
@@ -148,8 +151,9 @@ export function SpatialPublicView({
 
   return (
     <div className="beacon-public-root spatial-light-bg relative min-h-dvh w-full overflow-x-hidden px-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 text-foreground sm:px-6 sm:pb-12 sm:pt-5">
+      <PublicBackgroundLayer site={site} dark={dark} />
       {/* Top Floating Pill Bar (HAVEN Spatial Light style) */}
-      <header className="mx-auto mb-4 flex max-w-6xl flex-wrap items-center justify-center sm:mb-5">
+      <header className="relative z-10 mx-auto mb-4 flex max-w-6xl flex-wrap items-center justify-center sm:mb-5">
         <div className="spatial-light-glass flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 sm:w-auto sm:rounded-full sm:px-4 sm:py-1.5">
           <div className="flex items-center gap-2 pr-2">
             <div className="grid size-8 place-items-center overflow-hidden rounded-full bg-card/90 shadow-xs">
@@ -222,7 +226,7 @@ export function SpatialPublicView({
       </header>
 
       {/* Spatial Stage: Left Floating Rail + Centered Frosted Window */}
-      <div className="mx-auto flex max-w-6xl items-start gap-4">
+      <div className="relative z-10 mx-auto flex max-w-6xl items-start gap-4">
         <aside
           aria-label="节点分组快捷栏"
           className="spatial-light-glass sticky top-6 hidden shrink-0 flex-col items-center gap-2 rounded-full p-2 lg:flex"
@@ -515,6 +519,22 @@ export function SpatialPublicView({
                       ))}
                     </div>
 
+                    {(() => {
+                      const gpu = summarizeNodeGPUs(node.live.gpus);
+                      if (!gpu) return null;
+                      return (
+                        <div className="flex items-center justify-between rounded-xl bg-surface/70 px-3 py-1.5 font-mono-num text-xs">
+                          <span className="text-muted-foreground">
+                            GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
+                            {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
+                          </span>
+                          <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
+                            {gpu.maxTemp.toFixed(0)}°C
+                          </span>
+                        </div>
+                      );
+                    })()}
+
                     <div className="space-y-1.5 rounded-xl border border-border bg-card/65 px-3 py-2 font-mono-num text-xs">
                       {unlimited ? (
                         <div className="flex items-center justify-between text-muted-foreground">
@@ -597,6 +617,7 @@ export function SpatialPublicView({
           </section>
         </main>
       </div>
+      <BecaMascot site={site} dark={dark} nodes={nodes} events={events} />
     </div>
   );
 }

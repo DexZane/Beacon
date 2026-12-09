@@ -267,9 +267,13 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
-		// 管理端与所有写操作强制同源校验与请求体大小上限（2 MiB）
+		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
-			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+			maxBody := int64(2 << 20)
+			if r.URL.Path == "/api/v1/branding/assets" {
+				maxBody = maxBrandingUploadBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			if _, hasBearer := extractBearerToken(r); hasBearer {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
 				return
@@ -487,6 +491,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/system/latest-release", s.requireAuth(s.handleLatestRelease))
 	s.mux.HandleFunc("POST /api/v1/system/upgrade", s.requireAuth(s.handleSystemUpgrade))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
+	s.mux.HandleFunc("POST /api/v1/branding/assets", s.requireAuth(s.handleUploadBrandingAsset))
+	s.mux.HandleFunc("GET /branding/{name}", s.handleServeBrandingAsset)
 
 	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))
 	s.mux.HandleFunc("POST /api/v1/hooks", s.requireAuth(s.handleCreateHook))
@@ -1881,6 +1887,72 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["backup_retain_count"].(float64); ok && v >= 1 && v <= 100 {
 		cur.BackupRetainCount = int(v)
+	}
+	if v, ok := patch["bg_type"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "", "none":
+			cur.BgType = "none"
+		case "image", "video":
+			cur.BgType = strings.ToLower(strings.TrimSpace(v))
+		default:
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "bg_type 仅支持 none、image 或 video", "bg_type")
+			return
+		}
+	}
+	for _, urlField := range []struct {
+		key string
+		dst *string
+	}{
+		{"bg_url", &cur.BgURL},
+		{"bg_poster_url", &cur.BgPosterURL},
+		{"mascot_normal_url", &cur.MascotNormalURL},
+		{"mascot_warning_url", &cur.MascotWarningURL},
+		{"mascot_offline_url", &cur.MascotOfflineURL},
+		{"mascot_night_url", &cur.MascotNightURL},
+	} {
+		if v, ok := patch[urlField.key].(string); ok {
+			cleaned, valid := validateLogoURL(v)
+			if !valid {
+				writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, urlField.key+" 必须为 http(s) 或站内相对路径且不超过 512 字符", urlField.key)
+				return
+			}
+			*urlField.dst = cleaned
+		}
+	}
+	if v, ok := patch["bg_blur"].(float64); ok {
+		b := int(v)
+		if b < 0 {
+			b = 0
+		} else if b > 24 {
+			b = 24
+		}
+		cur.BgBlur = b
+	}
+	if v, ok := patch["bg_overlay_opacity"].(float64); ok {
+		o := int(v)
+		if o < 0 {
+			o = 0
+		} else if o > 90 {
+			o = 90
+		}
+		cur.BgOverlayOpacity = o
+	}
+	if v, ok := patch["mascot_enabled"].(bool); ok {
+		cur.MascotEnabled = v
+	}
+	if v, ok := patch["mascot_name"].(string); ok {
+		cleaned := strings.TrimSpace(v)
+		if len([]rune(cleaned)) > 32 {
+			cleaned = string([]rune(cleaned)[:32])
+		}
+		cur.MascotName = cleaned
+	}
+	if v, ok := patch["mascot_greeting"].(string); ok {
+		cleaned := strings.TrimSpace(v)
+		if len([]rune(cleaned)) > 120 {
+			cleaned = string([]rune(cleaned)[:120])
+		}
+		cur.MascotGreeting = cleaned
 	}
 	if err := s.core.SaveSettings(cur); err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())

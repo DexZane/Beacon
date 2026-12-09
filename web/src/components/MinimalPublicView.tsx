@@ -36,6 +36,9 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { BecaMascot } from "./BecaMascot";
+import { summarizeNodeGPUs } from "./NodeGpuCard";
+import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
 import { PublicFilterBar } from "./PublicFilterBar";
 import {
@@ -147,7 +150,8 @@ export function MinimalPublicView({
   const isApple = resolvedDesign === "apple";
 
   return (
-    <div className="beacon-public-root min-h-dvh bg-background text-foreground">
+    <div className="beacon-public-root relative min-h-dvh bg-background text-foreground">
+      <PublicBackgroundLayer site={site} dark={dark} />
       {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
       <header
         className={
@@ -227,7 +231,7 @@ export function MinimalPublicView({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+      <main className="relative z-10 mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
         <PublicAnnouncementBanner site={site} />
         {/* Compact Single-Row Status Summary Bar */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
@@ -383,6 +387,21 @@ export function MinimalPublicView({
                       </div>
                     </div>
 
+                    {(() => {
+                      const gpu = summarizeNodeGPUs(n.live.gpus);
+                      if (!gpu) return null;
+                      return (
+                        <div className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]">
+                          <span className="text-muted-foreground">
+                            GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%
+                          </span>
+                          <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
+                            {gpu.maxTemp.toFixed(0)}°C
+                          </span>
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex items-center justify-between font-mono-num text-xs text-muted-foreground">
                       <span>
                         ↓ {formatBytes(n.live.net_in_bps, true)} · ↑{" "}
@@ -468,7 +487,7 @@ export function MinimalPublicView({
         </section>
       </main>
 
-      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
+      <footer className="relative z-10 mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
         <span className="font-mono-num">
           © {site.site_name || "Beacon Status"} ·{" "}
           {summary.latestSeen > 0
@@ -477,6 +496,7 @@ export function MinimalPublicView({
         </span>
         <span>实时状态监测 · 多节点观测</span>
       </footer>
+      <BecaMascot site={site} dark={dark} nodes={nodes} events={events} />
     </div>
   );
 }

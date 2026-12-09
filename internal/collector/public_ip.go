@@ -169,6 +169,31 @@ func findLocalPublicIP(addrs []net.Addr, wantV4 bool) string {
 	return ""
 }
 
+// FindPrivateIPv4 returns the first non-loopback private IPv4 address (e.g. 10.x / 172.16.x / 192.168.x),
+// useful as a fallback for intranet GPU clusters without public IPv4.
+func FindPrivateIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		if ip.IsPrivate() {
+			return ip.String()
+		}
+	}
+	return ""
+}
+
 func isPublicIP(ip net.IP, wantV4 bool) bool {
 	if ip == nil {
 		return false

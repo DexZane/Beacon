@@ -61,6 +61,7 @@ import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
 import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
+import { NodeGpuCard } from "./NodeGpuCard";
 import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
 import { OsIcon } from "./OsIcon";
@@ -630,6 +631,7 @@ export function NodeDetailDrawer({
                     );
                   })()}
 
+                  <NodeGpuCard gpus={node.live.gpus} />
                   <NodeServicesCard ext={node.live.ext} />
                   <NodeExtMetricsCard ext={node.live.ext} />
 

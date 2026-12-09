@@ -37,6 +37,8 @@ type Options struct {
 	CollectorsDir      string
 	CollectorsInterval time.Duration
 	Native             NativeOptions
+	GPUMode            string
+	GPUInterval        time.Duration
 }
 
 type nicCounter struct {
@@ -45,13 +47,14 @@ type nicCounter struct {
 }
 
 type Collector struct {
-	mu          sync.Mutex
-	rootPath    string
-	cores       int
+	mu           sync.Mutex
+	rootPath     string
+	cores        int
 	nicInclude   []string
 	nicExclude   []string
 	diskExclude  []string
 	extCollector *ExtCollector
+	gpuCollector *GPUCollector
 	nativeOpts   NativeOptions
 
 	lastNetIn  uint64
@@ -108,12 +111,13 @@ func NewWithOptions(opts Options) *Collector {
 	_, _ = cpu.Percent(0, false)
 
 	c := &Collector{
-		rootPath:    defaultDiskRoot(),
-		cores:       cores,
-		nicInclude:  normalizePatterns(opts.NICInclude),
-		nicExclude:  normalizePatterns(opts.NICExclude),
-		diskExclude: normalizePatterns(opts.DiskExclude),
-		nativeOpts:  opts.Native,
+		rootPath:     defaultDiskRoot(),
+		cores:        cores,
+		nicInclude:   normalizePatterns(opts.NICInclude),
+		nicExclude:   normalizePatterns(opts.NICExclude),
+		diskExclude:  normalizePatterns(opts.DiskExclude),
+		gpuCollector: NewGPUCollector(opts.GPUMode, opts.GPUInterval),
+		nativeOpts:   opts.Native,
 		lastNICs:    make(map[string]nicCounter),
 		nowFn:       time.Now,
 		readNICs: func() ([]gnet.IOCountersStat, error) {
@@ -221,7 +225,7 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		uptimeSec = int64(up)
 	}
 
-	// 8. 自定义扩展指标与原生容器/服务/温度采集
+	// 8. 自定义扩展指标、原生 GPU 与容器/服务/温度采集
 	var ext map[string]protocol.ExtMetric
 	if c.extCollector != nil {
 		ext = c.extCollector.Collect(ctx)
@@ -232,6 +236,20 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		}
 		for k, v := range nativeExt {
 			ext[k] = v
+		}
+	}
+	var gpus []protocol.GPUStat
+	if c.gpuCollector != nil {
+		gpus = c.gpuCollector.Collect(ctx)
+	}
+	if gpuExt := BuildGPUExtMetrics(gpus); len(gpuExt) > 0 {
+		if ext == nil {
+			ext = make(map[string]protocol.ExtMetric, len(gpuExt))
+		}
+		for k, v := range gpuExt {
+			if _, exists := ext[k]; !exists {
+				ext[k] = v
+			}
 		}
 	}
 
@@ -248,6 +266,7 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		Uptime:      uptimeSec,
 		NICs:        nics,
 		Disks:       disks,
+		GPUs:        gpus,
 		Ext:         ext,
 	}
 }

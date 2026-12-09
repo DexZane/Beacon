@@ -514,6 +514,32 @@ export function patchSettings(patch: Partial<SiteSettings>): Promise<SiteSetting
   });
 }
 
+export async function uploadBrandingAsset(
+  file: File,
+): Promise<{ url: string; filename: string; size: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/v1/branding/assets", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "X-Beacon-Request": "1",
+    },
+    body: form,
+  });
+
+  let payload: ApiResponse<{ url: string; filename: string; size: number }> | null = null;
+  try {
+    payload = (await res.json()) as ApiResponse<{ url: string; filename: string; size: number }>;
+  } catch {
+    // ignore
+  }
+  if (!res.ok || !payload || !payload.ok || !payload.data) {
+    throw new Error(payload?.error?.message || `上传失败 (${res.status})`);
+  }
+  return payload.data;
+}
+
 export function fetchThemes(): Promise<ThemeInfo[]> {
   return apiFetch<ThemeInfo[]>("/api/v1/themes");
 }

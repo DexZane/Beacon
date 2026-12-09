@@ -56,6 +56,7 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
@@ -98,7 +99,7 @@ export function FleetView({
   const [fleetStatus, setFleetStatus] = useState<
     "__all__" | "online" | "grace" | "offline" | "muted"
   >("__all__");
-  const [fleetSort, setFleetSort] = useState<"default" | "cpu" | "ram" | "traffic" | "expiry">("default");
+  const [fleetSort, setFleetSort] = useState<"default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp">("default");
   const [refreshing, setRefreshing] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [batchGroupDraft, setBatchGroupDraft] = useState("");
@@ -209,6 +210,20 @@ export function FleetView({
         const ea = a.expired_at || Number.MAX_SAFE_INTEGER;
         const eb = b.expired_at || Number.MAX_SAFE_INTEGER;
         return ea - eb;
+      }
+      if (fleetSort === "gpu_free") {
+        const ga = summarizeNodeGPUs(a.live.gpus);
+        const gb = summarizeNodeGPUs(b.live.gpus);
+        const fa = ga ? ga.totalMB - ga.usedMB : -1;
+        const fb = gb ? gb.totalMB - gb.usedMB : -1;
+        return fb - fa;
+      }
+      if (fleetSort === "gpu_temp") {
+        const ga = summarizeNodeGPUs(a.live.gpus);
+        const gb = summarizeNodeGPUs(b.live.gpus);
+        const ta = ga ? ga.maxTemp : -1;
+        const tb = gb ? gb.maxTemp : -1;
+        return tb - ta;
       }
       return 0;
     });
@@ -424,6 +439,8 @@ export function FleetView({
               <SelectItem value="default">默认顺序</SelectItem>
               <SelectItem value="cpu">CPU 使用率</SelectItem>
               <SelectItem value="ram">内存使用率</SelectItem>
+              <SelectItem value="gpu_free">空闲显存</SelectItem>
+              <SelectItem value="gpu_temp">GPU 温度</SelectItem>
               <SelectItem value="traffic">月度流量</SelectItem>
               <SelectItem value="expiry">到期时间</SelectItem>
             </SelectContent>
@@ -596,6 +613,24 @@ export function FleetView({
                           serverVersion={serverVersion}
                           compact
                         />
+                        {(() => {
+                          const gpu = summarizeNodeGPUs(n.live.gpus);
+                          if (!gpu) return null;
+                          return (
+                            <Badge
+                              variant="secondary"
+                              className={`rounded-full px-1.5 py-0 font-mono-num text-[10px] ${
+                                gpu.maxTemp >= 80
+                                  ? "bg-error/10 text-error"
+                                  : gpu.maxTemp >= 65
+                                    ? "bg-warning/10 text-warning"
+                                    : "bg-primary/10 text-primary"
+                              }`}
+                            >
+                              {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
+                            </Badge>
+                          );
+                        })()}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono-num text-[11px] text-muted-foreground">
                         <OsIcon os={n.os} size="xs" />
@@ -844,6 +879,24 @@ export function FleetView({
                             serverVersion={serverVersion}
                             compact
                           />
+                          {(() => {
+                            const gpu = summarizeNodeGPUs(n.live.gpus);
+                            if (!gpu) return null;
+                            return (
+                              <Badge
+                                variant="secondary"
+                                className={`rounded-full px-1.5 py-0 font-mono-num text-[10px] ${
+                                  gpu.maxTemp >= 80
+                                    ? "bg-error/10 text-error"
+                                    : gpu.maxTemp >= 65
+                                      ? "bg-warning/10 text-warning"
+                                      : "bg-primary/10 text-primary"
+                                }`}
+                              >
+                                {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
+                              </Badge>
+                            );
+                          })()}
                           <ExternalLink className="size-3 text-muted-foreground group-hover:text-primary" />
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-muted-foreground">

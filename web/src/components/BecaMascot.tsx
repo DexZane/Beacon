@@ -1,0 +1,200 @@
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, Sparkles, X } from "lucide-react";
+import { isSafeLogoUrl } from "../hooks/usePublicBranding";
+import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
+
+interface BecaMascotProps {
+  site: SiteSettings;
+  dark: boolean;
+  nodes: NodeItem[];
+  events: AlertEvent[];
+}
+
+type MascotMood = "normal" | "warning" | "offline" | "night";
+
+const COLLAPSE_KEY = "beacon.mascot.collapsed";
+
+export function BecaMascot({ site, dark, nodes, events }: BecaMascotProps) {
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [bubbleOpen, setBubbleOpen] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  const stats = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    let grace = 0;
+    for (const n of nodes) {
+      if (n.status === "offline") offline++;
+      else if (n.status === "grace") {
+        grace++;
+        online++;
+      } else {
+        online++;
+      }
+    }
+    const firing = events.filter((e) => e.status === "firing").length;
+    return { online, offline, grace, firing, total: nodes.length };
+  }, [nodes, events]);
+
+  const mood: MascotMood = useMemo(() => {
+    if (stats.offline > 0) return "offline";
+    if (stats.firing > 0 || stats.grace > 0) return "warning";
+    if (dark) return "night";
+    return "normal";
+  }, [stats, dark]);
+
+  const rawUrl = useMemo(() => {
+    const fallback = (site.mascot_normal_url ?? "").trim();
+    let chosen = fallback;
+    if (mood === "offline") chosen = (site.mascot_offline_url ?? "").trim() || fallback;
+    else if (mood === "warning") chosen = (site.mascot_warning_url ?? "").trim() || fallback;
+    else if (mood === "night") chosen = (site.mascot_night_url ?? "").trim() || fallback;
+
+    if (reducedMotion && /^\/branding\/beca-(normal|warning|offline|night)\.gif$/i.test(chosen)) {
+      chosen = chosen.replace(/\.gif$/i, "-static.png");
+    }
+    return chosen;
+  }, [mood, reducedMotion, site]);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [rawUrl]);
+
+  if (!site.mascot_enabled || !isSafeLogoUrl(rawUrl) || imgError) {
+    return null;
+  }
+
+  const mascotName = (site.mascot_name ?? "").trim() || "Beca";
+
+  const moodMeta = {
+    normal: {
+      label: "巡检正常",
+      dotClass: "bg-success",
+      defaultMsg:
+        stats.total > 0
+          ? `全部 ${stats.total} 台节点在线运行中`
+          : "控制面已就绪，等待节点接入",
+    },
+    warning: {
+      label: "状态关注",
+      dotClass: "bg-warning",
+      defaultMsg:
+        stats.firing > 0
+          ? `当前有 ${stats.firing} 项告警触发中，请留意`
+          : `有 ${stats.grace} 台节点出现心跳波动`,
+    },
+    offline: {
+      label: "节点离线",
+      dotClass: "bg-error",
+      defaultMsg: `检测到 ${stats.offline} 台节点离线，点击卡片查看详情`,
+    },
+    night: {
+      label: "夜间值守",
+      dotClass: "bg-primary",
+      defaultMsg:
+        stats.total > 0
+          ? `夜深了，${stats.online}/${stats.total} 台节点安静运行中`
+          : "夜间值守中，一切平稳",
+    },
+  }[mood];
+
+  const toggleCollapse = (next: boolean) => {
+    setCollapsed(next);
+    if (next) setBubbleOpen(false);
+    try {
+      localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
+
+  if (collapsed) {
+    return (
+      <div className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]">
+        <button
+          type="button"
+          onClick={() => toggleCollapse(false)}
+          className="apple-glass inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
+          title={`展开 ${mascotName}`}
+        >
+          <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
+          <Sparkles className="size-3 text-primary" />
+          <span>{mascotName}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5">
+      {bubbleOpen && (
+        <div className="pointer-events-auto apple-glass w-64 rounded-2xl border border-border p-3 text-xs shadow-lg">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-foreground">
+              <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
+              <span>{mascotName}</span>
+              <span className="rounded-full bg-surface px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                {moodMeta.label}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBubbleOpen(false)}
+              className="rounded-full p-0.5 text-muted-foreground hover:bg-surface hover:text-foreground"
+              aria-label="关闭气泡"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <p className="mt-1.5 leading-relaxed text-muted-foreground">
+            {site.mascot_greeting?.trim() || moodMeta.defaultMsg}
+          </p>
+        </div>
+      )}
+
+      <div className="pointer-events-auto group relative flex items-end">
+        <button
+          type="button"
+          onClick={() => toggleCollapse(true)}
+          title={`收起 ${mascotName}`}
+          aria-label={`收起 ${mascotName}`}
+          className="apple-glass absolute -right-1 -top-1 z-10 flex size-5 items-center justify-center rounded-full border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+        >
+          <ChevronDown className="size-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setBubbleOpen((v) => !v)}
+          title={`${mascotName} · ${moodMeta.label}（点击查看状态）`}
+          className="relative flex size-20 items-center justify-center rounded-2xl transition-transform duration-200 hover:scale-105 active:scale-95 sm:size-28"
+        >
+          <img
+            src={rawUrl}
+            alt={mascotName}
+            onError={() => setImgError(true)}
+            className="h-full w-full object-contain drop-shadow-md"
+          />
+          <span
+            className={`absolute bottom-1 right-1 size-2.5 rounded-full ring-2 ring-background ${moodMeta.dotClass}`}
+          />
+        </button>
+      </div>
+    </div>
+  );
+}

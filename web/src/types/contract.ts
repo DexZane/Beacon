@@ -63,6 +63,18 @@ export interface SiteSettings {
   backup_enabled?: boolean;
   backup_interval_hours?: number;
   backup_retain_count?: number;
+  bg_type?: "none" | "image" | "video" | "";
+  bg_url?: string;
+  bg_poster_url?: string;
+  bg_blur?: number;
+  bg_overlay_opacity?: number;
+  mascot_enabled?: boolean;
+  mascot_name?: string;
+  mascot_normal_url?: string;
+  mascot_warning_url?: string;
+  mascot_offline_url?: string;
+  mascot_night_url?: string;
+  mascot_greeting?: string;
 }
 
 export interface UptimeDayBucket {
@@ -142,6 +154,19 @@ export interface ExtMetric {
   group?: string;
 }
 
+export interface GPUStat {
+  index: number;
+  name: string;
+  uuid?: string;
+  temp_c: number;
+  util_pct: number;
+  mem_used_mb: number;
+  mem_total_mb: number;
+  power_w?: number;
+  power_limit_w?: number;
+  top_proc?: string;
+}
+
 export interface LiveSnapshot {
   ts: number; // Unix 秒
   cpu: number; // 0-100
@@ -155,6 +180,7 @@ export interface LiveSnapshot {
   uptime: number; // 秒
   nics?: NICStat[];
   disks?: DiskStat[];
+  gpus?: GPUStat[];
   ext?: Record<string, ExtMetric>;
 }
 

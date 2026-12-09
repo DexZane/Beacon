@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Activity,
   BellRing,
@@ -178,10 +178,68 @@ export function ConsoleLayout({
     return null;
   };
 
-  // Unified Console Layout (Material Design 3 or Apple Floating Liquid Glass)
+  // Unified Console Layout (Material Design 3 or Apple visionOS Spatial Liquid Glass)
   const isApple = resolvedDesign === "apple";
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (!isApple) {
+      el.style.transform = "";
+      return;
+    }
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || window.innerWidth < 1024) {
+      el.style.transform = "";
+      return;
+    }
+
+    let targetX = 0;
+    let targetY = 0;
+    let curX = 0;
+    let curY = 0;
+    let rafId = 0;
+
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      targetX = (e.clientX / window.innerWidth - 0.5) * 2;
+      targetY = (e.clientY / window.innerHeight - 0.5) * 2;
+    };
+
+    const onLeave = () => {
+      targetX = 0;
+      targetY = 0;
+    };
+
+    const tick = () => {
+      curX += (targetX - curX) * 0.05;
+      curY += (targetY - curY) * 0.05;
+      el.style.transform = `rotateY(${(curX * 1.1).toFixed(3)}deg) rotateX(${(-curY * 0.85).toFixed(3)}deg) translate3d(${(-curX * 4).toFixed(2)}px, ${(-curY * 3).toFixed(2)}px, 0)`;
+      rafId = requestAnimationFrame(tick);
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    document.addEventListener("mouseleave", onLeave);
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", onMove);
+      document.removeEventListener("mouseleave", onLeave);
+      el.style.transform = "";
+    };
+  }, [isApple]);
+
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground">
+    <div
+      className="min-h-screen w-full bg-background text-foreground"
+      style={isApple ? { perspective: "1800px" } : undefined}
+    >
+      <div
+        ref={stageRef}
+        className="flex min-h-screen w-full will-change-transform"
+      >
       {/* Desktop Navigation Drawer (M3 Tonal or Apple Floating Liquid Glass) */}
       <aside
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
@@ -633,6 +691,7 @@ export function ConsoleLayout({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   );
 }

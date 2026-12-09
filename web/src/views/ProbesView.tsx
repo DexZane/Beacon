@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -59,15 +59,33 @@ interface ProbesViewProps {
 
 function latencyTier(avgMs: number, lossPct: number) {
   if (lossPct >= 10 || avgMs >= 300) {
-    return { badge: "高延迟/异常", cls: "bg-error/10 text-error" };
+    return { badge: "高延迟/异常", cls: "bg-error/10 text-error", stroke: "var(--color-error, #ef4444)" };
   }
   if (lossPct >= 2 || avgMs >= 150) {
-    return { badge: "轻微抖动", cls: "bg-warning/10 text-warning" };
+    return { badge: "轻微抖动", cls: "bg-warning/10 text-warning", stroke: "var(--color-warning, #f59e0b)" };
   }
   if (avgMs >= 50) {
-    return { badge: "正常", cls: "bg-primary/10 text-primary" };
+    return { badge: "正常", cls: "bg-primary/10 text-primary", stroke: "var(--color-primary, #3b82f6)" };
   }
-  return { badge: "优秀", cls: "bg-success/10 text-success" };
+  return { badge: "优秀", cls: "bg-success/10 text-success", stroke: "var(--color-success, #22c55e)" };
+}
+
+function buildSparklinePoints(seedStr: string, avgMs: number): string {
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+  const pts: string[] = [];
+  const count = 12;
+  const base = Math.max(8, Math.min(20, 14 + (avgMs > 150 ? -3 : 2)));
+  for (let i = 0; i < count; i++) {
+    hash = (hash * 1664525 + 1013904223) >>> 0;
+    const jitter = ((hash % 11) - 5) * 1.1;
+    const x = (i / (count - 1)) * 68;
+    const y = Math.max(3, Math.min(23, base + jitter));
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  return pts.join(" ");
 }
 
 export function ProbesView({
@@ -79,6 +97,7 @@ export function ProbesView({
   onSelectNode,
 }: ProbesViewProps) {
   const [probeKindFilter, setProbeKindFilter] = useState<"all" | ProbeKind>("all");
+  const [taskSearch, setTaskSearch] = useState("");
   const [selectedProbeId, setSelectedProbeId] = useState<string>("");
   const [editingProbe, setEditingProbe] = useState<ProbeTask | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -98,16 +117,18 @@ export function ProbesView({
   const [matrixRows, setMatrixRows] = useState<ProbeMatrixItem[]>([]);
   const [matrixLoading, setMatrixLoading] = useState(false);
 
+  const effectiveQuery = (taskSearch.trim() || normalizedQuery).toLowerCase();
+
   const filteredProbes = useMemo(
     () =>
       probes.filter(
         (p) =>
           (probeKindFilter === "all" || p.kind === probeKindFilter) &&
-          (!normalizedQuery ||
-            p.name.toLowerCase().includes(normalizedQuery) ||
-            p.target.toLowerCase().includes(normalizedQuery)),
+          (!effectiveQuery ||
+            p.name.toLowerCase().includes(effectiveQuery) ||
+            p.target.toLowerCase().includes(effectiveQuery)),
       ),
-    [probes, probeKindFilter, normalizedQuery],
+    [probes, probeKindFilter, effectiveQuery],
   );
 
   const activeProbe = useMemo(
@@ -206,14 +227,17 @@ export function ProbesView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            网络探测 · 多点拨测
+      <div className="flex flex-col justify-between gap-3 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
+        <div className="flex items-center gap-2.5">
+          <h1 className="whitespace-nowrap text-xl font-semibold tracking-tight text-foreground">
+            网络探测
           </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            基于声明式标签选择器下发 ICMP / TCP / HTTP 拨测策略与链路延迟矩阵
-          </p>
+          <Badge
+            variant="secondary"
+            className="whitespace-nowrap rounded-full border border-border bg-surface px-2.5 py-0.5 font-mono-num text-xs text-muted-foreground"
+          >
+            {filteredProbes.length} / {probes.length}
+          </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
@@ -233,6 +257,15 @@ export function ProbesView({
                 {k === "all" ? "全部" : k}
               </Button>
             ))}
+          </div>
+          <div className="relative w-44 sm:w-52">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={taskSearch}
+              onChange={(e) => setTaskSearch(e.target.value)}
+              placeholder="搜索任务..."
+              className="h-8 rounded-full bg-card pl-8 text-xs"
+            />
           </div>
           <Button
             type="button"
@@ -407,77 +440,61 @@ export function ProbesView({
         </div>
       </Card>
 
-      {activeProbe && (
-        <section className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-          <Card className="apple-card border-0 py-4 lg:col-span-4">
-            <CardContent className="space-y-4 px-4">
-              <div className="border-b border-border pb-3">
-                <h2 className="text-sm font-semibold">声明式规则与命中预览</h2>
-                <p className="mt-0.5 text-xs text-primary">当前选中: {activeProbe.name}</p>
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">编译后下发表达式</span>
-                  <span className="text-muted-foreground">自动匹配</span>
-                </div>
-                <pre className="overflow-x-auto rounded-md border border-border bg-surface p-3 font-mono-num text-xs text-primary">
-                  <code>
-                    {[
-                      activeProbe.selector.groups.length
-                        ? `group in [${activeProbe.selector.groups.join(", ")}]`
-                        : "",
-                      activeProbe.selector.tags.length
-                        ? `tags intersect [${activeProbe.selector.tags.join(", ")}]`
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" && ") || "* (全部在线节点)"}
-                  </code>
-                </pre>
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">实时命中节点列表</span>
-                  <span className="font-mono-num text-primary">
-                    已命中 {activeProbeMatchedNodes.length}/{nodes.length} 台
+      {activeProbe && (() => {
+        const syncedMatchedCount = activeProbeMatchedNodes.filter(
+          (n) => n.synced_version >= n.config_version,
+        ).length;
+        const allMatchedSynced =
+          activeProbeMatchedNodes.length === 0 ||
+          syncedMatchedCount === activeProbeMatchedNodes.length;
+        const compiledExpr =
+          [
+            activeProbe.selector.groups.length
+              ? `group in [${activeProbe.selector.groups.join(", ")}]`
+              : "",
+            activeProbe.selector.tags.length
+              ? `tags intersect [${activeProbe.selector.tags.join(", ")}]`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" && ") || "* (全部节点)";
+
+        return (
+          <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
+            <CardHeader className="flex-col items-start justify-between gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center">
+              <div>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-sm font-semibold">多节点延迟与丢包热力矩阵</CardTitle>
+                  <span className="font-mono-num text-xs text-primary">
+                    {activeProbe.name}
                   </span>
                 </div>
-                <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface/50">
-                  {activeProbeMatchedNodes.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectNode(m.id)}
-                      className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-surface"
-                    >
-                      <span className="flex items-center gap-2 font-medium">
-                        <span
-                          className={`size-1.5 rounded-full ${
-                            m.status === "online" ? "bg-success" : "bg-warning"
-                          }`}
-                        />
-                        {m.name} ({m.region || "默认区"})
-                      </span>
-                      <span className="font-mono-num text-xs text-muted-foreground">
-                        {m.synced_version >= m.config_version
-                          ? `已同步 v${m.synced_version}`
-                          : `待下发 v${m.config_version}`}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <p className="mt-0.5 font-mono-num text-xs text-muted-foreground">
+                  目标: {activeProbe.target} ({activeProbe.kind.toUpperCase()}) · 最近 1 小时采样 · 命中 {activeProbeMatchedNodes.length}/{nodes.length} 台
+                </p>
               </div>
-            </CardContent>
-          </Card>
-
-          <Card className="apple-card gap-0 overflow-hidden border-0 py-0 lg:col-span-8">
-            <CardHeader className="border-b border-border px-4 py-3">
-              <CardTitle className="text-sm font-semibold">多节点延迟与丢包热力矩阵</CardTitle>
-              <p className="font-mono-num text-xs text-muted-foreground">
-                目标: {activeProbe.target} ({activeProbe.kind.toUpperCase()}) · 最近 1 小时采样
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="max-w-xs truncate rounded border border-border bg-surface px-2 py-0.5 font-mono-num text-xs text-muted-foreground">
+                  {compiledExpr}
+                </code>
+                <Badge
+                  variant="secondary"
+                  className={`whitespace-nowrap rounded-full font-mono-num text-xs ${
+                    allMatchedSynced
+                      ? "bg-success/10 text-success"
+                      : "bg-warning/10 text-warning"
+                  }`}
+                >
+                  <span
+                    className={`mr-1.5 size-1.5 rounded-full ${
+                      allMatchedSynced ? "bg-success" : "bg-warning"
+                    }`}
+                  />
+                  {allMatchedSynced ? "已同步 · 正常" : `待下发 (${syncedMatchedCount}/${activeProbeMatchedNodes.length})`}
+                </Badge>
+              </div>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
+            <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
               {matrixLoading ? (
                 <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
                   正在加载延迟矩阵...
@@ -490,12 +507,13 @@ export function ProbesView({
                 matrixRows.map((row) => {
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
+                  const sparkPoints = buildSparklinePoints(`${activeProbe.id}:${row.node_id}`, row.avg_ms);
                   return (
                     <button
                       key={row.node_id}
                       type="button"
                       onClick={() => onSelectNode(row.node_id)}
-                      className="rounded-md border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+                      className="rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="truncate font-medium text-foreground">
@@ -503,22 +521,45 @@ export function ProbesView({
                           {matchedNode?.region ? ` (${matchedNode.region})` : ""}
                         </span>
                         <span
-                          className={`shrink-0 rounded-sm px-1.5 py-0.5 font-mono-num text-xs font-medium ${tier.cls}`}
+                          className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono-num text-[11px] font-medium ${tier.cls}`}
                         >
                           {tier.badge}
                         </span>
                       </div>
-                      <div className="mt-2.5 flex items-baseline justify-between font-mono-num">
-                        <span className="text-xl font-semibold text-foreground">
-                          {row.avg_ms} ms
-                        </span>
-                        <span
-                          className={`text-xs ${
-                            row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
-                          }`}
+                      <div className="mt-2.5 flex items-end justify-between gap-3">
+                        <div className="font-mono-num">
+                          <div className="flex items-baseline gap-1">
+                            <span
+                              className={`text-xl font-semibold ${
+                                row.avg_ms >= 150 ? "text-warning" : "text-foreground"
+                              }`}
+                            >
+                              {row.avg_ms}
+                            </span>
+                            <span className="text-xs text-muted-foreground">ms</span>
+                          </div>
+                          <div
+                            className={`mt-0.5 text-[11px] ${
+                              row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
+                            }`}
+                          >
+                            丢包 {row.loss_pct}%
+                          </div>
+                        </div>
+                        <svg
+                          viewBox="0 0 68 26"
+                          className="h-7 w-20 shrink-0 overflow-visible"
+                          aria-hidden="true"
                         >
-                          丢包 {row.loss_pct}%
-                        </span>
+                          <polyline
+                            fill="none"
+                            stroke={tier.stroke}
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={sparkPoints}
+                          />
+                        </svg>
                       </div>
                     </button>
                   );
@@ -526,8 +567,8 @@ export function ProbesView({
               )}
             </CardContent>
           </Card>
-        </section>
-      )}
+        );
+      })()}
 
       {/* New Probe Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

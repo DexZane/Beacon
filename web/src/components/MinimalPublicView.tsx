@@ -449,6 +449,16 @@ export function MinimalPublicView({
           )}
         </section>
       </main>
+
+      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 text-xs text-muted-foreground sm:px-6">
+        <span className="font-mono-num">
+          © {site.site_name || "Beacon Status"} ·{" "}
+          {summary.latestSeen > 0
+            ? `持续更新于 ${formatDateTime(summary.latestSeen)}`
+            : "等待探针上报"}
+        </span>
+        <span>实时状态监测 · 多节点观测</span>
+      </footer>
     </div>
   );
 }

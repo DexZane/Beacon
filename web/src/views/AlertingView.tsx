@@ -1,11 +1,19 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import { CheckCircle2, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -90,6 +98,7 @@ export function AlertingView({
     groups: [],
     tags: [],
   });
+  const [createRuleOpen, setCreateRuleOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<AlertRule | null>(null);
 
@@ -164,6 +173,8 @@ export function AlertingView({
       setNewRuleChannelIds([]);
       setNewRuleProbeId("__all__");
       setNewRuleSelector({ groups: [], tags: [] });
+      setCreateRuleOpen(false);
+      setActiveTab("rules");
       toast.success(`已创建告警规则「${rule.name}」`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建规则失败");
@@ -313,20 +324,45 @@ export function AlertingView({
 
       {/* 4-Tab Workspace */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="h-9 rounded-full border border-border bg-card p-1">
-          <TabsTrigger value="events" className="whitespace-nowrap rounded-full px-3.5 text-xs">
-            告警事件 ({events.length})
-          </TabsTrigger>
-          <TabsTrigger value="rules" className="whitespace-nowrap rounded-full px-3.5 text-xs">
-            告警规则 ({rules.length})
-          </TabsTrigger>
-          <TabsTrigger value="channels" className="whitespace-nowrap rounded-full px-3.5 text-xs">
-            通知渠道 ({channels.length})
-          </TabsTrigger>
-          <TabsTrigger value="hooks" className="whitespace-nowrap rounded-full px-3.5 text-xs">
-            Event Hook
-          </TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+          <TabsList className="underline-tabs h-auto gap-5 rounded-none border-0 bg-transparent p-0">
+            <TabsTrigger
+              value="events"
+              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              告警事件 ({events.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="rules"
+              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              告警规则 ({rules.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="channels"
+              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              通知渠道 ({channels.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="hooks"
+              className="whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              Event Hook
+            </TabsTrigger>
+          </TabsList>
+          <div className="pb-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setCreateRuleOpen(true)}
+              className="h-8 gap-1.5 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs text-on-primary hover:bg-primary-hover"
+            >
+              <Plus className="size-3.5" />
+              <span>新建规则</span>
+            </Button>
+          </div>
+        </div>
 
         <TabsContent value="events" className="mt-0">
           <AlertEventsTable
@@ -345,151 +381,6 @@ export function AlertingView({
                 支持 9 类指标（含到期预警与扩展指标 ext:*）与渠道路由
               </span>
             </CardHeader>
-            <div className="border-b border-border bg-surface/50 p-3.5">
-              <form onSubmit={handleCreateRule} className="space-y-2.5">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-                  <Input
-                    value={newRuleName}
-                    onChange={(e) => setNewRuleName(e.target.value)}
-                    placeholder="规则名称"
-                    className="h-8 bg-card text-xs"
-                  />
-                  <Select
-                    value={newRuleMetricMode}
-                    onValueChange={(v) => {
-                      const m = v as BuiltinAlertMetric | "ext";
-                      setNewRuleMetricMode(m);
-                      if (m === "expire_days") {
-                        setNewRuleOp("lte");
-                        setNewRuleThreshold("7");
-                      } else if (m === "cert_days") {
-                        setNewRuleOp("lte");
-                        setNewRuleThreshold("14");
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="sm" className="w-full bg-card font-mono-num text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="cpu">cpu (%)</SelectItem>
-                      <SelectItem value="ram">ram (%)</SelectItem>
-                      <SelectItem value="disk">disk (%)</SelectItem>
-                      <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
-                      <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
-                      <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
-                      <SelectItem value="offline">offline (1)</SelectItem>
-                      <SelectItem value="expire_days">expire_days (天)</SelectItem>
-                      <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
-                      <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <div className="flex gap-1">
-                    <Select
-                      value={newRuleOp}
-                      onValueChange={(v) => setNewRuleOp(v as AlertOperator)}
-                    >
-                      <SelectTrigger size="sm" className="w-16 bg-card font-mono-num text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="gte">≥</SelectItem>
-                        <SelectItem value="gt">&gt;</SelectItem>
-                        <SelectItem value="lte">≤</SelectItem>
-                        <SelectItem value="lt">&lt;</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      value={newRuleThreshold}
-                      onChange={(e) => setNewRuleThreshold(e.target.value)}
-                      placeholder="阈值"
-                      className="h-8 bg-card font-mono-num text-xs"
-                    />
-                  </div>
-                  <Input
-                    value={newRuleDuration}
-                    onChange={(e) => setNewRuleDuration(e.target.value)}
-                    placeholder="防抖秒数"
-                    className="h-8 bg-card font-mono-num text-xs"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    className="h-8 bg-primary text-xs text-on-primary hover:bg-primary-hover"
-                  >
-                    新增规则
-                  </Button>
-                </div>
-
-                {newRuleMetricMode === "ext" && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-card/80 px-2.5 py-1.5 text-xs">
-                    <span className="font-mono-num text-xs text-muted-foreground">ext:</span>
-                    <Input
-                      value={newRuleExtKey}
-                      onChange={(e) => setNewRuleExtKey(e.target.value)}
-                      placeholder="指标键名 (如 gpu_temp)"
-                      className="h-7 w-44 bg-surface font-mono-num text-xs"
-                    />
-                    {discoveredExtKeys.slice(0, 6).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setNewRuleExtKey(k)}
-                        className="rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {isProbeMetric && (
-                  <Select value={newRuleProbeId} onValueChange={setNewRuleProbeId}>
-                    <SelectTrigger size="sm" className="w-full bg-card text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">探测任务: 节点全部任务聚合</SelectItem>
-                      {probes.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          仅监控任务: {p.name} ({p.kind.toUpperCase()})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-
-                {channels.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-border-subtle bg-card/80 px-2.5 py-1.5 text-xs">
-                    <span className="text-xs text-muted-foreground">
-                      绑定渠道(留空=全部):
-                    </span>
-                    {channels.map((ch) => (
-                      <label key={ch.id} className="inline-flex cursor-pointer items-center gap-1.5">
-                        <Checkbox
-                          checked={newRuleChannelIds.includes(ch.id)}
-                          onCheckedChange={(checked) =>
-                            setNewRuleChannelIds((prev) =>
-                              checked
-                                ? [...prev, ch.id]
-                                : prev.filter((id) => id !== ch.id),
-                            )
-                          }
-                        />
-                        <span>{ch.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-
-                <SelectorEditor
-                  value={newRuleSelector}
-                  onChange={setNewRuleSelector}
-                  nodes={nodes}
-                  compact
-                />
-              </form>
-            </div>
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
@@ -618,6 +509,191 @@ export function AlertingView({
           <EventHooksCard />
         </TabsContent>
       </Tabs>
+
+      {/* Create Rule Dialog */}
+      <Dialog open={createRuleOpen} onOpenChange={setCreateRuleOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>新建声明式告警规则</DialogTitle>
+            <DialogDescription>
+              支持 9 类指标（含到期预警与扩展指标 ext:*）、渠道路由与声明式节点选择器。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateRule} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">规则名称</label>
+                <Input
+                  value={newRuleName}
+                  onChange={(e) => setNewRuleName(e.target.value)}
+                  placeholder="例如：CPU 持续高负载"
+                  className="bg-surface/60 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">监控指标</label>
+                <Select
+                  value={newRuleMetricMode}
+                  onValueChange={(v) => {
+                    const m = v as BuiltinAlertMetric | "ext";
+                    setNewRuleMetricMode(m);
+                    if (m === "expire_days") {
+                      setNewRuleOp("lte");
+                      setNewRuleThreshold("7");
+                    } else if (m === "cert_days") {
+                      setNewRuleOp("lte");
+                      setNewRuleThreshold("14");
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-full bg-surface/60 font-mono-num text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cpu">cpu (%)</SelectItem>
+                    <SelectItem value="ram">ram (%)</SelectItem>
+                    <SelectItem value="disk">disk (%)</SelectItem>
+                    <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
+                    <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
+                    <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
+                    <SelectItem value="offline">offline (1)</SelectItem>
+                    <SelectItem value="expire_days">expire_days (天)</SelectItem>
+                    <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
+                    <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">比较符</label>
+                <Select
+                  value={newRuleOp}
+                  onValueChange={(v) => setNewRuleOp(v as AlertOperator)}
+                >
+                  <SelectTrigger className="w-full bg-surface/60 font-mono-num text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="gte">≥</SelectItem>
+                    <SelectItem value="gt">&gt;</SelectItem>
+                    <SelectItem value="lte">≤</SelectItem>
+                    <SelectItem value="lt">&lt;</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">触发阈值</label>
+                <Input
+                  value={newRuleThreshold}
+                  onChange={(e) => setNewRuleThreshold(e.target.value)}
+                  placeholder="85"
+                  className="bg-surface/60 font-mono-num text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">防抖秒数</label>
+                <Input
+                  value={newRuleDuration}
+                  onChange={(e) => setNewRuleDuration(e.target.value)}
+                  placeholder="30"
+                  className="bg-surface/60 font-mono-num text-xs"
+                />
+              </div>
+            </div>
+
+            {newRuleMetricMode === "ext" && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-surface/60 px-2.5 py-2 text-xs">
+                <span className="font-mono-num text-xs text-muted-foreground">ext:</span>
+                <Input
+                  value={newRuleExtKey}
+                  onChange={(e) => setNewRuleExtKey(e.target.value)}
+                  placeholder="指标键名 (如 gpu_temp)"
+                  className="h-7 w-44 bg-card font-mono-num text-xs"
+                />
+                {discoveredExtKeys.slice(0, 6).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setNewRuleExtKey(k)}
+                    className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {isProbeMetric && (
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-muted-foreground">关联探测任务</label>
+                <Select value={newRuleProbeId} onValueChange={setNewRuleProbeId}>
+                  <SelectTrigger className="w-full bg-surface/60 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">探测任务: 节点全部任务聚合</SelectItem>
+                    {probes.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        仅监控任务: {p.name} ({p.kind.toUpperCase()})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {channels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-border-subtle bg-surface/60 px-2.5 py-2 text-xs">
+                <span className="text-xs text-muted-foreground">
+                  绑定渠道(留空=全部):
+                </span>
+                {channels.map((ch) => (
+                  <label key={ch.id} className="inline-flex cursor-pointer items-center gap-1.5">
+                    <Checkbox
+                      checked={newRuleChannelIds.includes(ch.id)}
+                      onCheckedChange={(checked) =>
+                        setNewRuleChannelIds((prev) =>
+                          checked
+                            ? [...prev, ch.id]
+                            : prev.filter((id) => id !== ch.id),
+                        )
+                      }
+                    />
+                    <span>{ch.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <SelectorEditor
+              value={newRuleSelector}
+              onChange={setNewRuleSelector}
+              nodes={nodes}
+              compact
+            />
+
+            <DialogFooter className="-mx-5 -mb-4 mt-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setCreateRuleOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-primary text-on-primary hover:bg-primary-hover"
+              >
+                新增规则
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <AlertRuleEditModal
         rule={editingRule}

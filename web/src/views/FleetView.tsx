@@ -7,6 +7,7 @@ import {
   FilterX,
   GitCompareArrows,
   Pencil,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -16,7 +17,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { Separator } from "@/components/ui/separator";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -72,7 +79,8 @@ export function FleetView({
   const [fleetStatus, setFleetStatus] = useState<
     "__all__" | "online" | "grace" | "offline" | "muted"
   >("__all__");
-  const [showAllTags, setShowAllTags] = useState(false);
+  const [fleetSort, setFleetSort] = useState<"default" | "cpu" | "ram" | "traffic" | "expiry">("default");
+  const [refreshing, setRefreshing] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [batchGroupDraft, setBatchGroupDraft] = useState("");
   const [batchTagsDraft, setBatchTagsDraft] = useState("");
@@ -139,12 +147,25 @@ export function FleetView({
   const onlineCount = nodes.filter(
     (n) => n.status === "online" || n.status === "muted",
   ).length;
+  const offlineCount = nodes.filter((n) => n.status === "offline").length;
   const graceCount = nodes.filter((n) => n.status === "grace").length;
 
-  const visibleTags = showAllTags ? allTags : allTags.slice(0, 8);
+  const handleRefreshNodes = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const fresh = await fetchNodes();
+      onNodesChange(() => fresh ?? []);
+      toast.success("节点列表已刷新");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "刷新失败");
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const filteredFleetNodes = useMemo(() => {
-    return searchFilteredNodes.filter((n) => {
+    const list = searchFilteredNodes.filter((n) => {
       if (fleetGroup !== "__all__" && n.group !== fleetGroup) return false;
       if (fleetTag !== "__all__" && !n.tags.includes(fleetTag)) return false;
       const isMuted = n.muted_until > nowUnix;
@@ -154,7 +175,25 @@ export function FleetView({
       if (fleetStatus === "muted" && !isMuted) return false;
       return true;
     });
-  }, [searchFilteredNodes, fleetGroup, fleetTag, fleetStatus, nowUnix]);
+    if (fleetSort === "default") return list;
+    return [...list].sort((a, b) => {
+      if (fleetSort === "cpu") return b.live.cpu - a.live.cpu;
+      if (fleetSort === "ram") {
+        const ra = a.mem_total > 0 ? a.live.ram_used / a.mem_total : 0;
+        const rb = b.mem_total > 0 ? b.live.ram_used / b.mem_total : 0;
+        return rb - ra;
+      }
+      if (fleetSort === "traffic") {
+        return ((b.period_in ?? 0) + (b.period_out ?? 0)) - ((a.period_in ?? 0) + (a.period_out ?? 0));
+      }
+      if (fleetSort === "expiry") {
+        const ea = a.expired_at || Number.MAX_SAFE_INTEGER;
+        const eb = b.expired_at || Number.MAX_SAFE_INTEGER;
+        return ea - eb;
+      }
+      return 0;
+    });
+  }, [searchFilteredNodes, fleetGroup, fleetTag, fleetStatus, fleetSort, nowUnix]);
 
   const handleBatchMute = async () => {
     if (checkedIds.length === 0) return;
@@ -230,15 +269,26 @@ export function FleetView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
-        <div>
+      {/* Header: Title + Inline Status Pills + Action Buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
             基础设施
           </h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            实时监控节点资源水位、网络吞吐、Agent 版本及策略同步状态
-          </p>
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
+            <span className="mr-1.5 size-1.5 rounded-full bg-success" />
+            {onlineCount} 在线
+          </Badge>
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
+            <span className="mr-1.5 size-1.5 rounded-full bg-error" />
+            {offlineCount} 离线
+          </Badge>
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
+            <span className="mr-1.5 size-1.5 rounded-full bg-warning" />
+            {graceCount} 异常
+          </Badge>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {onlineCount > 0 && (
             <Button
@@ -255,7 +305,7 @@ export function FleetView({
                   ? "升级下发中..."
                   : checkedIds.length > 0
                     ? `升级已选 (${checkedIds.length})`
-                    : "一键升级全部 Agent"}
+                    : "一键升级全部"}
               </span>
             </Button>
           )}
@@ -277,127 +327,112 @@ export function FleetView({
               </span>
             </Button>
           )}
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
-            总节点 <strong className="ml-1">{nodes.length}</strong>
-          </Badge>
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
-            <span className="mr-1.5 size-1.5 rounded-full bg-success" />
-            在线 <strong className="ml-1 text-success">{onlineCount}</strong>
-          </Badge>
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
-            <span className="mr-1.5 size-1.5 rounded-full bg-warning" />
-            宽限 <strong className="ml-1 text-warning">{graceCount}</strong>
-          </Badge>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void handleRefreshNodes()}
+            className="h-8 whitespace-nowrap rounded-full bg-card px-3 text-xs"
+          >
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span>刷新</span>
+          </Button>
         </div>
       </div>
 
-      {/* Filter Toolbar */}
-      <Card className="m3-outlined-card py-3">
-        <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">分组:</span>
-              {["__all__", ...groups].map((g) => (
-                <Button
-                  key={g}
-                  type="button"
-                  size="xs"
-                  variant={fleetGroup === g ? "secondary" : "ghost"}
-                  onClick={() => setFleetGroup(g)}
-                  className={`whitespace-nowrap rounded-lg px-2.5 ${
-                    fleetGroup === g
-                      ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {g === "__all__" ? "全部" : g}
-                </Button>
+      {/* Single-Row Dropdown Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={fleetGroup} onValueChange={setFleetGroup}>
+            <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+              <span className="text-muted-foreground">分组:</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">全部</SelectItem>
+              {groups.map((g) => (
+                <SelectItem key={g} value={g}>
+                  {g}
+                </SelectItem>
               ))}
-            </div>
+            </SelectContent>
+          </Select>
 
-            {allTags.length > 0 && (
-              <>
-                <Separator orientation="vertical" className="hidden h-4 sm:block" />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">标签:</span>
-                  {visibleTags.map((t) => (
-                    <Button
-                      key={t}
-                      type="button"
-                      size="xs"
-                      variant={fleetTag === t ? "secondary" : "ghost"}
-                      onClick={() => setFleetTag((cur) => (cur === t ? "__all__" : t))}
-                      className={`whitespace-nowrap rounded-lg px-2.5 ${
-                        fleetTag === t
-                          ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      #{t}
-                    </Button>
-                  ))}
-                  {allTags.length > 8 && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setShowAllTags((v) => !v)}
-                      className="whitespace-nowrap rounded-full text-xs text-primary"
-                    >
-                      {showAllTags ? "收起" : `+${allTags.length - 8} 更多`}
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
+          {allTags.length > 0 && (
+            <Select value={fleetTag} onValueChange={setFleetTag}>
+              <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+                <span className="text-muted-foreground">标签:</span>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">全部</SelectItem>
+                {allTags.map((t) => (
+                  <SelectItem key={t} value={t}>
+                    #{t}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
-            <Separator orientation="vertical" className="hidden h-4 sm:block" />
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">状态:</span>
-              {(
-                [
-                  ["online", "在线", "bg-success"],
-                  ["grace", "宽限", "bg-warning"],
-                  ["offline", "离线", "bg-error"],
-                  ["muted", "已静默", "bg-muted-foreground"],
-                ] as const
-              ).map(([st, lbl, dot]) => (
-                <Button
-                  key={st}
-                  type="button"
-                  size="xs"
-                  variant={fleetStatus === st ? "secondary" : "ghost"}
-                  onClick={() => setFleetStatus((cur) => (cur === st ? "__all__" : st))}
-                  className={`whitespace-nowrap rounded-lg px-2.5 ${
-                    fleetStatus === st
-                      ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <span className={`size-1.5 rounded-full ${dot}`} />
-                  {lbl}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              setFleetGroup("__all__");
-              setFleetTag("__all__");
-              setFleetStatus("__all__");
-            }}
-            className="whitespace-nowrap rounded-full text-xs text-muted-foreground hover:text-foreground"
+          <Select
+            value={fleetStatus}
+            onValueChange={(v) => setFleetStatus(v as typeof fleetStatus)}
           >
-            <FilterX className="size-3.5" />
-            <span>重置筛选</span>
-          </Button>
-        </CardContent>
-      </Card>
+            <SelectTrigger size="sm" className="h-8 w-auto min-w-[110px] rounded-full bg-card px-3 text-xs">
+              <span className="text-muted-foreground">状态:</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">全部</SelectItem>
+              <SelectItem value="online">在线</SelectItem>
+              <SelectItem value="grace">宽限</SelectItem>
+              <SelectItem value="offline">离线</SelectItem>
+              <SelectItem value="muted">已静默</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={fleetSort}
+            onValueChange={(v) => setFleetSort(v as typeof fleetSort)}
+          >
+            <SelectTrigger size="sm" className="h-8 w-auto min-w-[125px] rounded-full bg-card px-3 text-xs">
+              <span className="text-muted-foreground">排序:</span>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">默认顺序</SelectItem>
+              <SelectItem value="cpu">CPU 使用率</SelectItem>
+              <SelectItem value="ram">内存使用率</SelectItem>
+              <SelectItem value="traffic">月度流量</SelectItem>
+              <SelectItem value="expiry">到期时间</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {(fleetGroup !== "__all__" || fleetTag !== "__all__" || fleetStatus !== "__all__" || fleetSort !== "default") && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setFleetGroup("__all__");
+                setFleetTag("__all__");
+                setFleetStatus("__all__");
+                setFleetSort("default");
+              }}
+              className="h-8 whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <FilterX className="size-3.5" />
+              <span>重置</span>
+            </Button>
+          )}
+        </div>
+
+        <span className="font-mono-num text-xs text-muted-foreground">
+          共 {filteredFleetNodes.length} 个节点
+        </span>
+      </div>
 
       {/* Selected Rows Batch Toolbar */}
       {checkedIds.length > 0 && (

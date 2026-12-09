@@ -2,15 +2,26 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
+  Coins,
+  Flame,
   GitCompareArrows,
   Loader2,
+  RefreshCw,
   Server,
-  ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import {
   Table,
@@ -22,9 +33,16 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
-import { BillingSummaryCard } from "../components/BillingSummaryCard";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
-import { formatBytes, formatDateTime, trafficTypeLabel } from "../utils/format";
+import { computeBillingSummary } from "../utils/forecast";
+import {
+  currencySymbol,
+  formatBytes,
+  formatDateTime,
+  formatExpiry,
+  formatPrice,
+  trafficTypeLabel,
+} from "../utils/format";
 
 export type OverviewTimeWindow = "15m" | "1h" | "6h" | "24h" | "Live";
 
@@ -78,6 +96,8 @@ export function OverviewView({
 }: OverviewViewProps) {
   const [histByNode, setHistByNode] = useState<Record<string, HistSummary>>({});
   const [loadingHist, setLoadingHist] = useState(false);
+  const [billingDialogOpen, setBillingDialogOpen] = useState(false);
+  const [renewingId, setRenewingId] = useState<string | null>(null);
 
   const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
 
@@ -182,7 +202,22 @@ export function OverviewView({
     };
   }, [nodes, events, timeWindow, histByNode]);
 
+  const billingSummary = useMemo(() => computeBillingSummary(nodes), [nodes]);
+  const pricedOrExpiringNodes = useMemo(
+    () => nodes.filter((n) => (n.price ?? 0) > 0 || (n.expired_at ?? 0) > 0),
+    [nodes],
+  );
   const recentEvents = useMemo(() => events.slice(0, 8), [events]);
+
+  const handleRenew = async (node: NodeItem) => {
+    if (!onRenewNode || renewingId) return;
+    setRenewingId(node.id);
+    try {
+      await onRenewNode(node);
+    } finally {
+      setRenewingId(null);
+    }
+  };
 
   const statusPill = (status: NodeItem["status"]) => {
     switch (status) {
@@ -195,28 +230,6 @@ export function OverviewView({
       default:
         return { dot: "bg-error", label: "离线", tone: "text-error" };
     }
-  };
-
-  const nodeHealthTone = (n: NodeItem): { cls: string; tip: string } => {
-    if (n.status === "offline") {
-      return { cls: "bg-error/85 ring-error/30", tip: `${n.name} · 离线` };
-    }
-    if (n.status === "muted") {
-      return { cls: "bg-muted-foreground/45 ring-border", tip: `${n.name} · 已静默` };
-    }
-    const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
-    const diskPct = n.disk_total > 0 ? (n.live.disk_used / n.disk_total) * 100 : 0;
-    const maxPct = Math.max(n.live.cpu, ramPct, diskPct);
-    if (n.status === "grace" || maxPct >= 85) {
-      return {
-        cls: "bg-warning/85 ring-warning/30",
-        tip: `${n.name} · 负载 ${maxPct.toFixed(0)}%`,
-      };
-    }
-    return {
-      cls: "bg-success/85 ring-success/25",
-      tip: `${n.name} · 正常 (${n.live.cpu.toFixed(0)}% CPU)`,
-    };
   };
 
   return (
@@ -235,7 +248,7 @@ export function OverviewView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-md border border-border bg-card p-0.5">
+          <div className="flex items-center rounded-full border border-border bg-card p-0.5">
             {(["Live", "15m", "1h", "6h", "24h"] as OverviewTimeWindow[]).map((w) => {
               const selected = timeWindow === w;
               return (
@@ -243,9 +256,9 @@ export function OverviewView({
                   key={w}
                   type="button"
                   onClick={() => onTimeWindowChange(w)}
-                  className={`rounded-sm px-2.5 py-1 font-mono-num text-xs transition-colors ${
+                  className={`whitespace-nowrap rounded-full px-3 py-1 font-mono-num text-xs transition-colors ${
                     selected
-                      ? "bg-surface-dim font-semibold text-foreground"
+                      ? "bg-primary-container font-semibold text-on-primary-container"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -256,7 +269,7 @@ export function OverviewView({
           </div>
 
           {loadingHist && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>采样中</span>
             </span>
@@ -267,7 +280,7 @@ export function OverviewView({
             variant="outline"
             size="sm"
             onClick={onOpenCompare}
-            className="h-8 gap-1.5 rounded-md border-border bg-card text-xs"
+            className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
           >
             <GitCompareArrows className="h-3.5 w-3.5" />
             <span>节点对比</span>
@@ -275,13 +288,13 @@ export function OverviewView({
         </div>
       </div>
 
-      {/* 4 Precision KPI Metric Cards */}
+      {/* 4 Material 3 Outlined KPI Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="apple-card border-0">
+        <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>在线节点</span>
-              <Server className="h-4 w-4 text-muted-foreground" />
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">在线节点</span>
+              <Server className="h-4 w-4 shrink-0 text-muted-foreground" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-foreground">
@@ -291,9 +304,9 @@ export function OverviewView({
                 / {nodes.length}
               </span>
             </div>
-            <div className="mt-2 flex items-center gap-2 text-xs">
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
               <span
-                className={`rounded-sm px-1.5 py-0.5 font-medium ${
+                className={`whitespace-nowrap rounded-full px-2.5 py-0.5 font-medium ${
                   metrics.offlineCount === 0
                     ? "bg-success/10 text-success"
                     : "bg-error/10 text-error"
@@ -303,50 +316,62 @@ export function OverviewView({
                   ? "全网在线"
                   : `${metrics.offlineCount} 台离线`}
               </span>
+              <button
+                type="button"
+                onClick={() => onNavigateDomain("alerting")}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                  metrics.firingCount === 0
+                    ? "bg-surface text-muted-foreground hover:text-foreground"
+                    : "bg-error/10 text-error hover:bg-error/15"
+                }`}
+              >
+                {metrics.firingCount > 0 && <AlertCircle className="h-3 w-3 shrink-0" />}
+                <span>{metrics.firingCount === 0 ? "0 告警" : `${metrics.firingCount} 告警`}</span>
+              </button>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0">
+        <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>平均资源水位</span>
-              <Activity className="h-4 w-4 text-muted-foreground" />
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">平均资源水位</span>
+              <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-foreground">
                 {metrics.avgCpu.toFixed(1)}%
               </span>
-              <span className="text-xs text-muted-foreground">CPU</span>
+              <span className="whitespace-nowrap text-xs text-muted-foreground">CPU</span>
             </div>
-            <div className="mt-2 space-y-1">
+            <div className="mt-2.5 space-y-1">
               <Progress value={Math.min(100, metrics.avgCpu)} className="h-1.5" />
               <div className="flex justify-between font-mono-num text-xs text-muted-foreground">
-                <span>内存均值</span>
+                <span className="whitespace-nowrap">内存均值</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
               </div>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0">
+        <Card className="m3-outlined-card py-0">
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>全网聚合吞吐</span>
-              <span className="font-mono-num text-xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">全网聚合吞吐</span>
+              <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
                 {probes.length} 项探测
               </span>
             </div>
             <div className="mt-2 space-y-1 font-mono-num">
-              <div className="flex items-baseline justify-between">
-                <span className="text-xs text-muted-foreground">下行 ↓</span>
-                <span className="text-lg font-semibold text-foreground">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="whitespace-nowrap text-xs text-muted-foreground">下行 ↓</span>
+                <span className="whitespace-nowrap text-lg font-semibold text-foreground">
                   {formatBytes(metrics.totalInBps, true)}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between">
-                <span className="text-xs text-muted-foreground">上行 ↑</span>
-                <span className="text-sm font-medium text-foreground">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="whitespace-nowrap text-xs text-muted-foreground">上行 ↑</span>
+                <span className="whitespace-nowrap text-sm font-medium text-foreground">
                   {formatBytes(metrics.totalOutBps, true)}
                 </span>
               </div>
@@ -354,82 +379,53 @@ export function OverviewView({
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0">
+        {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
+        <Card
+          onClick={() => setBillingDialogOpen(true)}
+          className="m3-outlined-card cursor-pointer py-0 transition-colors hover:border-primary/50"
+        >
           <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>活跃告警</span>
-              {metrics.firingCount === 0 ? (
-                <ShieldCheck className="h-4 w-4 text-success" />
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">资产价值与到期</span>
+              {billingSummary.expiringSoon.length > 0 ? (
+                <span className="whitespace-nowrap rounded-full bg-error/10 px-2 py-0.5 text-[11px] font-medium text-error">
+                  {billingSummary.expiringSoon.length} 台即将到期
+                </span>
               ) : (
-                <AlertCircle className="h-4 w-4 text-error" />
+                <Coins className="h-4 w-4 shrink-0 text-muted-foreground" />
               )}
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono-num text-2xl font-semibold text-foreground">
-                {metrics.firingCount}
-              </span>
-              <span className="text-xs text-muted-foreground">条触发中</span>
+            <div className="mt-2 flex items-baseline gap-1.5">
+              {billingSummary.pricedNodeCount > 0 ? (
+                <>
+                  <span className="font-mono-num text-2xl font-semibold text-foreground">
+                    ¥{billingSummary.monthlyCnyTotal.toFixed(2)}
+                  </span>
+                  <span className="whitespace-nowrap text-xs text-muted-foreground">/月</span>
+                </>
+              ) : (
+                <span className="text-lg font-semibold text-muted-foreground">
+                  暂未配置报价
+                </span>
+              )}
             </div>
-            <div className="mt-2 flex items-center justify-between">
-              <span
-                className={`rounded-sm px-1.5 py-0.5 text-xs font-medium ${
-                  metrics.firingCount === 0
-                    ? "bg-success/10 text-success"
-                    : "bg-error/10 text-error"
-                }`}
-              >
-                {metrics.firingCount === 0 ? "系统状态健康" : "需立即关注"}
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="whitespace-nowrap font-mono-num text-muted-foreground">
+                {billingSummary.pricedNodeCount > 0
+                  ? `年均 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
+                  : `${billingSummary.trafficWarnings.length} 项流量预警`}
               </span>
-              <button
-                type="button"
-                onClick={() => onNavigateDomain("alerting")}
-                className="text-xs font-medium text-primary hover:underline"
-              >
-                告警中心 →
-              </button>
+              <span className="whitespace-nowrap font-medium text-primary">
+                查看明细 →
+              </span>
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* Node Health Heatmap Strip */}
-      {nodes.length > 0 && (
-        <Card className="apple-card border-0">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-              <span>节点健康热力图</span>
-              <span className="text-muted-foreground">
-                ({nodes.length} 台 · 点击方块查看详情)
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {nodes.map((n) => {
-                const { cls, tip } = nodeHealthTone(n);
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    title={tip}
-                    onClick={() => onSelectNode(n.id)}
-                    className={`h-4 w-4 rounded-sm ring-1 transition-transform hover:scale-125 ${cls}`}
-                  />
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Billing & Traffic Exhaustion Forecast Overview */}
-      <BillingSummaryCard
-        nodes={nodes}
-        onSelectNode={onSelectNode}
-        onRenewNode={onRenewNode}
-      />
-
       {/* Main Content Split: Snapshot Table + Recent Events */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <Card className="apple-card border-0 xl:col-span-8">
+        <Card className="m3-outlined-card py-0 xl:col-span-8">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
             <div>
               <CardTitle className="text-sm font-semibold">节点实时快照</CardTitle>
@@ -442,7 +438,7 @@ export function OverviewView({
               variant="ghost"
               size="sm"
               onClick={() => onNavigateDomain("fleet")}
-              className="h-7 text-xs text-primary"
+              className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
             >
               管理全部节点 →
             </Button>
@@ -459,7 +455,7 @@ export function OverviewView({
                     variant="outline"
                     size="sm"
                     onClick={onClearSearch}
-                    className="h-7 text-xs"
+                    className="h-7 rounded-full text-xs"
                   >
                     清除筛选条件
                   </Button>
@@ -470,12 +466,12 @@ export function OverviewView({
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-surface/60 hover:bg-surface/60">
-                      <TableHead className="text-xs font-medium">节点</TableHead>
-                      <TableHead className="text-xs font-medium">状态</TableHead>
-                      <TableHead className="text-xs font-medium">CPU</TableHead>
-                      <TableHead className="text-xs font-medium">内存</TableHead>
-                      <TableHead className="text-xs font-medium">实时速率</TableHead>
-                      <TableHead className="text-xs font-medium">月度流量</TableHead>
+                      <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
+                      <TableHead className="whitespace-nowrap text-xs font-medium">状态</TableHead>
+                      <TableHead className="whitespace-nowrap text-xs font-medium">CPU</TableHead>
+                      <TableHead className="whitespace-nowrap text-xs font-medium">内存</TableHead>
+                      <TableHead className="whitespace-nowrap text-xs font-medium">实时速率</TableHead>
+                      <TableHead className="whitespace-nowrap pr-4 text-xs font-medium">月度流量</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -494,23 +490,27 @@ export function OverviewView({
                           onClick={() => onSelectNode(n.id)}
                           className="cursor-pointer transition-colors hover:bg-surface/70"
                         >
-                          <TableCell className="py-2.5">
+                          <TableCell className="py-2.5 pl-4">
                             <div className="flex items-center gap-2">
-                              <span className="font-medium text-foreground">{n.name}</span>
+                              <span className="whitespace-nowrap font-medium text-foreground">
+                                {n.name}
+                              </span>
                               <AgentVersionBadge
                                 agentVersion={n.agent_version}
                                 serverVersion={serverVersion}
                                 compact
                               />
                             </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
                               <span>{n.region || "默认区"}</span>
                               {n.group && <span>· {n.group}</span>}
                             </div>
                           </TableCell>
                           <TableCell className="py-2.5">
-                            <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${sp.tone}`}>
-                              <span className={`h-2 w-2 rounded-full ${sp.dot}`} />
+                            <span
+                              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium ${sp.tone}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
                               {sp.label}
                             </span>
                           </TableCell>
@@ -526,7 +526,7 @@ export function OverviewView({
                               <Progress value={ramPct} className="h-1" />
                             </div>
                           </TableCell>
-                          <TableCell className="py-2.5 font-mono-num text-xs">
+                          <TableCell className="whitespace-nowrap py-2.5 font-mono-num text-xs">
                             <div className="text-foreground">
                               ↓ {formatBytes(n.live.net_in_bps, true)}
                             </div>
@@ -534,9 +534,9 @@ export function OverviewView({
                               ↑ {formatBytes(n.live.net_out_bps, true)}
                             </div>
                           </TableCell>
-                          <TableCell className="py-2.5 font-mono-num text-xs">
+                          <TableCell className="py-2.5 pr-4 font-mono-num text-xs">
                             {unlimited ? (
-                              <div>
+                              <div className="whitespace-nowrap">
                                 <div className="text-foreground">
                                   {formatBytes(periodUsed)}
                                 </div>
@@ -554,7 +554,7 @@ export function OverviewView({
                                   value={Math.min(100, n.quota_pct)}
                                   className="h-1"
                                 />
-                                <div className="text-muted-foreground">
+                                <div className="whitespace-nowrap text-muted-foreground">
                                   / {formatBytes(n.traffic_limit)} ({trafficTypeLabel(n.traffic_limit_type)})
                                 </div>
                               </div>
@@ -570,8 +570,8 @@ export function OverviewView({
           </CardContent>
         </Card>
 
-        {/* Recent Events Card (capped at 8, --success for resolved) */}
-        <Card className="apple-card border-0 xl:col-span-4">
+        {/* Recent Events Card */}
+        <Card className="m3-outlined-card py-0 xl:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
             <CardTitle className="text-sm font-semibold">最近事件流</CardTitle>
             <Button
@@ -579,7 +579,7 @@ export function OverviewView({
               variant="ghost"
               size="sm"
               onClick={() => onNavigateDomain("alerting")}
-              className="h-7 text-xs text-primary"
+              className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
             >
               全部事件 →
             </Button>
@@ -602,7 +602,7 @@ export function OverviewView({
                       key={ev.id}
                       type="button"
                       onClick={() => onSelectNode(ev.node_id)}
-                      className="flex w-full items-start gap-3 rounded-md border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
+                      className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
                     >
                       <span
                         className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
@@ -616,7 +616,7 @@ export function OverviewView({
                           </span>
                           <Badge
                             variant="outline"
-                            className={`h-5 shrink-0 border-0 px-1.5 text-xs ${
+                            className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
                               isFiring
                                 ? "bg-error/10 text-error"
                                 : "bg-success/10 text-success"
@@ -640,6 +640,212 @@ export function OverviewView({
           </CardContent>
         </Card>
       </div>
+
+      {/* Billing & Renewal Detail Modal */}
+      <Dialog open={billingDialogOpen} onOpenChange={setBillingDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Coins className="size-4 text-primary" />
+              <span>资产价值、到期与流量耗尽明细</span>
+            </DialogTitle>
+            <DialogDescription className="font-mono-num text-xs">
+              {billingSummary.pricedNodeCount > 0
+                ? `已配置计费 ${billingSummary.pricedNodeCount} 台 · 月均估算 ¥${billingSummary.monthlyCnyTotal.toFixed(2)} · 年均估算 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
+                : "暂未配置节点计费信息，可在节点编辑中设置价格与到期时间"}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="max-h-[65vh] space-y-4 overflow-y-auto px-5 py-3 text-xs">
+            {billingSummary.byCurrency.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">分币种月均：</span>
+                {billingSummary.byCurrency.map((item) => (
+                  <span
+                    key={item.currency}
+                    className="whitespace-nowrap rounded-full border border-border bg-surface px-2.5 py-0.5 font-mono-num text-foreground"
+                  >
+                    {currencySymbol(item.currency)}
+                    {item.monthly.toFixed(2)}/月
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* 即将到期 / 已过期 */}
+            {billingSummary.expiringSoon.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
+                <div className="flex items-center gap-1.5 font-medium text-foreground">
+                  <CalendarClock className="size-3.5 text-warning" />
+                  <span>30 天内到期 / 已过期 ({billingSummary.expiringSoon.length})</span>
+                </div>
+                <div className="space-y-1.5">
+                  {billingSummary.expiringSoon.map(({ node, expired }) => {
+                    const exp = formatExpiry(node.expired_at);
+                    const canRenew = Boolean(onRenewNode) && (node.billing_cycle ?? 30) > 0;
+                    return (
+                      <div
+                        key={node.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBillingDialogOpen(false);
+                            onSelectNode(node.id);
+                          }}
+                          className="min-w-0 flex-1 truncate text-left hover:text-primary"
+                        >
+                          <span className="font-medium text-foreground">{node.name}</span>
+                          <span
+                            className={`ml-2 font-mono-num ${
+                              expired ? "text-error" : "text-warning"
+                            }`}
+                          >
+                            {exp.dateStr} · {exp.label}
+                          </span>
+                        </button>
+                        {canRenew && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={renewingId === node.id}
+                            onClick={() => void handleRenew(node)}
+                            className="h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[11px]"
+                          >
+                            <RefreshCw
+                              className={`size-3 ${renewingId === node.id ? "animate-spin" : ""}`}
+                            />
+                            已续期
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 流量耗尽预警 */}
+            {billingSummary.trafficWarnings.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
+                <div className="flex items-center gap-1.5 font-medium text-foreground">
+                  <Flame className="size-3.5 text-error" />
+                  <span>流量耗尽预警 ({billingSummary.trafficWarnings.length})</span>
+                </div>
+                <div className="space-y-1.5">
+                  {billingSummary.trafficWarnings.map(({ node, forecast }) => (
+                    <button
+                      key={node.id}
+                      type="button"
+                      onClick={() => {
+                        setBillingDialogOpen(false);
+                        onSelectNode(node.id);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left transition-colors hover:border-primary/40"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-medium text-foreground">{node.name}</span>
+                        <span className="ml-2 font-mono-num text-muted-foreground">
+                          日均 {formatBytes(forecast.dailyAvgBytes)}/天
+                        </span>
+                      </div>
+                      <div className="shrink-0 whitespace-nowrap font-mono-num">
+                        {forecast.daysUntilExhausted === 0 ? (
+                          <span className="font-semibold text-error">已用尽</span>
+                        ) : forecast.daysUntilExhausted > 0 ? (
+                          <span className="font-semibold text-warning">
+                            约 {forecast.daysUntilExhausted} 天耗尽 ({forecast.projectedPct}%)
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            预计 {forecast.projectedPct}%
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 单机资产明细表 */}
+            <div className="space-y-2">
+              <div className="font-medium text-foreground">
+                单机资产与续费明细 ({pricedOrExpiringNodes.length})
+              </div>
+              {pricedOrExpiringNodes.length === 0 ? (
+                <div className="rounded-xl border border-border bg-surface/40 px-4 py-6 text-center text-muted-foreground">
+                  暂无已录入价格或到期时间的节点
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-surface/60 hover:bg-surface/60">
+                        <TableHead className="whitespace-nowrap pl-3 text-xs">节点</TableHead>
+                        <TableHead className="whitespace-nowrap text-xs">计费金额</TableHead>
+                        <TableHead className="whitespace-nowrap pr-3 text-right text-xs">到期时间</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {pricedOrExpiringNodes.map((n) => {
+                        const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
+                        const exp = formatExpiry(n.expired_at);
+                        return (
+                          <TableRow
+                            key={n.id}
+                            onClick={() => {
+                              setBillingDialogOpen(false);
+                              onSelectNode(n.id);
+                            }}
+                            className="cursor-pointer hover:bg-surface/60"
+                          >
+                            <TableCell className="py-2 pl-3 font-medium">
+                              {n.name}
+                              {n.region ? (
+                                <span className="ml-1.5 text-muted-foreground">({n.region})</span>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap py-2 font-mono-num">
+                              {priceText || "--"}
+                              {n.auto_renew ? (
+                                <span className="ml-1.5 rounded-full bg-surface px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  自动续费
+                                </span>
+                              ) : null}
+                            </TableCell>
+                            <TableCell
+                              className={`whitespace-nowrap py-2 pr-3 text-right font-mono-num ${
+                                exp.urgent ? "text-warning" : "text-muted-foreground"
+                              }`}
+                            >
+                              {exp.dateStr ? `${exp.dateStr} · ${exp.label}` : "--"}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="rounded-full"
+              onClick={() => setBillingDialogOpen(false)}
+            >
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

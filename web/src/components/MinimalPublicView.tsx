@@ -3,9 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Layers,
   LayoutDashboard,
   Moon,
-  Sparkles,
   Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import type {
   SiteSettings,
   ThemeInfo,
 } from "../types/contract";
+import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import {
   formatBytes,
   formatDateTime,
@@ -40,12 +41,16 @@ interface MinimalPublicViewProps {
   nodes: NodeItem[];
   events: AlertEvent[];
   dark: boolean;
+  designPref?: DesignPreference;
+  resolvedDesign?: DesignSystem;
+  browserLabel?: string;
+  onCycleDesignPref?: () => void;
   selectedGroup: string;
   onSelectGroup: (group: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onToggleDark: () => void;
-  onSwitchViewMode: (mode: string) => void;
+  onSwitchViewMode?: (mode: string) => void;
   onSelectNode: (id: string) => void;
   onOpenConsole?: () => void;
 }
@@ -55,12 +60,15 @@ export function MinimalPublicView({
   nodes,
   events,
   dark,
+  designPref = "auto",
+  resolvedDesign = "material",
+  browserLabel = "",
+  onCycleDesignPref,
   selectedGroup,
   onSelectGroup,
   searchQuery,
   onSearchChange,
   onToggleDark,
-  onSwitchViewMode,
   onSelectNode,
   onOpenConsole,
 }: MinimalPublicViewProps) {
@@ -128,20 +136,34 @@ export function MinimalPublicView({
   const allHealthy = summary.offline === 0 && summary.firing === 0;
   const recentEvents = useMemo(() => events.slice(0, 6), [events]);
 
+  const isApple = resolvedDesign === "apple";
+
   return (
     <div className="beacon-public-root min-h-screen bg-background text-foreground">
-      {/* Apple Translucent Full-Width Topbar */}
-      <header className="apple-glass sticky top-0 z-30 border-b border-border">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
+      <header
+        className={
+          isApple
+            ? "sticky top-3 z-30 mx-auto max-w-6xl px-4 pt-3 sm:px-6"
+            : "apple-glass sticky top-0 z-30 border-b border-border"
+        }
+      >
+        <div
+          className={
+            isApple
+              ? "apple-glass flex h-14 items-center justify-between gap-4 rounded-full border border-white/65 px-4 dark:border-white/15 sm:px-5"
+              : "mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6"
+          }
+        >
           <div className="flex min-w-0 items-center gap-2.5">
             {site.logo_url && isSafeLogoUrl(site.logo_url) ? (
               <img
                 src={site.logo_url}
                 alt={site.site_name}
-                className="h-7 w-7 rounded-md object-cover"
+                className="h-7 w-7 rounded-lg object-cover"
               />
             ) : (
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border">
                 <BeaconLogo className="h-4 w-4" />
               </div>
             )}
@@ -151,23 +173,32 @@ export function MinimalPublicView({
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onSwitchViewMode("spatial")}
-              className="h-8 gap-1.5 rounded-md border-border bg-card/80 px-2.5 text-xs"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <span>空间视图</span>
-            </Button>
+            {onCycleDesignPref && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onCycleDesignPref}
+                className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
+                title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / Apple 空间玻璃）`}
+              >
+                <Layers className="h-3.5 w-3.5 text-primary" />
+                <span className="hidden sm:inline">
+                  {designPref === "auto"
+                    ? `自动 · ${resolvedDesign === "apple" ? "Apple 空间玻璃" : "Material 3"}`
+                    : designPref === "apple"
+                      ? "Apple 空间玻璃"
+                      : "Material 3"}
+                </span>
+              </Button>
+            )}
 
             <Button
               type="button"
               variant="outline"
               size="icon"
               onClick={onToggleDark}
-              className="h-8 w-8 rounded-md border-border bg-card/80"
+              className="h-8 w-8 rounded-full border-border bg-card"
               aria-label="切换明暗主题"
             >
               {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -178,7 +209,7 @@ export function MinimalPublicView({
                 type="button"
                 size="sm"
                 onClick={onOpenConsole}
-                className="h-8 gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-on-primary hover:bg-primary-hover"
+                className="h-8 gap-1.5 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs font-medium text-on-primary hover:bg-primary-hover"
               >
                 <LayoutDashboard className="h-3.5 w-3.5" />
                 <span>控制台</span>
@@ -188,12 +219,12 @@ export function MinimalPublicView({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
         <PublicAnnouncementBanner site={site} />
-        {/* Open Editorial Hero */}
-        <section className="flex flex-col justify-between gap-4 border-b border-border pb-6 md:flex-row md:items-end">
-          <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium shadow-xs">
+        {/* Compact Single-Row Status Summary Bar */}
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-xs font-medium">
               {allHealthy ? (
                 <>
                   <span className="beacon-live-dot h-2 w-2 rounded-full bg-success text-success" />
@@ -210,27 +241,23 @@ export function MinimalPublicView({
                 </>
               )}
             </div>
-
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              {site.site_name || "系统运行状态"}
-            </h1>
             {site.description && (
-              <p className="max-w-2xl text-sm text-muted-foreground">
+              <span className="truncate text-xs text-muted-foreground">
                 {site.description}
-              </p>
+              </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 font-mono-num text-xs text-muted-foreground">
-            <div className="rounded-md border border-border bg-card px-3 py-1.5 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs text-muted-foreground">
+            <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
               在线 <span className="font-semibold text-foreground">{summary.online}</span> /{" "}
               {nodes.length}
             </div>
-            <div className="rounded-md border border-border bg-card px-3 py-1.5 shadow-xs">
+            <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
               ↓ {formatBytes(summary.totalIn, true)} · ↑ {formatBytes(summary.totalOut, true)}
             </div>
-            <div className="flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 shadow-xs">
-              <Clock className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
               <span>
                 同步:{" "}
                 {summary.latestSeen > 0
@@ -291,7 +318,7 @@ export function MinimalPublicView({
                 <Card
                   key={n.id}
                   onClick={() => onSelectNode(n.id)}
-                  className="apple-card cursor-pointer border-0 transition-transform duration-150 hover:-translate-y-0.5"
+                  className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
                 >
                   <CardContent className="space-y-3.5 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -306,7 +333,7 @@ export function MinimalPublicView({
                       </div>
                       <Badge
                         variant="outline"
-                        className="shrink-0 gap-1.5 border-border bg-surface/60 px-2 py-0.5 text-xs font-medium"
+                        className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-surface/70 px-2.5 py-0.5 text-xs font-medium"
                       >
                         <span className={`h-1.5 w-1.5 rounded-full ${statusColor}`} />
                         <span>{statusLabel}</span>

@@ -15,13 +15,17 @@ import type { NodeAssetExportItem } from "./components/BackupExportCard";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   ConsoleLayout,
-  type ConsoleStyle,
   type Domain,
   type SurfaceMode,
 } from "./components/ConsoleLayout";
 import { MinimalPublicView } from "./components/MinimalPublicView";
 import { useControlPlane } from "./hooks/useControlPlane";
 import type { NodeItem, NodePatch } from "./types/contract";
+import {
+  detectBrowserEngine,
+  resolveDesignSystem,
+  type DesignPreference,
+} from "./utils/browserEngine";
 import { AlertingView } from "./views/AlertingView";
 import { FleetView } from "./views/FleetView";
 import { OverviewView, type OverviewTimeWindow } from "./views/OverviewView";
@@ -43,11 +47,6 @@ const NodeEditModal = lazy(() =>
 const NodeCompareModal = lazy(() =>
   import("./components/NodeCompareModal").then((m) => ({ default: m.NodeCompareModal })),
 );
-const SpatialPublicView = lazy(() =>
-  import("./components/SpatialPublicView").then((m) => ({
-    default: m.SpatialPublicView,
-  })),
-);
 
 const DOMAIN_ORDER: Domain[] = ["overview", "fleet", "probes", "alerting", "system"];
 const PANEL_VARIANTS = {
@@ -66,12 +65,15 @@ export default function App() {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem("beacon_theme") === "dark";
   });
-  const [consoleStyle, setConsoleStyle] = useState<ConsoleStyle>(() => {
-    if (typeof window === "undefined") return "minimal";
-    return window.localStorage.getItem("beacon_console_style") === "spatial"
-      ? "spatial"
-      : "minimal";
+
+  const browserInfo = useMemo(() => detectBrowserEngine(), []);
+  const [designPref, setDesignPref] = useState<DesignPreference>(() => {
+    if (typeof window === "undefined") return "auto";
+    const saved = window.localStorage.getItem("beacon_design_preference");
+    if (saved === "material" || saved === "apple" || saved === "auto") return saved;
+    return "auto";
   });
+  const resolvedDesign = resolveDesignSystem(designPref, browserInfo);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem("beacon_sidebar_collapsed") === "1";
@@ -104,9 +106,11 @@ export default function App() {
     window.localStorage.setItem("beacon_theme", dark ? "dark" : "light");
   }, [dark]);
 
+
   useEffect(() => {
-    window.localStorage.setItem("beacon_console_style", consoleStyle);
-  }, [consoleStyle]);
+    document.documentElement.dataset.design = resolvedDesign;
+    window.localStorage.setItem("beacon_design_preference", designPref);
+  }, [designPref, resolvedDesign]);
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -134,6 +138,21 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const cycleDesignPref = () => {
+    setDesignPref((cur) => {
+      const next: DesignPreference =
+        cur === "auto" ? "material" : cur === "material" ? "apple" : "auto";
+      const label =
+        next === "auto"
+          ? `自动跟随浏览器 (${browserInfo.label})`
+          : next === "apple"
+            ? "Apple Liquid Glass (Safari 风格)"
+            : "Material Design 3 (Chrome/Edge 风格)";
+      toast.success(`已切换设计风格：${label}`);
+      return next;
+    });
+  };
 
   const navigateSurface = (next: SurfaceMode) => {
     if (
@@ -352,14 +371,13 @@ export default function App() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         nodes={cp.nodes}
-        consoleStyle={consoleStyle}
+        designPref={designPref}
+        resolvedDesign={resolvedDesign}
         dark={dark}
         onSelectDomain={setDomain}
         onSelectNode={(id) => setSelectedNodeId(id)}
         onNavigateSurface={navigateSurface}
-        onToggleConsoleStyle={() =>
-          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
-        }
+        onCycleDesignPref={cycleDesignPref}
         onToggleDark={() => setDark((d) => !d)}
         onOpenCompare={() => {
           setCompareInitialIds(undefined);
@@ -375,47 +393,25 @@ export default function App() {
   if (surface === "public") {
     return (
       <>
-        <TransitionPanel
-          activeIndex={cp.site.public_view_mode === "spatial" ? 1 : 0}
-          transition={{ duration: 0.22, ease: "easeOut" }}
-          variants={PANEL_VARIANTS}
-        >
-          {[
-            <MinimalPublicView
-              key="minimal"
-              site={cp.site}
-              themes={cp.themes}
-              nodes={cp.nodes}
-              events={cp.events}
-              dark={dark}
-              selectedGroup={publicGroup}
-              onSelectGroup={setPublicGroup}
-              searchQuery={publicSearch}
-              onSearchChange={setPublicSearch}
-              onToggleDark={() => setDark((d) => !d)}
-              onSwitchViewMode={handlePublicViewSwitch}
-              onSelectNode={setSelectedNodeId}
-              onOpenConsole={() => navigateSurface("console")}
-            />,
-            <Suspense key="spatial" fallback={null}>
-              <SpatialPublicView
-                site={cp.site}
-                themes={cp.themes}
-                nodes={cp.nodes}
-                events={cp.events}
-                dark={dark}
-                selectedGroup={publicGroup}
-                onSelectGroup={setPublicGroup}
-                searchQuery={publicSearch}
-                onSearchChange={setPublicSearch}
-                onToggleDark={() => setDark((d) => !d)}
-                onSwitchViewMode={handlePublicViewSwitch}
-                onSelectNode={setSelectedNodeId}
-                onOpenConsole={() => navigateSurface("console")}
-              />
-            </Suspense>,
-          ]}
-        </TransitionPanel>
+        <MinimalPublicView
+          site={cp.site}
+          themes={cp.themes}
+          nodes={cp.nodes}
+          events={cp.events}
+          dark={dark}
+          designPref={designPref}
+          resolvedDesign={resolvedDesign}
+          browserLabel={browserInfo.label}
+          onCycleDesignPref={cycleDesignPref}
+          selectedGroup={publicGroup}
+          onSelectGroup={setPublicGroup}
+          searchQuery={publicSearch}
+          onSearchChange={setPublicSearch}
+          onToggleDark={() => setDark((d) => !d)}
+          onSwitchViewMode={handlePublicViewSwitch}
+          onSelectNode={setSelectedNodeId}
+          onOpenConsole={() => navigateSurface("console")}
+        />
         <Suspense fallback={null}>
           <NodeDetailDrawer
             node={selectedNode}
@@ -426,7 +422,6 @@ export default function App() {
             serverVersion={cp.appVer}
             readOnly
             maskIp={cp.site.mask_ip_on_public}
-            spatial={cp.site.public_view_mode === "spatial"}
             onClose={() => setSelectedNodeId(null)}
             onToggleMute={handleToggleMute}
           />
@@ -435,14 +430,13 @@ export default function App() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         nodes={cp.nodes}
-        consoleStyle={consoleStyle}
+        designPref={designPref}
+        resolvedDesign={resolvedDesign}
         dark={dark}
         onSelectDomain={setDomain}
         onSelectNode={(id) => setSelectedNodeId(id)}
         onNavigateSurface={navigateSurface}
-        onToggleConsoleStyle={() =>
-          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
-        }
+        onCycleDesignPref={cycleDesignPref}
         onToggleDark={() => setDark((d) => !d)}
         onOpenCompare={() => {
           setCompareInitialIds(undefined);
@@ -480,14 +474,13 @@ export default function App() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         nodes={cp.nodes}
-        consoleStyle={consoleStyle}
+        designPref={designPref}
+        resolvedDesign={resolvedDesign}
         dark={dark}
         onSelectDomain={setDomain}
         onSelectNode={(id) => setSelectedNodeId(id)}
         onNavigateSurface={navigateSurface}
-        onToggleConsoleStyle={() =>
-          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
-        }
+        onCycleDesignPref={cycleDesignPref}
         onToggleDark={() => setDark((d) => !d)}
         onOpenCompare={() => {
           setCompareInitialIds(undefined);
@@ -508,10 +501,10 @@ export default function App() {
         onDomainChange={setDomain}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-        consoleStyle={consoleStyle}
-        onToggleConsoleStyle={() =>
-          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
-        }
+        designPref={designPref}
+        resolvedDesign={resolvedDesign}
+        browserLabel={browserInfo.label}
+        onCycleDesignPref={cycleDesignPref}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         wsConnected={cp.wsConnected}
@@ -651,14 +644,13 @@ export default function App() {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         nodes={cp.nodes}
-        consoleStyle={consoleStyle}
+        designPref={designPref}
+        resolvedDesign={resolvedDesign}
         dark={dark}
         onSelectDomain={setDomain}
         onSelectNode={(id) => setSelectedNodeId(id)}
         onNavigateSurface={navigateSurface}
-        onToggleConsoleStyle={() =>
-          setConsoleStyle((s) => (s === "minimal" ? "spatial" : "minimal"))
-        }
+        onCycleDesignPref={cycleDesignPref}
         onToggleDark={() => setDark((d) => !d)}
         onOpenCompare={() => {
           setCompareInitialIds(undefined);

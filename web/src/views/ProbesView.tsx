@@ -216,16 +216,18 @@ export function ProbesView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-md border border-border bg-card p-0.5">
+          <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
             {(["all", "icmp", "tcp", "http"] as const).map((k) => (
               <Button
                 key={k}
                 type="button"
                 size="xs"
-                variant={probeKindFilter === k ? "outline" : "ghost"}
+                variant={probeKindFilter === k ? "secondary" : "ghost"}
                 onClick={() => setProbeKindFilter(k)}
-                className={`font-mono-num uppercase ${
-                  probeKindFilter === k ? "bg-surface-dim text-primary" : ""
+                className={`whitespace-nowrap rounded-full px-3 font-mono-num uppercase ${
+                  probeKindFilter === k
+                    ? "bg-primary-container font-semibold text-on-primary-container hover:bg-primary-container/90"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 {k === "all" ? "全部" : k}
@@ -236,7 +238,7 @@ export function ProbesView({
             type="button"
             size="sm"
             onClick={() => setCreateOpen(true)}
-            className="h-8 gap-1.5 bg-primary text-xs text-on-primary hover:bg-primary-hover"
+            className="h-8 gap-1.5 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs text-on-primary hover:bg-primary-hover"
           >
             <Plus className="size-3.5" />
             <span>新建探测</span>
@@ -245,18 +247,18 @@ export function ProbesView({
       </div>
 
       {/* Declarative Probe List */}
-      <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
+      <Card className="m3-outlined-card gap-0 overflow-hidden py-0">
         <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
-            <CardTitle className="text-sm font-semibold">声明式探测任务列表</CardTitle>
+            <CardTitle className="whitespace-nowrap text-sm font-semibold">声明式探测任务列表</CardTitle>
             <Badge
               variant="secondary"
-              className="rounded-full bg-primary/10 font-mono-num text-xs text-primary"
+              className="whitespace-nowrap rounded-full bg-primary-container font-mono-num text-xs text-on-primary-container"
             >
               {filteredProbes.length} 个任务
             </Badge>
           </div>
-          <span className="font-mono-num text-xs text-muted-foreground">
+          <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
             点击任意行查看规则预览与延迟矩阵
           </span>
         </CardHeader>
@@ -264,13 +266,13 @@ export function ProbesView({
           <Table>
             <TableHeader>
               <TableRow className="bg-surface/60 hover:bg-surface/60">
-                <TableHead className="pl-4 text-xs font-medium text-muted-foreground">任务名称</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">协议</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">探测目标地址</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">周期 / 超时</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">声明式选择器</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">下发同步</TableHead>
-                <TableHead className="pr-4 text-right text-xs font-medium text-muted-foreground">操作</TableHead>
+                <TableHead className="whitespace-nowrap pl-4 text-xs font-medium text-muted-foreground">任务名称</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">协议</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">探测目标地址</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">周期 / 超时</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">声明式选择器</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">下发同步</TableHead>
+                <TableHead className="whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className="text-sm">

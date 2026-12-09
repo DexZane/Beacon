@@ -247,7 +247,7 @@ export function FleetView({
               variant="outline"
               disabled={upgradingBatch}
               onClick={() => void handleBatchUpgrade(checkedIds.length > 0 ? checkedIds : undefined)}
-              className="h-8 rounded-md bg-card text-xs"
+              className="h-8 whitespace-nowrap rounded-full bg-card px-3 text-xs"
             >
               <ArrowUpCircle className={`size-3.5 text-primary ${upgradingBatch ? "animate-spin" : ""}`} />
               <span>
@@ -267,7 +267,7 @@ export function FleetView({
               onClick={() =>
                 onOpenCompare(checkedIds.length >= 2 ? checkedIds.slice(0, 6) : undefined)
               }
-              className="h-8 rounded-md bg-card text-xs"
+              className="h-8 whitespace-nowrap rounded-full bg-card px-3 text-xs"
             >
               <GitCompareArrows className="size-3.5 text-primary" />
               <span>
@@ -277,14 +277,14 @@ export function FleetView({
               </span>
             </Button>
           )}
-          <Badge variant="outline" className="h-7 bg-card px-2.5 font-mono-num text-xs">
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
             总节点 <strong className="ml-1">{nodes.length}</strong>
           </Badge>
-          <Badge variant="outline" className="h-7 bg-card px-2.5 font-mono-num text-xs">
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
             <span className="mr-1.5 size-1.5 rounded-full bg-success" />
             在线 <strong className="ml-1 text-success">{onlineCount}</strong>
           </Badge>
-          <Badge variant="outline" className="h-7 bg-card px-2.5 font-mono-num text-xs">
+          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-3 font-mono-num text-xs">
             <span className="mr-1.5 size-1.5 rounded-full bg-warning" />
             宽限 <strong className="ml-1 text-warning">{graceCount}</strong>
           </Badge>
@@ -292,23 +292,23 @@ export function FleetView({
       </div>
 
       {/* Filter Toolbar */}
-      <Card className="apple-card border-0 py-3">
+      <Card className="m3-outlined-card py-3">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs text-muted-foreground">分组:</span>
+              <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">分组:</span>
               {["__all__", ...groups].map((g) => (
                 <Button
                   key={g}
                   type="button"
                   size="xs"
-                  variant={fleetGroup === g ? "outline" : "ghost"}
+                  variant={fleetGroup === g ? "secondary" : "ghost"}
                   onClick={() => setFleetGroup(g)}
-                  className={
+                  className={`whitespace-nowrap rounded-lg px-2.5 ${
                     fleetGroup === g
-                      ? "border-primary/40 bg-surface-dim font-medium text-primary"
+                      ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
                       : "text-muted-foreground hover:text-foreground"
-                  }
+                  }`}
                 >
                   {g === "__all__" ? "全部" : g}
                 </Button>
@@ -319,19 +319,19 @@ export function FleetView({
               <>
                 <Separator orientation="vertical" className="hidden h-4 sm:block" />
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-xs text-muted-foreground">标签:</span>
+                  <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">标签:</span>
                   {visibleTags.map((t) => (
                     <Button
                       key={t}
                       type="button"
                       size="xs"
-                      variant={fleetTag === t ? "outline" : "ghost"}
+                      variant={fleetTag === t ? "secondary" : "ghost"}
                       onClick={() => setFleetTag((cur) => (cur === t ? "__all__" : t))}
-                      className={
+                      className={`whitespace-nowrap rounded-lg px-2.5 ${
                         fleetTag === t
-                          ? "border-primary/40 bg-surface-dim font-medium text-primary"
+                          ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
                           : "text-muted-foreground hover:text-foreground"
-                      }
+                      }`}
                     >
                       #{t}
                     </Button>
@@ -342,7 +342,7 @@ export function FleetView({
                       size="xs"
                       variant="ghost"
                       onClick={() => setShowAllTags((v) => !v)}
-                      className="text-xs text-primary"
+                      className="whitespace-nowrap rounded-full text-xs text-primary"
                     >
                       {showAllTags ? "收起" : `+${allTags.length - 8} 更多`}
                     </Button>
@@ -354,7 +354,7 @@ export function FleetView({
             <Separator orientation="vertical" className="hidden h-4 sm:block" />
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs text-muted-foreground">状态:</span>
+              <span className="mr-1 whitespace-nowrap text-xs text-muted-foreground">状态:</span>
               {(
                 [
                   ["online", "在线", "bg-success"],
@@ -367,13 +367,13 @@ export function FleetView({
                   key={st}
                   type="button"
                   size="xs"
-                  variant={fleetStatus === st ? "outline" : "ghost"}
+                  variant={fleetStatus === st ? "secondary" : "ghost"}
                   onClick={() => setFleetStatus((cur) => (cur === st ? "__all__" : st))}
-                  className={
+                  className={`whitespace-nowrap rounded-lg px-2.5 ${
                     fleetStatus === st
-                      ? "border-primary/40 bg-surface-dim font-medium text-primary"
+                      ? "bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
                       : "text-muted-foreground hover:text-foreground"
-                  }
+                  }`}
                 >
                   <span className={`size-1.5 rounded-full ${dot}`} />
                   {lbl}
@@ -391,7 +391,7 @@ export function FleetView({
               setFleetTag("__all__");
               setFleetStatus("__all__");
             }}
-            className="text-xs text-muted-foreground hover:text-foreground"
+            className="whitespace-nowrap rounded-full text-xs text-muted-foreground hover:text-foreground"
           >
             <FilterX className="size-3.5" />
             <span>重置筛选</span>
@@ -475,7 +475,7 @@ export function FleetView({
       )}
 
       {/* Node Fleet Table */}
-      <Card className="apple-card overflow-hidden border-0 py-0">
+      <Card className="m3-outlined-card overflow-hidden py-0">
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -491,16 +491,16 @@ export function FleetView({
                     }
                   />
                 </TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">节点与 IP</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">到期与成本</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">分组与标签</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">状态</TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">CPU / 内存</TableHead>
-                <TableHead className="text-right text-xs font-medium text-muted-foreground">
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">节点与 IP</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">到期与成本</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">分组与标签</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">CPU / 内存</TableHead>
+                <TableHead className="whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
                   实时带宽
                 </TableHead>
-                <TableHead className="text-xs font-medium text-muted-foreground">月度流量</TableHead>
-                <TableHead className="pr-4 text-right text-xs font-medium text-muted-foreground">
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">月度流量</TableHead>
+                <TableHead className="whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">
                   策略同步
                 </TableHead>
               </TableRow>

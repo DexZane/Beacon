@@ -88,10 +88,12 @@ export function PublicFilterBar({
               key={g}
               type="button"
               size="xs"
-              variant={active ? "default" : "outline"}
+              variant={active ? "secondary" : "outline"}
               onClick={() => onSelectGroup(g)}
-              className={`rounded-full px-3 text-xs ${
-                active ? "" : "bg-surface text-text-secondary hover:text-foreground"
+              className={`whitespace-nowrap rounded-lg px-3 text-xs ${
+                active
+                  ? "border-transparent bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
+                  : "border-border bg-transparent text-text-secondary hover:bg-surface hover:text-foreground"
               }`}
             >
               {g === "__all__" ? `全部 (${totalCount})` : g}
@@ -99,27 +101,27 @@ export function PublicFilterBar({
           );
         })}
         {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-          <span className="ml-1 font-mono-num text-xs text-text-muted">
+          <span className="ml-1 whitespace-nowrap font-mono-num text-xs text-text-muted">
             命中 {filteredCount}/{totalCount}
           </span>
         )}
       </div>
 
       <div className="relative w-full sm:w-64">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-muted" />
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
         <Input
           type="text"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="搜索节点、地区或标签..."
-          className="h-8 bg-surface pr-7 pl-8 text-xs shadow-none"
+          className="h-8 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-7 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card"
         />
         {searchQuery && (
           <button
             type="button"
             onClick={() => onSearchChange("")}
             aria-label="清空搜索"
-            className="absolute top-1/2 right-2 -translate-y-1/2 text-text-muted hover:text-foreground"
+            className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-muted hover:text-foreground"
           >
             <X className="size-3.5" />
           </button>

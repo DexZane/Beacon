@@ -20,18 +20,20 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { NodeItem } from "../types/contract";
-import type { ConsoleStyle, Domain, SurfaceMode } from "./ConsoleLayout";
+import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
+import type { Domain, SurfaceMode } from "./ConsoleLayout";
 
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   nodes: NodeItem[];
-  consoleStyle: ConsoleStyle;
+  designPref?: DesignPreference;
+  resolvedDesign?: DesignSystem;
   dark: boolean;
   onSelectDomain: (d: Domain) => void;
   onSelectNode: (id: string) => void;
   onNavigateSurface: (s: SurfaceMode) => void;
-  onToggleConsoleStyle: () => void;
+  onCycleDesignPref?: () => void;
   onToggleDark: () => void;
   onOpenCompare: () => void;
 }
@@ -52,12 +54,13 @@ export function CommandPalette({
   open,
   onOpenChange,
   nodes,
-  consoleStyle,
+  designPref = "auto",
+  resolvedDesign = "material",
   dark,
   onSelectDomain,
   onSelectNode,
   onNavigateSurface,
-  onToggleConsoleStyle,
+  onCycleDesignPref,
   onToggleDark,
   onOpenCompare,
 }: CommandPaletteProps) {
@@ -135,18 +138,25 @@ export function CommandPalette({
     ];
 
     const actionItems: PaletteItem[] = [
-      {
-        id: "act-style",
-        section: "快捷操作",
-        title:
-          consoleStyle === "minimal"
-            ? "切换为 Spatial Light 空间风"
-            : "切换为 Minimal 极简精密风格",
-        subtitle: "切换控制台视觉外壳样式",
-        keywords: "style spatial minimal 空间风 极简风 切换风格",
-        icon: Layers,
-        run: closeAnd(onToggleConsoleStyle),
-      },
+      ...(onCycleDesignPref
+        ? [
+            {
+              id: "act-design-engine",
+              section: "快捷操作" as const,
+              title: `切换设计风格（当前：${
+                designPref === "auto"
+                  ? `自动 · ${resolvedDesign === "apple" ? "Apple 空间玻璃" : "Material 3"}`
+                  : designPref === "apple"
+                    ? "Apple 空间玻璃"
+                    : "Material 3"
+              }）`,
+              subtitle: "在自动（跟随浏览器内核）/ Material 3 极简 / Apple 空间玻璃间切换",
+              keywords: "design browser engine safari chrome edge material apple spatial minimal 空间风 极简风 内核 风格",
+              icon: Layers,
+              run: closeAnd(onCycleDesignPref),
+            },
+          ]
+        : []),
       {
         id: "act-theme",
         section: "快捷操作",
@@ -198,16 +208,17 @@ export function CommandPalette({
 
     return [...nodeItems, ...navItems, ...actionItems];
   }, [
-    consoleStyle,
     dark,
+    designPref,
     nodes,
+    onCycleDesignPref,
     onNavigateSurface,
     onOpenChange,
     onOpenCompare,
     onSelectDomain,
     onSelectNode,
-    onToggleConsoleStyle,
     onToggleDark,
+    resolvedDesign,
   ]);
 
   const filtered = useMemo(() => {

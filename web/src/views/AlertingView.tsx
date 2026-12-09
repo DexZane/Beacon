@@ -229,16 +229,16 @@ export function AlertingView({
 
       {/* 4 Compact Summary Strip Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="apple-card border-0 py-4">
+        <Card className="m3-outlined-card py-4">
           <CardContent className="px-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">活跃告警</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">活跃告警</span>
               {firingEvents.length === 0 ? (
-                <Badge variant="secondary" className="rounded-full bg-success/10 text-xs text-success">
+                <Badge variant="secondary" className="whitespace-nowrap rounded-full bg-success/10 text-xs text-success">
                   一切正常
                 </Badge>
               ) : (
-                <Badge variant="secondary" className="rounded-full bg-error/10 text-xs text-error">
+                <Badge variant="secondary" className="whitespace-nowrap rounded-full bg-error/10 text-xs text-error">
                   告警中
                 </Badge>
               )}
@@ -251,18 +251,18 @@ export function AlertingView({
               >
                 {firingEvents.length}
               </span>
-              <span className="text-xs text-muted-foreground">条触发中</span>
+              <span className="whitespace-nowrap text-xs text-muted-foreground">条触发中</span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0 py-4">
+        <Card className="m3-outlined-card py-4">
           <CardContent className="px-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">静默中节点</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">静默中节点</span>
               <Badge
                 variant="secondary"
-                className={`rounded-full text-xs ${
+                className={`whitespace-nowrap rounded-full text-xs ${
                   mutedCount > 0 ? "bg-warning/10 text-warning" : "bg-surface text-muted-foreground"
                 }`}
               >
@@ -273,37 +273,37 @@ export function AlertingView({
               <span className="font-mono-num text-2xl font-semibold text-foreground">
                 {mutedCount}
               </span>
-              <span className="text-xs text-muted-foreground">台</span>
+              <span className="whitespace-nowrap text-xs text-muted-foreground">台</span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0 py-4">
+        <Card className="m3-outlined-card py-4">
           <CardContent className="px-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">生效规则数</span>
-              <ShieldAlert className="size-4 text-muted-foreground" />
+            <div className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">生效规则数</span>
+              <ShieldAlert className="size-4 shrink-0 text-muted-foreground" />
             </div>
             <div className="mt-2.5 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-foreground">
                 {rules.filter((r) => r.enabled).length}
               </span>
-              <span className="text-xs text-muted-foreground">/ {rules.length} 条</span>
+              <span className="whitespace-nowrap text-xs text-muted-foreground">/ {rules.length} 条</span>
             </div>
           </CardContent>
         </Card>
 
-        <Card className="apple-card border-0 py-4">
+        <Card className="m3-outlined-card py-4">
           <CardContent className="px-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">通知渠道</span>
-              <CheckCircle2 className="size-4 text-success" />
+            <div className="flex items-center justify-between gap-2">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">通知渠道</span>
+              <CheckCircle2 className="size-4 shrink-0 text-success" />
             </div>
             <div className="mt-2.5 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-success">
                 {channels.filter((c) => c.enabled).length}
               </span>
-              <span className="font-mono-num text-xs text-muted-foreground">
+              <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
                 / {channels.length} 启用
               </span>
             </div>
@@ -313,17 +313,17 @@ export function AlertingView({
 
       {/* 4-Tab Workspace */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="h-9 rounded-lg border border-border bg-card p-1">
-          <TabsTrigger value="events" className="px-3 text-xs">
+        <TabsList className="h-9 rounded-full border border-border bg-card p-1">
+          <TabsTrigger value="events" className="whitespace-nowrap rounded-full px-3.5 text-xs">
             告警事件 ({events.length})
           </TabsTrigger>
-          <TabsTrigger value="rules" className="px-3 text-xs">
+          <TabsTrigger value="rules" className="whitespace-nowrap rounded-full px-3.5 text-xs">
             告警规则 ({rules.length})
           </TabsTrigger>
-          <TabsTrigger value="channels" className="px-3 text-xs">
+          <TabsTrigger value="channels" className="whitespace-nowrap rounded-full px-3.5 text-xs">
             通知渠道 ({channels.length})
           </TabsTrigger>
-          <TabsTrigger value="hooks" className="px-3 text-xs">
+          <TabsTrigger value="hooks" className="whitespace-nowrap rounded-full px-3.5 text-xs">
             Event Hook
           </TabsTrigger>
         </TabsList>

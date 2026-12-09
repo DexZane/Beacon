@@ -1868,8 +1868,8 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["announcement"].(string); ok {
 		cleaned := strings.TrimSpace(v)
-		if len(cleaned) > 500 {
-			cleaned = cleaned[:500]
+		if runes := []rune(cleaned); len(runes) > 500 {
+			cleaned = string(runes[:500])
 		}
 		cur.Announcement = cleaned
 	}

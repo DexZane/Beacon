@@ -89,7 +89,19 @@ data/
       "report_interval_ms": 2000,
       "logo_url": "",
       "primary_color": "#10b981",
-      "custom_css": ""
+      "custom_css": "",
+      "bg_type": "video",
+      "bg_url": "/branding/kyoto-bg.mp4",
+      "bg_poster_url": "/branding/kyoto-bg-poster.jpg",
+      "bg_blur": 4,
+      "bg_overlay_opacity": 35,
+      "mascot_enabled": true,
+      "mascot_name": "Beca",
+      "mascot_normal_url": "/branding/beca-normal.gif",
+      "mascot_warning_url": "/branding/beca-warning.gif",
+      "mascot_offline_url": "/branding/beca-offline.gif",
+      "mascot_night_url": "/branding/beca-night.gif",
+      "mascot_greeting": ""
     },
     "version": "v2.0.0"
   },

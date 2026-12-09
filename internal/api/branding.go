@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,7 +15,10 @@ import (
 	"beacon/internal/store/core"
 )
 
-const maxBrandingUploadBytes = 25 << 20 // 25 MiB
+const (
+	maxBrandingUploadBytes = 25 << 20 // 25 MiB
+	maxBrandingMemoryBytes = 4 << 20  // 4 MiB 内存缓冲上限，超出自动落盘到临时文件
+)
 
 var safeBrandingNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
@@ -28,10 +32,32 @@ var allowedBrandingExts = map[string]bool{
 	".webm": true,
 }
 
+func validateBrandingMagic(ext string, head []byte) bool {
+	if len(head) < 4 {
+		return false
+	}
+	switch ext {
+	case ".png":
+		return len(head) >= 8 && bytes.Equal(head[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	case ".jpg", ".jpeg":
+		return head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff
+	case ".gif":
+		return len(head) >= 6 && (bytes.Equal(head[:6], []byte("GIF87a")) || bytes.Equal(head[:6], []byte("GIF89a")))
+	case ".webp":
+		return len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP"))
+	case ".mp4":
+		return len(head) >= 8 && bytes.Equal(head[4:8], []byte("ftyp"))
+	case ".webm":
+		return bytes.Equal(head[:4], []byte{0x1a, 0x45, 0xdf, 0xa3})
+	default:
+		return false
+	}
+}
+
 func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Request) {
 	actor, _ := s.currentActor(r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBrandingUploadBytes)
-	if err := r.ParseMultipartForm(maxBrandingUploadBytes); err != nil {
+	if err := r.ParseMultipartForm(maxBrandingMemoryBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "上传文件过大（最大 25 MiB）或表单格式无效")
 		return
 	}
@@ -54,6 +80,18 @@ func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	var headBuf [512]byte
+	nHead, readErr := io.ReadFull(file, headBuf[:])
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "读取上传文件失败", "file")
+		return
+	}
+	head := headBuf[:nHead]
+	if !validateBrandingMagic(ext, head) {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "文件内容与扩展名不匹配，请上传合法的图片或视频文件", "file")
+		return
+	}
+
 	brandingDir := filepath.Join(s.core.DataDir(), "branding")
 	if err := os.MkdirAll(brandingDir, 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "创建品牌资源目录失败")
@@ -68,7 +106,8 @@ func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	written, copyErr := io.Copy(dst, io.LimitReader(file, maxBrandingUploadBytes+1))
+	combined := io.MultiReader(bytes.NewReader(head), file)
+	written, copyErr := io.Copy(dst, io.LimitReader(combined, maxBrandingUploadBytes+1))
 	closeErr := dst.Close()
 	if copyErr != nil || closeErr != nil || written > maxBrandingUploadBytes {
 		_ = os.Remove(dstPath)

@@ -91,6 +91,47 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 		t.Fatalf("expected 400 for .svg upload, got %d", badResp.StatusCode)
 	}
 
+	// 4b. Reject spoofed file content (.png extension with HTML payload)
+	var spoofBuf bytes.Buffer
+	spoofMW := multipart.NewWriter(&spoofBuf)
+	spoofFW, _ := spoofMW.CreateFormFile("file", "spoof.png")
+	_, _ = spoofFW.Write([]byte("<html><script>alert(1)</script></html>"))
+	_ = spoofMW.Close()
+
+	spoofReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &spoofBuf)
+	spoofReq.Header.Set("Origin", httpSrv.URL)
+	spoofReq.Header.Set("Content-Type", spoofMW.FormDataContentType())
+	spoofReq.AddCookie(cookies[0])
+	spoofResp, err := client.Do(spoofReq)
+	if err != nil {
+		t.Fatalf("spoof upload: %v", err)
+	}
+	_ = spoofResp.Body.Close()
+	if spoofResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for spoofed .png upload, got %d", spoofResp.StatusCode)
+	}
+
+	// 4c. Valid MP4 (ftyp header) upload -> 201
+	mp4Payload := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00}
+	var mp4Buf bytes.Buffer
+	mp4MW := multipart.NewWriter(&mp4Buf)
+	mp4FW, _ := mp4MW.CreateFormFile("file", "bg.mp4")
+	_, _ = mp4FW.Write(mp4Payload)
+	_ = mp4MW.Close()
+
+	mp4Req, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &mp4Buf)
+	mp4Req.Header.Set("Origin", httpSrv.URL)
+	mp4Req.Header.Set("Content-Type", mp4MW.FormDataContentType())
+	mp4Req.AddCookie(cookies[0])
+	mp4Resp, err := client.Do(mp4Req)
+	if err != nil {
+		t.Fatalf("mp4 upload: %v", err)
+	}
+	_ = mp4Resp.Body.Close()
+	if mp4Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for valid .mp4 upload, got %d", mp4Resp.StatusCode)
+	}
+
 	// 5. Valid upload (.png) -> 201 and GET /branding/{name} serves exact content
 	pngPayload := []byte("\x89PNG\r\n\x1a\nfake-png-content")
 	var okBuf bytes.Buffer

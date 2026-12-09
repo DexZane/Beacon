@@ -11,6 +11,7 @@ export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps
   const [reducedMotion, setReducedMotion] = useState(false);
   const [saveData, setSaveData] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [posterError, setPosterError] = useState(false);
 
   const bgType = site.bg_type ?? "none";
   const bgUrl = (site.bg_url ?? "").trim();
@@ -18,6 +19,7 @@ export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps
 
   useEffect(() => {
     setMediaError(false);
+    setPosterError(false);
   }, [bgType, bgUrl, posterUrl]);
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps
   const useStaticPoster = bgType === "video" && (reducedMotion || saveData || mediaError);
   const hasPoster = isSafeLogoUrl(posterUrl);
 
-  if (useStaticPoster && !hasPoster) {
+  if (useStaticPoster && (!hasPoster || posterError)) {
     return null;
   }
   if (bgType === "image" && mediaError) {
@@ -75,7 +77,7 @@ export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps
         <img
           src={bgType === "video" ? posterUrl : bgUrl}
           alt=""
-          onError={() => setMediaError(true)}
+          onError={() => (bgType === "video" ? setPosterError(true) : setMediaError(true))}
           style={{ filter: filterStyle }}
           className="h-full w-full scale-105 object-cover"
         />

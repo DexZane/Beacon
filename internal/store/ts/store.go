@@ -132,6 +132,10 @@ CREATE TABLE IF NOT EXISTS probe_points (
   latency_ms     REAL NOT NULL,
   PRIMARY KEY (node_id, task_id, ts)
 ) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_metric_points_ts ON metric_points(ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_ts ON probe_points(ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

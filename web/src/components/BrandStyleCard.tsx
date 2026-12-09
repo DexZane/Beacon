@@ -98,7 +98,13 @@ export function BrandStyleCard({
 
   const triggerUpload = (target: UploadTarget) => {
     uploadTargetRef.current = target;
-    fileInputRef.current?.click();
+    if (fileInputRef.current) {
+      fileInputRef.current.accept =
+        target === "bg_url"
+          ? ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
+          : ".png,.jpg,.jpeg,.webp,.gif";
+      fileInputRef.current.click();
+    }
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -4,6 +4,12 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -209,9 +215,14 @@ export function AuditLogPanel({
 
       <div className="divide-y divide-border-subtle">
         {displayedAudits.length === 0 && (
-          <div className="px-5 py-10 text-center text-xs text-text-secondary">
-            暂无匹配的审计日志
-          </div>
+          <Empty className="py-8">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <History className="size-4" />
+              </EmptyMedia>
+              <EmptyTitle className="text-sm">暂无匹配的审计日志</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
         )}
         {displayedAudits.map((a) => (
           <div key={a.id} className="px-5 py-3 transition-colors hover:bg-surface/60">

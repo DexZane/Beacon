@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, Loader2, Moon, ShieldCheck, Sun } from "lucide-react";
+import { CheckCircle2, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import type { PublicViewMode, SetupRequest } from "../types/contract";
 import { BeaconLogo } from "./BeaconLogo";
 
@@ -99,9 +102,9 @@ export function SetupWizardView({
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-muted-foreground">
+                <Label className="text-xs font-medium text-muted-foreground">
                   观测台站点名称
-                </label>
+                </Label>
                 <Input
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
@@ -139,9 +142,9 @@ export function SetupWizardView({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-muted-foreground">
+                <Label className="text-xs font-medium text-muted-foreground">
                   管理员账号
-                </label>
+                </Label>
                 <Input
                   type="text"
                   autoComplete="username"
@@ -154,9 +157,9 @@ export function SetupWizardView({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-muted-foreground">
+                  <Label className="text-xs font-medium text-muted-foreground">
                     管理员密码（至少 8 位）
-                  </label>
+                  </Label>
                   <Input
                     type="password"
                     autoComplete="new-password"
@@ -167,9 +170,9 @@ export function SetupWizardView({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-muted-foreground">
+                  <Label className="text-xs font-medium text-muted-foreground">
                     确认密码
-                  </label>
+                  </Label>
                   <Input
                     type="password"
                     autoComplete="new-password"
@@ -204,9 +207,14 @@ export function SetupWizardView({
               )}
 
               {error && (
-                <div className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error">
-                  {error}
-                </div>
+                <Alert
+                  variant="destructive"
+                  className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+                >
+                  <AlertDescription className="text-xs text-error">
+                    {error}
+                  </AlertDescription>
+                </Alert>
               )}
 
               <Button
@@ -214,7 +222,7 @@ export function SetupWizardView({
                 disabled={submitting}
                 className="w-full bg-primary text-on-primary hover:bg-primary-hover"
               >
-                {submitting ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                {submitting ? <Spinner className="size-3.5" /> : null}
                 <span>{submitting ? "正在初始化..." : "完成初始化并进入控制台"}</span>
               </Button>
             </form>

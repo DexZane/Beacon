@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { Loader2, Play, ShieldCheck, Terminal } from "lucide-react";
+import { Play, ShieldCheck, Terminal } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 
 export type DiagKind = "dns" | "tcp" | "http" | "traceroute";
 
@@ -104,7 +106,7 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
             className="h-8 text-xs"
           >
             {running ? (
-              <Loader2 className="size-3.5 animate-spin" />
+              <Spinner className="size-3.5" />
             ) : (
               <Play className="size-3.5" />
             )}
@@ -127,15 +129,22 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
         </div>
 
         {!online && (
-          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-            当前节点不在线，无法通过 Agent 隧道发起实时诊断。
-          </div>
+          <Alert className="rounded-md border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+            <AlertDescription className="text-xs text-warning">
+              当前节点不在线，无法通过 Agent 隧道发起实时诊断。
+            </AlertDescription>
+          </Alert>
         )}
 
         {errMsg && (
-          <div className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-            {errMsg}
-          </div>
+          <Alert
+            variant="destructive"
+            className="rounded-md border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+          >
+            <AlertDescription className="text-xs text-error">
+              {errMsg}
+            </AlertDescription>
+          </Alert>
         )}
 
         {result && (

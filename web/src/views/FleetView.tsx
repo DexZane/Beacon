@@ -39,6 +39,7 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
 import {
@@ -604,9 +605,12 @@ export function FleetView({
                           />
                           <ExternalLink className="size-3 text-muted-foreground group-hover:text-primary" />
                         </div>
-                        <div className="font-mono-num text-xs text-muted-foreground">
-                          {n.ipv4 || "--"} · {n.region || "默认区"}
-                          {n.provider ? ` · ${n.provider}` : ""}
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-muted-foreground">
+                          <OsIcon os={n.os} size="xs" />
+                          <span>
+                            {n.ipv4 || "--"} · {n.region || "默认区"}
+                            {n.provider ? ` · ${n.provider}` : ""}
+                          </span>
                         </div>
                       </button>
                     </TableCell>

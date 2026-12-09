@@ -20,6 +20,8 @@
   "iconLibrary": "lucide",
   "registries": {
     "@motion-primitives": "https://motion-primitives.com/c/{name}.json",
-    "@magicui": "https://magicui.design/r/{name}.json"
+    "@magicui": "https://magicui.design/r/{name}.json",
+    "@react-bits": "https://reactbits.dev/r/{name}.json",
+    "@vue-bits": "https://vue-bits.dev/r/{name}.json"
   }
 }

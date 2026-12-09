@@ -63,6 +63,7 @@ import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
+import { OsIcon } from "./OsIcon";
 import { RegionFlag } from "./RegionFlag";
 
 interface NodeDetailDrawerProps {
@@ -316,8 +317,11 @@ export function NodeDetailDrawer({
                       />
                     )}
                   </div>
-                  <SheetDescription className="mt-1.5 font-mono-num text-xs text-text-secondary">
-                    {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group} ·{" "}
+                  <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-num text-xs text-text-secondary">
+                    <OsIcon os={node.os} size="xs" />
+                    <span>
+                      {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group} ·{" "}
+                    </span>
                     {node.tags.map((t) => (
                       <span key={t} className="mr-1.5 text-primary">
                         #{t}

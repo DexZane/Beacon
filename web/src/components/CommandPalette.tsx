@@ -22,6 +22,15 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import type { NodeItem } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import type { Domain, SurfaceMode } from "./ConsoleLayout";
@@ -310,16 +319,24 @@ export function CommandPalette({
             placeholder="输入节点名称、IP、页面或快捷命令…"
             className="w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
           />
-          <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground">
+          <Kbd className="border border-border bg-surface px-1.5 font-mono-num">
             ESC
-          </kbd>
+          </Kbd>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-2">
+        <ScrollArea className="max-h-96 p-2">
           {filtered.length === 0 ? (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              未找到匹配 “{query}” 的节点或命令
-            </div>
+            <Empty className="py-8">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Search className="size-4" />
+                </EmptyMedia>
+                <EmptyTitle className="text-sm">未找到匹配项</EmptyTitle>
+                <EmptyDescription className="text-xs">
+                  未找到匹配 “{query}” 的节点或命令
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
             <div className="space-y-3">
               {grouped.map((g) => (
@@ -378,10 +395,26 @@ export function CommandPalette({
               ))}
             </div>
           )}
-        </div>
+        </ScrollArea>
 
         <div className="flex items-center justify-between border-t border-border bg-surface/50 px-4 py-2 text-xs text-muted-foreground">
-          <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+          <KbdGroup className="gap-1.5 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-0.5">
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd>
+              <span className="ml-0.5">选择</span>
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <Kbd>Enter</Kbd>
+              <span>打开</span>
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <Kbd>Esc</Kbd>
+              <span>关闭</span>
+            </span>
+          </KbdGroup>
           <span className="font-mono-num">{nodes.length} 台节点已索引</span>
         </div>
       </DialogContent>

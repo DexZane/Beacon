@@ -19,9 +19,8 @@ services:
       - ":8080"
       - "-data"
       - "/data"
-      # Uncomment and adjust CIDR ranges when running behind a reverse proxy:
-      # - "-trusted-proxies"
-      # - "127.0.0.1/32,172.16.0.0/12"
+      - "-trusted-proxies"
+      - "127.0.0.1/32,::1/128,172.16.0.0/12,10.0.0.0/8"
     volumes:
       - beacon-data:/data
     read_only: true
@@ -32,5 +31,28 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # Optional automatic HTTPS reverse proxy (enable via: docker compose --profile caddy up -d)
+  # Set BEACON_DOMAIN=status.example.com in .env before starting.
+  caddy:
+    image: caddy:2-alpine
+    container_name: beacon-caddy
+    profiles:
+      - caddy
+    restart: unless-stopped
+    depends_on:
+      - beacon-server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BEACON_DOMAIN: ${BEACON_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   beacon-data:
+  caddy-data:
+  caddy-config:

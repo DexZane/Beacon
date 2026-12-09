@@ -307,6 +307,18 @@ CREATE TABLE IF NOT EXISTS api_tokens (
   created_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
+
+CREATE TABLE IF NOT EXISTS incidents (
+  id          TEXT PRIMARY KEY,
+  title       TEXT NOT NULL,
+  body        TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'investigating',
+  severity    TEXT NOT NULL DEFAULT 'warning',
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  resolved_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at DESC);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -320,6 +332,12 @@ CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
 		return err
 	}
 	if err := s.ensureProbeTaskColumnsLocked(); err != nil {
+		return err
+	}
+	if err := s.ensureAuthUserColumnsLocked(); err != nil {
+		return err
+	}
+	if err := s.ensureSessionColumnsLocked(); err != nil {
 		return err
 	}
 	return s.ensureTrafficLedgerColumnsLocked()
@@ -355,6 +373,8 @@ func (s *Store) ensureNodeColumnsLocked() error {
 		{"remark", `ALTER TABLE nodes ADD COLUMN remark TEXT NOT NULL DEFAULT ''`},
 		{"sort_order", `ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`},
 		{"agent_version", `ALTER TABLE nodes ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''`},
+		{"asn", `ALTER TABLE nodes ADD COLUMN asn TEXT NOT NULL DEFAULT ''`},
+		{"isp", `ALTER TABLE nodes ADD COLUMN isp TEXT NOT NULL DEFAULT ''`},
 	}
 	for _, m := range migrations {
 		if !existing[m.col] {
@@ -951,7 +971,7 @@ func (s *Store) SaveSettings(cfg protocol.SiteSettings) error {
 
 const nodeSelectCols = `
 	id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-	ipv4, ipv6, traffic_limit, traffic_limit_type, traffic_reset_day,
+	ipv4, ipv6, asn, isp, traffic_limit, traffic_limit_type, traffic_reset_day,
 	billing_cycle, price, currency, expired_at, auto_renew, provider, remark, sort_order,
 	config_version, synced_version, muted_until, last_seen_at, agent_version
 `
@@ -1020,7 +1040,7 @@ func scanNode(sc scanner) (protocol.NodeItem, error) {
 	var autoRenew int
 	err := sc.Scan(
 		&n.ID, &n.Name, &n.Group, &tagsJSON, &n.Region, &n.OS, &n.Arch,
-		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6,
+		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6, &n.ASN, &n.ISP,
 		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay,
 		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt, &autoRenew, &n.Provider, &n.Remark, &n.SortOrder,
 		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt, &n.AgentVersion,
@@ -1067,13 +1087,14 @@ func (s *Store) EnrollNode(hello protocol.AgentHello, remoteIP string) (protocol
 	_, err := s.db.Exec(`
 		INSERT INTO nodes(
 			id, name, token_hash, group_name, tags_json, region, os, arch,
-			cpu_cores, mem_total, disk_total, ipv4, ipv6,
+			cpu_cores, mem_total, disk_total, ipv4, ipv6, asn, isp,
 			config_version, synced_version, last_seen_at, agent_version, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
 	`,
 		nodeID, name, HashToken(rawToken), group, string(tagsJSON), region,
 		hello.OS, hello.Arch, hello.CPUCores, hello.MemTotal, hello.DiskTotal,
-		ipv4, hello.IPv6, now, strings.TrimSpace(hello.Version), now, now,
+		ipv4, hello.IPv6, strings.TrimSpace(hello.ASN), strings.TrimSpace(hello.ISP),
+		now, strings.TrimSpace(hello.Version), now, now,
 	)
 	s.writeMu.Unlock()
 	if err != nil {
@@ -1103,13 +1124,16 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 		    disk_total = CASE WHEN ? > 0 THEN ? ELSE disk_total END,
 		    ipv4 = COALESCE(NULLIF(?, ''), ipv4),
 		    ipv6 = COALESCE(NULLIF(?, ''), ipv6),
+		    asn = COALESCE(NULLIF(?, ''), asn),
+		    isp = COALESCE(NULLIF(?, ''), isp),
 		    agent_version = COALESCE(NULLIF(?, ''), agent_version),
 		    last_seen_at = ?,
 		    updated_at = ?
 		WHERE id = ?
 	`, hello.OS, hello.Arch, hello.CPUCores, hello.CPUCores,
 		hello.MemTotal, hello.MemTotal, hello.DiskTotal, hello.DiskTotal,
-		ipv4, hello.IPv6, strings.TrimSpace(hello.Version), now, now, nodeID)
+		ipv4, hello.IPv6, strings.TrimSpace(hello.ASN), strings.TrimSpace(hello.ISP),
+		strings.TrimSpace(hello.Version), now, now, nodeID)
 	return err
 }
 

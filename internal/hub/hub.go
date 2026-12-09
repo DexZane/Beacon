@@ -70,6 +70,7 @@ type Hub struct {
 	prevQuotaExceeded map[string]bool
 	pendingDiag       map[string]chan protocol.AgentDiagResult
 	pendingOps        map[string]chan protocol.AgentOpsResult
+	ptySessions       map[string]chan protocol.AgentPTYMessage
 	certDays          map[ts.NodeTaskKey]int
 
 	cacheMu        sync.RWMutex
@@ -102,6 +103,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		prevQuotaExceeded: make(map[string]bool),
 		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
 		pendingOps:        make(map[string]chan protocol.AgentOpsResult),
+		ptySessions:       make(map[string]chan protocol.AgentPTYMessage),
 		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
 		stopCh:            make(chan struct{}),
@@ -516,6 +518,53 @@ func (h *Hub) HandleOpsResult(res protocol.AgentOpsResult) {
 		default:
 		}
 	}
+}
+
+// RegisterPTYSession allocates an output channel for a browser WebSSH terminal session.
+func (h *Hub) RegisterPTYSession(sessionID string) chan protocol.AgentPTYMessage {
+	ch := make(chan protocol.AgentPTYMessage, 64)
+	h.mu.Lock()
+	h.ptySessions[sessionID] = ch
+	h.mu.Unlock()
+	return ch
+}
+
+// UnregisterPTYSession removes and closes a browser WebSSH terminal session channel.
+func (h *Hub) UnregisterPTYSession(sessionID string) {
+	h.mu.Lock()
+	ch, ok := h.ptySessions[sessionID]
+	delete(h.ptySessions, sessionID)
+	h.mu.Unlock()
+	if ok {
+		close(ch)
+	}
+}
+
+// SendPTYToAgent forwards a PTY control or input frame to an online agent.
+func (h *Hub) SendPTYToAgent(nodeID string, msg protocol.AgentPTYMessage) error {
+	h.mu.RLock()
+	ac, ok := h.agents[nodeID]
+	h.mu.RUnlock()
+	if !ok {
+		return ErrAgentOffline
+	}
+	return ac.sendJSON(msg)
+}
+
+// HandlePTYMessage routes pty.out / pty.close frames from an agent to the active browser session.
+func (h *Hub) HandlePTYMessage(msg protocol.AgentPTYMessage) {
+	if msg.SessionID == "" {
+		return
+	}
+	h.mu.RLock()
+	ch, ok := h.ptySessions[msg.SessionID]
+	if ok {
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
+	h.mu.RUnlock()
 }
 
 // HandleTelemetry 处理 Agent 上报的遥测与探测结果，并在内存中推进月度流量账本（每 30s 批量落库）。

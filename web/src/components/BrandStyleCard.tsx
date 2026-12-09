@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   ExternalLink,
   Film,
+  FolderOpen,
   Image as ImageIcon,
   Palette,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -17,9 +19,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { fetchThemes, uploadBrandingAsset } from "../api/client";
+import {
+  deleteBrandingAsset,
+  fetchBrandingAssets,
+  fetchThemes,
+  uploadBrandingAsset,
+  type BrandingAssetItem,
+} from "../api/client";
 import { isSafeLogoUrl, isValidHexColor } from "../hooks/usePublicBranding";
 import type { SiteSettings, ThemeInfo } from "../types/contract";
+import { formatBytes } from "../utils/format";
 
 interface BrandStyleCardProps {
   site: SiteSettings;
@@ -47,6 +56,9 @@ export function BrandStyleCard({
   const [logoUrl, setLogoUrl] = useState(site.logo_url ?? "");
   const [primaryColor, setPrimaryColor] = useState(site.primary_color ?? "");
   const [customCss, setCustomCss] = useState(site.custom_css ?? "");
+  const [customLinks, setCustomLinks] = useState<Array<{ label: string; url: string }>>(
+    site.custom_links ?? [],
+  );
 
   const [bgType, setBgType] = useState<"none" | "image" | "video">(
     (site.bg_type as "none" | "image" | "video") || "none",
@@ -71,13 +83,46 @@ export function BrandStyleCard({
   const [savingBrand, setSavingBrand] = useState(false);
   const [refreshingThemes, setRefreshingThemes] = useState(false);
   const [uploadingField, setUploadingField] = useState<UploadTarget | null>(null);
+  const [assets, setAssets] = useState<BrandingAssetItem[]>([]);
+  const [loadingAssets, setLoadingAssets] = useState(false);
+  const [deletingAsset, setDeletingAsset] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = useRef<UploadTarget>("bg_url");
+
+  const loadAssets = useCallback(async () => {
+    setLoadingAssets(true);
+    try {
+      const list = await fetchBrandingAssets();
+      setAssets(list);
+    } catch {
+      // ignore non-critical asset list fetch error
+    } finally {
+      setLoadingAssets(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAssets();
+  }, [loadAssets]);
+
+  const handleDeleteAsset = async (name: string) => {
+    setDeletingAsset(name);
+    try {
+      await deleteBrandingAsset(name);
+      toast.success(`已删除素材 ${name}`);
+      await loadAssets();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除素材失败");
+    } finally {
+      setDeletingAsset(null);
+    }
+  };
 
   useEffect(() => {
     setLogoUrl(site.logo_url ?? "");
     setPrimaryColor(site.primary_color ?? "");
     setCustomCss(site.custom_css ?? "");
+    setCustomLinks(site.custom_links ?? []);
     setBgType(((site.bg_type as "none" | "image" | "video") || "none"));
     setBgUrl(site.bg_url ?? "");
     setBgPosterUrl(site.bg_poster_url ?? "");
@@ -142,6 +187,7 @@ export function BrandStyleCard({
           break;
       }
       toast.success(`已上传 ${res.filename}，点击下方保存生效`);
+      void loadAssets();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "上传失败");
     } finally {
@@ -201,6 +247,9 @@ export function BrandStyleCard({
           logo_url: trimmedLogo,
           primary_color: trimmedColor,
           custom_css: customCss,
+          custom_links: customLinks
+            .map((l) => ({ label: l.label.trim(), url: l.url.trim() }))
+            .filter((l) => l.label && isSafeLogoUrl(l.url)),
           bg_type: bgType,
           bg_url: bgUrl.trim(),
           bg_poster_url: bgPosterUrl.trim(),
@@ -649,6 +698,65 @@ export function BrandStyleCard({
             )}
           </div>
 
+          {/* 自定义导航/页脚外链 */}
+          <div className="space-y-2 rounded-lg border border-border bg-surface/35 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">公开页自定义导航 / 页脚外链</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={customLinks.length >= 12}
+                onClick={() => setCustomLinks((prev) => [...prev, { label: "", url: "" }])}
+              >
+                添加外链
+              </Button>
+            </div>
+            {customLinks.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                暂未添加自定义外链（例如：博客、工单系统、GitHub 仓库等）。
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {customLinks.map((lnk, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <Input
+                      value={lnk.label}
+                      onChange={(e) =>
+                        setCustomLinks((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)),
+                        )
+                      }
+                      placeholder="名称（如 官网）"
+                      className="h-8 w-36 bg-card text-xs"
+                    />
+                    <Input
+                      value={lnk.url}
+                      onChange={(e) =>
+                        setCustomLinks((prev) =>
+                          prev.map((x, i) => (i === idx ? { ...x, url: e.target.value } : x)),
+                        )
+                      }
+                      placeholder="https://example.com"
+                      className="h-8 flex-1 bg-card font-mono-num text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      onClick={() =>
+                        setCustomLinks((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="text-muted-foreground hover:text-error"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <Label className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
@@ -683,6 +791,65 @@ export function BrandStyleCard({
             </Button>
           </div>
         </form>
+
+        {/* 已上传品牌资源管理 */}
+        <div className="space-y-2.5 border-t border-border-subtle pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <FolderOpen className="size-3.5 text-primary" />
+              <span>已上传品牌资源 ({assets.length})</span>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={loadingAssets}
+              onClick={() => void loadAssets()}
+            >
+              <RefreshCw className={`size-3 ${loadingAssets ? "animate-spin" : ""}`} />
+              <span>刷新</span>
+            </Button>
+          </div>
+          {assets.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              暂无自行上传的背景或角色素材（内置 Beca 与京都视频位于程序内嵌资源中，不占用磁盘）。
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {assets.map((asset) => (
+                <div
+                  key={asset.filename}
+                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface/40 px-2.5 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={asset.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block truncate font-mono-num text-foreground hover:text-primary"
+                    >
+                      {asset.filename}
+                    </a>
+                    <div className="font-mono-num text-[11px] text-muted-foreground">
+                      {formatBytes(asset.size)}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={deletingAsset === asset.filename}
+                    onClick={() => void handleDeleteAsset(asset.filename)}
+                    className="h-7 px-2 text-error hover:bg-error/10 hover:text-error"
+                    aria-label={`删除 ${asset.filename}`}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

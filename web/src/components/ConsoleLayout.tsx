@@ -42,6 +42,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
+import { useI18n } from "../i18n";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import { copyToClipboard } from "../utils/clipboard";
@@ -80,24 +81,28 @@ interface ConsoleLayoutProps {
 
 interface NavItem {
   id: Domain;
-  label: string;
-  shortLabel: string;
-  group: "观测" | "响应" | "配置";
+  labelKey: string;
+  shortLabelKey: string;
+  groupKey: "nav.group.observe" | "nav.group.respond" | "nav.group.config";
   icon: typeof LayoutDashboard;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "overview", label: "全局大盘", shortLabel: "大盘", group: "观测", icon: LayoutDashboard },
-  { id: "fleet", label: "基础设施", shortLabel: "节点", group: "观测", icon: Server },
-  { id: "probes", label: "网络探测", shortLabel: "探测", group: "观测", icon: Activity },
-  { id: "alerting", label: "告警中心", shortLabel: "告警", group: "响应", icon: BellRing },
-  { id: "enroll", label: "接入节点", shortLabel: "接入", group: "配置", icon: Terminal },
-  { id: "security", label: "凭证与安全", shortLabel: "安全", group: "配置", icon: KeyRound },
-  { id: "audit", label: "操作审计", shortLabel: "审计", group: "配置", icon: History },
-  { id: "system", label: "系统设置", shortLabel: "设置", group: "配置", icon: Settings2 },
+  { id: "overview", labelKey: "nav.overview", shortLabelKey: "nav.overview.short", groupKey: "nav.group.observe", icon: LayoutDashboard },
+  { id: "fleet", labelKey: "nav.fleet", shortLabelKey: "nav.fleet.short", groupKey: "nav.group.observe", icon: Server },
+  { id: "probes", labelKey: "nav.probes", shortLabelKey: "nav.probes.short", groupKey: "nav.group.observe", icon: Activity },
+  { id: "alerting", labelKey: "nav.alerting", shortLabelKey: "nav.alerting.short", groupKey: "nav.group.respond", icon: BellRing },
+  { id: "enroll", labelKey: "nav.enroll", shortLabelKey: "nav.enroll.short", groupKey: "nav.group.config", icon: Terminal },
+  { id: "security", labelKey: "nav.security", shortLabelKey: "nav.security.short", groupKey: "nav.group.config", icon: KeyRound },
+  { id: "audit", labelKey: "nav.audit", shortLabelKey: "nav.audit.short", groupKey: "nav.group.config", icon: History },
+  { id: "system", labelKey: "nav.system", shortLabelKey: "nav.system.short", groupKey: "nav.group.config", icon: Settings2 },
 ];
 
-const NAV_GROUPS: Array<"观测" | "响应" | "配置"> = ["观测", "响应", "配置"];
+const NAV_GROUPS: Array<"nav.group.observe" | "nav.group.respond" | "nav.group.config"> = [
+  "nav.group.observe",
+  "nav.group.respond",
+  "nav.group.config",
+];
 
 export function ConsoleLayout({
   site,
@@ -125,6 +130,7 @@ export function ConsoleLayout({
   onLogout,
   children,
 }: ConsoleLayoutProps) {
+  const { locale, toggleLocale, t } = useI18n();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upgradePhase, setUpgradePhase] = useState<"idle" | "downloading" | "restarting" | "error">("idle");
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
@@ -349,24 +355,25 @@ export function ConsoleLayout({
         )}
 
         <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3" aria-label="控制台导航">
-          {NAV_GROUPS.map((group) => {
-            const items = NAV_ITEMS.filter((i) => i.group === group);
+          {NAV_GROUPS.map((groupKey) => {
+            const items = NAV_ITEMS.filter((i) => i.groupKey === groupKey);
             return (
-              <div key={group} className="space-y-1">
+              <div key={groupKey} className="space-y-1">
                 {!sidebarCollapsed && (
                   <div className="px-2 pb-1 text-xs font-medium text-text-muted">
-                    {group}
+                    {t(groupKey)}
                   </div>
                 )}
                 {items.map((item) => {
                   const Icon = item.icon;
                   const active = domain === item.id;
                   const badgeVal = getNavBadge(item.id);
+                  const itemLabel = t(item.labelKey);
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      title={sidebarCollapsed ? item.label : undefined}
+                      title={sidebarCollapsed ? itemLabel : undefined}
                       onClick={() => onDomainChange(item.id)}
                       className={`group flex w-full items-center justify-between whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors duration-150 ${
                         active
@@ -383,7 +390,7 @@ export function ConsoleLayout({
                           }`}
                         />
                         {!sidebarCollapsed && (
-                          <span className="truncate">{item.label}</span>
+                          <span className="truncate">{itemLabel}</span>
                         )}
                       </span>
                       {!sidebarCollapsed && badgeVal !== null && (
@@ -481,9 +488,9 @@ export function ConsoleLayout({
               <BeaconLogo className="h-4 w-4" />
             </div>
             <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
-              <span className="hidden text-muted-foreground sm:inline">观测台</span>
+              <span className="hidden text-muted-foreground sm:inline">{t("topbar.console")}</span>
               <span className="hidden text-text-muted sm:inline">/</span>
-              <span className="truncate font-semibold text-foreground">{currentNav.label}</span>
+              <span className="truncate font-semibold text-foreground">{t(currentNav.labelKey)}</span>
             </div>
           </div>
 
@@ -508,7 +515,7 @@ export function ConsoleLayout({
                 ref={searchInputRef}
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="搜索节点名称、IP 或标签…"
+                placeholder={t("topbar.search")}
                 className="h-8 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/75 pl-8 pr-11 text-xs focus:border-primary/40 focus:bg-card"
               />
               <button
@@ -555,6 +562,17 @@ export function ConsoleLayout({
                 </span>
               </Button>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={toggleLocale}
+              className="h-9 rounded-full border-border bg-card px-2.5 font-mono-num text-xs sm:h-8"
+              title={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
+            >
+              {locale === "zh-CN" ? "EN" : "中"}
+            </Button>
 
             <Button
               type="button"
@@ -641,7 +659,7 @@ export function ConsoleLayout({
                       : "text-muted-foreground"
                   }
                 >
-                  {item.shortLabel}
+                  {t(item.shortLabelKey)}
                 </span>
               </button>
             );
@@ -705,11 +723,11 @@ export function ConsoleLayout({
             </SheetHeader>
 
             <div className="space-y-4 overflow-y-auto px-4 py-4">
-              {NAV_GROUPS.map((group) => {
-                const items = NAV_ITEMS.filter((i) => i.group === group);
+              {NAV_GROUPS.map((groupKey) => {
+                const items = NAV_ITEMS.filter((i) => i.groupKey === groupKey);
                 return (
-                  <div key={group} className="space-y-1.5">
-                    <div className="px-1 text-xs font-medium text-text-muted">{group}</div>
+                  <div key={groupKey} className="space-y-1.5">
+                    <div className="px-1 text-xs font-medium text-text-muted">{t(groupKey)}</div>
                     <div className="grid grid-cols-2 gap-2">
                       {items.map((item) => {
                         const Icon = item.icon;
@@ -731,7 +749,7 @@ export function ConsoleLayout({
                           >
                             <span className="flex min-w-0 items-center gap-2">
                               <Icon className="h-4 w-4 shrink-0" />
-                              <span className="truncate">{item.label}</span>
+                              <span className="truncate">{t(item.labelKey)}</span>
                             </span>
                             {badgeVal !== null && (
                               <Badge

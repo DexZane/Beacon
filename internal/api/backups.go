@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"beacon/internal/backup"
 	"beacon/internal/protocol"
 )
 
@@ -84,11 +88,33 @@ func (s *Server) createAndRotateBackup(retain int) (protocol.BackupSnapshotItem,
 		}
 	}
 
-	return protocol.BackupSnapshotItem{
+	item := protocol.BackupSnapshotItem{
 		Name:      name,
 		Size:      info.Size(),
 		CreatedAt: info.ModTime().Unix(),
-	}, nil
+	}
+	s.asyncUploadRemoteBackup(name, outPath)
+	return item, nil
+}
+
+func (s *Server) asyncUploadRemoteBackup(name, localPath string) {
+	cfg, err := s.core.GetRemoteBackupConfig()
+	if err != nil || !cfg.Enabled || strings.TrimSpace(cfg.Endpoint) == "" {
+		return
+	}
+	data, err := os.ReadFile(localPath)
+	if err != nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if err := backup.Upload(ctx, cfg, name, data); err != nil {
+			log.Printf("remote backup upload failed (%s -> %s): %v", name, cfg.Provider, err)
+			return
+		}
+		s.recordAudit("system", "system.remote_backup", "system", name, fmt.Sprintf("备份快照 %s 已同步上传至远程 %s", name, strings.ToUpper(cfg.Provider)))
+	}()
 }
 
 func (s *Server) maybeRunScheduledBackup() {
@@ -172,4 +198,53 @@ func (s *Server) handleDownloadBackupFile(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, name))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)
+}
+
+func (s *Server) handleGetRemoteBackupConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.core.GetRemoteBackupConfig()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	cfg.Secret = ""
+	writeOK(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleSaveRemoteBackupConfig(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	var body protocol.RemoteBackupConfig
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+		return
+	}
+	saved, err := s.core.SaveRemoteBackupConfig(body)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.recordAudit(actor, "system.remote_backup_config", "system", saved.Provider, fmt.Sprintf("更新远程备份配置 (%s, enabled=%v)", strings.ToUpper(saved.Provider), saved.Enabled))
+	writeOK(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleTestRemoteBackup(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	cfg, err := s.core.GetRemoteBackupConfig()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if strings.TrimSpace(cfg.Endpoint) == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请先填写并保存远程备份 Endpoint")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	testName := fmt.Sprintf("beacon-test-%s.txt", time.Now().Format("20060102-150405"))
+	payload := []byte(fmt.Sprintf("Beacon remote backup connectivity test at %s\n", time.Now().Format(time.RFC3339)))
+	if err := backup.Upload(ctx, cfg, testName, payload); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, fmt.Sprintf("远程上传测试失败: %v", err))
+		return
+	}
+	s.recordAudit(actor, "system.remote_backup_test", "system", cfg.Provider, fmt.Sprintf("远程备份连通性测试成功 (%s)", testName))
+	writeOK(w, http.StatusOK, map[string]string{"status": "ok", "file": testName})
 }

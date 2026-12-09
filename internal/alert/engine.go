@@ -36,8 +36,43 @@ type key struct {
 }
 
 type state struct {
-	pendingSince int64
-	firingEvent  *protocol.AlertEvent
+	pendingSince   int64
+	firingEvent    *protocol.AlertEvent
+	lastNotifiedAt int64
+}
+
+// IsInQuietHours checks if now (local clock) falls inside a "HH:MM-HH:MM" quiet window (supports overnight spans like "23:00-07:00").
+func IsInQuietHours(spec string, now time.Time) bool {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return false
+	}
+	parts := strings.Split(spec, "-")
+	if len(parts) != 2 {
+		return false
+	}
+	startMin, ok1 := parseHHMM(parts[0])
+	endMin, ok2 := parseHHMM(parts[1])
+	if !ok1 || !ok2 || startMin == endMin {
+		return false
+	}
+	curMin := now.Hour()*60 + now.Minute()
+	if startMin < endMin {
+		return curMin >= startMin && curMin < endMin
+	}
+	return curMin >= startMin || curMin < endMin
+}
+
+func parseHHMM(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	var h, m int
+	if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil {
+		return 0, false
+	}
+	if h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
 }
 
 type Engine struct {
@@ -303,12 +338,17 @@ func (e *Engine) EvaluateWithCerts(
 	if err != nil {
 		return
 	}
-	now := time.Now().Unix()
+	nowTime := time.Now()
+	now := nowTime.Unix()
+	settings, _ := e.core.GetSettings()
+	quietNow := IsInQuietHours(settings.AlertQuietHours, nowTime)
+	repeatInterval := int64(settings.AlertRepeatIntervalSec)
 
 	type dispatchJob struct {
-		rule  protocol.AlertRule
-		ev    protocol.AlertEvent
-		group string
+		rule       protocol.AlertRule
+		ev         protocol.AlertEvent
+		group      string
+		notifyOnly bool
 	}
 	var jobs []dispatchJob
 
@@ -356,8 +396,15 @@ func (e *Engine) EvaluateWithCerts(
 					}
 					if err := e.core.CreateAlertEvent(ev); err == nil {
 						st.firingEvent = &ev
+						st.lastNotifiedAt = now
 						jobs = append(jobs, dispatchJob{rule: rule, ev: ev, group: node.Group})
 					}
+				} else if st.firingEvent != nil && repeatInterval >= 60 && now-st.lastNotifiedAt >= repeatInterval {
+					st.lastNotifiedAt = now
+					rem := *st.firingEvent
+					rem.Value = val
+					rem.Message = fmt.Sprintf("[持续告警提醒] %s 当前值 %.1f %s 阈值 %.1f", rule.Metric, val, opSymbol(rule.Operator), rule.Threshold)
+					jobs = append(jobs, dispatchJob{rule: rule, ev: rem, group: node.Group, notifyOnly: true})
 				}
 			} else {
 				st.pendingSince = 0
@@ -379,14 +426,14 @@ func (e *Engine) EvaluateWithCerts(
 	}
 	e.mu.Unlock()
 
-	// 分组级告警风暴抑制：同一规则 + 同一分组在同一轮同时触发 >= 3 台离线告警时，合并为 1 条汇总通知
+	// 分组级告警风暴抑制：同一规则 + 同一分组在同一轮同时触发 >= 3 台告警时，合并为 1 条汇总通知
 	type stormKey struct {
 		ruleID string
 		group  string
 	}
 	stormGroups := make(map[stormKey][]dispatchJob)
 	for _, job := range jobs {
-		if job.ev.Status == "firing" && job.rule.Metric == "offline" && job.group != "" {
+		if job.ev.Status == "firing" && !job.notifyOnly && job.group != "" {
 			sk := stormKey{ruleID: job.rule.ID, group: job.group}
 			stormGroups[sk] = append(stormGroups[sk], job)
 		}
@@ -402,25 +449,27 @@ func (e *Engine) EvaluateWithCerts(
 			suppressed[gj.ev.ID] = true
 			names = append(names, gj.ev.NodeName)
 		}
-		summaryEv := protocol.AlertEvent{
-			ID:        "evt-grp-" + core.RandomHex(5),
-			RuleID:    sk.ruleID,
-			RuleName:  groupJobs[0].rule.Name + "（分组聚合）",
-			NodeID:    "group:" + sk.group,
-			NodeName:  fmt.Sprintf("分组 %s（%d 台）", sk.group, len(groupJobs)),
-			Status:    "firing",
-			Value:     float64(len(groupJobs)),
-			Message:   fmt.Sprintf("分组「%s」共 %d 台节点同时离线（已合并告警风暴）：%s", sk.group, len(groupJobs), strings.Join(names, "、")),
-			StartedAt: now,
+		if !quietNow {
+			summaryEv := protocol.AlertEvent{
+				ID:        "evt-grp-" + core.RandomHex(5),
+				RuleID:    sk.ruleID,
+				RuleName:  groupJobs[0].rule.Name + "（分组聚合）",
+				NodeID:    "group:" + sk.group,
+				NodeName:  fmt.Sprintf("分组 %s（%d 台）", sk.group, len(groupJobs)),
+				Status:    "firing",
+				Value:     float64(len(groupJobs)),
+				Message:   fmt.Sprintf("分组「%s」共 %d 台节点同时触发「%s」（已合并告警风暴）：%s", sk.group, len(groupJobs), groupJobs[0].rule.Name, strings.Join(names, "、")),
+				StartedAt: now,
+			}
+			e.dispatchNotifications(groupJobs[0].rule, summaryEv)
 		}
-		e.dispatchNotifications(groupJobs[0].rule, summaryEv)
 	}
 
 	for _, job := range jobs {
-		if e.onEvent != nil {
+		if !job.notifyOnly && e.onEvent != nil {
 			e.onEvent(job.ev)
 		}
-		if !suppressed[job.ev.ID] {
+		if !suppressed[job.ev.ID] && !quietNow {
 			e.dispatchNotifications(job.rule, job.ev)
 		}
 	}

@@ -26,33 +26,64 @@ type ApiResponse[T any] struct {
 	Error *ApiError `json:"error"`
 }
 
+type SiteLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+type IncidentItem struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	Status     string `json:"status"`   // investigating | identified | monitoring | resolved
+	Severity   string `json:"severity"` // info | warning | critical
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+	ResolvedAt int64  `json:"resolved_at"`
+}
+
+type RemoteBackupConfig struct {
+	Enabled   bool   `json:"enabled"`
+	Provider  string `json:"provider"` // webdav | s3
+	Endpoint  string `json:"endpoint"`
+	Bucket    string `json:"bucket,omitempty"`
+	Region    string `json:"region,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	Username  string `json:"username,omitempty"` // WebDAV username or S3 AccessKeyID
+	Secret    string `json:"secret,omitempty"`   // Write-only: WebDAV password or S3 SecretAccessKey
+	HasSecret bool   `json:"has_secret"`
+}
+
 type SiteSettings struct {
-	SiteName            string `json:"site_name"`
-	Description         string `json:"description"`
-	PublicViewMode      string `json:"public_view_mode"` // minimal | spatial | <external theme id>
-	MaskIPOnPublic      bool   `json:"mask_ip_on_public"`
-	MaskBillingOnPublic bool   `json:"mask_billing_on_public"`
-	ReportIntervalMs    int    `json:"report_interval_ms"`
-	LogoURL             string `json:"logo_url"`
-	PrimaryColor        string `json:"primary_color"`
-	CustomCSS           string `json:"custom_css"`
-	Announcement        string `json:"announcement,omitempty"`
-	AnnouncementTone    string `json:"announcement_tone,omitempty"` // info | warning | danger
-	BackupEnabled       bool   `json:"backup_enabled,omitempty"`
-	BackupIntervalHours int    `json:"backup_interval_hours,omitempty"`
-	BackupRetainCount   int    `json:"backup_retain_count,omitempty"`
-	BgType              string `json:"bg_type"`            // none | image | video
-	BgURL               string `json:"bg_url"`             // 公开页背景资源 URL
-	BgPosterURL         string `json:"bg_poster_url"`      // 视频背景封面/降级图 URL
-	BgBlur              int    `json:"bg_blur"`            // 背景模糊半径 (0-24 px)
-	BgOverlayOpacity    int    `json:"bg_overlay_opacity"` // 背景遮罩透明度 (0-90 %)
-	MascotEnabled       bool   `json:"mascot_enabled"`
-	MascotName          string `json:"mascot_name"`
-	MascotNormalURL     string `json:"mascot_normal_url"`
-	MascotWarningURL    string `json:"mascot_warning_url"`
-	MascotOfflineURL    string `json:"mascot_offline_url"`
-	MascotNightURL      string `json:"mascot_night_url"`
-	MascotGreeting      string `json:"mascot_greeting,omitempty"`
+	SiteName               string     `json:"site_name"`
+	Description            string     `json:"description"`
+	PublicViewMode         string     `json:"public_view_mode"` // minimal | spatial | <external theme id>
+	MaskIPOnPublic         bool       `json:"mask_ip_on_public"`
+	MaskBillingOnPublic    bool       `json:"mask_billing_on_public"`
+	ReportIntervalMs       int        `json:"report_interval_ms"`
+	LogoURL                string     `json:"logo_url"`
+	PrimaryColor           string     `json:"primary_color"`
+	CustomCSS              string     `json:"custom_css"`
+	Announcement           string     `json:"announcement,omitempty"`
+	AnnouncementTone       string     `json:"announcement_tone,omitempty"` // info | warning | danger
+	CustomLinks            []SiteLink `json:"custom_links,omitempty"`
+	AlertRepeatIntervalSec int        `json:"alert_repeat_interval_sec,omitempty"`
+	AlertQuietHours        string     `json:"alert_quiet_hours,omitempty"` // e.g. "23:00-07:00"
+	BackupEnabled          bool       `json:"backup_enabled,omitempty"`
+	BackupIntervalHours    int        `json:"backup_interval_hours,omitempty"`
+	BackupRetainCount      int        `json:"backup_retain_count,omitempty"`
+	BgType                 string     `json:"bg_type"`            // none | image | video
+	BgURL                  string     `json:"bg_url"`             // 公开页背景资源 URL
+	BgPosterURL            string     `json:"bg_poster_url"`      // 视频背景封面/降级图 URL
+	BgBlur                 int        `json:"bg_blur"`            // 背景模糊半径 (0-24 px)
+	BgOverlayOpacity       int        `json:"bg_overlay_opacity"` // 背景遮罩透明度 (0-90 %)
+	MascotEnabled          bool       `json:"mascot_enabled"`
+	MascotName             string     `json:"mascot_name"`
+	MascotNormalURL        string     `json:"mascot_normal_url"`
+	MascotWarningURL       string     `json:"mascot_warning_url"`
+	MascotOfflineURL       string     `json:"mascot_offline_url"`
+	MascotNightURL         string     `json:"mascot_night_url"`
+	MascotGreeting         string     `json:"mascot_greeting,omitempty"`
 }
 
 type UptimeDayBucket struct {
@@ -167,6 +198,8 @@ type NodeItem struct {
 	DiskTotal        int64        `json:"disk_total"`
 	IPv4             string       `json:"ipv4,omitempty"`
 	IPv6             string       `json:"ipv6,omitempty"`
+	ASN              string       `json:"asn,omitempty"`
+	ISP              string       `json:"isp,omitempty"`
 	TrafficLimit     int64        `json:"traffic_limit"`
 	TrafficLimitType string       `json:"traffic_limit_type"` // sum | max | min | up | down
 	TrafficResetDay  int          `json:"traffic_reset_day"`
@@ -389,7 +422,18 @@ type AgentHello struct {
 	DiskTotal   int64    `json:"disk_total"`
 	IPv4        string   `json:"ipv4,omitempty"`
 	IPv6        string   `json:"ipv6,omitempty"`
+	ASN         string   `json:"asn,omitempty"`
+	ISP         string   `json:"isp,omitempty"`
 	Version     string   `json:"version"`
+}
+
+type AgentPTYMessage struct {
+	Type      string `json:"type"` // pty.open | pty.in | pty.out | pty.resize | pty.close
+	SessionID string `json:"session_id"`
+	Data      string `json:"data,omitempty"`
+	Cols      int    `json:"cols,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type AgentWelcome struct {

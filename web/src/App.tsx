@@ -507,16 +507,22 @@ export default function App() {
           siteName={cp.site.site_name}
           dark={dark}
           onToggleDark={() => setDark((d) => !d)}
-          onLogin={async (username, password) => {
+          onLogin={async (username, password, totpCode) => {
             try {
-              const res = await loginAdmin(username, password);
+              const res = await loginAdmin(username, password, totpCode);
+              if (res.requires_totp && !res.authenticated) {
+                return { ok: false, requiresTotp: true };
+              }
               cp.setAuthenticated(true);
               cp.setAdminUsername(res.username);
               await Promise.all([cp.loadPublicData(), cp.loadAdminData()]);
               toast.success(`欢迎回来，${res.username}`);
-              return null;
+              return { ok: true };
             } catch (err) {
-              return err instanceof Error ? err.message : "登录失败";
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : "登录失败",
+              };
             }
           }}
           onBackToPublic={() => navigateSurface("public")}
@@ -620,6 +626,8 @@ export default function App() {
             />,
             <AlertingView
               key="alerting"
+              site={cp.site}
+              onSiteChange={cp.setSite}
               nodes={cp.nodes}
               probes={cp.probes}
               rules={cp.rules}

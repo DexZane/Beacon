@@ -48,6 +48,34 @@ export type BuiltinAlertMetric =
   | "cert_days";
 export type AlertMetric = BuiltinAlertMetric | `ext:${string}`;
 
+export interface SiteLink {
+  label: string;
+  url: string;
+}
+
+export interface IncidentItem {
+  id: string;
+  title: string;
+  body: string;
+  status: "investigating" | "identified" | "monitoring" | "resolved";
+  severity: "info" | "warning" | "critical";
+  created_at: number;
+  updated_at: number;
+  resolved_at: number;
+}
+
+export interface RemoteBackupConfig {
+  enabled: boolean;
+  provider: "webdav" | "s3";
+  endpoint: string;
+  bucket?: string;
+  region?: string;
+  prefix?: string;
+  username?: string;
+  secret?: string;
+  has_secret: boolean;
+}
+
 export interface SiteSettings {
   site_name: string;
   description: string;
@@ -60,6 +88,9 @@ export interface SiteSettings {
   custom_css?: string;
   announcement?: string;
   announcement_tone?: "info" | "warning" | "danger" | "";
+  custom_links?: SiteLink[];
+  alert_repeat_interval_sec?: number;
+  alert_quiet_hours?: string;
   backup_enabled?: boolean;
   backup_interval_hours?: number;
   backup_retain_count?: number;
@@ -197,6 +228,8 @@ export interface NodeItem {
   disk_total: number; // 字节
   ipv4?: string;
   ipv6?: string;
+  asn?: string;
+  isp?: string;
   traffic_limit: number; // 字节，0 表示不限
   traffic_limit_type: TrafficLimitType;
   traffic_reset_day: number; // 1-28

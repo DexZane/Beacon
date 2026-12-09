@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, KeyRound, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,11 +8,21 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { BeaconLogo } from "./BeaconLogo";
 
+export interface LoginResult {
+  ok: boolean;
+  requiresTotp?: boolean;
+  error?: string;
+}
+
 interface AdminLoginViewProps {
   siteName: string;
   dark: boolean;
   onToggleDark: () => void;
-  onLogin: (username: string, password: string) => Promise<string | null>;
+  onLogin: (
+    username: string,
+    password: string,
+    totpCode?: string,
+  ) => Promise<LoginResult>;
   onBackToPublic: () => void;
 }
 
@@ -25,6 +35,8 @@ export function AdminLoginView({
 }: AdminLoginViewProps) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
+  const [totpStep, setTotpStep] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,12 +47,21 @@ export function AdminLoginView({
       setError("请输入管理员账号与密码");
       return;
     }
+    if (totpStep && !totpCode.trim()) {
+      setError("请输入 6 位动态验证码或一次性恢复码");
+      return;
+    }
     setSubmitting(true);
     setError("");
-    const errMsg = await onLogin(u, password);
+    const res = await onLogin(u, password, totpStep ? totpCode.trim() : undefined);
     setSubmitting(false);
-    if (errMsg) {
-      setError(errMsg);
+    if (res.requiresTotp) {
+      setTotpStep(true);
+      setTotpCode("");
+      return;
+    }
+    if (!res.ok && res.error) {
+      setError(res.error);
     }
   };
 
@@ -78,46 +99,85 @@ export function AdminLoginView({
               </div>
               <h1 className="text-xl font-semibold tracking-tight">{siteName}</h1>
               <p className="text-xs text-muted-foreground">
-                管理控制面登录 · 请使用管理员账号继续
+                {totpStep
+                  ? "两步验证 · 请输入认证器 6 位动态码或恢复码"
+                  : "管理控制面登录 · 请使用管理员账号继续"}
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="beacon-username"
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  管理员账号
-                </Label>
-                <Input
-                  id="beacon-username"
-                  type="text"
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
-                  className="bg-surface/70"
-                />
-              </div>
+              {!totpStep ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="beacon-username"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      管理员账号
+                    </Label>
+                    <Input
+                      id="beacon-username"
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="admin"
+                      className="bg-surface/70"
+                    />
+                  </div>
 
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="beacon-password"
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  访问密码
-                </Label>
-                <Input
-                  id="beacon-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="输入管理员密码"
-                  className="bg-surface/70"
-                />
-              </div>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="beacon-password"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      访问密码
+                    </Label>
+                    <Input
+                      id="beacon-password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="输入管理员密码"
+                      className="bg-surface/70"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label
+                      htmlFor="beacon-totp"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      两步验证码 / 恢复码
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTotpStep(false);
+                        setTotpCode("");
+                        setError("");
+                      }}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      返回修改账号密码
+                    </button>
+                  </div>
+                  <Input
+                    id="beacon-totp"
+                    type="text"
+                    inputMode="text"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="例如 123456 或 XXXX-XXXX"
+                    className="bg-surface/70 text-center font-mono-num text-base tracking-widest"
+                  />
+                </div>
+              )}
 
               {error && (
                 <Alert
@@ -137,16 +197,24 @@ export function AdminLoginView({
               >
                 {submitting ? (
                   <Spinner className="size-3.5" />
+                ) : totpStep ? (
+                  <KeyRound className="size-3.5" />
                 ) : (
                   <Lock className="size-3.5" />
                 )}
-                <span>{submitting ? "正在验证..." : "登录管理控制台"}</span>
+                <span>
+                  {submitting
+                    ? "正在验证..."
+                    : totpStep
+                      ? "验证并登录"
+                      : "登录管理控制台"}
+                </span>
               </Button>
             </form>
 
             <div className="flex items-start gap-2 rounded-md border border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-              <p>已启用加密会话认证与连续失败登录限流保护。</p>
+              <p>已启用加密会话认证、连续失败登录限流与 TOTP 两步验证保护。</p>
             </div>
           </CardContent>
         </Card>

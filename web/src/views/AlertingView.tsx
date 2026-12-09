@@ -35,6 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   createAlertRule,
   deleteAlertRule,
+  patchSettings,
   resolveAlertEvent,
   toggleAlertRule,
   updateAlertRule,
@@ -42,6 +43,7 @@ import {
 import { AlertEventsTable } from "../components/AlertEventsTable";
 import { AlertRuleEditModal } from "../components/AlertRuleEditModal";
 import { EventHooksCard } from "../components/EventHooksCard";
+import { IncidentsCard } from "../components/IncidentsCard";
 import { NotificationChannelsCard } from "../components/NotificationChannelsCard";
 import { SelectorEditor } from "../components/SelectorEditor";
 import type {
@@ -54,11 +56,14 @@ import type {
   NotificationChannel,
   ProbeTask,
   SelectorRule,
+  SiteSettings,
 } from "../types/contract";
 
 const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 interface AlertingViewProps {
+  site?: SiteSettings;
+  onSiteChange?: (site: SiteSettings) => void;
   nodes: NodeItem[];
   probes: ProbeTask[];
   rules: AlertRule[];
@@ -74,6 +79,8 @@ interface AlertingViewProps {
 }
 
 export function AlertingView({
+  site,
+  onSiteChange,
   nodes,
   probes,
   rules,
@@ -101,6 +108,25 @@ export function AlertingView({
   const [createRuleOpen, setCreateRuleOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<AlertRule | null>(null);
+  const [quietHours, setQuietHours] = useState(site?.alert_quiet_hours ?? "");
+  const [repeatSec, setRepeatSec] = useState(String(site?.alert_repeat_interval_sec ?? 0));
+  const [savingNoise, setSavingNoise] = useState(false);
+
+  const handleSaveNoiseControl = async () => {
+    setSavingNoise(true);
+    try {
+      const updated = await patchSettings({
+        alert_quiet_hours: quietHours.trim(),
+        alert_repeat_interval_sec: Math.max(0, Number(repeatSec) || 0),
+      });
+      onSiteChange?.(updated);
+      toast.success("告警降噪策略已保存");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存降噪策略失败");
+    } finally {
+      setSavingNoise(false);
+    }
+  };
 
   const nowUnix = Math.floor(Date.now() / 1000);
   const firingEvents = useMemo(
@@ -394,6 +420,12 @@ export function AlertingView({
               >
                 Event Hook
               </TabsTrigger>
+              <TabsTrigger
+                value="incidents"
+                className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none"
+              >
+                状态事件板
+              </TabsTrigger>
             </TabsList>
           </div>
           <div className="flex items-center gap-2 pb-2">
@@ -427,7 +459,43 @@ export function AlertingView({
           />
         </TabsContent>
 
-        <TabsContent value="rules" className="mt-0">
+        <TabsContent value="rules" className="mt-0 space-y-4">
+          <Card className="m3-outlined-card py-0">
+            <CardContent className="flex flex-wrap items-end justify-between gap-3 p-4 text-xs">
+              <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="font-medium text-foreground">免打扰静默时段（本地时钟，如 23:00-07:00）</span>
+                  <Input
+                    value={quietHours}
+                    onChange={(e) => setQuietHours(e.target.value)}
+                    placeholder="留空表示全天推送"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-foreground">持续告警重复提醒间隔（秒，0=仅发一次，≥60 生效）</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={86400}
+                    value={repeatSec}
+                    onChange={(e) => setRepeatSec(e.target.value)}
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={savingNoise}
+                onClick={() => void handleSaveNoiseControl()}
+                className="h-8 rounded-full px-3.5 text-xs"
+              >
+                {savingNoise ? "保存中..." : "保存降噪策略"}
+              </Button>
+            </CardContent>
+          </Card>
           <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
             <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
               <CardTitle className="text-sm font-semibold">声明式告警规则</CardTitle>
@@ -650,6 +718,10 @@ export function AlertingView({
 
         <TabsContent value="hooks" className="mt-0">
           <EventHooksCard />
+        </TabsContent>
+
+        <TabsContent value="incidents" className="mt-0">
+          <IncidentsCard />
         </TabsContent>
       </Tabs>
 

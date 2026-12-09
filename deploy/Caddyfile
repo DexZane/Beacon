@@ -1,8 +1,9 @@
 # Beacon Caddy Reverse Proxy Configuration (Automatic HTTPS + WebSocket)
-# Replace beacon.example.com with your domain name.
-# Run beacon-server with: -addr 127.0.0.1:8080 -trusted-proxies 127.0.0.1/32,::1/128
+# Works both standalone (replace {$BEACON_DOMAIN:localhost} with your domain and
+# upstream with 127.0.0.1:8080) and with `docker compose --profile caddy up -d`.
+# Run beacon-server with: -trusted-proxies 127.0.0.1/32,::1/128,172.16.0.0/12
 
-beacon.example.com {
+{$BEACON_DOMAIN:localhost} {
     encode zstd gzip
 
     header {
@@ -13,9 +14,9 @@ beacon.example.com {
         -Server
     }
 
-    # Caddy natively proxies WebSockets (/ws/agent, /ws/stream) and sets
-    # X-Forwarded-For / X-Forwarded-Proto headers.
-    reverse_proxy 127.0.0.1:8080 {
+    # Caddy natively proxies WebSockets (/ws/agent, /ws/stream, /ws/terminal/*)
+    # and SSE (/api/v1/stream), forwarding X-Forwarded-For / X-Forwarded-Proto.
+    reverse_proxy {$BEACON_UPSTREAM:beacon-server:8080} {
         flush_interval -1
     }
 }

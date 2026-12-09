@@ -12,6 +12,7 @@ import {
   Pencil,
   Radar,
   ShieldCheck,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -64,6 +65,7 @@ import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 import { NodeGpuCard } from "./NodeGpuCard";
 import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
+import { NodeTerminalModal } from "./NodeTerminalModal";
 import { OsIcon } from "./OsIcon";
 import { RegionFlag } from "./RegionFlag";
 
@@ -120,6 +122,7 @@ export function NodeDetailDrawer({
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
 
   const handleQuickUpgrade = async () => {
@@ -156,6 +159,7 @@ export function NodeDetailDrawer({
   useEffect(() => {
     setTab("realtime");
     setConfirmDeleteOpen(false);
+    setTerminalOpen(false);
   }, [node?.id, readOnly]);
 
   useEffect(() => {
@@ -321,7 +325,9 @@ export function NodeDetailDrawer({
                   <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-num text-xs text-text-secondary">
                     <OsIcon os={node.os} size="xs" />
                     <span>
-                      {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group} ·{" "}
+                      {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group}
+                      {node.isp ? ` · ${node.isp}` : ""}
+                      {node.asn ? ` (${node.asn})` : ""} ·{" "}
                     </span>
                     {node.tags.map((t) => (
                       <span key={t} className="mr-1.5 text-primary">
@@ -333,6 +339,18 @@ export function NodeDetailDrawer({
 
                 {!readOnly && (
                   <div className="flex flex-wrap items-center gap-2">
+                    {(node.status === "online" || node.status === "muted") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setTerminalOpen(true)}
+                        title="打开受控 WebSSH 远程终端（需 Agent 启用 -allow-pty）"
+                      >
+                        <Terminal className="size-3.5 text-primary" />
+                        <span>终端</span>
+                      </Button>
+                    )}
                     {(node.status === "online" || node.status === "muted") && (
                       <Button
                         type="button"
@@ -996,6 +1014,15 @@ export function NodeDetailDrawer({
         )}
       </SheetContent>
     </Sheet>
+
+    {node && !readOnly && (
+      <NodeTerminalModal
+        open={terminalOpen}
+        nodeId={node.id}
+        nodeName={node.name}
+        onOpenChange={setTerminalOpen}
+      />
+    )}
 
     {node && onDeleteNode && (
       <ConfirmDialog

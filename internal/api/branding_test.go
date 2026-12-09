@@ -234,4 +234,40 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	if p.MascotEnabled || p.MascotName != "Beca-Chan" || p.MascotGreeting != "一切正常，守护中~" {
 		t.Fatalf("unexpected mascot settings after patch: %+v", p)
 	}
+
+	// 8. List and delete uploaded branding assets
+	listReq, _ := http.NewRequest(http.MethodGet, httpSrv.URL+"/api/v1/branding/assets", nil)
+	listReq.AddCookie(cookies[0])
+	listResp, err := client.Do(listReq)
+	if err != nil || listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list branding assets failed: resp=%v err=%v", listResp, err)
+	}
+	var listEnv protocol.ApiResponse[[]struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+		Size int64  `json:"size"`
+	}]
+	_ = json.NewDecoder(listResp.Body).Decode(&listEnv)
+	_ = listResp.Body.Close()
+	if len(listEnv.Data) < 2 {
+		t.Fatalf("expected at least 2 uploaded branding assets, got %d", len(listEnv.Data))
+	}
+
+	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/v1/branding/assets/"+upEnv.Data.Filename, nil)
+	delReq.Header.Set("Origin", httpSrv.URL)
+	delReq.AddCookie(cookies[0])
+	delResp, err := client.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusOK {
+		t.Fatalf("delete branding asset failed: resp=%v err=%v", delResp, err)
+	}
+	_ = delResp.Body.Close()
+
+	afterDelResp, err := client.Get(httpSrv.URL + upEnv.Data.URL)
+	if err != nil {
+		t.Fatalf("GET after delete: %v", err)
+	}
+	_ = afterDelResp.Body.Close()
+	if afterDelResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 after deleting branding asset, got %d", afterDelResp.StatusCode)
+	}
 }

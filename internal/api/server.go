@@ -261,11 +261,12 @@ func (s *Server) SetTrustedProxies(cidrs []string) error {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 全局安全响应头
+		// 全局安全响应头（含兼容内置 SPA、自定义 CSS、外链媒体与 WS/SSE 的 CSP）
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 
 		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
@@ -437,6 +438,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
+	s.mux.HandleFunc("GET /api/v1/auth/totp", s.requireAuth(s.handleGetTOTPStatus))
+	s.mux.HandleFunc("POST /api/v1/auth/totp/setup", s.requireAuth(s.handleBeginTOTPSetup))
+	s.mux.HandleFunc("POST /api/v1/auth/totp/confirm", s.requireAuth(s.handleConfirmTOTPSetup))
+	s.mux.HandleFunc("POST /api/v1/auth/totp/disable", s.requireAuth(s.handleDisableTOTP))
+	s.mux.HandleFunc("GET /api/v1/auth/sessions", s.requireAuth(s.handleListSessions))
+	s.mux.HandleFunc("DELETE /api/v1/auth/sessions/{id}", s.requireAuth(s.handleRevokeSession))
 
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
@@ -487,11 +494,22 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups", s.requireAuth(s.handleListBackups))
 	s.mux.HandleFunc("POST /api/v1/system/backups", s.requireAuth(s.handleCreateBackup))
+	s.mux.HandleFunc("GET /api/v1/system/backups/remote", s.requireAuth(s.handleGetRemoteBackupConfig))
+	s.mux.HandleFunc("PUT /api/v1/system/backups/remote", s.requireAuth(s.handleSaveRemoteBackupConfig))
+	s.mux.HandleFunc("POST /api/v1/system/backups/remote/test", s.requireAuth(s.handleTestRemoteBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups/{name}", s.requireAuth(s.handleDownloadBackupFile))
+
+	// 公开状态事件公告板
+	s.mux.HandleFunc("GET /api/v1/incidents", s.handleListIncidents)
+	s.mux.HandleFunc("POST /api/v1/incidents", s.requireAuth(s.handleCreateIncident))
+	s.mux.HandleFunc("PATCH /api/v1/incidents/{id}", s.requireAuth(s.handleUpdateIncident))
+	s.mux.HandleFunc("DELETE /api/v1/incidents/{id}", s.requireAuth(s.handleDeleteIncident))
 	s.mux.HandleFunc("GET /api/v1/system/latest-release", s.requireAuth(s.handleLatestRelease))
 	s.mux.HandleFunc("POST /api/v1/system/upgrade", s.requireAuth(s.handleSystemUpgrade))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
+	s.mux.HandleFunc("GET /api/v1/branding/assets", s.requireAuth(s.handleListBrandingAssets))
 	s.mux.HandleFunc("POST /api/v1/branding/assets", s.requireAuth(s.handleUploadBrandingAsset))
+	s.mux.HandleFunc("DELETE /api/v1/branding/assets/{name}", s.requireAuth(s.handleDeleteBrandingAsset))
 	s.mux.HandleFunc("GET /branding/{name}", s.handleServeBrandingAsset)
 
 	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))
@@ -519,6 +537,7 @@ func (s *Server) registerRoutes() {
 	// WebSocket 通道
 	s.mux.HandleFunc("/ws/agent", s.handleAgentWS)
 	s.mux.HandleFunc("/ws/stream", s.handleStreamWS)
+	s.mux.HandleFunc("/ws/terminal/{id}", s.handleTerminalWS)
 
 	// 前端 SPA 静态托管（优先本地 -web 覆盖目录，默认回退内嵌 embed.FS）
 	s.mux.HandleFunc("/", s.handleSPA)
@@ -634,6 +653,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求体 JSON 格式无效")
@@ -651,14 +671,48 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	totpEnabled, _, err := s.core.GetTOTPStatus(username)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	usedRecovery := false
+	if totpEnabled {
+		if strings.TrimSpace(body.TOTPCode) == "" {
+			writeOK(w, http.StatusOK, map[string]any{
+				"username":      username,
+				"authenticated": false,
+				"requires_totp": true,
+			})
+			return
+		}
+		var totpOK bool
+		usedRecovery, totpOK, err = s.core.VerifyTOTPOrRecovery(username, body.TOTPCode, now)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+		if !totpOK {
+			s.loginLimiter.recordFailure(ip, now)
+			writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "两步验证码或恢复码错误")
+			return
+		}
+	}
+
 	s.loginLimiter.reset(ip)
-	token, err := s.core.CreateSession(username, sessionTTL)
+	token, err := s.core.CreateSessionWithMeta(username, ip, r.UserAgent(), sessionTTL)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
 	s.setSessionCookie(w, r, token)
-	s.recordAudit(username, "auth.login", "auth", username, fmt.Sprintf("管理员 %s 登录控制面", username))
+	loginSummary := fmt.Sprintf("管理员 %s 登录控制面", username)
+	if usedRecovery {
+		loginSummary = fmt.Sprintf("管理员 %s 使用一次性恢复码通过两步验证登录控制面", username)
+	} else if totpEnabled {
+		loginSummary = fmt.Sprintf("管理员 %s 通过 TOTP 两步验证登录控制面", username)
+	}
+	s.recordAudit(username, "auth.login", "auth", username, loginSummary)
 	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true})
 }
 
@@ -1879,6 +1933,48 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 			cur.AnnouncementTone = strings.ToLower(strings.TrimSpace(v))
 		}
 	}
+	if rawLinks, ok := patch["custom_links"]; ok {
+		if arr, ok := rawLinks.([]any); ok {
+			links := make([]protocol.SiteLink, 0, len(arr))
+			for _, item := range arr {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				label, _ := m["label"].(string)
+				linkURL, _ := m["url"].(string)
+				label = strings.TrimSpace(label)
+				cleanedURL, valid := validateLogoURL(linkURL)
+				if label == "" || !valid || cleanedURL == "" {
+					continue
+				}
+				if runes := []rune(label); len(runes) > 32 {
+					label = string(runes[:32])
+				}
+				links = append(links, protocol.SiteLink{Label: label, URL: cleanedURL})
+				if len(links) >= 12 {
+					break
+				}
+			}
+			cur.CustomLinks = links
+		}
+	}
+	if v, ok := patch["alert_repeat_interval_sec"].(float64); ok {
+		sec := int(v)
+		if sec < 0 {
+			sec = 0
+		} else if sec > 86400 {
+			sec = 86400
+		}
+		cur.AlertRepeatIntervalSec = sec
+	}
+	if v, ok := patch["alert_quiet_hours"].(string); ok {
+		cleaned := strings.TrimSpace(v)
+		if len(cleaned) > 16 {
+			cleaned = cleaned[:16]
+		}
+		cur.AlertQuietHours = cleaned
+	}
 	if v, ok := patch["backup_enabled"].(bool); ok {
 		cur.BackupEnabled = v
 	}
@@ -2056,6 +2152,11 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			var res protocol.AgentOpsResult
 			if err := json.Unmarshal(raw, &res); err == nil {
 				s.hub.HandleOpsResult(res)
+			}
+		case "pty.out", "pty.close":
+			var msg protocol.AgentPTYMessage
+			if err := json.Unmarshal(raw, &msg); err == nil {
+				s.hub.HandlePTYMessage(msg)
 			}
 		}
 	}

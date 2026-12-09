@@ -25,6 +25,7 @@ import (
 	"beacon/internal/ops"
 	"beacon/internal/probe"
 	"beacon/internal/protocol"
+	"beacon/internal/pty"
 	"beacon/internal/version"
 )
 
@@ -43,7 +44,9 @@ type sessionConfig struct {
 	StatePath       string
 	DetectIP        bool
 	FallbackLANIP   bool
+	NoGeo           bool
 	AllowOpsRestart bool
+	AllowPTY        bool
 	ProxyFn         func(*http.Request) (*url.URL, error)
 	IPDetector      func(ctx context.Context) collector.PublicIPResult
 	Upgrader        *Upgrader
@@ -120,6 +123,8 @@ func main() {
 	servicesRaw := flag.String("services", "", "要观测存活状态的 systemd/OpenRC 服务列表（逗号分隔）")
 	enableThermal := flag.Bool("thermal", false, "启用 Linux 硬件温度传感器观测")
 	allowOpsRestart := flag.Bool("allow-ops-restart", false, "允许控制面通过受控指令远程重启系统服务（默认关闭）")
+	allowPTY := flag.Bool("allow-pty", false, "允许管理员通过控制面建立远程终端会话（默认关闭，需显式开启）")
+	noGeo := flag.Bool("no-geo", false, "禁用启动时公网 ASN/ISP 归属探测")
 	allowInsecureUpgrade := flag.Bool("allow-insecure-upgrade", false, "允许通过明文 HTTP 下载远程升级包（默认仅允许 HTTPS）")
 	flag.Parse()
 
@@ -197,7 +202,9 @@ func main() {
 		StatePath:       *stateFile,
 		DetectIP:        *detectIP,
 		FallbackLANIP:   *fallbackLANIP,
+		NoGeo:           *noGeo,
 		AllowOpsRestart: *allowOpsRestart,
+		AllowPTY:        *allowPTY,
 		ProxyFn:         proxyFn,
 		Upgrader: &Upgrader{
 			PublicKey:         strings.TrimSpace(*upgradePubKey),
@@ -326,6 +333,10 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 	if pubIPs.IPv4 == "" && cfg.FallbackLANIP {
 		pubIPs.IPv4 = collector.FindPrivateIPv4()
 	}
+	var geo collector.GeoInfo
+	if cfg.DetectIP && !cfg.NoGeo {
+		geo = collector.DetectGeoInfo(ctx, 3*time.Second)
+	}
 
 	hello := protocol.AgentHello{
 		Type:        "agent.hello",
@@ -342,6 +353,8 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		DiskTotal:   spec.DiskTotal,
 		IPv4:        pubIPs.IPv4,
 		IPv6:        pubIPs.IPv6,
+		ASN:         geo.ASN,
+		ISP:         geo.ISP,
 		Version:     version.Version,
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -386,6 +399,14 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		writeMu      sync.Mutex
 		upgrading    atomic.Bool
 	)
+
+	ptyMgr := pty.NewManager(cfg.AllowPTY, func(msg protocol.AgentPTYMessage) {
+		writeMu.Lock()
+		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.WriteJSON(msg)
+		writeMu.Unlock()
+	})
+	defer ptyMgr.CloseAll()
 
 	done := make(chan error, 2)
 	go func() {
@@ -491,6 +512,12 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 					_ = conn.WriteJSON(msg)
 					writeMu.Unlock()
 				}(req)
+			case "pty.open", "pty.in", "pty.resize", "pty.close":
+				var msg protocol.AgentPTYMessage
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					continue
+				}
+				ptyMgr.Handle(ctx, msg)
 			}
 		}
 	}()

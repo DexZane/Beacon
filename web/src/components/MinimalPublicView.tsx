@@ -19,10 +19,12 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
-import { fetchNodesUptime } from "../api/client";
+import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
+import { useI18n } from "../i18n";
 import type {
   AlertEvent,
+  IncidentItem,
   NodeItem,
   NodeUptimeSummary,
   SiteSettings,
@@ -84,13 +86,20 @@ export function MinimalPublicView({
   onOpenConsole,
 }: MinimalPublicViewProps) {
   usePublicBranding(site);
+  const { locale, toggleLocale, t } = useI18n();
   const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const [incidents, setIncidents] = useState<IncidentItem[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     fetchNodesUptime(30)
       .then((res) => {
         if (!cancelled && res) setUptimeMap(res);
+      })
+      .catch(() => {});
+    fetchIncidents(10)
+      .then((res) => {
+        if (!cancelled && res) setIncidents(res);
       })
       .catch(() => {});
     return () => {
@@ -208,6 +217,17 @@ export function MinimalPublicView({
             <Button
               type="button"
               variant="outline"
+              size="sm"
+              onClick={toggleLocale}
+              className="h-8 rounded-full border-border bg-card px-2.5 font-mono-num text-xs"
+              title={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
+            >
+              {locale === "zh-CN" ? "EN" : "中"}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
               size="icon"
               onClick={onToggleDark}
               className="h-8 w-8 rounded-full border-border bg-card"
@@ -224,7 +244,7 @@ export function MinimalPublicView({
                 className="h-8 gap-1.5 whitespace-nowrap rounded-full bg-primary px-3.5 text-xs font-medium text-on-primary hover:bg-primary-hover"
               >
                 <LayoutDashboard className="h-3.5 w-3.5" />
-                <span>控制台</span>
+                <span>{t("public.console")}</span>
               </Button>
             )}
           </div>
@@ -233,6 +253,34 @@ export function MinimalPublicView({
 
       <main className="relative z-10 mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
         <PublicAnnouncementBanner site={site} />
+        {incidents.filter((i) => i.status !== "resolved").length > 0 && (
+          <section className="space-y-2">
+            {incidents
+              .filter((i) => i.status !== "resolved")
+              .map((inc) => (
+                <div
+                  key={inc.id}
+                  className={`rounded-xl border px-4 py-3 text-xs ${
+                    inc.severity === "critical"
+                      ? "border-error/40 bg-error/10 text-error"
+                      : inc.severity === "warning"
+                        ? "border-warning/40 bg-warning/10 text-warning"
+                        : "border-primary/40 bg-primary/10 text-primary"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                    <span>{inc.title}</span>
+                    <span className="font-mono-num text-[11px] uppercase opacity-80">
+                      {inc.status} · {formatDateTime(inc.updated_at)}
+                    </span>
+                  </div>
+                  {inc.body && (
+                    <p className="mt-1 whitespace-pre-wrap text-foreground/85">{inc.body}</p>
+                  )}
+                </div>
+              ))}
+          </section>
+        )}
         {/* Compact Single-Row Status Summary Bar */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -240,7 +288,7 @@ export function MinimalPublicView({
               {allHealthy ? (
                 <>
                   <span className="beacon-live-dot h-2 w-2 rounded-full bg-success text-success" />
-                  <span className="text-success">所有系统运行正常</span>
+                  <span className="text-success">{t("public.allHealthy")}</span>
                 </>
               ) : (
                 <>
@@ -351,6 +399,7 @@ export function MinimalPublicView({
                         <div className="mt-0.5 truncate text-xs text-muted-foreground">
                           {n.region || "未知地域"}
                           {n.group ? ` · ${n.group}` : ""}
+                          {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
                         </div>
                       </div>
                       <Badge
@@ -494,7 +543,20 @@ export function MinimalPublicView({
             ? `持续更新于 ${formatDateTime(summary.latestSeen)}`
             : "等待探针上报"}
         </span>
-        <span>实时状态监测 · 多节点观测</span>
+        <div className="flex flex-wrap items-center gap-3">
+          {(site.custom_links ?? []).map((lnk, idx) => (
+            <a
+              key={idx}
+              href={lnk.url}
+              target="_blank"
+              rel="noreferrer"
+              className="transition-colors hover:text-primary"
+            >
+              {lnk.label}
+            </a>
+          ))}
+          <span>实时状态监测 · 多节点观测</span>
+        </div>
       </footer>
       <BecaMascot site={site} dark={dark} nodes={nodes} events={events} />
     </div>

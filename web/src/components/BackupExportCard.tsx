@@ -1,15 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { Clock, DatabaseBackup, Download, Plus, Upload } from "lucide-react";
+import { Clock, CloudUpload, DatabaseBackup, Download, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { createSystemBackup, fetchSystemBackups } from "../api/client";
+import {
+  createSystemBackup,
+  fetchRemoteBackupConfig,
+  fetchSystemBackups,
+  saveRemoteBackupConfig,
+  testRemoteBackup,
+} from "../api/client";
 import type {
   BackupSnapshotItem,
   NodeItem,
+  RemoteBackupConfig,
   SiteSettings,
   TrafficLimitType,
 } from "../types/contract";
@@ -64,6 +78,19 @@ export function BackupExportCard({
   );
   const [previewItems, setPreviewItems] = useState<NodeAssetExportItem[] | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [remoteCfg, setRemoteCfg] = useState<RemoteBackupConfig>({
+    enabled: false,
+    provider: "webdav",
+    endpoint: "",
+    bucket: "",
+    region: "auto",
+    prefix: "beacon",
+    username: "",
+    secret: "",
+    has_secret: false,
+  });
+  const [savingRemote, setSavingRemote] = useState(false);
+  const [testingRemote, setTestingRemote] = useState(false);
 
   useEffect(() => {
     setIntervalHours(String(site.backup_interval_hours || 24));
@@ -81,7 +108,35 @@ export function BackupExportCard({
 
   useEffect(() => {
     void loadSnapshots();
+    void fetchRemoteBackupConfig()
+      .then((cfg) => setRemoteCfg({ ...cfg, secret: "" }))
+      .catch(() => {});
   }, []);
+
+  const handleSaveRemote = async () => {
+    setSavingRemote(true);
+    try {
+      const saved = await saveRemoteBackupConfig(remoteCfg);
+      setRemoteCfg({ ...saved, secret: "" });
+      toast.success("远程对象存储备份配置已保存（密钥已加密存储）");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存远程备份配置失败");
+    } finally {
+      setSavingRemote(false);
+    }
+  };
+
+  const handleTestRemote = async () => {
+    setTestingRemote(true);
+    try {
+      const res = await testRemoteBackup();
+      toast.success(`远程上传测试成功：${res.file}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "远程上传测试失败");
+    } finally {
+      setTestingRemote(false);
+    }
+  };
 
   const handleBackup = async () => {
     setDownloading(true);
@@ -372,6 +427,132 @@ export function BackupExportCard({
             </div>
           </div>
         )}
+
+        {/* 远程异地备份（WebDAV / S3 / R2 / B2） */}
+        <div className="space-y-3 rounded-lg border border-border bg-surface/50 p-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CloudUpload className="size-3.5 text-primary" />
+              <div>
+                <div className="font-semibold text-foreground">远程异地备份（WebDAV / S3 / R2）</div>
+                <div className="text-muted-foreground">
+                  开启后，每次生成快照将自动同步推送到远程对象存储或 WebDAV 网盘
+                </div>
+              </div>
+            </div>
+            <Switch
+              checked={remoteCfg.enabled}
+              onCheckedChange={(checked) => setRemoteCfg((c) => ({ ...c, enabled: checked }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-muted-foreground">存储协议</span>
+              <Select
+                value={remoteCfg.provider}
+                onValueChange={(v) =>
+                  setRemoteCfg((c) => ({ ...c, provider: v as "webdav" | "s3" }))
+                }
+              >
+                <SelectTrigger className="h-8 bg-card text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="webdav">WebDAV（坚果云 / Nextcloud / Alist）</SelectItem>
+                  <SelectItem value="s3">S3 兼容（Cloudflare R2 / B2 / MinIO / AWS）</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted-foreground">Endpoint URL</span>
+              <Input
+                value={remoteCfg.endpoint}
+                onChange={(e) => setRemoteCfg((c) => ({ ...c, endpoint: e.target.value }))}
+                placeholder={
+                  remoteCfg.provider === "s3"
+                    ? "https://<account>.r2.cloudflarestorage.com"
+                    : "https://dav.example.com/remote.php/dav/files/user"
+                }
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+            {remoteCfg.provider === "s3" && (
+              <>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Bucket 名称</span>
+                  <Input
+                    value={remoteCfg.bucket || ""}
+                    onChange={(e) => setRemoteCfg((c) => ({ ...c, bucket: e.target.value }))}
+                    placeholder="beacon-backups"
+                    className="h-8 bg-card font-mono-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">Region（R2 填 auto）</span>
+                  <Input
+                    value={remoteCfg.region || ""}
+                    onChange={(e) => setRemoteCfg((c) => ({ ...c, region: e.target.value }))}
+                    placeholder="auto"
+                    className="h-8 bg-card font-mono-num text-xs"
+                  />
+                </label>
+              </>
+            )}
+            <label className="space-y-1">
+              <span className="text-muted-foreground">
+                {remoteCfg.provider === "s3" ? "Access Key ID" : "WebDAV 用户名"}
+              </span>
+              <Input
+                value={remoteCfg.username || ""}
+                onChange={(e) => setRemoteCfg((c) => ({ ...c, username: e.target.value }))}
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted-foreground">
+                {remoteCfg.provider === "s3" ? "Secret Access Key" : "WebDAV 密码"}
+                {remoteCfg.has_secret ? "（已保存，留空不修改）" : ""}
+              </span>
+              <Input
+                type="password"
+                value={remoteCfg.secret || ""}
+                onChange={(e) => setRemoteCfg((c) => ({ ...c, secret: e.target.value }))}
+                placeholder={remoteCfg.has_secret ? "••••••••" : "输入密钥或应用密码"}
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+            <label className="space-y-1 sm:col-span-2">
+              <span className="text-muted-foreground">远程目录前缀（可选）</span>
+              <Input
+                value={remoteCfg.prefix || ""}
+                onChange={(e) => setRemoteCfg((c) => ({ ...c, prefix: e.target.value }))}
+                placeholder="beacon/backups"
+                className="h-8 bg-card font-mono-num text-xs"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={testingRemote || !remoteCfg.endpoint}
+              onClick={() => void handleTestRemote()}
+            >
+              {testingRemote ? "测试上传中..." : "测试远程上传"}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              disabled={savingRemote}
+              onClick={() => void handleSaveRemote()}
+            >
+              {savingRemote ? "保存中..." : "保存远程配置"}
+            </Button>
+          </div>
+        </div>
 
         {importStatus && (
           <div className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground">

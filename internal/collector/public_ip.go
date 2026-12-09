@@ -2,6 +2,8 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +16,65 @@ import (
 type PublicIPResult struct {
 	IPv4 string
 	IPv6 string
+}
+
+// GeoInfo holds optional ASN and ISP metadata detected for a node.
+type GeoInfo struct {
+	ASN string
+	ISP string
+}
+
+// DetectGeoInfo queries a lightweight public IP metadata endpoint within timeout.
+// Returns an empty GeoInfo gracefully if offline, rate-limited, or timed out.
+func DetectGeoInfo(ctx context.Context, timeout time.Duration) GeoInfo {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	client := &http.Client{Timeout: timeout}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipwho.is/", nil)
+	if err != nil {
+		return GeoInfo{}
+	}
+	req.Header.Set("User-Agent", "beacon-agent")
+	resp, err := client.Do(req)
+	if err != nil {
+		return GeoInfo{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return GeoInfo{}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if err != nil {
+		return GeoInfo{}
+	}
+	var payload struct {
+		Success    bool `json:"success"`
+		Connection struct {
+			ASN int    `json:"asn"`
+			Org string `json:"org"`
+			ISP string `json:"isp"`
+		} `json:"connection"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || !payload.Success {
+		return GeoInfo{}
+	}
+	var res GeoInfo
+	if payload.Connection.ASN > 0 {
+		res.ASN = fmt.Sprintf("AS%d", payload.Connection.ASN)
+	}
+	isp := strings.TrimSpace(payload.Connection.ISP)
+	if isp == "" {
+		isp = strings.TrimSpace(payload.Connection.Org)
+	}
+	if len([]rune(isp)) > 64 {
+		isp = string([]rune(isp)[:64])
+	}
+	res.ISP = isp
+	return res
 }
 
 var (

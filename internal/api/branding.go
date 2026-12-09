@@ -163,3 +163,71 @@ func (s *Server) handleServeBrandingAsset(w http.ResponseWriter, r *http.Request
 
 	http.NotFound(w, r)
 }
+
+type brandingAssetItem struct {
+	Filename   string `json:"filename"`
+	URL        string `json:"url"`
+	Size       int64  `json:"size"`
+	ModifiedAt int64  `json:"modified_at"`
+}
+
+func (s *Server) handleListBrandingAssets(w http.ResponseWriter, r *http.Request) {
+	brandingDir := filepath.Join(s.core.DataDir(), "branding")
+	entries, err := os.ReadDir(brandingDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeOK(w, http.StatusOK, []brandingAssetItem{})
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "读取品牌资源目录失败")
+		return
+	}
+	items := make([]brandingAssetItem, 0, len(entries))
+	for _, ent := range entries {
+		if ent.IsDir() || !safeBrandingNameRe.MatchString(ent.Name()) {
+			continue
+		}
+		info, err := ent.Info()
+		if err != nil {
+			continue
+		}
+		items = append(items, brandingAssetItem{
+			Filename:   ent.Name(),
+			URL:        "/branding/" + ent.Name(),
+			Size:       info.Size(),
+			ModifiedAt: info.ModTime().Unix(),
+		})
+	}
+	for i := 0; i < len(items); i++ {
+		for j := i + 1; j < len(items); j++ {
+			if items[j].ModifiedAt > items[i].ModifiedAt {
+				items[i], items[j] = items[j], items[i]
+			}
+		}
+	}
+	writeOK(w, http.StatusOK, items)
+}
+
+func (s *Server) handleDeleteBrandingAsset(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" || !safeBrandingNameRe.MatchString(name) || strings.Contains(name, "..") {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "非法文件名", "name")
+		return
+	}
+	targetPath := filepath.Join(s.core.DataDir(), "branding", name)
+	if _, err := os.Stat(targetPath); err != nil {
+		if os.IsNotExist(err) {
+			writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "品牌资源不存在")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "读取文件状态失败")
+		return
+	}
+	if err := os.Remove(targetPath); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "删除品牌资源失败")
+		return
+	}
+	s.recordAudit(actor, "branding.delete", "branding", name, fmt.Sprintf("删除已上传品牌资源 %s", name))
+	writeOK(w, http.StatusOK, map[string]string{"deleted": name})
+}

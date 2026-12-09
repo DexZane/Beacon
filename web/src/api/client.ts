@@ -15,6 +15,7 @@ import type {
   CreateAPITokenResult,
   EventHook,
   HookDelivery,
+  IncidentItem,
   LatestReleaseInfo,
   MetricPoint,
   NodeItem,
@@ -26,6 +27,7 @@ import type {
   ProbeMatrixItem,
   ProbeSeries,
   ProbeTask,
+  RemoteBackupConfig,
   SelectorRule,
   SetupRequest,
   SetupResult,
@@ -75,10 +77,90 @@ export function setupSystem(req: SetupRequest): Promise<SetupResult> {
 export function loginAdmin(
   username: string,
   password: string,
-): Promise<{ username: string; authenticated: boolean }> {
+  totpCode?: string,
+): Promise<{ username: string; authenticated: boolean; requires_totp?: boolean }> {
   return apiFetch("/api/v1/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({
+      username,
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
+    }),
+  });
+}
+
+export function fetchTotpStatus(): Promise<{
+  enabled: boolean;
+  recovery_remaining: number;
+}> {
+  return apiFetch("/api/v1/auth/totp");
+}
+
+export function beginTotpSetup(): Promise<{
+  secret: string;
+  otpauth_uri: string;
+  issuer: string;
+  account: string;
+}> {
+  return apiFetch("/api/v1/auth/totp/setup", { method: "POST" });
+}
+
+export function confirmTotpSetup(code: string): Promise<{
+  enabled: boolean;
+  recovery_codes: string[];
+  recovery_remaining: number;
+}> {
+  return apiFetch("/api/v1/auth/totp/confirm", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function disableTotp(
+  password: string,
+  code: string,
+): Promise<{ enabled: boolean; recovery_remaining: number }> {
+  return apiFetch("/api/v1/auth/totp/disable", {
+    method: "POST",
+    body: JSON.stringify({ password, code }),
+  });
+}
+
+export interface AdminSessionItem {
+  id: string;
+  username: string;
+  ip: string;
+  user_agent: string;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  current: boolean;
+}
+
+export function fetchAdminSessions(): Promise<AdminSessionItem[]> {
+  return apiFetch<AdminSessionItem[]>("/api/v1/auth/sessions");
+}
+
+export function revokeAdminSession(id: string): Promise<{ revoked: string }> {
+  return apiFetch(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export interface BrandingAssetItem {
+  filename: string;
+  url: string;
+  size: number;
+  modified_at: number;
+}
+
+export function fetchBrandingAssets(): Promise<BrandingAssetItem[]> {
+  return apiFetch<BrandingAssetItem[]>("/api/v1/branding/assets");
+}
+
+export function deleteBrandingAsset(filename: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/branding/assets/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
   });
 }
 
@@ -210,6 +292,57 @@ export function fetchSystemBackups(): Promise<BackupSnapshotItem[]> {
 export function createSystemBackup(): Promise<BackupSnapshotItem> {
   return apiFetch<BackupSnapshotItem>("/api/v1/system/backups", {
     method: "POST",
+  });
+}
+
+export function fetchRemoteBackupConfig(): Promise<RemoteBackupConfig> {
+  return apiFetch<RemoteBackupConfig>("/api/v1/system/backups/remote");
+}
+
+export function saveRemoteBackupConfig(
+  cfg: Partial<RemoteBackupConfig>,
+): Promise<RemoteBackupConfig> {
+  return apiFetch<RemoteBackupConfig>("/api/v1/system/backups/remote", {
+    method: "PUT",
+    body: JSON.stringify(cfg),
+  });
+}
+
+export function testRemoteBackup(): Promise<{ status: string; file: string }> {
+  return apiFetch("/api/v1/system/backups/remote/test", {
+    method: "POST",
+  });
+}
+
+export function fetchIncidents(limit = 30): Promise<IncidentItem[]> {
+  return apiFetch<IncidentItem[]>(`/api/v1/incidents?limit=${limit}`);
+}
+
+export function createIncident(input: {
+  title: string;
+  body: string;
+  status: IncidentItem["status"];
+  severity: IncidentItem["severity"];
+}): Promise<IncidentItem> {
+  return apiFetch<IncidentItem>("/api/v1/incidents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateIncident(
+  id: string,
+  input: Partial<Pick<IncidentItem, "title" | "body" | "status" | "severity">>,
+): Promise<IncidentItem> {
+  return apiFetch<IncidentItem>(`/api/v1/incidents/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteIncident(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/incidents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 

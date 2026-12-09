@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { BillingSummaryCard } from "../components/BillingSummaryCard";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { RegionFlag } from "../components/RegionFlag";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
@@ -424,6 +425,8 @@ export function OverviewView({
           </CardContent>
         </Card>
       </div>
+
+      <BillingSummaryCard nodes={nodes} onSelectNode={onSelectNode} />
 
       {/* GPU Cluster Summary Strip (shown only when GPU nodes exist) */}
       {(() => {

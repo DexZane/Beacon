@@ -32,7 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { fetchLatestRelease } from "../api/client";
+import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
 import { copyToClipboard } from "../utils/clipboard";
 import { isAgentOutdated } from "../utils/format";
@@ -110,21 +110,57 @@ export function ConsoleLayout({
   children,
 }: ConsoleLayoutProps) {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [upgradePhase, setUpgradePhase] = useState<"idle" | "downloading" | "restarting" | "error">("idle");
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
   const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
 
+  const pollUntilRestarted = async (targetVersion: string) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    for (let i = 0; i < 24; i++) {
+      try {
+        await fetchBootstrap();
+        toast.success(`已升级至 ${targetVersion}，即将刷新页面`);
+        window.location.reload();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    setUpgradePhase("error");
+    setUpgradeError("服务端重启超时，请手动刷新页面确认版本");
+  };
+
   const handleCheckUpdate = async () => {
-    if (checkingUpdate) return;
+    if (checkingUpdate || upgradePhase === "downloading" || upgradePhase === "restarting") return;
     setCheckingUpdate(true);
+    setUpgradeError(null);
     try {
       const rel = await fetchLatestRelease(true);
       setLatestRelease(rel);
-      if (isAgentOutdated(appVer, rel.version)) {
-        setUpdateDialogOpen(true);
-      } else {
+      if (!isAgentOutdated(appVer, rel.version)) {
         toast.success(`当前 ${appVer} 已是最新版本`);
+        return;
+      }
+      setUpdateDialogOpen(true);
+      setUpgradePhase("downloading");
+      try {
+        const res = await upgradeServer();
+        if (res.status === "up_to_date") {
+          setUpdateDialogOpen(false);
+          setUpgradePhase("idle");
+          toast.success(`当前 ${appVer} 已是最新版本`);
+          return;
+        }
+        setUpgradePhase("restarting");
+        void pollUntilRestarted(res.version || rel.version);
+      } catch (upErr) {
+        setUpgradePhase("error");
+        const msg = upErr instanceof Error ? upErr.message : "自动更新失败";
+        setUpgradeError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "检查更新失败");
@@ -680,7 +716,13 @@ export function ConsoleLayout({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <span>发现新版本</span>
+              <span>
+                {upgradePhase === "restarting"
+                  ? "正在重启服务端"
+                  : upgradePhase === "downloading"
+                    ? "正在自动更新"
+                    : "发现新版本"}
+              </span>
               {latestRelease && (
                 <Badge variant="secondary" className="font-mono-num text-xs bg-primary/15 text-primary">
                   {latestRelease.version}
@@ -696,38 +738,57 @@ export function ConsoleLayout({
           </DialogHeader>
           {latestRelease && (
             <div className="space-y-3 px-5 py-3 text-xs">
-              <div className="text-muted-foreground">
-                在控制面服务器执行以下命令升级服务端（在线 Agent 可在「基础设施」一键远程升级）：
-              </div>
-              <div className="flex items-center gap-2 rounded border border-border bg-surface/60 px-2.5 py-2">
-                <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">
-                  {`sh install.sh server --version ${latestRelease.version}`}
-                </code>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    const cmd = `sh install.sh server --version ${latestRelease.version}`;
-                    void copyToClipboard(cmd).then((ok) => {
-                      if (!ok) {
-                        toast.error("复制失败，请手动选中命令复制");
-                        return;
-                      }
-                      setCopiedUpgradeCmd(true);
-                      toast.success("升级命令已复制到剪贴板");
-                      setTimeout(() => setCopiedUpgradeCmd(false), 1800);
-                    });
-                  }}
-                >
-                  {copiedUpgradeCmd ? (
-                    <Check className="size-3.5 text-success" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                  <span>{copiedUpgradeCmd ? "已复制" : "复制"}</span>
-                </Button>
-              </div>
+              {upgradePhase === "downloading" && (
+                <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-foreground">
+                  <RefreshCw className="size-4 shrink-0 animate-spin text-primary" />
+                  <span>正在自动下载并校验最新版二进制文件，请稍候…</span>
+                </div>
+              )}
+              {upgradePhase === "restarting" && (
+                <div className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2.5 text-foreground">
+                  <RefreshCw className="size-4 shrink-0 animate-spin text-success" />
+                  <span>新版二进制已安装，服务端正在重启，即将自动刷新页面…</span>
+                </div>
+              )}
+              {upgradePhase === "error" && (
+                <>
+                  <div className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-error">
+                    自动升级失败：{upgradeError || "未知错误"}
+                  </div>
+                  <div className="text-muted-foreground">
+                    可在控制面服务器手动执行以下命令完成升级：
+                  </div>
+                  <div className="flex items-center gap-2 rounded border border-border bg-surface/60 px-2.5 py-2">
+                    <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">
+                      {`sh install.sh server --version ${latestRelease.version}`}
+                    </code>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        const cmd = `sh install.sh server --version ${latestRelease.version}`;
+                        void copyToClipboard(cmd).then((ok) => {
+                          if (!ok) {
+                            toast.error("复制失败，请手动选中命令复制");
+                            return;
+                          }
+                          setCopiedUpgradeCmd(true);
+                          toast.success("升级命令已复制到剪贴板");
+                          setTimeout(() => setCopiedUpgradeCmd(false), 1800);
+                        });
+                      }}
+                    >
+                      {copiedUpgradeCmd ? (
+                        <Check className="size-3.5 text-success" />
+                      ) : (
+                        <Copy className="size-3.5" />
+                      )}
+                      <span>{copiedUpgradeCmd ? "已复制" : "复制"}</span>
+                    </Button>
+                  </div>
+                </>
+              )}
               {latestRelease.html_url && (
                 <a
                   href={latestRelease.html_url}
@@ -742,7 +803,13 @@ export function ConsoleLayout({
             </div>
           )}
           <DialogFooter>
-            <Button type="button" size="sm" variant="outline" onClick={() => setUpdateDialogOpen(false)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={upgradePhase === "downloading" || upgradePhase === "restarting"}
+              onClick={() => setUpdateDialogOpen(false)}
+            >
               关闭
             </Button>
           </DialogFooter>

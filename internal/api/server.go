@@ -155,19 +155,22 @@ func (l *loginRateLimiter) reset(ip string) {
 }
 
 type Server struct {
-	core           *core.Store
-	ts             *ts.Store
-	hub            *hub.Hub
-	themes         *themes.Manager
-	webDir         string
-	embeddedWeb    fs.FS
-	loginLimiter   *loginRateLimiter
-	trustedProxies []netip.Prefix
-	relCache       releaseCache
-	mux            *http.ServeMux
-	stopCh         chan struct{}
-	stopOnce       sync.Once
-	wg             sync.WaitGroup
+	core             *core.Store
+	ts               *ts.Store
+	hub              *hub.Hub
+	themes           *themes.Manager
+	webDir           string
+	embeddedWeb      fs.FS
+	loginLimiter     *loginRateLimiter
+	trustedProxies   []netip.Prefix
+	relCache         releaseCache
+	upgradeMu        sync.Mutex
+	upgrading        bool
+	onUpgradeRestart func(execPath string)
+	mux              *http.ServeMux
+	stopCh           chan struct{}
+	stopOnce         sync.Once
+	wg               sync.WaitGroup
 }
 
 func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWeb ...fs.FS) *Server {
@@ -194,6 +197,11 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 // SetThemesDir overrides the external themes directory (defaults to <dataDir>/themes).
 func (s *Server) SetThemesDir(dir string) {
 	s.themes = themes.NewManager(dir)
+}
+
+// SetUpgradeRestartHandler registers a callback invoked after the server binary is replaced on disk.
+func (s *Server) SetUpgradeRestartHandler(fn func(execPath string)) {
+	s.onUpgradeRestart = fn
 }
 
 func (s *Server) startMaintenance() {
@@ -477,6 +485,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/system/backups", s.requireAuth(s.handleCreateBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups/{name}", s.requireAuth(s.handleDownloadBackupFile))
 	s.mux.HandleFunc("GET /api/v1/system/latest-release", s.requireAuth(s.handleLatestRelease))
+	s.mux.HandleFunc("POST /api/v1/system/upgrade", s.requireAuth(s.handleSystemUpgrade))
 	s.mux.HandleFunc("GET /api/v1/themes", s.handleListThemes)
 
 	s.mux.HandleFunc("GET /api/v1/hooks", s.requireAuth(s.handleListHooks))

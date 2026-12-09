@@ -31,7 +31,9 @@ import {
   changeAdminPassword,
   downloadSystemBackup,
   fetchInstallScript,
+  fetchBootstrap,
   fetchLatestRelease,
+  upgradeServer,
   patchSettings,
   rotateEnrollToken,
 } from "../api/client";
@@ -150,6 +152,8 @@ export function SystemView({
   const [oldPasswordDraft, setOldPasswordDraft] = useState("");
   const [newPasswordDraft, setNewPasswordDraft] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [upgradePhase, setUpgradePhase] = useState<"idle" | "downloading" | "restarting" | "error">("idle");
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
 
@@ -277,16 +281,50 @@ export function SystemView({
     }
   };
 
+  const pollUntilRestarted = async (targetVersion: string) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    for (let i = 0; i < 24; i++) {
+      try {
+        await fetchBootstrap();
+        toast.success(`已升级至 ${targetVersion}，即将刷新页面`);
+        window.location.reload();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    setUpgradePhase("error");
+    setUpgradeError("服务端重启超时，请手动刷新页面确认版本");
+  };
+
   const handleCheckUpdate = async () => {
-    if (checkingUpdate) return;
+    if (checkingUpdate || upgradePhase === "downloading" || upgradePhase === "restarting") return;
     setCheckingUpdate(true);
+    setUpgradeError(null);
     try {
       const rel = await fetchLatestRelease(true);
       setLatestRelease(rel);
-      if (isAgentOutdated(appVer, rel.version)) {
-        toast.info(`发现新版本 ${rel.version}（当前 ${appVer}）`);
-      } else {
+      if (!isAgentOutdated(appVer, rel.version)) {
+        setUpgradePhase("idle");
         toast.success(`当前 ${appVer} 已是最新版本`);
+        return;
+      }
+      setUpgradePhase("downloading");
+      toast.info(`发现新版本 ${rel.version}，正在自动下载并安装…`);
+      try {
+        const res = await upgradeServer();
+        if (res.status === "up_to_date") {
+          setUpgradePhase("idle");
+          toast.success(`当前 ${appVer} 已是最新版本`);
+          return;
+        }
+        setUpgradePhase("restarting");
+        void pollUntilRestarted(res.version || rel.version);
+      } catch (upErr) {
+        setUpgradePhase("error");
+        const msg = upErr instanceof Error ? upErr.message : "自动更新失败";
+        setUpgradeError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "检查更新失败");
@@ -645,11 +683,25 @@ export function SystemView({
                       type="button"
                       size="xs"
                       variant="outline"
-                      disabled={checkingUpdate}
+                      disabled={checkingUpdate || upgradePhase === "downloading" || upgradePhase === "restarting"}
                       onClick={() => void handleCheckUpdate()}
                     >
-                      <RefreshCw className={`size-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-                      <span>{checkingUpdate ? "检查中..." : "检查更新"}</span>
+                      <RefreshCw
+                        className={`size-3.5 ${
+                          checkingUpdate || upgradePhase === "downloading" || upgradePhase === "restarting"
+                            ? "animate-spin"
+                            : ""
+                        }`}
+                      />
+                      <span>
+                        {upgradePhase === "downloading"
+                          ? "下载安装中..."
+                          : upgradePhase === "restarting"
+                            ? "重启中..."
+                            : checkingUpdate
+                              ? "检查中..."
+                              : "检查更新"}
+                      </span>
                     </Button>
                   </div>
                 </div>
@@ -695,10 +747,22 @@ export function SystemView({
                           </a>
                         )}
                       </div>
-                      {hasUpdate && (
+                      {hasUpdate && upgradePhase === "downloading" && (
+                        <div className="flex items-center gap-2 text-foreground">
+                          <RefreshCw className="size-3.5 animate-spin text-primary" />
+                          <span>正在自动下载并校验最新版二进制文件…</span>
+                        </div>
+                      )}
+                      {hasUpdate && upgradePhase === "restarting" && (
+                        <div className="flex items-center gap-2 text-foreground">
+                          <RefreshCw className="size-3.5 animate-spin text-success" />
+                          <span>新版已安装，服务端正在重启，即将自动刷新页面…</span>
+                        </div>
+                      )}
+                      {hasUpdate && upgradePhase === "error" && (
                         <div className="space-y-1.5">
-                          <div className="text-muted-foreground">
-                            在控制面服务器执行以下命令更新服务端（Agent 可在「基础设施」一键远程升级）：
+                          <div className="text-error">
+                            自动升级失败：{upgradeError || "未知错误"}。可在控制面服务器手动执行：
                           </div>
                           <div className="flex items-center gap-2 rounded border border-border bg-card px-2.5 py-1.5">
                             <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">

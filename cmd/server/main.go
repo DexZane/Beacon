@@ -86,6 +86,14 @@ func main() {
 	srv := api.NewServer(coreStore, tsStore, h, *webDir, webui.DistFS())
 	defer srv.Close()
 
+	restartCh := make(chan string, 1)
+	srv.SetUpgradeRestartHandler(func(execPath string) {
+		select {
+		case restartCh <- execPath:
+		default:
+		}
+	})
+
 	if strings.TrimSpace(*trustedProxies) != "" {
 		if err := srv.SetTrustedProxies(strings.Split(*trustedProxies, ",")); err != nil {
 			log.Fatalf("invalid -trusted-proxies: %v", err)
@@ -112,10 +120,25 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
-	log.Println("Shutting down Beacon control plane...")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(ctx)
+	select {
+	case <-sigCh:
+		log.Println("Shutting down Beacon control plane...")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+	case execPath := <-restartCh:
+		log.Printf("Restarting Beacon control plane with upgraded binary: %s", execPath)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpSrv.Shutdown(ctx)
+		cancel()
+		srv.Close()
+		h.Close()
+		_ = tsStore.Close()
+		_ = coreStore.Close()
+		if err := syscall.Exec(execPath, os.Args, os.Environ()); err != nil {
+			log.Printf("in-place exec failed (%v), exiting for service manager restart", err)
+			os.Exit(0)
+		}
+	}
 }

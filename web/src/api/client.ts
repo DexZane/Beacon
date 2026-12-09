@@ -260,6 +260,12 @@ export function fetchLatestRelease(refresh = false): Promise<LatestReleaseInfo> 
   return apiFetch<LatestReleaseInfo>(`/api/v1/system/latest-release${qs}`);
 }
 
+export function upgradeServer(): Promise<{ version: string; status: string }> {
+  return apiFetch<{ version: string; status: string }>("/api/v1/system/upgrade", {
+    method: "POST",
+  });
+}
+
 export function fetchInstallScript(input: {
   server_url?: string;
   group: string;

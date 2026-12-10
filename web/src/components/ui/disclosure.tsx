@@ -129,11 +129,17 @@ export function DisclosureContent({
   const { open } = useDisclosure();
   const uniqueId = useId();
 
-  if (!open) return null;
-
   return (
-    <div id={uniqueId} className={cn("animate-beacon-enter overflow-hidden", className)}>
-      {children}
+    <div
+      id={uniqueId}
+      aria-hidden={!open}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity] duration-240 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        open ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
+        className,
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
     </div>
   );
 }

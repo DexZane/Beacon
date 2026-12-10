@@ -548,7 +548,11 @@ func (s *Server) currentActorSession(r *http.Request) (string, string, bool) {
 	if err != nil {
 		return "", "", false
 	}
-	return s.core.ValidateAndTouchSession(ck.Value, sessionTTL)
+	actor, tokenHash, ok := s.core.ValidateAndTouchSession(ck.Value, sessionTTL)
+	if ok {
+		s.core.TouchSessionMeta(tokenHash, s.clientIP(r), r.UserAgent())
+	}
+	return actor, tokenHash, ok
 }
 
 func (s *Server) currentActor(r *http.Request) (string, bool) {
@@ -630,6 +634,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.core.TouchSessionMeta(core.HashToken(sessionToken), s.clientIP(r), r.UserAgent())
 	s.hub.InvalidateSettingsCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))

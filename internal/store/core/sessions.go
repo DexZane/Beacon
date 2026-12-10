@@ -74,6 +74,47 @@ func (s *Store) CreateSessionWithMeta(username, ip, userAgent string, ttl time.D
 	return rawToken, err
 }
 
+// TouchSessionMeta backfills empty IP/User-Agent on legacy or setup sessions and updates last_seen_at (throttled to 5 min).
+func (s *Store) TouchSessionMeta(tokenHash, ip, userAgent string) {
+	if tokenHash == "" {
+		return
+	}
+	ip = strings.TrimSpace(ip)
+	ua := strings.TrimSpace(userAgent)
+	if len(ua) > 256 {
+		ua = ua[:256]
+	}
+
+	var curIP, curUA string
+	var lastSeen int64
+	if err := s.db.QueryRow(
+		`SELECT ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
+		tokenHash,
+	).Scan(&curIP, &curUA, &lastSeen); err != nil {
+		return
+	}
+
+	now := time.Now().Unix()
+	nextIP := curIP
+	if ip != "" {
+		nextIP = ip
+	}
+	nextUA := curUA
+	if ua != "" {
+		nextUA = ua
+	}
+	if nextIP == curIP && nextUA == curUA && now-lastSeen < 300 {
+		return
+	}
+
+	s.writeMu.Lock()
+	_, _ = s.db.Exec(
+		`UPDATE sessions SET ip = ?, user_agent = ?, last_seen_at = ? WHERE token_hash = ?`,
+		nextIP, nextUA, now, tokenHash,
+	)
+	s.writeMu.Unlock()
+}
+
 // ListSessions returns active (non-expired) sessions for username, marking the current session.
 func (s *Store) ListSessions(username, currentTokenHash string) ([]AdminSessionItem, error) {
 	now := time.Now().Unix()

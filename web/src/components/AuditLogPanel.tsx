@@ -213,7 +213,7 @@ export function AuditLogPanel({
         </div>
       </div>
 
-      <div className="divide-y divide-border-subtle">
+      <div className="max-h-[560px] divide-y divide-border-subtle overflow-y-auto beacon-scroll">
         {displayedAudits.length === 0 && (
           <Empty className="py-8">
             <EmptyHeader>

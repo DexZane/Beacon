@@ -499,7 +499,7 @@ export function AlertingView({
             </CardHeader>
 
             {/* Mobile Card List */}
-            <div className="divide-y divide-border md:hidden">
+            <div className="max-h-[480px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
               {rules.length === 0 && (
                 <div className="py-10 text-center text-xs text-muted-foreground">
                   暂无告警规则，请在上方创建阈值规则
@@ -586,10 +586,10 @@ export function AlertingView({
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-surface/60 hover:bg-surface/60">
+            <div className="hidden md:block">
+              <Table containerClassName="max-h-[500px] overflow-auto beacon-scroll">
+                <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
+                  <TableRow className="bg-surface/80 hover:bg-surface/80">
                     <TableHead className="pl-4 text-xs font-medium text-muted-foreground">规则名称</TableHead>
                     <TableHead className="text-xs font-medium text-muted-foreground">触发条件</TableHead>
                     <TableHead className="text-xs font-medium text-muted-foreground">通知渠道</TableHead>

@@ -232,7 +232,7 @@ export function OverviewView({
     () => nodes.filter((n) => (n.price ?? 0) > 0 || (n.expired_at ?? 0) > 0),
     [nodes],
   );
-  const recentEvents = useMemo(() => events.slice(0, 8), [events]);
+  const recentEvents = useMemo(() => events.slice(0, 30), [events]);
 
   const handleRenew = async (node: NodeItem) => {
     if (!onRenewNode || renewingId) return;
@@ -606,7 +606,7 @@ export function OverviewView({
             ) : (
               <>
                 {/* Mobile Compact Node Snapshot Cards */}
-                <div className="divide-y divide-border md:hidden">
+                <div className="max-h-[460px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
                   {searchFilteredNodes.map((n) => {
                     const sp = statusPill(n.status);
                     const ramPct =
@@ -697,15 +697,15 @@ export function OverviewView({
                 </div>
 
                 {/* Desktop Snapshot Table */}
-                <div className="hidden overflow-x-auto md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-surface/60 hover:bg-surface/60">
+                <div className="hidden md:block">
+                <Table containerClassName="max-h-[460px] overflow-auto beacon-scroll">
+                  <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
+                    <TableRow className="bg-surface/80 hover:bg-surface/80">
                       <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
                       <TableHead className="whitespace-nowrap text-xs font-medium">状态</TableHead>
                       <TableHead className="whitespace-nowrap text-xs font-medium">CPU</TableHead>
                       <TableHead className="whitespace-nowrap text-xs font-medium">内存</TableHead>
-                      <TableHead className="whitespace-nowrap text-xs font-medium">实时速率</TableHead>
+                      <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium">实时速率</TableHead>
                       <TableHead className="whitespace-nowrap pr-4 text-xs font-medium">月度流量</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -779,12 +779,16 @@ export function OverviewView({
                               <Progress value={ramPct} variant="ram" className="h-1" />
                             </div>
                           </TableCell>
-                          <TableCell className="whitespace-nowrap py-2.5 font-mono-num text-xs">
-                            <div className="text-foreground">
-                              ↓ {formatBytes(n.live.net_in_bps, true)}
-                            </div>
-                            <div className="text-muted-foreground">
-                              ↑ {formatBytes(n.live.net_out_bps, true)}
+                          <TableCell className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
+                            <div className="ml-auto flex w-[120px] flex-col gap-0.5 rounded-md border border-border-subtle bg-surface/60 px-2 py-1 tabular-nums">
+                              <div className="flex items-center justify-between gap-1.5 text-foreground">
+                                <span className="shrink-0 text-success">↓</span>
+                                <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-1.5 text-muted-foreground">
+                                <span className="shrink-0 text-primary">↑</span>
+                                <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
+                              </div>
                             </div>
                           </TableCell>
                           <TableCell className="py-2.5 pr-4 font-mono-num text-xs">
@@ -851,7 +855,7 @@ export function OverviewView({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="max-h-[420px] space-y-2.5 overflow-y-auto beacon-scroll pr-1">
                 <AnimatePresence initial={false}>
                   {recentEvents.map((ev) => {
                     const isFiring = ev.status === "firing";
@@ -916,7 +920,7 @@ export function OverviewView({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="max-h-[65vh] space-y-4 overflow-y-auto px-5 py-3 text-xs">
+          <div className="max-h-[65vh] space-y-4 overflow-y-auto beacon-scroll px-5 py-3 text-xs">
             {billingSummary.byCurrency.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">分币种月均：</span>

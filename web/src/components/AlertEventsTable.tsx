@@ -38,7 +38,7 @@ export function AlertEventsTable({
       </CardHeader>
 
       {/* Mobile Card List */}
-      <div className="divide-y divide-border md:hidden">
+      <div className="max-h-[520px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
         {events.map((ev) => (
           <div key={ev.id} className="space-y-2 p-3.5 text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -96,9 +96,9 @@ export function AlertEventsTable({
       </div>
 
       {/* Desktop Table */}
-      <div className="hidden overflow-x-auto md:block">
-        <Table>
-        <TableHeader>
+      <div className="hidden md:block">
+        <Table containerClassName="max-h-[540px] overflow-auto beacon-scroll">
+        <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
           <TableRow className="bg-surface hover:bg-surface">
             <TableHead className="pl-4 text-xs text-text-secondary">状态</TableHead>
             <TableHead className="text-xs text-text-secondary">触发规则名</TableHead>

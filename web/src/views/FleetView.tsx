@@ -626,7 +626,7 @@ export function FleetView({
       {/* Node Fleet Table & Mobile Cards */}
       <Card className="m3-outlined-card overflow-hidden py-0">
         {/* Mobile Card List */}
-        <div className="divide-y divide-border md:hidden">
+        <div className="max-h-[68vh] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
           {filteredFleetNodes.length === 0 && (
             <Empty className="py-10">
               <EmptyHeader>
@@ -860,10 +860,10 @@ export function FleetView({
         </div>
 
         {/* Desktop Table */}
-        <div className="hidden overflow-x-auto md:block">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-surface/60 hover:bg-surface/60">
+        <div className="hidden md:block">
+          <Table containerClassName="max-h-[68vh] overflow-auto beacon-scroll">
+            <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
+              <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="w-10 pl-4">
                   <Checkbox
                     checked={
@@ -880,7 +880,7 @@ export function FleetView({
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">分组与标签</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">CPU / 内存</TableHead>
-                <TableHead className="whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
+                <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
                   实时带宽
                 </TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">月度流量</TableHead>
@@ -1074,9 +1074,17 @@ export function FleetView({
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="text-right font-mono-num text-xs">
-                      <div className="text-primary">↑ {formatBytes(n.live.net_out_bps, true)}</div>
-                      <div className="text-success">↓ {formatBytes(n.live.net_in_bps, true)}</div>
+                    <TableCell className="w-[136px] min-w-[136px] max-w-[136px] text-right font-mono-num text-xs">
+                      <div className="ml-auto flex w-[120px] flex-col gap-0.5 rounded-md border border-border-subtle bg-surface/60 px-2 py-1 tabular-nums">
+                        <div className="flex items-center justify-between gap-1.5 text-primary">
+                          <span className="shrink-0 opacity-75">↑</span>
+                          <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1.5 text-success">
+                          <span className="shrink-0 opacity-75">↓</span>
+                          <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell className="min-w-28 font-mono-num text-xs">
                       {unlimited ? (

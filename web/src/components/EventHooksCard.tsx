@@ -436,7 +436,7 @@ export function EventHooksCard() {
                       ) : deliveries.length === 0 ? (
                         <div className="py-3 text-center text-muted-foreground">暂无投递记录</div>
                       ) : (
-                        <div className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-md border border-border-subtle bg-surface/40">
+                        <div className="max-h-56 divide-y divide-border-subtle overflow-y-auto beacon-scroll rounded-md border border-border-subtle bg-surface/40">
                           {deliveries.map((d) => (
                             <div
                               key={d.id}

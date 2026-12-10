@@ -305,7 +305,7 @@ export function ProbesView({
         </CardHeader>
 
         {/* Mobile Card List */}
-        <div className="divide-y divide-border md:hidden">
+        <div className="max-h-[520px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
           {filteredProbes.length === 0 && (
             <div className="py-10 text-center text-xs text-muted-foreground">
               未找到匹配的探测任务
@@ -412,10 +412,10 @@ export function ProbesView({
         </div>
 
         {/* Desktop Table */}
-        <div className="hidden overflow-x-auto md:block">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-surface/60 hover:bg-surface/60">
+        <div className="hidden md:block">
+          <Table containerClassName="max-h-[540px] overflow-auto beacon-scroll">
+            <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
+              <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="whitespace-nowrap pl-4 text-xs font-medium text-muted-foreground">任务名称</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">协议</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">探测目标地址</TableHead>
@@ -621,7 +621,7 @@ export function ProbesView({
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+            <CardContent className="grid max-h-[540px] grid-cols-1 gap-3 overflow-y-auto beacon-scroll p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
               {matrixLoading ? (
                 <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
                   正在加载延迟矩阵...

@@ -483,7 +483,7 @@ export function NodeDetailDrawer({
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">
                           <span>内存占用</span>
-                          <Activity className="size-4 text-accent" />
+                          <Activity className="size-4 text-success" />
                         </div>
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {ramPct.toFixed(1)}%
@@ -563,7 +563,7 @@ export function NodeDetailDrawer({
                           <span className="text-primary">
                             ↑ {formatBytes(node.live.net_out_bps, true)}
                           </span>
-                          <span className="text-accent">
+                          <span className="text-success">
                             ↓ {formatBytes(node.live.net_in_bps, true)}
                           </span>
                         </div>
@@ -673,7 +673,7 @@ export function NodeDetailDrawer({
                               CPU 使用率 (%)
                             </span>
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2 rounded-full bg-accent" />
+                              <span className="size-2 rounded-full bg-success" />
                               内存占用 (%)
                             </span>
                           </div>

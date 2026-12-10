@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Weekly / Monthly Digest Reports**: Added scheduled operational digest generator (`internal/alert/digest.go`) summarizing 7d/30d SLA, top traffic nodes, 30-day renewals, and monthly spend via configured alert channels, with `POST /api/v1/digest/send` manual test push and `DigestReportCard` in `SystemView`.
 - **Three-Network Backhaul Route Detection**: Added `kind == "route"` diagnostic runner (`internal/diag/route.go`) targeting China Telecom / Unicom / Mobile with CN2 GIA, CN2 GT, 163, 9929, 4837, CMIN2, and CMI classification and visual grade badges in `NodeDiagPanel`.
 - **Batch Controlled Ops**: Added concurrent allowlisted batch runner (`POST /api/v1/nodes/batch-ops`, max 8 concurrent workers) and `BatchOpsModal` in `FleetView`.
-- **Pure-SVG Global World Map**: Added lightweight zero-dependency `WorldMapCard` in `OverviewView` plotting nodes by region with hover status summaries and click-to-open node drawer.
+- **High-Precision Offline World Map**: Added lazy-loaded `WorldMapCard` in `OverviewView` built with `world-atlas` (Natural Earth 1:110m TopoJSON), `d3-geo` (Mercator projection), and `topojson-client`, featuring glowing beacon markers, city-level placement, hover status cards, and click-to-open node drawer.
 - **Read-Only Demo Sandbox Mode**: Added `-demo` / `BEACON_DEMO=1` flag (`internal/demo/demo.go`) seeding 6 global simulated nodes with 3-second live telemetry, auto-authenticated read-only console access, `403` mutation guard, and frontend Demo sandbox banner.
 - **E2E Build Smoke Test & CI**: Added `web/e2e/smoke.mjs` and wired frontend unit tests + smoke check into `.github/workflows/ci.yml`.
 

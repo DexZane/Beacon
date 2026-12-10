@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -74,6 +74,189 @@ interface SpatialPublicViewProps {
   onOpenConsole?: () => void;
 }
 
+interface SpatialPublicNodeCardProps {
+  node: NodeItem;
+  uptime?: NodeUptimeSummary;
+  maskIp?: boolean;
+  nowMinute: number;
+  idx: number;
+  onSelectNode: (id: string) => void;
+}
+
+const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
+  node,
+  uptime,
+  maskIp,
+  nowMinute,
+  idx,
+  onSelectNode,
+}: SpatialPublicNodeCardProps) {
+  const ramPct =
+    node.mem_total > 0
+      ? Math.min(100, (node.live.ram_used / node.mem_total) * 100)
+      : 0;
+  const diskPct =
+    node.disk_total > 0
+      ? Math.min(100, (node.live.disk_used / node.disk_total) * 100)
+      : 0;
+  const periodUsed = (node.period_in ?? 0) + (node.period_out ?? 0);
+  const unlimited = node.traffic_limit <= 0;
+  const maskedIp = node.ipv4
+    ? maskIp
+      ? node.ipv4.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)/, "$1.xx.xx.$4")
+      : node.ipv4
+    : "";
+  const isMuted = node.status === "muted" || node.muted_until > nowMinute;
+  const exp = formatExpiry(node.expired_at);
+  const priceText = formatPrice(node.price, node.currency, node.billing_cycle);
+  const gpu = summarizeNodeGPUs(node.live.gpus);
+
+  return (
+    <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24} className="h-full">
+      <button
+        type="button"
+        onClick={() => onSelectNode(node.id)}
+        className="spatial-light-card group flex h-full w-full flex-col justify-between gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/35"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span
+                className={`size-2 shrink-0 rounded-full ${
+                  isMuted
+                    ? "bg-muted-foreground"
+                    : node.status === "online"
+                      ? "beacon-live-dot bg-success text-success"
+                      : node.status === "grace"
+                        ? "bg-warning"
+                        : "bg-error"
+                }`}
+              />
+              <RegionFlag region={node.region} size="sm" />
+              <span className="truncate text-sm font-semibold text-foreground">
+                {node.name}
+              </span>
+            </div>
+            <div className="mt-1 truncate text-xs text-muted-foreground">
+              {node.region || "默认区"} · {node.cpu_cores}核 ·{" "}
+              {formatBytes(node.mem_total)}
+              {maskedIp ? ` · ${maskedIp}` : ""}
+            </div>
+            {(node.tags.length > 0 || priceText || exp.dateStr) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono-num text-xs">
+                {node.tags.slice(0, 3).map((t) => (
+                  <span
+                    key={t}
+                    className="rounded-md bg-surface px-1.5 py-0.5 font-sans text-muted-foreground"
+                  >
+                    #{t}
+                  </span>
+                ))}
+                {priceText && (
+                  <span className="rounded-md bg-success/10 px-1.5 py-0.5 text-success">
+                    {priceText}
+                  </span>
+                )}
+                {exp.dateStr && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 ${
+                      exp.urgent
+                        ? "bg-warning/15 text-warning"
+                        : "bg-surface text-muted-foreground"
+                    }`}
+                  >
+                    {exp.label}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <span className="shrink-0 rounded-full bg-surface px-2.5 py-0.5 font-mono-num text-xs text-muted-foreground">
+            {formatUptime(node.live.uptime)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface/70 p-2.5 font-mono-num text-xs">
+          {([
+            ["CPU", node.live.cpu, Cpu, "text-primary/80"],
+            ["内存", ramPct, MemoryStick, "text-chart-4"],
+            ["磁盘", diskPct, HardDrive, "text-muted-foreground"],
+          ] as const).map(([lbl, val, MetricIcon, iconTone]) => (
+            <div key={lbl} className="space-y-1">
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-sans">
+                  <MetricIcon className={`size-3 shrink-0 ${iconTone}`} />
+                  <span>{lbl}</span>
+                </span>
+                <span className="text-foreground">{Math.round(val)}%</span>
+              </div>
+              <Progress value={Math.min(100, val)} className="h-1" />
+            </div>
+          ))}
+        </div>
+
+        {gpu && (
+          <div className="flex items-center justify-between rounded-xl bg-surface/70 px-3 py-1.5 font-mono-num text-xs">
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              <Microchip className="size-3.5 shrink-0 text-primary" />
+              <span>
+                GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
+                {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
+              </span>
+            </span>
+            <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
+              {gpu.maxTemp.toFixed(0)}°C
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-1.5 rounded-xl border border-border bg-card/65 px-3 py-2 font-mono-num text-xs">
+          {unlimited ? (
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span className="inline-flex items-center gap-1 font-sans">
+                <Network className="size-3 shrink-0 text-warning" />
+                <span>月度流量</span>
+              </span>
+              <span className="font-semibold text-foreground">
+                {formatBytes(periodUsed)} / 不限
+              </span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-sans">
+                  <Network className="size-3 shrink-0 text-warning" />
+                  <span>配额 ({trafficTypeLabel(node.traffic_limit_type)})</span>
+                </span>
+                <span className="font-semibold text-foreground">
+                  {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)}
+                </span>
+              </div>
+              <Progress value={Math.min(100, node.quota_pct)} className="h-1" />
+            </>
+          )}
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowDown className="size-3 text-success" />
+                <span>{formatBytes(node.live.net_in_bps, true)}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowUp className="size-3 text-primary" />
+                <span>{formatBytes(node.live.net_out_bps, true)}</span>
+              </span>
+            </span>
+            <span className="font-sans font-medium text-primary group-hover:underline">
+              详情 →
+            </span>
+          </div>
+        </div>
+        <PublicUptimeBar uptime={uptime} />
+      </button>
+    </BlurFade>
+  );
+});
+
 export function SpatialPublicView({
   site,
   themes = [],
@@ -106,10 +289,11 @@ export function SpatialPublicView({
   }, []);
 
   const externalThemes = useMemo(() => themes.filter((t) => !t.builtin), [themes]);
-  const groups = useMemo(
-    () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))).sort(),
+  const groupsKey = useMemo(
+    () => Array.from(new Set(nodes.map((n) => n.group).filter(Boolean))).sort().join("\0"),
     [nodes],
   );
+  const groups = useMemo(() => (groupsKey ? groupsKey.split("\0") : []), [groupsKey]);
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -153,7 +337,7 @@ export function SpatialPublicView({
 
   const allHealthy = summary.offline === 0 && summary.firing === 0;
   const recentEvents = useMemo(() => events.slice(0, 6), [events]);
-  const nowUnix = Math.floor(Date.now() / 1000);
+  const nowMinute = Math.floor(Date.now() / 60000) * 60;
 
   return (
     <div className="beacon-public-root spatial-light-bg relative min-h-dvh w-full overflow-x-hidden px-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 text-foreground sm:px-6 sm:pb-12 sm:pt-5">
@@ -420,187 +604,17 @@ export function SpatialPublicView({
             </Empty>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {filteredNodes.map((node, idx) => {
-                const ramPct =
-                  node.mem_total > 0
-                    ? Math.min(100, (node.live.ram_used / node.mem_total) * 100)
-                    : 0;
-                const diskPct =
-                  node.disk_total > 0
-                    ? Math.min(100, (node.live.disk_used / node.disk_total) * 100)
-                    : 0;
-                const periodUsed = (node.period_in ?? 0) + (node.period_out ?? 0);
-                const unlimited = node.traffic_limit <= 0;
-                const maskedIp = node.ipv4
-                  ? site.mask_ip_on_public
-                    ? node.ipv4.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)/, "$1.xx.xx.$4")
-                    : node.ipv4
-                  : "";
-                const isMuted = node.status === "muted" || node.muted_until > nowUnix;
-                const exp = formatExpiry(node.expired_at);
-                const priceText = formatPrice(
-                  node.price,
-                  node.currency,
-                  node.billing_cycle,
-                );
-
-                return (
-                  <BlurFade
-                    key={node.id}
-                    delay={Math.min(idx * 0.03, 0.24)}
-                    duration={0.24}
-                    className="h-full"
-                  >
-                  <button
-                    type="button"
-                    onClick={() => onSelectNode(node.id)}
-                    className="spatial-light-card group flex h-full w-full flex-col justify-between gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/35"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`size-2 shrink-0 rounded-full ${
-                              isMuted
-                                ? "bg-muted-foreground"
-                                : node.status === "online"
-                                  ? "beacon-live-dot bg-success text-success"
-                                  : node.status === "grace"
-                                    ? "bg-warning"
-                                    : "bg-error"
-                            }`}
-                          />
-                          <RegionFlag region={node.region} size="sm" />
-                          <span className="truncate text-sm font-semibold text-foreground">
-                            {node.name}
-                          </span>
-                        </div>
-                        <div className="mt-1 truncate text-xs text-muted-foreground">
-                          {node.region || "默认区"} · {node.cpu_cores}核 ·{" "}
-                          {formatBytes(node.mem_total)}
-                          {maskedIp ? ` · ${maskedIp}` : ""}
-                        </div>
-                        {(node.tags.length > 0 || priceText || exp.dateStr) && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono-num text-xs">
-                            {node.tags.slice(0, 3).map((t) => (
-                              <span
-                                key={t}
-                                className="rounded-md bg-surface px-1.5 py-0.5 font-sans text-muted-foreground"
-                              >
-                                #{t}
-                              </span>
-                            ))}
-                            {priceText && (
-                              <span className="rounded-md bg-success/10 px-1.5 py-0.5 text-success">
-                                {priceText}
-                              </span>
-                            )}
-                            {exp.dateStr && (
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 ${
-                                  exp.urgent
-                                    ? "bg-warning/15 text-warning"
-                                    : "bg-surface text-muted-foreground"
-                                }`}
-                              >
-                                {exp.label}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <span className="shrink-0 rounded-full bg-surface px-2.5 py-0.5 font-mono-num text-xs text-muted-foreground">
-                        {formatUptime(node.live.uptime)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface/70 p-2.5 font-mono-num text-xs">
-                      {([
-                        ["CPU", node.live.cpu, Cpu, "text-primary/80"],
-                        ["内存", ramPct, MemoryStick, "text-chart-4"],
-                        ["磁盘", diskPct, HardDrive, "text-muted-foreground"],
-                      ] as const).map(([lbl, val, MetricIcon, iconTone]) => (
-                        <div key={lbl} className="space-y-1">
-                          <div className="flex items-center justify-between text-muted-foreground">
-                            <span className="inline-flex items-center gap-1 font-sans">
-                              <MetricIcon className={`size-3 shrink-0 ${iconTone}`} />
-                              <span>{lbl}</span>
-                            </span>
-                            <span className="text-foreground">{Math.round(val)}%</span>
-                          </div>
-                          <Progress value={Math.min(100, val)} className="h-1" />
-                        </div>
-                      ))}
-                    </div>
-
-                    {(() => {
-                      const gpu = summarizeNodeGPUs(node.live.gpus);
-                      if (!gpu) return null;
-                      return (
-                        <div className="flex items-center justify-between rounded-xl bg-surface/70 px-3 py-1.5 font-mono-num text-xs">
-                          <span className="inline-flex items-center gap-1 text-muted-foreground">
-                            <Microchip className="size-3.5 shrink-0 text-primary" />
-                            <span>
-                              GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
-                              {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
-                            </span>
-                          </span>
-                          <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
-                            {gpu.maxTemp.toFixed(0)}°C
-                          </span>
-                        </div>
-                      );
-                    })()}
-
-                    <div className="space-y-1.5 rounded-xl border border-border bg-card/65 px-3 py-2 font-mono-num text-xs">
-                      {unlimited ? (
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="inline-flex items-center gap-1 font-sans">
-                            <Network className="size-3 shrink-0 text-warning" />
-                            <span>月度流量</span>
-                          </span>
-                          <span className="font-semibold text-foreground">
-                            {formatBytes(periodUsed)} / 不限
-                          </span>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center justify-between text-muted-foreground">
-                            <span className="inline-flex items-center gap-1 font-sans">
-                              <Network className="size-3 shrink-0 text-warning" />
-                              <span>配额 ({trafficTypeLabel(node.traffic_limit_type)})</span>
-                            </span>
-                            <span className="font-semibold text-foreground">
-                              {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)}
-                            </span>
-                          </div>
-                          <Progress
-                            value={Math.min(100, node.quota_pct)}
-                            className="h-1"
-                          />
-                        </>
-                      )}
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span className="inline-flex items-center gap-2">
-                          <span className="inline-flex items-center gap-0.5">
-                            <ArrowDown className="size-3 text-success" />
-                            <span>{formatBytes(node.live.net_in_bps, true)}</span>
-                          </span>
-                          <span className="inline-flex items-center gap-0.5">
-                            <ArrowUp className="size-3 text-primary" />
-                            <span>{formatBytes(node.live.net_out_bps, true)}</span>
-                          </span>
-                        </span>
-                        <span className="font-sans font-medium text-primary group-hover:underline">
-                          详情 →
-                        </span>
-                      </div>
-                    </div>
-                    <PublicUptimeBar uptime={uptimeMap[node.id]} />
-                  </button>
-                  </BlurFade>
-                );
-              })}
+              {filteredNodes.map((node, idx) => (
+                <SpatialPublicNodeCard
+                  key={node.id}
+                  node={node}
+                  uptime={uptimeMap[node.id]}
+                  maskIp={site.mask_ip_on_public}
+                  nowMinute={nowMinute}
+                  idx={idx}
+                  onSelectNode={onSelectNode}
+                />
+              ))}
             </div>
           )}
 

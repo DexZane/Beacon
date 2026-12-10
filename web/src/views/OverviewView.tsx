@@ -18,7 +18,6 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
-import { AnimatePresence } from "motion/react";
 import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
@@ -123,6 +122,11 @@ export function OverviewView({
   const [flyToNodeId, setFlyToNodeId] = useState<string | null>(null);
   const [mapHoveredNodeIds, setMapHoveredNodeIds] = useState<string[]>([]);
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
+  const mapHoveredSet = useMemo(() => new Set(mapHoveredNodeIds), [mapHoveredNodeIds]);
+
+  const handleHoverClusterNodes = useCallback((ids: string[] | null) => {
+    setMapHoveredNodeIds(ids ?? []);
+  }, []);
 
   const handleLocateOnMap = useCallback((nodeId: string) => {
     setFlyToNodeId(null);
@@ -239,6 +243,31 @@ export function OverviewView({
     [nodes],
   );
   const recentEvents = useMemo(() => events.slice(0, 30), [events]);
+  const gpuSummary = useMemo(() => {
+    let totalCards = 0;
+    let gpuNodes = 0;
+    let usedMB = 0;
+    let totalMB = 0;
+    let maxTemp = 0;
+    let idleCards = 0;
+    for (const n of nodes) {
+      const s = summarizeNodeGPUs(n.live.gpus);
+      if (!s || !n.live.gpus) continue;
+      gpuNodes++;
+      totalCards += s.count;
+      usedMB += s.usedMB;
+      totalMB += s.totalMB;
+      if (s.maxTemp > maxTemp) maxTemp = s.maxTemp;
+      for (const g of n.live.gpus) {
+        if (g.mem_total_mb > 0 && g.mem_used_mb / g.mem_total_mb < 0.1) {
+          idleCards++;
+        }
+      }
+    }
+    if (totalCards === 0) return null;
+    const pct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
+    return { totalCards, gpuNodes, usedMB, totalMB, maxTemp, idleCards, pct };
+  }, [nodes]);
 
   const handleRenew = async (node: NodeItem) => {
     if (!onRenewNode || renewingId) return;
@@ -505,52 +534,28 @@ export function OverviewView({
       )}
 
       {/* GPU Cluster Summary Strip (shown only when GPU nodes exist) */}
-      {(() => {
-        let totalCards = 0;
-        let gpuNodes = 0;
-        let usedMB = 0;
-        let totalMB = 0;
-        let maxTemp = 0;
-        let idleCards = 0;
-        for (const n of nodes) {
-          const s = summarizeNodeGPUs(n.live.gpus);
-          if (!s || !n.live.gpus) continue;
-          gpuNodes++;
-          totalCards += s.count;
-          usedMB += s.usedMB;
-          totalMB += s.totalMB;
-          if (s.maxTemp > maxTemp) maxTemp = s.maxTemp;
-          for (const g of n.live.gpus) {
-            if (g.mem_total_mb > 0 && g.mem_used_mb / g.mem_total_mb < 0.1) {
-              idleCards++;
-            }
-          }
-        }
-        if (totalCards === 0) return null;
-        const pct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
-        return (
-          <Card className="m3-outlined-card py-0">
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary" className="inline-flex items-center gap-1 rounded-full bg-primary/10 font-mono-num text-primary">
-                  <Microchip className="size-3.5" />
-                  <span>GPU 算力集群 · {gpuNodes} 台 / {totalCards} 卡</span>
-                </Badge>
-                <span className="font-mono-num text-muted-foreground">
-                  显存已用 <strong className="text-foreground">{(usedMB / 1024).toFixed(1)}</strong> /{" "}
-                  {(totalMB / 1024).toFixed(1)} GB ({pct}%)
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 font-mono-num">
-                <span className="text-success">空闲卡 (&lt;10% 显存): {idleCards} 张</span>
-                <span className={maxTemp >= 80 ? "text-error" : maxTemp >= 65 ? "text-warning" : "text-muted-foreground"}>
-                  集群最高温度: {maxTemp.toFixed(0)}°C
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-        );
-      })()}
+      {gpuSummary && (
+        <Card className="m3-outlined-card py-0">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary" className="inline-flex items-center gap-1 rounded-full bg-primary/10 font-mono-num text-primary">
+                <Microchip className="size-3.5" />
+                <span>GPU 算力集群 · {gpuSummary.gpuNodes} 台 / {gpuSummary.totalCards} 卡</span>
+              </Badge>
+              <span className="font-mono-num text-muted-foreground">
+                显存已用 <strong className="text-foreground">{(gpuSummary.usedMB / 1024).toFixed(1)}</strong> /{" "}
+                {(gpuSummary.totalMB / 1024).toFixed(1)} GB ({gpuSummary.pct}%)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 font-mono-num">
+              <span className="text-success">空闲卡 (&lt;10% 显存): {gpuSummary.idleCards} 张</span>
+              <span className={gpuSummary.maxTemp >= 80 ? "text-error" : gpuSummary.maxTemp >= 65 ? "text-warning" : "text-muted-foreground"}>
+                集群最高温度: {gpuSummary.maxTemp.toFixed(0)}°C
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Global World Map Topology */}
       {nodes.length > 0 && (
@@ -569,7 +574,7 @@ export function OverviewView({
               onSelectNode={onSelectNode}
               highlightedNodeId={hoveredNodeId}
               flyToNodeId={flyToNodeId}
-              onHoverClusterNodes={(ids) => setMapHoveredNodeIds(ids ?? [])}
+              onHoverClusterNodes={handleHoverClusterNodes}
             />
           </Suspense>
         </div>
@@ -625,7 +630,7 @@ export function OverviewView({
                         : 0;
                     const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
                     const unlimited = n.traffic_limit <= 0;
-                    const isMapHighlighted = mapHoveredNodeIds.includes(n.id);
+                    const isMapHighlighted = mapHoveredSet.has(n.id);
 
                     return (
                       <div
@@ -753,7 +758,7 @@ export function OverviewView({
                         key={n.id}
                         node={n}
                         serverVersion={serverVersion}
-                        isMapHighlighted={mapHoveredNodeIds.includes(n.id)}
+                        isMapHighlighted={mapHoveredSet.has(n.id)}
                         onSelect={onSelectNode}
                         onHover={setHoveredNodeId}
                         onLocate={handleLocateOnMap}
@@ -792,49 +797,47 @@ export function OverviewView({
               </div>
             ) : (
               <div className="max-h-[420px] space-y-2.5 overflow-y-auto beacon-scroll pr-1">
-                <AnimatePresence initial={false}>
-                  {recentEvents.map((ev) => {
-                    const isFiring = ev.status === "firing";
-                    return (
-                      <AnimatedListItem key={ev.id}>
-                        <button
-                          type="button"
-                          onClick={() => onSelectNode(ev.node_id)}
-                          className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
-                        >
-                          <span
-                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                              isFiring ? "bg-error" : "bg-success"
-                            }`}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-xs font-semibold text-foreground">
-                                {ev.rule_name}
-                              </span>
-                              <Badge
-                                variant="outline"
-                                className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
-                                  isFiring
-                                    ? "bg-error/10 text-error"
-                                    : "bg-success/10 text-success"
-                                }`}
-                              >
-                                {isFiring ? "告警中" : "已恢复"}
-                              </Badge>
-                            </div>
-                            <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {ev.node_name} · {ev.message}
-                            </div>
-                            <div className="mt-1 font-mono-num text-xs text-text-muted">
-                              {formatDateTime(ev.resolved_at || ev.started_at)}
-                            </div>
+                {recentEvents.map((ev) => {
+                  const isFiring = ev.status === "firing";
+                  return (
+                    <AnimatedListItem key={ev.id}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectNode(ev.node_id)}
+                        className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
+                      >
+                        <span
+                          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                            isFiring ? "bg-error" : "bg-success"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {ev.rule_name}
+                            </span>
+                            <Badge
+                              variant="outline"
+                              className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
+                                isFiring
+                                  ? "bg-error/10 text-error"
+                                  : "bg-success/10 text-success"
+                              }`}
+                            >
+                              {isFiring ? "告警中" : "已恢复"}
+                            </Badge>
                           </div>
-                        </button>
-                      </AnimatedListItem>
-                    );
-                  })}
-                </AnimatePresence>
+                          <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {ev.node_name} · {ev.message}
+                          </div>
+                          <div className="mt-1 font-mono-num text-xs text-text-muted">
+                            {formatDateTime(ev.resolved_at || ev.started_at)}
+                          </div>
+                        </div>
+                      </button>
+                    </AnimatedListItem>
+                  );
+                })}
               </div>
             )}
           </CardContent>

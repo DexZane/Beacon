@@ -1,38 +1,27 @@
-'use client';
-import * as React from 'react';
-import {
-  AnimatePresence,
-  motion,
-  MotionConfig,
-  Transition,
-  Variant,
-  Variants,
-} from 'motion/react';
-import { createContext, useContext, useState, useId, useEffect } from 'react';
-import { cn } from '@/lib/utils';
+import * as React from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
+import { cn } from "@/lib/utils";
 
 export type DisclosureContextType = {
   open: boolean;
   toggle: () => void;
-  variants?: { expanded: Variant; collapsed: Variant };
 };
 
 const DisclosureContext = createContext<DisclosureContextType | undefined>(
-  undefined
+  undefined,
 );
 
 export type DisclosureProviderProps = {
   children: React.ReactNode;
   open: boolean;
   onOpenChange?: (open: boolean) => void;
-  variants?: { expanded: Variant; collapsed: Variant };
+  variants?: unknown;
 };
 
 function DisclosureProvider({
   children,
   open: openProp,
   onOpenChange,
-  variants,
 }: DisclosureProviderProps) {
   const [internalOpenValue, setInternalOpenValue] = useState<boolean>(openProp);
 
@@ -53,7 +42,6 @@ function DisclosureProvider({
       value={{
         open: internalOpenValue,
         toggle,
-        variants,
       }}
     >
       {children}
@@ -64,7 +52,7 @@ function DisclosureProvider({
 function useDisclosure() {
   const context = useContext(DisclosureContext);
   if (!context) {
-    throw new Error('useDisclosure must be used within a DisclosureProvider');
+    throw new Error("useDisclosure must be used within a DisclosureProvider");
   }
   return context;
 }
@@ -74,8 +62,8 @@ export type DisclosureProps = {
   onOpenChange?: (open: boolean) => void;
   children: React.ReactNode;
   className?: string;
-  variants?: { expanded: Variant; collapsed: Variant };
-  transition?: Transition;
+  variants?: unknown;
+  transition?: unknown;
 };
 
 export function Disclosure({
@@ -83,22 +71,15 @@ export function Disclosure({
   onOpenChange,
   children,
   className,
-  transition,
-  variants,
 }: DisclosureProps) {
+  const items = React.Children.toArray(children);
   return (
-    <MotionConfig transition={transition}>
-      <div className={className}>
-        <DisclosureProvider
-          open={openProp}
-          onOpenChange={onOpenChange}
-          variants={variants}
-        >
-          {React.Children.toArray(children)[0]}
-          {React.Children.toArray(children)[1]}
-        </DisclosureProvider>
-      </div>
-    </MotionConfig>
+    <div className={className}>
+      <DisclosureProvider open={openProp} onOpenChange={onOpenChange}>
+        {items[0]}
+        {items[1]}
+      </DisclosureProvider>
+    </div>
   );
 }
 
@@ -121,11 +102,11 @@ export function DisclosureTrigger({
         }>;
         return React.cloneElement(typedChild, {
           onClick: toggle,
-          role: 'button',
-          'aria-expanded': open,
+          role: "button",
+          "aria-expanded": open,
           tabIndex: 0,
           onKeyDown: (e: { key: string; preventDefault: () => void }) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               toggle();
             }
@@ -145,40 +126,14 @@ export function DisclosureContent({
   children: React.ReactNode;
   className?: string;
 }) {
-  const { open, variants } = useDisclosure();
+  const { open } = useDisclosure();
   const uniqueId = useId();
 
-  const BASE_VARIANTS: Variants = {
-    expanded: {
-      height: 'auto',
-      opacity: 1,
-    },
-    collapsed: {
-      height: 0,
-      opacity: 0,
-    },
-  };
-
-  const combinedVariants = {
-    expanded: { ...BASE_VARIANTS.expanded, ...variants?.expanded },
-    collapsed: { ...BASE_VARIANTS.collapsed, ...variants?.collapsed },
-  };
+  if (!open) return null;
 
   return (
-    <div className={cn('overflow-hidden', className)}>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            id={uniqueId}
-            initial='collapsed'
-            animate='expanded'
-            exit='collapsed'
-            variants={combinedVariants}
-          >
-            {children}
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <div id={uniqueId} className={cn("animate-beacon-enter overflow-hidden", className)}>
+      {children}
     </div>
   );
 }

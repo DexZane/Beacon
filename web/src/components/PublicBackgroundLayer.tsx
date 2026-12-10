@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { isSafeLogoUrl } from "../hooks/usePublicBranding";
 import type { SiteSettings } from "../types/contract";
 
@@ -7,7 +7,7 @@ interface PublicBackgroundLayerProps {
   dark: boolean;
 }
 
-export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps) {
+export const PublicBackgroundLayer = memo(function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps) {
   const [reducedMotion, setReducedMotion] = useState(false);
   const [saveData, setSaveData] = useState(false);
   const [mediaError, setMediaError] = useState(false);
@@ -92,4 +92,4 @@ export function PublicBackgroundLayer({ site, dark }: PublicBackgroundLayerProps
       />
     </div>
   );
-}
+});

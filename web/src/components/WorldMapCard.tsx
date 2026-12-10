@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import { ChevronRight, Globe2, MapPin, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { feature } from "topojson-client";
@@ -276,7 +276,26 @@ const MAP_MODEL = (() => {
   return { projection, paths };
 })();
 
-export function WorldMapCard({
+const WorldMapLandmasses = memo(function WorldMapLandmasses({
+  strokeWidth,
+}: {
+  strokeWidth: number;
+}) {
+  return (
+    <g className="fill-slate-300/90 stroke-slate-100/70 dark:fill-[#434a59] dark:stroke-[#1d2330]/60">
+      {MAP_MODEL.paths.map((item) => (
+        <path
+          key={item.id}
+          d={item.d}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+      ))}
+    </g>
+  );
+});
+
+export const WorldMapCard = memo(function WorldMapCard({
   nodes,
   onSelectNode,
   highlightedNodeId = null,
@@ -771,16 +790,7 @@ export function WorldMapCard({
               transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}
             >
               {/* Natural Earth 110m landmasses */}
-              <g className="fill-slate-300/90 stroke-slate-100/70 dark:fill-[#434a59] dark:stroke-[#1d2330]/60">
-                {MAP_MODEL.paths.map((item) => (
-                  <path
-                    key={item.id}
-                    d={item.d}
-                    strokeWidth={0.6 / transform.scale}
-                    strokeLinejoin="round"
-                  />
-                ))}
-              </g>
+              <WorldMapLandmasses strokeWidth={0.6 / transform.scale} />
 
               {/* Glowing Beacon Node Markers (counter-scaled for razor-sharp rendering at any zoom) */}
               {clusters.map((c) => {
@@ -1062,4 +1072,4 @@ export function WorldMapCard({
       </CardContent>
     </Card>
   );
-}
+});

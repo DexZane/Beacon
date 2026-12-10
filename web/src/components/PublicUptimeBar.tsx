@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { AlertTriangle, Info, Megaphone } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -13,7 +13,7 @@ interface PublicAnnouncementBannerProps {
   site: SiteSettings;
 }
 
-export function PublicAnnouncementBanner({ site }: PublicAnnouncementBannerProps) {
+export const PublicAnnouncementBanner = memo(function PublicAnnouncementBanner({ site }: PublicAnnouncementBannerProps) {
   const msg = site.announcement?.trim();
   if (!msg) return null;
 
@@ -38,13 +38,13 @@ export function PublicAnnouncementBanner({ site }: PublicAnnouncementBannerProps
       </AlertDescription>
     </Alert>
   );
-}
+});
 
 interface PublicUptimeBarProps {
   uptime?: NodeUptimeSummary;
 }
 
-export function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
+export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
   const [selectedDay, setSelectedDay] = useState<{
     date: string;
     pct: number;
@@ -119,4 +119,4 @@ export function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
       </TooltipProvider>
     </div>
   );
-}
+});

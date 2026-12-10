@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, Link2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ interface PublicFilterBarProps {
   filteredCount: number;
 }
 
-export function PublicFilterBar({
+export const PublicFilterBar = memo(function PublicFilterBar({
   variant,
   groups,
   selectedGroup,
@@ -28,7 +28,7 @@ export function PublicFilterBar({
 }: PublicFilterBarProps) {
   const [copiedScope, setCopiedScope] = useState(false);
   const isSpatial = variant === "spatial";
-  const allGroups = ["__all__", ...groups];
+  const allGroups = useMemo(() => ["__all__", ...groups], [groups]);
 
   const copyScopedLink = () => {
     if (selectedGroup === "__all__") return;
@@ -170,4 +170,4 @@ export function PublicFilterBar({
       </div>
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -76,6 +76,173 @@ interface MinimalPublicViewProps {
   onOpenConsole?: () => void;
 }
 
+interface MinimalPublicNodeCardProps {
+  node: NodeItem;
+  uptime?: NodeUptimeSummary;
+  idx: number;
+  onSelectNode: (id: string) => void;
+  t: (key: string) => string;
+}
+
+const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
+  node: n,
+  uptime,
+  idx,
+  onSelectNode,
+  t,
+}: MinimalPublicNodeCardProps) {
+  const ramPct =
+    n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
+  const diskPct =
+    n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
+  const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+  const unlimited = n.traffic_limit <= 0;
+  const gpu = summarizeNodeGPUs(n.live.gpus);
+
+  const statusColor =
+    n.status === "online"
+      ? "bg-success text-success"
+      : n.status === "grace"
+        ? "bg-warning text-warning"
+        : n.status === "muted"
+          ? "bg-muted-foreground text-muted-foreground"
+          : "bg-error text-error";
+  const statusLabel =
+    n.status === "online"
+      ? t("public.status.online")
+      : n.status === "grace"
+        ? t("public.status.grace")
+        : n.status === "muted"
+          ? t("public.status.muted")
+          : t("public.status.offline");
+
+  return (
+    <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24}>
+      <Card
+        onClick={() => onSelectNode(n.id)}
+        className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
+      >
+        <CardContent className="space-y-3.5 p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <RegionFlag region={n.region} size="sm" />
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {n.name}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                {n.region || "未知地域"}
+                {n.group ? ` · ${n.group}` : ""}
+                {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
+              </div>
+            </div>
+            <Badge
+              variant="outline"
+              className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-surface/70 px-2.5 py-0.5 text-xs font-medium"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${statusColor}`} />
+              <span>{statusLabel}</span>
+            </Badge>
+          </div>
+
+          {/* CPU / RAM / Disk Precision Inset Strip */}
+          <div className="grid grid-cols-3 gap-2 rounded-md bg-surface/70 p-2.5 font-mono-num text-xs">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <Cpu className="size-3 shrink-0 text-primary/80" />
+                  <span>{t("public.cpu")}</span>
+                </span>
+                <span className="text-foreground">{n.live.cpu.toFixed(0)}%</span>
+              </div>
+              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <MemoryStick className="size-3 shrink-0 text-chart-4" />
+                  <span>{t("public.ram")}</span>
+                </span>
+                <span className="text-foreground">{ramPct.toFixed(0)}%</span>
+              </div>
+              <Progress value={ramPct} variant="ram" className="h-1" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <HardDrive className="size-3 shrink-0 text-warning" />
+                  <span>{t("public.disk")}</span>
+                </span>
+                <span className="text-foreground">{diskPct.toFixed(0)}%</span>
+              </div>
+              <Progress value={diskPct} variant="disk" className="h-1" />
+            </div>
+          </div>
+
+          {gpu && (
+            <div className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]">
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Microchip className="size-3 shrink-0 text-primary" />
+                <span>GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%</span>
+              </span>
+              <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
+                {gpu.maxTemp.toFixed(0)}°C
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between font-mono-num text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowDown className="size-3 text-success" />
+                <span>{formatBytes(n.live.net_in_bps, true)}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowUp className="size-3 text-primary" />
+                <span>{formatBytes(n.live.net_out_bps, true)}</span>
+              </span>
+            </span>
+            <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
+          </div>
+
+          {/* Traffic Quota */}
+          <div className="border-t border-border pt-2.5 font-mono-num text-xs">
+            {unlimited ? (
+              <div className="flex items-center justify-between text-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <Network className="size-3 text-warning" />
+                  <span>{t("public.monthlyTraffic")}</span>
+                </span>
+                <span className="text-foreground">
+                  {formatBytes(periodUsed)} / {t("public.unlimited")}
+                </span>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Network className="size-3 text-warning" />
+                    <span>
+                      {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
+                    </span>
+                  </span>
+                  <span className="text-foreground">
+                    {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} (
+                    {n.quota_pct.toFixed(0)}%)
+                  </span>
+                </div>
+                <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1" />
+              </div>
+            )}
+          </div>
+          <PublicUptimeBar uptime={uptime} />
+        </CardContent>
+      </Card>
+    </BlurFade>
+  );
+});
+
 export function MinimalPublicView({
   site,
   nodes,
@@ -115,13 +282,14 @@ export function MinimalPublicView({
     };
   }, []);
 
-  const groups = useMemo(() => {
+  const groupsKey = useMemo(() => {
     const s = new Set<string>();
     for (const n of nodes) {
       if (n.group) s.add(n.group);
     }
-    return Array.from(s).sort();
+    return Array.from(s).sort().join("\0");
   }, [nodes]);
+  const groups = useMemo(() => (groupsKey ? groupsKey.split("\0") : []), [groupsKey]);
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -163,6 +331,10 @@ export function MinimalPublicView({
 
   const allHealthy = summary.offline === 0 && summary.firing === 0;
   const recentEvents = useMemo(() => events.slice(0, 6), [events]);
+  const activeIncidents = useMemo(
+    () => incidents.filter((i) => i.status !== "resolved"),
+    [incidents],
+  );
 
   const isApple = resolvedDesign === "apple";
   const hasMediaBg = Boolean(site.bg_type && site.bg_type !== "none" && site.bg_url);
@@ -262,11 +434,9 @@ export function MinimalPublicView({
 
       <main className="relative z-10 mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
         <PublicAnnouncementBanner site={site} />
-        {incidents.filter((i) => i.status !== "resolved").length > 0 && (
+        {activeIncidents.length > 0 && (
           <section className="space-y-2">
-            {incidents
-              .filter((i) => i.status !== "resolved")
-              .map((inc) => (
+            {activeIncidents.map((inc) => (
                 <div
                   key={inc.id}
                   className={`rounded-xl border px-4 py-3 text-xs ${
@@ -365,165 +535,16 @@ export function MinimalPublicView({
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredNodes.map((n, idx) => {
-              const ramPct =
-                n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
-              const diskPct =
-                n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
-              const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
-              const unlimited = n.traffic_limit <= 0;
-
-              const statusColor =
-                n.status === "online"
-                  ? "bg-success text-success"
-                  : n.status === "grace"
-                    ? "bg-warning text-warning"
-                    : n.status === "muted"
-                      ? "bg-muted-foreground text-muted-foreground"
-                      : "bg-error text-error";
-              const statusLabel =
-                n.status === "online"
-                  ? t("public.status.online")
-                  : n.status === "grace"
-                    ? t("public.status.grace")
-                    : n.status === "muted"
-                      ? t("public.status.muted")
-                      : t("public.status.offline");
-
-              return (
-                <BlurFade
-                  key={n.id}
-                  delay={Math.min(idx * 0.03, 0.24)}
-                  duration={0.24}
-                >
-                <Card
-                  onClick={() => onSelectNode(n.id)}
-                  className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
-                >
-                  <CardContent className="space-y-3.5 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <RegionFlag region={n.region} size="sm" />
-                          <span className="truncate text-sm font-semibold text-foreground">
-                            {n.name}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {n.region || "未知地域"}
-                          {n.group ? ` · ${n.group}` : ""}
-                          {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
-                        </div>
-                      </div>
-                      <Badge
-                        variant="outline"
-                        className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-surface/70 px-2.5 py-0.5 text-xs font-medium"
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${statusColor}`} />
-                        <span>{statusLabel}</span>
-                      </Badge>
-                    </div>
-
-                    {/* CPU / RAM / Disk Precision Inset Strip */}
-                    <div className="grid grid-cols-3 gap-2 rounded-md bg-surface/70 p-2.5 font-mono-num text-xs">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <Cpu className="size-3 shrink-0 text-primary/80" />
-                            <span>{t("public.cpu")}</span>
-                          </span>
-                          <span className="text-foreground">{n.live.cpu.toFixed(0)}%</span>
-                        </div>
-                        <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <MemoryStick className="size-3 shrink-0 text-chart-4" />
-                            <span>{t("public.ram")}</span>
-                          </span>
-                          <span className="text-foreground">{ramPct.toFixed(0)}%</span>
-                        </div>
-                        <Progress value={ramPct} variant="ram" className="h-1" />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <HardDrive className="size-3 shrink-0 text-warning" />
-                            <span>{t("public.disk")}</span>
-                          </span>
-                          <span className="text-foreground">{diskPct.toFixed(0)}%</span>
-                        </div>
-                        <Progress value={diskPct} variant="disk" className="h-1" />
-                      </div>
-                    </div>
-
-                    {(() => {
-                      const gpu = summarizeNodeGPUs(n.live.gpus);
-                      if (!gpu) return null;
-                      return (
-                        <div className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]">
-                          <span className="inline-flex items-center gap-1 text-muted-foreground">
-                            <Microchip className="size-3 shrink-0 text-primary" />
-                            <span>GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%</span>
-                          </span>
-                          <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
-                            {gpu.maxTemp.toFixed(0)}°C
-                          </span>
-                        </div>
-                      );
-                    })()}
-
-                    <div className="flex items-center justify-between font-mono-num text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-2">
-                        <span className="inline-flex items-center gap-0.5">
-                          <ArrowDown className="size-3 text-success" />
-                          <span>{formatBytes(n.live.net_in_bps, true)}</span>
-                        </span>
-                        <span className="inline-flex items-center gap-0.5">
-                          <ArrowUp className="size-3 text-primary" />
-                          <span>{formatBytes(n.live.net_out_bps, true)}</span>
-                        </span>
-                      </span>
-                      <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
-                    </div>
-
-                    {/* Traffic Quota */}
-                    <div className="border-t border-border pt-2.5 font-mono-num text-xs">
-                      {unlimited ? (
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <Network className="size-3 text-warning" />
-                            <span>{t("public.monthlyTraffic")}</span>
-                          </span>
-                          <span className="text-foreground">
-                            {formatBytes(periodUsed)} / {t("public.unlimited")}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-muted-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <Network className="size-3 text-warning" />
-                              <span>
-                                {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
-                              </span>
-                            </span>
-                            <span className="text-foreground">
-                              {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} (
-                              {n.quota_pct.toFixed(0)}%)
-                            </span>
-                          </div>
-                          <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1" />
-                        </div>
-                      )}
-                    </div>
-                    <PublicUptimeBar uptime={uptimeMap[n.id]} />
-                  </CardContent>
-                </Card>
-                </BlurFade>
-              );
-            })}
+            {filteredNodes.map((n, idx) => (
+              <MinimalPublicNodeCard
+                key={n.id}
+                node={n}
+                uptime={uptimeMap[n.id]}
+                idx={idx}
+                onSelectNode={onSelectNode}
+                t={t}
+              />
+            ))}
           </div>
         )}
 

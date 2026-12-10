@@ -1061,8 +1061,38 @@ html.dark[data-design="apple"] .beacon-scroll::-webkit-scrollbar-thumb:hover {
   background-color: rgba(235, 235, 245, 0.44);
 }
 
+@keyframes beacon-blur-fade {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--bf-x, 0px), var(--bf-y, 6px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.beacon-blur-fade {
+  animation: beacon-blur-fade var(--bf-duration, 240ms) cubic-bezier(0.22, 1, 0.36, 1) var(--bf-delay, 0ms) both;
+}
+
+@keyframes beacon-border-beam {
+  from {
+    offset-distance: var(--beam-start, 0%);
+  }
+  to {
+    offset-distance: var(--beam-end, 100%);
+  }
+}
+
+.beacon-border-beam {
+  animation: beacon-border-beam var(--beam-duration, 6s) linear var(--beam-delay, 0s) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-beacon-enter,
+  .beacon-blur-fade,
+  .beacon-border-beam,
   .beacon-live-dot::after,
   .m3-ripple-wave {
     animation: none !important;

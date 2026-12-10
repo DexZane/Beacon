@@ -1,6 +1,5 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { MotionConfig } from "motion/react";
 import { I18nProvider } from "./i18n";
 import "./index.css";
 import App from "./App";
@@ -19,12 +18,7 @@ try {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <I18nProvider>
-      <MotionConfig
-        reducedMotion="user"
-        transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
-      >
-        <App />
-      </MotionConfig>
+      <App />
     </I18nProvider>
   </StrictMode>,
 );

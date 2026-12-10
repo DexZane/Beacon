@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,12 +48,12 @@ func IsInQuietHours(spec string, now time.Time) bool {
 	if spec == "" {
 		return false
 	}
-	parts := strings.Split(spec, "-")
-	if len(parts) != 2 {
+	startStr, endStr, ok := strings.Cut(spec, "-")
+	if !ok || strings.ContainsRune(endStr, '-') {
 		return false
 	}
-	startMin, ok1 := parseHHMM(parts[0])
-	endMin, ok2 := parseHHMM(parts[1])
+	startMin, ok1 := parseHHMM(startStr)
+	endMin, ok2 := parseHHMM(endStr)
 	if !ok1 || !ok2 || startMin == endMin {
 		return false
 	}
@@ -65,11 +66,13 @@ func IsInQuietHours(spec string, now time.Time) bool {
 
 func parseHHMM(s string) (int, bool) {
 	s = strings.TrimSpace(s)
-	var h, m int
-	if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil {
+	hStr, mStr, ok := strings.Cut(s, ":")
+	if !ok {
 		return 0, false
 	}
-	if h < 0 || h > 23 || m < 0 || m > 59 {
+	h, err1 := strconv.Atoi(strings.TrimSpace(hStr))
+	m, err2 := strconv.Atoi(strings.TrimSpace(mStr))
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
 		return 0, false
 	}
 	return h*60 + m, true
@@ -121,9 +124,9 @@ func (e *Engine) InvalidateRulesCache() {
 func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
 	e.mu.Lock()
 	if e.rulesLoaded {
-		cp := append([]protocol.AlertRule(nil), e.rulesCache...)
+		rules := e.rulesCache
 		e.mu.Unlock()
-		return cp, nil
+		return rules, nil
 	}
 	e.mu.Unlock()
 
@@ -132,7 +135,7 @@ func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
 		return nil, err
 	}
 	e.mu.Lock()
-	e.rulesCache = append([]protocol.AlertRule(nil), rules...)
+	e.rulesCache = rules
 	e.rulesLoaded = true
 	e.mu.Unlock()
 	return rules, nil
@@ -424,7 +427,30 @@ func (e *Engine) EvaluateWithCerts(
 			}
 		}
 	}
+	if len(e.states) > len(rules)*len(nodes)+32 {
+		activeRules := make(map[string]struct{}, len(rules))
+		for _, r := range rules {
+			activeRules[r.ID] = struct{}{}
+		}
+		activeNodes := make(map[string]struct{}, len(nodes))
+		for _, n := range nodes {
+			activeNodes[n.ID] = struct{}{}
+		}
+		for k, st := range e.states {
+			if st.firingEvent == nil && st.pendingSince == 0 {
+				_, rOK := activeRules[k.ruleID]
+				_, nOK := activeNodes[k.nodeID]
+				if !rOK || !nOK {
+					delete(e.states, k)
+				}
+			}
+		}
+	}
 	e.mu.Unlock()
+
+	if len(jobs) == 0 {
+		return
+	}
 
 	// 分组级告警风暴抑制：同一规则 + 同一分组在同一轮同时触发 >= 3 台告警时，合并为 1 条汇总通知
 	type stormKey struct {

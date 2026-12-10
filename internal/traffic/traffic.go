@@ -1,7 +1,6 @@
 package traffic
 
 import (
-	"fmt"
 	"math"
 	"time"
 )
@@ -54,6 +53,21 @@ func daysInMonth(year int, month time.Month, loc *time.Location) int {
 
 // PeriodKey 根据当前时间（保留其时区）与每月重置日计算当前流量账单周期标识（如 "2026-12-01"）。
 // 对 29/30/31 号重置日在小月自动对齐当月最后一天。
+func formatYMD(y, m, d int) string {
+	var buf [10]byte
+	buf[0] = byte('0' + (y/1000)%10)
+	buf[1] = byte('0' + (y/100)%10)
+	buf[2] = byte('0' + (y/10)%10)
+	buf[3] = byte('0' + y%10)
+	buf[4] = '-'
+	buf[5] = byte('0' + (m/10)%10)
+	buf[6] = byte('0' + m%10)
+	buf[7] = '-'
+	buf[8] = byte('0' + (d/10)%10)
+	buf[9] = byte('0' + d%10)
+	return string(buf[:])
+}
+
 func PeriodKey(now time.Time, resetDay int) string {
 	rd := ClampResetDay(resetDay)
 	loc := now.Location()
@@ -62,9 +76,9 @@ func PeriodKey(now time.Time, resetDay int) string {
 	if d < curBoundaryDay {
 		prev := time.Date(y, m, 1, 0, 0, 0, 0, loc).AddDate(0, -1, 0)
 		prevBoundaryDay := min(rd, daysInMonth(prev.Year(), prev.Month(), loc))
-		return fmt.Sprintf("%04d-%02d-%02d", prev.Year(), int(prev.Month()), prevBoundaryDay)
+		return formatYMD(prev.Year(), int(prev.Month()), prevBoundaryDay)
 	}
-	return fmt.Sprintf("%04d-%02d-%02d", y, int(m), curBoundaryDay)
+	return formatYMD(y, int(m), curBoundaryDay)
 }
 
 // Advance 更新节点月度流量账本（无 uptime 信息时回退启发式重启判断）。

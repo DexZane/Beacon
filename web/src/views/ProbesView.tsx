@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -39,8 +39,11 @@ import {
   toggleProbe,
   updateProbe,
 } from "../api/client";
-import { ProbeEditModal } from "../components/ProbeEditModal";
 import { SelectorEditor } from "../components/SelectorEditor";
+
+const ProbeEditModal = lazy(() =>
+  import("../components/ProbeEditModal").then((m) => ({ default: m.ProbeEditModal })),
+);
 import type {
   NodeItem,
   ProbeIPFamily,
@@ -139,6 +142,22 @@ export function ProbesView({
     () => probes.find((p) => p.id === selectedProbeId) ?? probes[0] ?? null,
     [probes, selectedProbeId],
   );
+
+  const probeMatchStats = useMemo(() => {
+    const map = new Map<string, { matchedCount: number; syncedCount: number }>();
+    for (const p of probes) {
+      let matchedCount = 0;
+      let syncedCount = 0;
+      for (const n of nodes) {
+        if (matchesSelector(n, p.selector)) {
+          matchedCount++;
+          if (n.synced_version >= n.config_version) syncedCount++;
+        }
+      }
+      map.set(p.id, { matchedCount, syncedCount });
+    }
+    return map;
+  }, [probes, nodes]);
 
   const activeProbeMatchedNodes = useMemo(
     () => (activeProbe ? nodes.filter((n) => matchesSelector(n, activeProbe.selector)) : []),
@@ -312,11 +331,9 @@ export function ProbesView({
             </div>
           )}
           {filteredProbes.map((p) => {
-            const matched = nodes.filter((n) => matchesSelector(n, p.selector));
-            const syncedCount = matched.filter(
-              (n) => n.synced_version >= n.config_version,
-            ).length;
-            const allSynced = matched.length === 0 || syncedCount === matched.length;
+            const stats = probeMatchStats.get(p.id) ?? { matchedCount: 0, syncedCount: 0 };
+            const { matchedCount, syncedCount } = stats;
+            const allSynced = matchedCount === 0 || syncedCount === matchedCount;
             const isSelected = activeProbe?.id === p.id;
             const selectorText =
               [
@@ -403,7 +420,7 @@ export function ProbesView({
                       allSynced ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
                     }`}
                   >
-                    {syncedCount}/{matched.length} {allSynced ? "已同步" : "待下发"}
+                    {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
                   </Badge>
                 </div>
               </div>
@@ -434,11 +451,9 @@ export function ProbesView({
                 </TableRow>
               )}
               {filteredProbes.map((p) => {
-                const matched = nodes.filter((n) => matchesSelector(n, p.selector));
-                const syncedCount = matched.filter(
-                  (n) => n.synced_version >= n.config_version,
-                ).length;
-                const allSynced = matched.length === 0 || syncedCount === matched.length;
+                const stats = probeMatchStats.get(p.id) ?? { matchedCount: 0, syncedCount: 0 };
+                const { matchedCount, syncedCount } = stats;
+                const allSynced = matchedCount === 0 || syncedCount === matchedCount;
                 const isSelected = activeProbe?.id === p.id;
                 const selectorText =
                   [
@@ -514,7 +529,7 @@ export function ProbesView({
                             : "bg-warning/10 text-warning"
                         }`}
                       >
-                        {syncedCount}/{matched.length} {allSynced ? "已同步" : "待下发"}
+                        {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
                       </Badge>
                     </TableCell>
                     <TableCell
@@ -819,12 +834,16 @@ export function ProbesView({
         </DialogContent>
       </Dialog>
 
-      <ProbeEditModal
-        probe={editingProbe}
-        nodes={nodes}
-        onClose={() => setEditingProbe(null)}
-        onSave={handleSaveProbe}
-      />
+      {editingProbe && (
+        <Suspense fallback={null}>
+          <ProbeEditModal
+            probe={editingProbe}
+            nodes={nodes}
+            onClose={() => setEditingProbe(null)}
+            onSave={handleSaveProbe}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(deletingProbe)}

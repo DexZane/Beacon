@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpCircle,
   ArrowUpDown,
@@ -70,14 +70,21 @@ import {
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
-import { NodeDiagPanel } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 import { NodeGpuCard } from "./NodeGpuCard";
-import { NodeOpsPanel } from "./NodeOpsPanel";
 import { NodeServicesCard } from "./NodeServicesCard";
-import { NodeTerminalModal } from "./NodeTerminalModal";
 import { OsIcon } from "./OsIcon";
 import { RegionFlag } from "./RegionFlag";
+
+const NodeDiagPanel = lazy(() =>
+  import("./NodeDiagPanel").then((m) => ({ default: m.NodeDiagPanel })),
+);
+const NodeOpsPanel = lazy(() =>
+  import("./NodeOpsPanel").then((m) => ({ default: m.NodeOpsPanel })),
+);
+const NodeTerminalModal = lazy(() =>
+  import("./NodeTerminalModal").then((m) => ({ default: m.NodeTerminalModal })),
+);
 
 interface NodeDetailDrawerProps {
   node: NodeItem | null;
@@ -1080,15 +1087,26 @@ export function NodeDetailDrawer({
 
                 {!readOnly && (
                   <TabsContent value="diag" className="animate-beacon-enter mt-0 space-y-4">
-                    <NodeDiagPanel
-                      nodeId={node.id}
-                      online={node.status === "online" || node.status === "muted"}
-                      onRun={(req) => runNodeDiag(node.id, req)}
-                    />
-                    <NodeOpsPanel
-                      online={node.status === "online" || node.status === "muted"}
-                      onRun={(req) => runNodeOps(node.id, req)}
-                    />
+                    {tab === "diag" && (
+                      <Suspense
+                        fallback={
+                          <div className="flex items-center justify-center py-10 text-xs text-muted-foreground">
+                            <Loader2 className="mr-2 size-4 animate-spin" />
+                            <span>加载诊断与运维工具...</span>
+                          </div>
+                        }
+                      >
+                        <NodeDiagPanel
+                          nodeId={node.id}
+                          online={node.status === "online" || node.status === "muted"}
+                          onRun={(req) => runNodeDiag(node.id, req)}
+                        />
+                        <NodeOpsPanel
+                          online={node.status === "online" || node.status === "muted"}
+                          onRun={(req) => runNodeOps(node.id, req)}
+                        />
+                      </Suspense>
+                    )}
                   </TabsContent>
                 )}
 
@@ -1189,13 +1207,15 @@ export function NodeDetailDrawer({
       </SheetContent>
     </Sheet>
 
-    {node && !readOnly && (
-      <NodeTerminalModal
-        open={terminalOpen}
-        nodeId={node.id}
-        nodeName={node.name}
-        onOpenChange={setTerminalOpen}
-      />
+    {node && !readOnly && terminalOpen && (
+      <Suspense fallback={null}>
+        <NodeTerminalModal
+          open={terminalOpen}
+          nodeId={node.id}
+          nodeName={node.name}
+          onOpenChange={setTerminalOpen}
+        />
+      </Suspense>
     )}
 
     {node && onDeleteNode && (

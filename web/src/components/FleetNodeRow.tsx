@@ -1,0 +1,324 @@
+import { memo } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpCircle,
+  Cpu,
+  ExternalLink,
+  Eye,
+  GitCompareArrows,
+  MemoryStick,
+  Microchip,
+  MoreHorizontal,
+  Pencil,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Progress } from "@/components/ui/progress";
+import { TableCell, TableRow } from "@/components/ui/table";
+import type { NodeItem } from "../types/contract";
+import {
+  formatBytes,
+  formatClock,
+  formatExpiry,
+  formatPrice,
+  trafficTypeLabel,
+} from "../utils/format";
+import { AgentVersionBadge } from "./AgentVersionBadge";
+import { summarizeNodeGPUs } from "./NodeGpuCard";
+import { OsIcon } from "./OsIcon";
+import { RegionFlag } from "./RegionFlag";
+
+interface FleetNodeRowProps {
+  node: NodeItem;
+  serverVersion: string;
+  nowUnix: number;
+  isChecked: boolean;
+  canCompare: boolean;
+  upgradingBatch: boolean;
+  onToggleCheck: (id: string, checked: boolean) => void;
+  onSelect: (id: string) => void;
+  onEdit: (id: string) => void;
+  onCompare: (ids: string[]) => void;
+  onUpgrade: (ids: string[]) => void;
+}
+
+export const FleetNodeRow = memo(function FleetNodeRow({
+  node: n,
+  serverVersion,
+  nowUnix,
+  isChecked,
+  canCompare,
+  upgradingBatch,
+  onToggleCheck,
+  onSelect,
+  onEdit,
+  onCompare,
+  onUpgrade,
+}: FleetNodeRowProps) {
+  const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
+  const isMuted = n.muted_until > nowUnix;
+  const isSynced = n.synced_version >= n.config_version;
+  const unlimited = n.traffic_limit <= 0;
+  const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+  const exp = formatExpiry(n.expired_at);
+  const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
+  const gpu = summarizeNodeGPUs(n.live.gpus);
+
+  return (
+    <TableRow
+      onClick={() => onSelect(n.id)}
+      className={`cursor-pointer transition-colors ${isChecked ? "bg-primary/5" : "hover:bg-surface/70"}`}
+    >
+      <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
+        <Checkbox
+          checked={isChecked}
+          onCheckedChange={(checked) => onToggleCheck(n.id, Boolean(checked))}
+        />
+      </TableCell>
+      <TableCell>
+        <div className="group text-left">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
+            <RegionFlag region={n.region} size="sm" />
+            <span>{n.name}</span>
+            <AgentVersionBadge
+              agentVersion={n.agent_version}
+              serverVersion={serverVersion}
+              compact
+            />
+            {gpu && (
+              <Badge
+                variant="secondary"
+                className={`rounded-full px-1.5 py-0 font-mono-num text-[10px] ${
+                  gpu.maxTemp >= 80
+                    ? "bg-error/10 text-error"
+                    : gpu.maxTemp >= 65
+                      ? "bg-warning/10 text-warning"
+                      : "bg-primary/10 text-primary"
+                }`}
+              >
+                <Microchip className="mr-0.5 size-3" />
+                {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
+              </Badge>
+            )}
+            <ExternalLink className="size-3 text-muted-foreground group-hover:text-primary" />
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-muted-foreground">
+            <OsIcon os={n.os} size="xs" />
+            <span>
+              {n.ipv4 || "--"} · {n.region || "默认区"}
+              {n.provider ? ` · ${n.provider}` : ""}
+            </span>
+          </div>
+          {(priceText || exp.dateStr) && (
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] 2xl:hidden">
+              {priceText && <span className="text-foreground/80">{priceText}</span>}
+              {exp.dateStr && (
+                <span className={exp.urgent ? "text-warning" : "text-muted-foreground"}>
+                  {exp.label}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="hidden font-mono-num text-xs 2xl:table-cell">
+        {priceText || exp.dateStr ? (
+          <div className="space-y-0.5">
+            {priceText && (
+              <div className="text-foreground">
+                {priceText}
+                {n.auto_renew ? " (自动续费)" : ""}
+              </div>
+            )}
+            {exp.dateStr && (
+              <div className={exp.urgent ? "text-warning" : "text-muted-foreground"}>
+                {exp.dateStr} · {exp.label}
+              </div>
+            )}
+          </div>
+        ) : (
+          <span className="text-muted-foreground">--</span>
+        )}
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-wrap items-center gap-1">
+          <Badge variant="outline" className="rounded-sm bg-card text-xs">
+            {n.group}
+          </Badge>
+          {n.tags.map((t) => (
+            <Badge
+              key={t}
+              variant="secondary"
+              className="rounded-sm bg-surface text-xs font-normal text-muted-foreground"
+            >
+              {t}
+            </Badge>
+          ))}
+        </div>
+      </TableCell>
+      <TableCell>
+        <Badge
+          variant="secondary"
+          className={`rounded-full text-xs ${
+            isMuted
+              ? "bg-surface-dim text-muted-foreground"
+              : n.status === "online"
+                ? "bg-success/10 text-success"
+                : n.status === "grace"
+                  ? "bg-warning/10 text-warning"
+                  : "bg-error/10 text-error"
+          }`}
+        >
+          <span className="mr-1.5 size-1.5 rounded-full bg-current" />
+          {isMuted
+            ? "已静默"
+            : n.status === "online"
+              ? "在线"
+              : n.status === "grace"
+                ? "宽限期"
+                : "离线"}
+        </Badge>
+      </TableCell>
+      <TableCell className="w-[156px] min-w-[156px]">
+        <div className="w-36 space-y-1 font-mono-num text-xs tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
+              <Cpu className="size-3 shrink-0 text-primary/80" />
+              <span>CPU</span>
+            </span>
+            <Progress
+              value={Math.min(100, n.live.cpu)}
+              variant="cpu"
+              className="h-1.5 flex-1 bg-surface-container"
+            />
+            <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
+              <MemoryStick className="size-3 shrink-0 text-chart-4" />
+              <span>MEM</span>
+            </span>
+            <Progress
+              value={Math.min(100, ramPct)}
+              variant="ram"
+              className="h-1.5 flex-1 bg-surface-container"
+            />
+            <span className="w-8 text-right">{Math.round(ramPct)}%</span>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="w-[128px] min-w-[128px] max-w-[128px] text-right font-mono-num text-xs">
+        <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
+          <div className="flex items-center justify-between gap-1.5 text-primary">
+            <ArrowUp className="size-3 shrink-0 opacity-85" />
+            <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-1.5 text-success">
+            <ArrowDown className="size-3 shrink-0 opacity-85" />
+            <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">
+        {unlimited ? (
+          <div className="space-y-0.5">
+            <div className="text-foreground">{formatBytes(periodUsed)}</div>
+            <div className="text-muted-foreground">
+              不限配额 · {n.traffic_reset_day}日重置
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <div className="flex justify-between text-muted-foreground">
+              <span className="text-foreground">{formatBytes(n.quota_used)}</span>
+              <span>{formatBytes(n.traffic_limit)}</span>
+            </div>
+            <Progress
+              value={Math.min(100, n.quota_pct)}
+              variant="traffic"
+              className="h-1.5 bg-surface-container"
+            />
+            <div className="text-muted-foreground">
+              {trafficTypeLabel(n.traffic_limit_type)} · {n.traffic_reset_day}日重置
+            </div>
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="pr-4 text-right" onClick={(e) => e.stopPropagation()}>
+        <div className="inline-flex items-center justify-end gap-1.5">
+          <div className="text-right">
+            <Badge
+              variant="secondary"
+              className={`font-mono-num text-xs ${
+                isMuted
+                  ? "bg-surface-dim text-muted-foreground"
+                  : isSynced
+                    ? "bg-success/10 text-success"
+                    : "bg-warning/10 text-warning"
+              }`}
+            >
+              {isMuted
+                ? "已静默"
+                : isSynced
+                  ? `已同步 v${n.synced_version}`
+                  : `待下发 v${n.config_version}`}
+            </Badge>
+            <div className="mt-0.5 font-mono-num text-xs text-muted-foreground">
+              {formatClock(n.last_seen_at)}
+            </div>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                title="节点操作"
+                className="text-muted-foreground hover:text-primary"
+              >
+                <MoreHorizontal className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40 text-xs">
+              <DropdownMenuItem onClick={() => onSelect(n.id)}>
+                <Eye className="size-3.5" />
+                <span>查看详情</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onEdit(n.id)}>
+                <Pencil className="size-3.5" />
+                <span>编辑配置</span>
+              </DropdownMenuItem>
+              {canCompare && (
+                <DropdownMenuItem onClick={() => onCompare([n.id])}>
+                  <GitCompareArrows className="size-3.5" />
+                  <span>多节点对比</span>
+                </DropdownMenuItem>
+              )}
+              {(n.status === "online" || n.status === "muted") && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={upgradingBatch}
+                    onClick={() => onUpgrade([n.id])}
+                  >
+                    <ArrowUpCircle className="size-3.5" />
+                    <span>升级探针</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+});

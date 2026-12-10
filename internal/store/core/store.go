@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -33,16 +34,20 @@ type ChannelRecord struct {
 }
 
 type Store struct {
-	db        *sql.DB
-	dataDir   string
-	writeMu   sync.Mutex
-	secretKey []byte
-	stopCh    chan struct{}
-	wg        sync.WaitGroup
+	db             *sql.DB
+	dataDir        string
+	writeMu        sync.Mutex
+	secretKey      []byte
+	initialized    atomic.Bool
+	settingsMu     sync.RWMutex
+	settingsCache  protocol.SiteSettings
+	settingsLoaded bool
+	stopCh         chan struct{}
+	wg             sync.WaitGroup
 }
 
 func sqliteDSN(dbPath string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)", filepath.ToSlash(dbPath))
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-4000)", filepath.ToSlash(dbPath))
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -103,6 +108,9 @@ func (s *Store) DataDir() string {
 func (s *Store) Close() error {
 	close(s.stopCh)
 	s.wg.Wait()
+	s.writeMu.Lock()
+	_, _ = s.db.Exec(`PRAGMA optimize`)
+	s.writeMu.Unlock()
 	return s.db.Close()
 }
 
@@ -628,11 +636,18 @@ func boolInt(b bool) int {
 // ---------- 初始化引导、认证与注册密钥 ----------
 
 func (s *Store) IsInitialized() (bool, error) {
+	if s.initialized.Load() {
+		return true, nil
+	}
 	var cnt int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM auth_users`).Scan(&cnt); err != nil {
 		return false, err
 	}
-	return cnt > 0, nil
+	if cnt > 0 {
+		s.initialized.Store(true)
+		return true, nil
+	}
+	return false, nil
 }
 
 // SetupInitialSystem 原子执行首次系统初始化：创建管理员账号、保存站点设置、签发随机注册 Token 与会话。
@@ -726,6 +741,11 @@ func (s *Store) SetupInitialSystem(req protocol.SetupRequest, sessionTTL time.Du
 	if err := tx.Commit(); err != nil {
 		return "", "", protocol.SiteSettings{}, err
 	}
+	s.initialized.Store(true)
+	s.settingsMu.Lock()
+	s.settingsCache = cloneSiteSettings(curSite)
+	s.settingsLoaded = true
+	s.settingsMu.Unlock()
 	return sessionToken, enrollToken, curSite, nil
 }
 
@@ -942,7 +962,29 @@ func applyPersonalizationDefaults(cfg *protocol.SiteSettings) {
 	}
 }
 
+func cloneSiteSettings(cfg protocol.SiteSettings) protocol.SiteSettings {
+	if len(cfg.CustomLinks) > 0 {
+		cp := make([]protocol.SiteLink, len(cfg.CustomLinks))
+		copy(cp, cfg.CustomLinks)
+		cfg.CustomLinks = cp
+	}
+	if len(cfg.DigestChannelIDs) > 0 {
+		cp := make([]string, len(cfg.DigestChannelIDs))
+		copy(cp, cfg.DigestChannelIDs)
+		cfg.DigestChannelIDs = cp
+	}
+	return cfg
+}
+
 func (s *Store) GetSettings() (protocol.SiteSettings, error) {
+	s.settingsMu.RLock()
+	if s.settingsLoaded {
+		cfg := cloneSiteSettings(s.settingsCache)
+		s.settingsMu.RUnlock()
+		return cfg, nil
+	}
+	s.settingsMu.RUnlock()
+
 	var raw string
 	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'site'`).Scan(&raw)
 	if err != nil {
@@ -956,21 +998,37 @@ func (s *Store) GetSettings() (protocol.SiteSettings, error) {
 		cfg.ReportIntervalMs = 2000
 	}
 	applyPersonalizationDefaults(&cfg)
+
+	s.settingsMu.Lock()
+	s.settingsCache = cloneSiteSettings(cfg)
+	s.settingsLoaded = true
+	s.settingsMu.Unlock()
 	return cfg, nil
 }
 
 func (s *Store) SaveSettings(cfg protocol.SiteSettings) error {
+	if cfg.ReportIntervalMs < 1000 {
+		cfg.ReportIntervalMs = 2000
+	}
+	applyPersonalizationDefaults(&cfg)
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, err = s.db.Exec(
 		`INSERT INTO settings(key, value) VALUES ('site', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		string(raw),
 	)
-	return err
+	s.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.settingsMu.Lock()
+	s.settingsCache = cloneSiteSettings(cfg)
+	s.settingsLoaded = true
+	s.settingsMu.Unlock()
+	return nil
 }
 
 // ---------- 节点资产与月度流量账本 ----------

@@ -13,13 +13,7 @@ import {
   setupSystem,
 } from "./api/client";
 import type { NodeAssetExportItem } from "./components/BackupExportCard";
-import { CommandPalette } from "./components/CommandPalette";
-import {
-  ConsoleLayout,
-  type Domain,
-  type SurfaceMode,
-} from "./components/ConsoleLayout";
-import { MinimalPublicView } from "./components/MinimalPublicView";
+import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
 import type { NodeItem, NodePatch } from "./types/contract";
 import {
@@ -30,6 +24,16 @@ import {
 import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
+
+const ConsoleLayout = lazy(() =>
+  import("./components/ConsoleLayout").then((m) => ({ default: m.ConsoleLayout })),
+);
+const MinimalPublicView = lazy(() =>
+  import("./components/MinimalPublicView").then((m) => ({ default: m.MinimalPublicView })),
+);
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
 
 const OverviewView = lazy(() =>
   import("./views/OverviewView").then((m) => ({ default: m.OverviewView })),
@@ -455,25 +459,27 @@ export default function App() {
             }
           }}
         />
-        <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        nodes={cp.nodes}
-        designPref={designPref}
-        resolvedDesign={resolvedDesign}
-        dark={dark}
-        onSelectDomain={setDomain}
-        onSelectNode={(id) => setSelectedNodeId(id)}
-        onNavigateSurface={navigateSurface}
-        onCycleDesignPref={cycleDesignPref}
-        onToggleDark={() => setDark((d) => !d)}
-        onOpenCompare={() => {
-          setCompareInitialIds(undefined);
-          setCompareOpen(true);
-        }}
-      />
+        {commandOpen && (
+          <CommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            nodes={cp.nodes}
+            designPref={designPref}
+            resolvedDesign={resolvedDesign}
+            dark={dark}
+            onSelectDomain={setDomain}
+            onSelectNode={(id) => setSelectedNodeId(id)}
+            onNavigateSurface={navigateSurface}
+            onCycleDesignPref={cycleDesignPref}
+            onToggleDark={() => setDark((d) => !d)}
+            onOpenCompare={() => {
+              setCompareInitialIds(undefined);
+              setCompareOpen(true);
+            }}
+          />
+        )}
 
-      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </Suspense>
     );
   }
@@ -488,60 +494,68 @@ export default function App() {
     return (
       <>
         {demoBanner}
-        <MinimalPublicView
-          site={cp.site}
-          themes={cp.themes}
-          nodes={cp.nodes}
-          events={cp.events}
-          dark={dark}
-          designPref={designPref}
-          resolvedDesign={resolvedDesign}
-          browserLabel={browserInfo.label}
-          onCycleDesignPref={cycleDesignPref}
-          selectedGroup={publicGroup}
-          onSelectGroup={setPublicGroup}
-          searchQuery={publicSearch}
-          onSearchChange={setPublicSearch}
-          onToggleDark={() => setDark((d) => !d)}
-          onSwitchViewMode={handlePublicViewSwitch}
-          onSelectNode={setSelectedNodeId}
-          onOpenConsole={() => navigateSurface("console")}
-        />
         <Suspense fallback={null}>
-          <NodeDetailDrawer
-            node={selectedNode}
+          <MinimalPublicView
+            site={cp.site}
+            themes={cp.themes}
             nodes={cp.nodes}
-            probes={cp.probes}
-            rules={cp.rules}
             events={cp.events}
-            audits={cp.audits}
-            serverVersion={cp.appVer}
-            readOnly
-            maskIp={cp.site.mask_ip_on_public}
-            onClose={() => setSelectedNodeId(null)}
+            dark={dark}
+            designPref={designPref}
+            resolvedDesign={resolvedDesign}
+            browserLabel={browserInfo.label}
+            onCycleDesignPref={cycleDesignPref}
+            selectedGroup={publicGroup}
+            onSelectGroup={setPublicGroup}
+            searchQuery={publicSearch}
+            onSearchChange={setPublicSearch}
+            onToggleDark={() => setDark((d) => !d)}
+            onSwitchViewMode={handlePublicViewSwitch}
             onSelectNode={setSelectedNodeId}
-            onToggleMute={handleToggleMute}
+            onOpenConsole={() => navigateSurface("console")}
           />
         </Suspense>
-        <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        nodes={cp.nodes}
-        designPref={designPref}
-        resolvedDesign={resolvedDesign}
-        dark={dark}
-        onSelectDomain={setDomain}
-        onSelectNode={(id) => setSelectedNodeId(id)}
-        onNavigateSurface={navigateSurface}
-        onCycleDesignPref={cycleDesignPref}
-        onToggleDark={() => setDark((d) => !d)}
-        onOpenCompare={() => {
-          setCompareInitialIds(undefined);
-          setCompareOpen(true);
-        }}
-      />
+        {selectedNode && (
+          <Suspense fallback={null}>
+            <NodeDetailDrawer
+              node={selectedNode}
+              nodes={cp.nodes}
+              probes={cp.probes}
+              rules={cp.rules}
+              events={cp.events}
+              audits={cp.audits}
+              serverVersion={cp.appVer}
+              readOnly
+              maskIp={cp.site.mask_ip_on_public}
+              onClose={() => setSelectedNodeId(null)}
+              onSelectNode={setSelectedNodeId}
+              onToggleMute={handleToggleMute}
+            />
+          </Suspense>
+        )}
+        {commandOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={commandOpen}
+              onOpenChange={setCommandOpen}
+              nodes={cp.nodes}
+              designPref={designPref}
+              resolvedDesign={resolvedDesign}
+              dark={dark}
+              onSelectDomain={setDomain}
+              onSelectNode={(id) => setSelectedNodeId(id)}
+              onNavigateSurface={navigateSurface}
+              onCycleDesignPref={cycleDesignPref}
+              onToggleDark={() => setDark((d) => !d)}
+              onOpenCompare={() => {
+                setCompareInitialIds(undefined);
+                setCompareOpen(true);
+              }}
+            />
+          </Suspense>
+        )}
 
-      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </>
     );
   }
@@ -589,25 +603,27 @@ export default function App() {
           }}
           onBackToPublic={() => navigateSurface("public")}
         />
-        <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        nodes={cp.nodes}
-        designPref={designPref}
-        resolvedDesign={resolvedDesign}
-        dark={dark}
-        onSelectDomain={setDomain}
-        onSelectNode={(id) => setSelectedNodeId(id)}
-        onNavigateSurface={navigateSurface}
-        onCycleDesignPref={cycleDesignPref}
-        onToggleDark={() => setDark((d) => !d)}
-        onOpenCompare={() => {
-          setCompareInitialIds(undefined);
-          setCompareOpen(true);
-        }}
-      />
+        {commandOpen && (
+          <CommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            nodes={cp.nodes}
+            designPref={designPref}
+            resolvedDesign={resolvedDesign}
+            dark={dark}
+            onSelectDomain={setDomain}
+            onSelectNode={(id) => setSelectedNodeId(id)}
+            onNavigateSurface={navigateSurface}
+            onCycleDesignPref={cycleDesignPref}
+            onToggleDark={() => setDark((d) => !d)}
+            onOpenCompare={() => {
+              setCompareInitialIds(undefined);
+              setCompareOpen(true);
+            }}
+          />
+        )}
 
-      <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+        <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
       </Suspense>
     );
   }
@@ -615,6 +631,7 @@ export default function App() {
   return (
     <>
       {demoBanner}
+      <Suspense fallback={null}>
       <ConsoleLayout
         site={cp.site}
         domain={domain}
@@ -754,64 +771,75 @@ export default function App() {
         </TransitionPanel>
         </Suspense>
       </ConsoleLayout>
+      </Suspense>
 
-      <Suspense fallback={null}>
-        <NodeDetailDrawer
-          node={selectedNode}
-          nodes={cp.nodes}
-          probes={cp.probes}
-          rules={cp.rules}
-          events={cp.events}
-          audits={cp.audits}
-          serverVersion={cp.appVer}
-          onClose={() => setSelectedNodeId(null)}
-          onSelectNode={setSelectedNodeId}
-          onToggleMute={handleToggleMute}
-          onEditNode={(id) => {
-            setSelectedNodeId(null);
-            setEditingNodeId(id);
-          }}
-          onDeleteNode={handleDeleteNode}
-        />
-      </Suspense>
-      <Suspense fallback={null}>
-        <NodeEditModal
-          node={editingNode}
-          allNodes={cp.nodes}
-          onClose={() => setEditingNodeId(null)}
-          onSave={handleSaveNode}
-          onMigrated={cp.loadPublicData}
-        />
-      </Suspense>
-      <Suspense fallback={null}>
-        <NodeCompareModal
-          open={compareOpen}
-          nodes={cp.nodes}
-          initialNodeIds={compareInitialIds}
-          onClose={() => setCompareOpen(false)}
-        />
-      </Suspense>
-      <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        nodes={cp.nodes}
-        designPref={designPref}
-        resolvedDesign={resolvedDesign}
-        dark={dark}
-        onSelectDomain={setDomain}
-        onSelectNode={(id) => setSelectedNodeId(id)}
-        onNavigateSurface={navigateSurface}
-        onCycleDesignPref={cycleDesignPref}
-        onToggleDark={() => setDark((d) => !d)}
-        onOpenCompare={() => {
-          setCompareInitialIds(undefined);
-          setCompareOpen(true);
-        }}
-        onQuickFilterFleet={(preset) => {
-          setDomain("fleet");
-          setFleetPresetFilter({ ...preset, nonce: Date.now() });
-        }}
-      />
+      {selectedNode && (
+        <Suspense fallback={null}>
+          <NodeDetailDrawer
+            node={selectedNode}
+            nodes={cp.nodes}
+            probes={cp.probes}
+            rules={cp.rules}
+            events={cp.events}
+            audits={cp.audits}
+            serverVersion={cp.appVer}
+            onClose={() => setSelectedNodeId(null)}
+            onSelectNode={setSelectedNodeId}
+            onToggleMute={handleToggleMute}
+            onEditNode={(id) => {
+              setSelectedNodeId(null);
+              setEditingNodeId(id);
+            }}
+            onDeleteNode={handleDeleteNode}
+          />
+        </Suspense>
+      )}
+      {editingNode && (
+        <Suspense fallback={null}>
+          <NodeEditModal
+            node={editingNode}
+            allNodes={cp.nodes}
+            onClose={() => setEditingNodeId(null)}
+            onSave={handleSaveNode}
+            onMigrated={cp.loadPublicData}
+          />
+        </Suspense>
+      )}
+      {compareOpen && (
+        <Suspense fallback={null}>
+          <NodeCompareModal
+            open={compareOpen}
+            nodes={cp.nodes}
+            initialNodeIds={compareInitialIds}
+            onClose={() => setCompareOpen(false)}
+          />
+        </Suspense>
+      )}
+      {commandOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            nodes={cp.nodes}
+            designPref={designPref}
+            resolvedDesign={resolvedDesign}
+            dark={dark}
+            onSelectDomain={setDomain}
+            onSelectNode={(id) => setSelectedNodeId(id)}
+            onNavigateSurface={navigateSurface}
+            onCycleDesignPref={cycleDesignPref}
+            onToggleDark={() => setDark((d) => !d)}
+            onOpenCompare={() => {
+              setCompareInitialIds(undefined);
+              setCompareOpen(true);
+            }}
+            onQuickFilterFleet={(preset) => {
+              setDomain("fleet");
+              setFleetPresetFilter({ ...preset, nonce: Date.now() });
+            }}
+          />
+        </Suspense>
+      )}
 
       <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
     </>

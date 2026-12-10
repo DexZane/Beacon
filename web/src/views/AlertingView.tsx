@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { CheckCircle2, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -41,11 +42,22 @@ import {
   updateAlertRule,
 } from "../api/client";
 import { AlertEventsTable } from "../components/AlertEventsTable";
-import { AlertRuleEditModal } from "../components/AlertRuleEditModal";
-import { EventHooksCard } from "../components/EventHooksCard";
-import { IncidentsCard } from "../components/IncidentsCard";
-import { NotificationChannelsCard } from "../components/NotificationChannelsCard";
 import { SelectorEditor } from "../components/SelectorEditor";
+
+const AlertRuleEditModal = lazy(() =>
+  import("../components/AlertRuleEditModal").then((m) => ({ default: m.AlertRuleEditModal })),
+);
+const EventHooksCard = lazy(() =>
+  import("../components/EventHooksCard").then((m) => ({ default: m.EventHooksCard })),
+);
+const IncidentsCard = lazy(() =>
+  import("../components/IncidentsCard").then((m) => ({ default: m.IncidentsCard })),
+);
+const NotificationChannelsCard = lazy(() =>
+  import("../components/NotificationChannelsCard").then((m) => ({
+    default: m.NotificationChannelsCard,
+  })),
+);
 import type {
   AlertEvent,
   AlertMetric,
@@ -128,12 +140,20 @@ export function AlertingView({
     }
   };
 
-  const nowUnix = Math.floor(Date.now() / 1000);
+  const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodes]);
   const firingEvents = useMemo(
     () => events.filter((e) => e.status === "firing"),
     [events],
   );
-  const mutedCount = nodes.filter((n) => n.muted_until > nowUnix).length;
+  const mutedCount = useMemo(
+    () => nodes.filter((n) => n.muted_until > nowUnix).length,
+    [nodes, nowUnix],
+  );
+  const enabledRulesCount = useMemo(() => rules.filter((r) => r.enabled).length, [rules]);
+  const enabledChannelsCount = useMemo(
+    () => channels.filter((c) => c.enabled).length,
+    [channels],
+  );
   const channelMap = useMemo(
     () => new Map(channels.map((c) => [c.id, c.name])),
     [channels],
@@ -360,7 +380,7 @@ export function AlertingView({
             </div>
             <div className="mt-2.5 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-foreground">
-                {rules.filter((r) => r.enabled).length}
+                {enabledRulesCount}
               </span>
               <span className="whitespace-nowrap text-xs text-muted-foreground">/ {rules.length} 条</span>
             </div>
@@ -375,7 +395,7 @@ export function AlertingView({
             </div>
             <div className="mt-2.5 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-success">
-                {channels.filter((c) => c.enabled).length}
+                {enabledChannelsCount}
               </span>
               <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
                 / {channels.length} 启用
@@ -704,18 +724,30 @@ export function AlertingView({
         </TabsContent>
 
         <TabsContent value="channels" className="mt-0">
-          <NotificationChannelsCard
-            channels={channels}
-            onChannelsChange={onChannelsChange}
-          />
+          {activeTab === "channels" && (
+            <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
+              <NotificationChannelsCard
+                channels={channels}
+                onChannelsChange={onChannelsChange}
+              />
+            </Suspense>
+          )}
         </TabsContent>
 
         <TabsContent value="hooks" className="mt-0">
-          <EventHooksCard />
+          {activeTab === "hooks" && (
+            <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
+              <EventHooksCard />
+            </Suspense>
+          )}
         </TabsContent>
 
         <TabsContent value="incidents" className="mt-0">
-          <IncidentsCard />
+          {activeTab === "incidents" && (
+            <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
+              <IncidentsCard />
+            </Suspense>
+          )}
         </TabsContent>
       </Tabs>
 
@@ -904,14 +936,18 @@ export function AlertingView({
         </DialogContent>
       </Dialog>
 
-      <AlertRuleEditModal
-        rule={editingRule}
-        nodes={nodes}
-        probes={probes}
-        channels={channels}
-        onClose={() => setEditingRule(null)}
-        onSave={handleSaveRule}
-      />
+      {editingRule && (
+        <Suspense fallback={null}>
+          <AlertRuleEditModal
+            rule={editingRule}
+            nodes={nodes}
+            probes={probes}
+            channels={channels}
+            onClose={() => setEditingRule(null)}
+            onSave={handleSaveRule}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={Boolean(deletingRule)}

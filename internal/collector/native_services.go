@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"beacon/internal/protocol"
@@ -21,6 +22,10 @@ import (
 var (
 	validServiceNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.@-]+$`)
 	cleanMetricKeyRe   = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
+
+	svcMgrOnce sync.Once
+	svcMgrKind string
+	svcMgrBin  string
 )
 
 // NativeOptions 控制 Agent 原生扩展观测开关（Docker / 系统服务 / 硬件温度）。
@@ -129,19 +134,35 @@ func collectDockerMetrics(ctx context.Context, sockPath string) map[string]proto
 	return parseDockerContainersJSON(body)
 }
 
+func resolveServiceManager() (kind, bin string) {
+	svcMgrOnce.Do(func() {
+		if p, err := exec.LookPath("systemctl"); err == nil {
+			svcMgrKind = "systemd"
+			svcMgrBin = p
+			return
+		}
+		if p, err := exec.LookPath("rc-service"); err == nil {
+			svcMgrKind = "openrc"
+			svcMgrBin = p
+		}
+	})
+	return svcMgrKind, svcMgrBin
+}
+
 func checkServiceActive(ctx context.Context, svc string) (bool, bool) {
+	kind, bin := resolveServiceManager()
+	if kind == "" {
+		return false, false
+	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if bin, err := exec.LookPath("systemctl"); err == nil {
+	if kind == "systemd" {
 		out, err := exec.CommandContext(cctx, bin, "is-active", svc).Output()
 		active := err == nil && strings.TrimSpace(string(out)) == "active"
 		return active, true
 	}
-	if bin, err := exec.LookPath("rc-service"); err == nil {
-		err := exec.CommandContext(cctx, bin, svc, "status").Run()
-		return err == nil, true
-	}
-	return false, false
+	err := exec.CommandContext(cctx, bin, svc, "status").Run()
+	return err == nil, true
 }
 
 func parseThermalRaw(raw string) (float64, bool) {

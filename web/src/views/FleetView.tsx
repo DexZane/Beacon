@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -7,7 +7,6 @@ import {
   BellOff,
   CheckCircle2,
   Cpu,
-  ExternalLink,
   Eye,
   FilterX,
   GitCompareArrows,
@@ -64,18 +63,20 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
-import { BatchOpsModal } from "../components/BatchOpsModal";
+import { FleetNodeRow } from "../components/FleetNodeRow";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
 import {
   formatBytes,
-  formatClock,
   formatExpiry,
   formatPrice,
-  trafficTypeLabel,
 } from "../utils/format";
+
+const BatchOpsModal = lazy(() =>
+  import("../components/BatchOpsModal").then((m) => ({ default: m.BatchOpsModal })),
+);
 
 export type FleetStatusFilter = "__all__" | "online" | "grace" | "offline" | "muted";
 export type FleetSortKey = "default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp";
@@ -234,13 +235,35 @@ export function FleetView({
     }
   };
 
-  const nowUnix = Math.floor(Date.now() / 1000);
-  const onlineCount = nodes.filter(
-    (n) => n.status === "online" || n.status === "muted",
-  ).length;
-  const offlineCount = nodes.filter((n) => n.status === "offline").length;
-  const graceCount = nodes.filter((n) => n.status === "grace").length;
-  const mutedCount = nodes.filter((n) => n.muted_until > nowUnix).length;
+  const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodes]);
+  const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
+  const { onlineCount, offlineCount, graceCount, mutedCount } = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    let grace = 0;
+    let muted = 0;
+    for (const n of nodes) {
+      if (n.status === "online" || n.status === "muted") online++;
+      else if (n.status === "offline") offline++;
+      else if (n.status === "grace") grace++;
+      if (n.muted_until > nowUnix) muted++;
+    }
+    return { onlineCount: online, offlineCount: offline, graceCount: grace, mutedCount: muted };
+  }, [nodes, nowUnix]);
+
+  const handleToggleCheck = useCallback((id: string, checked: boolean) => {
+    setCheckedIds((prev) =>
+      checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id),
+    );
+  }, []);
+
+  const handleRowUpgrade = useCallback(
+    (ids: string[]) => {
+      void handleBatchUpgrade(ids);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes, upgradingBatch],
+  );
 
   const handleRefreshNodes = async () => {
     if (refreshing) return;
@@ -678,7 +701,7 @@ export function FleetView({
           )}
           {filteredFleetNodes.map((n) => {
             const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
-            const isChecked = checkedIds.includes(n.id);
+            const isChecked = checkedSet.has(n.id);
             const isMuted = n.muted_until > nowUnix;
             const isSynced = n.synced_version >= n.config_version;
             const unlimited = n.traffic_limit <= 0;
@@ -969,274 +992,22 @@ export function FleetView({
                   </TableCell>
                 </TableRow>
               )}
-              {filteredFleetNodes.map((n) => {
-                const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
-                const isChecked = checkedIds.includes(n.id);
-                const isMuted = n.muted_until > nowUnix;
-                const isSynced = n.synced_version >= n.config_version;
-                const unlimited = n.traffic_limit <= 0;
-                const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
-                const exp = formatExpiry(n.expired_at);
-                const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
-
-                return (
-                  <TableRow
-                    key={n.id}
-                    onClick={() => onSelectNode(n.id)}
-                    className={`cursor-pointer transition-colors ${isChecked ? "bg-primary/5" : "hover:bg-surface/70"}`}
-                  >
-                    <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        checked={isChecked}
-                        onCheckedChange={(checked) =>
-                          setCheckedIds((prev) =>
-                            checked ? [...prev, n.id] : prev.filter((x) => x !== n.id),
-                          )
-                        }
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="group text-left">
-                        <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
-                          <RegionFlag region={n.region} size="sm" />
-                          <span>{n.name}</span>
-                          <AgentVersionBadge
-                            agentVersion={n.agent_version}
-                            serverVersion={serverVersion}
-                            compact
-                          />
-                          {(() => {
-                            const gpu = summarizeNodeGPUs(n.live.gpus);
-                            if (!gpu) return null;
-                            return (
-                              <Badge
-                                variant="secondary"
-                                className={`rounded-full px-1.5 py-0 font-mono-num text-[10px] ${
-                                  gpu.maxTemp >= 80
-                                    ? "bg-error/10 text-error"
-                                    : gpu.maxTemp >= 65
-                                      ? "bg-warning/10 text-warning"
-                                      : "bg-primary/10 text-primary"
-                                }`}
-                              >
-                                <Microchip className="mr-0.5 size-3" />
-                                {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
-                              </Badge>
-                            );
-                          })()}
-                          <ExternalLink className="size-3 text-muted-foreground group-hover:text-primary" />
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-muted-foreground">
-                          <OsIcon os={n.os} size="xs" />
-                          <span>
-                            {n.ipv4 || "--"} · {n.region || "默认区"}
-                            {n.provider ? ` · ${n.provider}` : ""}
-                          </span>
-                        </div>
-                        {(priceText || exp.dateStr) && (
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] 2xl:hidden">
-                            {priceText && <span className="text-foreground/80">{priceText}</span>}
-                            {exp.dateStr && (
-                              <span className={exp.urgent ? "text-warning" : "text-muted-foreground"}>
-                                {exp.label}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden font-mono-num text-xs 2xl:table-cell">
-                      {priceText || exp.dateStr ? (
-                        <div className="space-y-0.5">
-                          {priceText && (
-                            <div className="text-foreground">
-                              {priceText}
-                              {n.auto_renew ? " (自动续费)" : ""}
-                            </div>
-                          )}
-                          {exp.dateStr && (
-                            <div className={exp.urgent ? "text-warning" : "text-muted-foreground"}>
-                              {exp.dateStr} · {exp.label}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">--</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge variant="outline" className="rounded-sm bg-card text-xs">
-                          {n.group}
-                        </Badge>
-                        {n.tags.map((t) => (
-                          <Badge
-                            key={t}
-                            variant="secondary"
-                            className="rounded-sm bg-surface text-xs font-normal text-muted-foreground"
-                          >
-                            {t}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={`rounded-full text-xs ${
-                          isMuted
-                            ? "bg-surface-dim text-muted-foreground"
-                            : n.status === "online"
-                              ? "bg-success/10 text-success"
-                              : n.status === "grace"
-                                ? "bg-warning/10 text-warning"
-                                : "bg-error/10 text-error"
-                        }`}
-                      >
-                        <span className="mr-1.5 size-1.5 rounded-full bg-current" />
-                        {isMuted
-                          ? "已静默"
-                          : n.status === "online"
-                            ? "在线"
-                            : n.status === "grace"
-                              ? "宽限期"
-                              : "离线"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="w-[156px] min-w-[156px]">
-                      <div className="w-36 space-y-1 font-mono-num text-xs tabular-nums">
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
-                            <Cpu className="size-3 shrink-0 text-primary/80" />
-                            <span>CPU</span>
-                          </span>
-                          <Progress
-                            value={Math.min(100, n.live.cpu)}
-                            variant="cpu"
-                            className="h-1.5 flex-1 bg-surface-container"
-                          />
-                          <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
-                            <MemoryStick className="size-3 shrink-0 text-chart-4" />
-                            <span>MEM</span>
-                          </span>
-                          <Progress
-                            value={Math.min(100, ramPct)}
-                            variant="ram"
-                            className="h-1.5 flex-1 bg-surface-container"
-                          />
-                          <span className="w-8 text-right">{Math.round(ramPct)}%</span>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="w-[128px] min-w-[128px] max-w-[128px] text-right font-mono-num text-xs">
-                      <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
-                        <div className="flex items-center justify-between gap-1.5 text-primary">
-                          <ArrowUp className="size-3 shrink-0 opacity-85" />
-                          <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1.5 text-success">
-                          <ArrowDown className="size-3 shrink-0 opacity-85" />
-                          <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">
-                      {unlimited ? (
-                        <div className="space-y-0.5">
-                          <div className="text-foreground">{formatBytes(periodUsed)}</div>
-                          <div className="text-muted-foreground">
-                            不限配额 · {n.traffic_reset_day}日重置
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-1">
-                          <div className="flex justify-between text-muted-foreground">
-                            <span className="text-foreground">{formatBytes(n.quota_used)}</span>
-                            <span>{formatBytes(n.traffic_limit)}</span>
-                          </div>
-                          <Progress
-                            value={Math.min(100, n.quota_pct)}
-                            variant="traffic"
-                            className="h-1.5 bg-surface-container"
-                          />
-                          <div className="text-muted-foreground">
-                            {trafficTypeLabel(n.traffic_limit_type)} · {n.traffic_reset_day}日重置
-                          </div>
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="pr-4 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <div className="text-right">
-                          <Badge
-                            variant="secondary"
-                            className={`font-mono-num text-xs ${
-                              isMuted
-                                ? "bg-surface-dim text-muted-foreground"
-                                : isSynced
-                                  ? "bg-success/10 text-success"
-                                  : "bg-warning/10 text-warning"
-                            }`}
-                          >
-                            {isMuted
-                              ? "已静默"
-                              : isSynced
-                                ? `已同步 v${n.synced_version}`
-                                : `待下发 v${n.config_version}`}
-                          </Badge>
-                          <div className="mt-0.5 font-mono-num text-xs text-muted-foreground">
-                            {formatClock(n.last_seen_at)}
-                          </div>
-                        </div>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              type="button"
-                              size="icon-xs"
-                              variant="ghost"
-                              title="节点操作"
-                              className="text-muted-foreground hover:text-primary"
-                            >
-                              <MoreHorizontal className="size-3.5" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-40 text-xs">
-                            <DropdownMenuItem onClick={() => onSelectNode(n.id)}>
-                              <Eye className="size-3.5" />
-                              <span>查看详情</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => onEditNode(n.id)}>
-                              <Pencil className="size-3.5" />
-                              <span>编辑配置</span>
-                            </DropdownMenuItem>
-                            {nodes.length >= 2 && (
-                              <DropdownMenuItem onClick={() => onOpenCompare([n.id])}>
-                                <GitCompareArrows className="size-3.5" />
-                                <span>多节点对比</span>
-                              </DropdownMenuItem>
-                            )}
-                            {(n.status === "online" || n.status === "muted") && (
-                              <>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  disabled={upgradingBatch}
-                                  onClick={() => void handleBatchUpgrade([n.id])}
-                                >
-                                  <ArrowUpCircle className="size-3.5" />
-                                  <span>升级探针</span>
-                                </DropdownMenuItem>
-                              </>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+              {filteredFleetNodes.map((n) => (
+                <FleetNodeRow
+                  key={n.id}
+                  node={n}
+                  serverVersion={serverVersion}
+                  nowUnix={nowUnix}
+                  isChecked={checkedSet.has(n.id)}
+                  canCompare={nodes.length >= 2}
+                  upgradingBatch={upgradingBatch}
+                  onToggleCheck={handleToggleCheck}
+                  onSelect={onSelectNode}
+                  onEdit={onEditNode}
+                  onCompare={onOpenCompare}
+                  onUpgrade={handleRowUpgrade}
+                />
+              ))}
             </TableBody>
           </Table>
         </div>
@@ -1260,11 +1031,15 @@ export function FleetView({
         onConfirm={handleBatchApplyMeta}
       />
 
-      <BatchOpsModal
-        open={batchOpsOpen}
-        onOpenChange={setBatchOpsOpen}
-        nodes={nodes.filter((n) => checkedIds.includes(n.id))}
-      />
+      {batchOpsOpen && (
+        <Suspense fallback={null}>
+          <BatchOpsModal
+            open={batchOpsOpen}
+            onOpenChange={setBatchOpsOpen}
+            nodes={nodes.filter((n) => checkedSet.has(n.id))}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -275,7 +276,7 @@ func (s *Server) SetTrustedProxies(cidrs []string) error {
 }
 
 func (s *Server) Handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 全局安全响应头（含兼容内置 SPA、自定义 CSS、外链媒体与 WS/SSE 的 CSP）
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -324,7 +325,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		s.mux.ServeHTTP(w, r)
-	})
+	}))
 }
 
 func isMutatingMethod(m string) bool {
@@ -2341,10 +2342,12 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 			if rel != "" {
 				candidate := filepath.Join(s.webDir, filepath.FromSlash(rel))
 				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					setStaticCacheControl(w, rel)
 					http.ServeFile(w, r, candidate)
 					return
 				}
 			}
+			setStaticCacheControl(w, "index.html")
 			http.ServeFile(w, r, indexPath)
 			return
 		}
@@ -2358,12 +2361,14 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 				stat, statErr := f.Stat()
 				_ = f.Close()
 				if statErr == nil && !stat.IsDir() {
+					setStaticCacheControl(w, rel)
 					serveEmbeddedFile(w, r, s.embeddedWeb, rel)
 					return
 				}
 			}
 		}
 		if _, err := fs.Stat(s.embeddedWeb, "index.html"); err == nil {
+			setStaticCacheControl(w, "index.html")
 			serveEmbeddedFile(w, r, s.embeddedWeb, "index.html")
 			return
 		}
@@ -2371,6 +2376,17 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("Beacon Control Plane API running."))
+}
+
+func setStaticCacheControl(w http.ResponseWriter, rel string) {
+	switch {
+	case strings.HasPrefix(rel, "assets/"):
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	case rel == "" || rel == "index.html":
+		w.Header().Set("Cache-Control", "no-cache")
+	default:
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
 }
 
 func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
@@ -2397,7 +2413,7 @@ func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name 
 		http.Error(w, "read embedded asset failed", http.StatusInternalServerError)
 		return
 	}
-	http.ServeContent(w, r, stat.Name(), stat.ModTime(), strings.NewReader(string(data)))
+	http.ServeContent(w, r, stat.Name(), stat.ModTime(), bytes.NewReader(data))
 }
 
 func queryInt64(r *http.Request, key string, fallback int64) int64 {

@@ -242,13 +242,16 @@ func (d *Dispatcher) deliver(ctx context.Context, rec core.EventHookRecord, even
 			if attempt >= 2 {
 				wait = d.baseBackoff * 4
 			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				lastErr = ctx.Err().Error()
 				attempt = maxAttempts
 			case <-d.stopCh:
+				timer.Stop()
 				attempt = maxAttempts
-			case <-time.After(wait):
+			case <-timer.C:
 			}
 		}
 	}

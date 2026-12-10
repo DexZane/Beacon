@@ -436,13 +436,31 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 				if err := json.Unmarshal(raw, &msg); err != nil {
 					continue
 				}
+				validProbeIDs := make(map[string]struct{}, len(msg.Probes))
+				validCertKeys := make(map[string]struct{}, len(msg.Probes))
+				for _, p := range msg.Probes {
+					validProbeIDs[p.ID] = struct{}{}
+					validCertKeys[p.ID+"|"+p.Target] = struct{}{}
+				}
 				cfgMu.Lock()
 				cfgVer = msg.ConfigVersion
 				if msg.ReportIntervalMs >= 1000 {
 					intervalMs = msg.ReportIntervalMs
 				}
 				activeProbes = msg.Probes
+				for id := range lastProbeRun {
+					if _, ok := validProbeIDs[id]; !ok {
+						delete(lastProbeRun, id)
+					}
+				}
 				cfgMu.Unlock()
+				certCacheMu.Lock()
+				for ck := range certCache {
+					if _, ok := validCertKeys[ck]; !ok {
+						delete(certCache, ck)
+					}
+				}
+				certCacheMu.Unlock()
 				log.Printf("synced config v%d (%d probes, interval=%dms)", msg.ConfigVersion, len(msg.Probes), msg.ReportIntervalMs)
 			case "agent.upgrade":
 				var msg protocol.AgentUpgradeMessage
@@ -531,16 +549,13 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 	}()
 
 	sendReport := func() error {
-		cfgMu.RLock()
-		curVer := cfgVer
-		probesCopy := append([]protocol.AgentProbeSpec(nil), activeProbes...)
-		cfgMu.RUnlock()
-
 		now := time.Now().Unix()
 		live := col.SnapshotContext(ctx)
 
 		var due []protocol.AgentProbeSpec
-		for _, p := range probesCopy {
+		cfgMu.Lock()
+		curVer := cfgVer
+		for _, p := range activeProbes {
 			interval := int64(p.IntervalSec)
 			if interval <= 0 {
 				interval = 60
@@ -550,6 +565,7 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 				due = append(due, p)
 			}
 		}
+		cfgMu.Unlock()
 
 		// 并发执行到期拨测任务，避免单个超时目标阻塞心跳上报
 		probeResults := make([]protocol.AgentProbeResult, len(due))
@@ -612,10 +628,13 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		return err
 	}
 
+	timer := time.NewTimer(time.Duration(intervalMs) * time.Millisecond)
+	defer timer.Stop()
 	for {
 		cfgMu.RLock()
 		curInterval := time.Duration(intervalMs) * time.Millisecond
 		cfgMu.RUnlock()
+		timer.Reset(curInterval)
 
 		select {
 		case <-ctx.Done():
@@ -630,7 +649,7 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 				writeMu.Unlock()
 			}
 			return err
-		case <-time.After(curInterval):
+		case <-timer.C:
 		}
 
 		if err := sendReport(); err != nil {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { DatabaseBackup, Palette, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -12,15 +12,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadSystemBackup, patchSettings } from "../api/client";
-import {
-  BackupExportCard,
-  type NodeAssetExportItem,
-} from "../components/BackupExportCard";
-import { BrandStyleCard } from "../components/BrandStyleCard";
+import type { NodeAssetExportItem } from "../components/BackupExportCard";
 import { DigestReportCard } from "../components/DigestReportCard";
+
+const BackupExportCard = lazy(() =>
+  import("../components/BackupExportCard").then((m) => ({ default: m.BackupExportCard })),
+);
+const BrandStyleCard = lazy(() =>
+  import("../components/BrandStyleCard").then((m) => ({ default: m.BrandStyleCard })),
+);
 import type {
   NodeItem,
   SiteSettings,
@@ -254,29 +258,37 @@ export function SystemView({
         </TabsContent>
 
         <TabsContent value="branding" className="mt-0">
-          <BrandStyleCard
-            site={site}
-            themes={themes}
-            onThemesChange={onThemesChange}
-            onPatchSite={handlePatchSite}
-          />
+          {section === "branding" && (
+            <Suspense fallback={<Skeleton className="h-72 w-full rounded-xl" />}>
+              <BrandStyleCard
+                site={site}
+                themes={themes}
+                onThemesChange={onThemesChange}
+                onPatchSite={handlePatchSite}
+              />
+            </Suspense>
+          )}
         </TabsContent>
 
         <TabsContent value="backup" className="mt-0">
-          <BackupExportCard
-            nodes={nodes}
-            site={site}
-            onPatchSite={handlePatchSite}
-            onDownloadBackup={async () => {
-              try {
-                await downloadSystemBackup();
-                toast.success("数据库在线快照已开始下载");
-              } catch (err) {
-                toast.error(err instanceof Error ? err.message : "下载备份失败");
-              }
-            }}
-            onImportAssets={onImportAssets}
-          />
+          {section === "backup" && (
+            <Suspense fallback={<Skeleton className="h-72 w-full rounded-xl" />}>
+              <BackupExportCard
+                nodes={nodes}
+                site={site}
+                onPatchSite={handlePatchSite}
+                onDownloadBackup={async () => {
+                  try {
+                    await downloadSystemBackup();
+                    toast.success("数据库在线快照已开始下载");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "下载备份失败");
+                  }
+                }}
+                onImportAssets={onImportAssets}
+              />
+            </Suspense>
+          )}
         </TabsContent>
       </Tabs>
     </div>

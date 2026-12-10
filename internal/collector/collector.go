@@ -46,6 +46,11 @@ type nicCounter struct {
 	outBytes uint64
 }
 
+const (
+	diskCacheTTL   = 15 * time.Second
+	nativeCacheTTL = 10 * time.Second
+)
+
 type Collector struct {
 	mu           sync.Mutex
 	rootPath     string
@@ -62,6 +67,14 @@ type Collector struct {
 	lastNICs   map[string]nicCounter
 	lastNetAt  time.Time
 	primedNet  bool
+
+	diskMu       sync.Mutex
+	lastDiskAt   time.Time
+	cachedDisks  []protocol.DiskStat
+	cachedRoot   int64
+	nativeMu     sync.Mutex
+	lastNativeAt time.Time
+	cachedNative map[string]protocol.ExtMetric
 
 	// Injectable hooks for deterministic unit tests.
 	nowFn          func() time.Time
@@ -207,30 +220,24 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		ramUsed = int64(vm.Used)
 	}
 
-	// 4. 真实根分区磁盘已用字节
-	var diskUsed int64
-	if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
-		diskUsed = int64(du.Used)
-	}
-
-	// 5. 真实网卡累计字节、区间实时速率与按网卡明细
+	// 4. 真实网卡累计字节、区间实时速率与按网卡明细
 	netInBps, netOutBps, totalIn, totalOut, nics := c.snapshotNICs(now)
 
-	// 6. 按挂载点磁盘明细
-	disks := c.snapshotDisks()
+	// 5. 根分区与按挂载点磁盘明细（15s 缓存，避免每 2s 遍历全部挂载点并重复 statfs 根分区）
+	diskUsed, disks := c.snapshotDisksCached(now)
 
-	// 7. 真实操作系统运行时长
+	// 6. 真实操作系统运行时长
 	var uptimeSec int64
 	if up, err := host.Uptime(); err == nil {
 		uptimeSec = int64(up)
 	}
 
-	// 8. 自定义扩展指标、原生 GPU 与容器/服务/温度采集
+	// 7. 自定义扩展指标、原生 GPU 与容器/服务/温度采集（原生扩展 10s 节流缓存，避免每 2s fork systemctl/请求 Docker）
 	var ext map[string]protocol.ExtMetric
 	if c.extCollector != nil {
 		ext = c.extCollector.Collect(ctx)
 	}
-	if nativeExt := CollectNativeExt(ctx, c.nativeOpts); len(nativeExt) > 0 {
+	if nativeExt := c.collectNativeExtCached(ctx, now); len(nativeExt) > 0 {
 		if ext == nil {
 			ext = make(map[string]protocol.ExtMetric, len(nativeExt))
 		}
@@ -332,6 +339,60 @@ func (c *Collector) snapshotNICs(now time.Time) (netInBps, netOutBps, totalIn, t
 	c.mu.Unlock()
 
 	return netInBps, netOutBps, totalIn, totalOut, stats
+}
+
+func (c *Collector) snapshotDisksCached(now time.Time) (int64, []protocol.DiskStat) {
+	c.diskMu.Lock()
+	if !c.lastDiskAt.IsZero() && now.Sub(c.lastDiskAt) < diskCacheTTL {
+		rootUsed := c.cachedRoot
+		disks := c.cachedDisks
+		c.diskMu.Unlock()
+		return rootUsed, disks
+	}
+	c.diskMu.Unlock()
+
+	disks := c.snapshotDisks()
+	var rootUsed int64
+	foundRoot := false
+	for _, d := range disks {
+		if d.Mount == c.rootPath {
+			rootUsed = d.Used
+			foundRoot = true
+			break
+		}
+	}
+	if !foundRoot {
+		if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
+			rootUsed = int64(du.Used)
+		}
+	}
+
+	c.diskMu.Lock()
+	c.cachedRoot = rootUsed
+	c.cachedDisks = disks
+	c.lastDiskAt = now
+	c.diskMu.Unlock()
+	return rootUsed, disks
+}
+
+func (c *Collector) collectNativeExtCached(ctx context.Context, now time.Time) map[string]protocol.ExtMetric {
+	if !c.nativeOpts.EnableDocker && len(c.nativeOpts.Services) == 0 && !c.nativeOpts.EnableThermal {
+		return nil
+	}
+	c.nativeMu.Lock()
+	if !c.lastNativeAt.IsZero() && now.Sub(c.lastNativeAt) < nativeCacheTTL {
+		out := c.cachedNative
+		c.nativeMu.Unlock()
+		return out
+	}
+	c.nativeMu.Unlock()
+
+	fresh := CollectNativeExt(ctx, c.nativeOpts)
+	c.nativeMu.Lock()
+	c.cachedNative = fresh
+	c.lastNativeAt = now
+	c.nativeMu.Unlock()
+	return fresh
 }
 
 func (c *Collector) snapshotDisks() []protocol.DiskStat {
@@ -450,15 +511,19 @@ func isLoopbackNIC(name string) bool {
 // isVirtualNIC filters container, bridge, tunnel, and overlay interfaces by default
 // to avoid double-counting traffic alongside the underlying physical NIC.
 // Operators can explicitly opt in any interface via -nic-include.
-func isVirtualNIC(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	prefixes := []string{
+var (
+	virtualNICPrefixes = []string{
 		"docker", "veth", "br-", "cni", "flannel", "cali", "cilium",
 		"virbr", "podman", "kube", "tun", "tap", "wg", "tailscale",
 		"utun", "zt", "dummy", "sit", "ip6tnl", "ifb", "gre", "ip6gre",
 		"vxlan", "weave",
 	}
-	for _, p := range prefixes {
+	virtualMountPrefixes = []string{"/proc", "/sys", "/dev", "/run"}
+)
+
+func isVirtualNIC(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, p := range virtualNICPrefixes {
 		if strings.HasPrefix(n, p) {
 			return true
 		}
@@ -480,7 +545,7 @@ func isPseudoFS(fstype string) bool {
 
 func isVirtualMount(mount string) bool {
 	m := strings.TrimSpace(mount)
-	for _, prefix := range []string{"/proc", "/sys", "/dev", "/run"} {
+	for _, prefix := range virtualMountPrefixes {
 		if m == prefix || strings.HasPrefix(m, prefix+"/") {
 			return true
 		}

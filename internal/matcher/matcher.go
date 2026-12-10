@@ -18,19 +18,40 @@ func Matches(group string, tags []string, sel protocol.SelectorRule) bool {
 		}
 	}
 	if len(sel.Tags) > 0 {
-		tagSet := make(map[string]struct{}, len(tags))
-		for _, t := range tags {
-			tagSet[t] = struct{}{}
-		}
-		ok := false
-		for _, want := range sel.Tags {
-			if _, exists := tagSet[want]; exists {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		if len(tags) == 0 {
 			return false
+		}
+		if len(tags)*len(sel.Tags) <= 64 {
+			ok := false
+			for _, want := range sel.Tags {
+				for _, t := range tags {
+					if t == want {
+						ok = true
+						break
+					}
+				}
+				if ok {
+					break
+				}
+			}
+			if !ok {
+				return false
+			}
+		} else {
+			tagSet := make(map[string]struct{}, len(tags))
+			for _, t := range tags {
+				tagSet[t] = struct{}{}
+			}
+			ok := false
+			for _, want := range sel.Tags {
+				if _, exists := tagSet[want]; exists {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return false
+			}
 		}
 	}
 	return true

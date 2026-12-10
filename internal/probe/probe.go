@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,8 +24,47 @@ import (
 	"beacon/internal/protocol"
 )
 
-var icmpSeq uint32
-var pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
+var (
+	icmpSeq    uint32
+	icmpEchoID = os.Getpid() & 0xffff
+	pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
+	icmpReadBufPool = sync.Pool{
+		New: func() any {
+			buf := make([]byte, 1500)
+			return &buf
+		},
+	}
+
+	httpProbeAuto = newHTTPProbeClient("auto")
+	httpProbeV4   = newHTTPProbeClient("ipv4")
+	httpProbeV6   = newHTTPProbeClient("ipv6")
+)
+
+func newHTTPProbeClient(family string) *http.Client {
+	dialer := &net.Dialer{}
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if family == "ipv4" || family == "ipv6" {
+				network = tcpNetwork(family)
+			}
+			return dialer.DialContext(ctx, network, addr)
+		},
+	}
+	return &http.Client{Transport: tr}
+}
+
+func httpProbeClient(family string) *http.Client {
+	switch family {
+	case "ipv4":
+		return httpProbeV4
+	case "ipv6":
+		return httpProbeV6
+	default:
+		return httpProbeAuto
+	}
+}
 
 func normalizeIPFamily(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -79,18 +119,14 @@ func runHTTP(target, family string, timeout time.Duration) float64 {
 	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
 		target = "https://" + target
 	}
-	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if family == "ipv4" || family == "ipv6" {
-				network = tcpNetwork(family)
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return -1
 	}
-	client := &http.Client{Timeout: timeout, Transport: transport}
 	start := time.Now()
-	resp, err := client.Get(target)
+	resp, err := httpProbeClient(family).Do(req)
 	if err != nil {
 		return -1
 	}
@@ -201,18 +237,17 @@ func pingSocket(ipAddr net.IPAddr, privileged bool, timeout time.Duration) (floa
 	}
 	defer conn.Close()
 
-	token := make([]byte, 16)
-	_, _ = rand.Read(token)
+	var token [16]byte
+	_, _ = rand.Read(token[:])
 	seq := int(atomic.AddUint32(&icmpSeq, 1) & 0xffff)
-	id := os.Getpid() & 0xffff
 
 	wm := icmp.Message{
 		Type: msgType,
 		Code: 0,
 		Body: &icmp.Echo{
-			ID:   id,
+			ID:   icmpEchoID,
 			Seq:  seq,
-			Data: token,
+			Data: token[:],
 		},
 	}
 	wb, err := wm.Marshal(nil)
@@ -231,7 +266,9 @@ func pingSocket(ipAddr net.IPAddr, privileged bool, timeout time.Duration) (floa
 		return -1, true
 	}
 
-	rb := make([]byte, 1500)
+	bufPtr := icmpReadBufPool.Get().(*[]byte)
+	defer icmpReadBufPool.Put(bufPtr)
+	rb := *bufPtr
 	for {
 		n, _, err := conn.ReadFrom(rb)
 		if err != nil {
@@ -248,7 +285,7 @@ func pingSocket(ipAddr net.IPAddr, privileged bool, timeout time.Duration) (floa
 				continue
 			}
 			// 通过随机 payload token 精确匹配本次请求（兼容 udp4 内核重写 Echo ID 的行为）
-			if echo.Seq == seq && bytes.Equal(echo.Data, token) {
+			if echo.Seq == seq && bytes.Equal(echo.Data, token[:]) {
 				return roundMs(time.Since(start)), true
 			}
 		}

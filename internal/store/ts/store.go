@@ -66,7 +66,7 @@ type Store struct {
 }
 
 func sqliteDSN(dbPath string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", filepath.ToSlash(dbPath))
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)", filepath.ToSlash(dbPath))
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -169,6 +169,9 @@ func (s *Store) startBackground() {
 func (s *Store) Close() error {
 	close(s.stopCh)
 	s.wg.Wait()
+	s.writeMu.Lock()
+	_, _ = s.db.Exec(`PRAGMA optimize`)
+	s.writeMu.Unlock()
 	return s.db.Close()
 }
 

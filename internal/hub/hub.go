@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,23 +203,7 @@ func (h *Hub) getNodeCached(nodeID string) (protocol.NodeItem, bool) {
 }
 
 func (h *Hub) getSettingsCached() (protocol.SiteSettings, error) {
-	h.cacheMu.RLock()
-	if h.settingsLoaded {
-		cfg := h.settingsCache
-		h.cacheMu.RUnlock()
-		return cfg, nil
-	}
-	h.cacheMu.RUnlock()
-
-	cfg, err := h.core.GetSettings()
-	if err != nil {
-		return protocol.SiteSettings{}, err
-	}
-	h.cacheMu.Lock()
-	h.settingsCache = cfg
-	h.settingsLoaded = true
-	h.cacheMu.Unlock()
-	return cfg, nil
+	return h.core.GetSettings()
 }
 
 // FlushDirty batch-persists dirty node sync versions, last_seen_at, and traffic ledgers into core.db.
@@ -611,15 +596,14 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		Uptime:      rep.Live.Uptime,
 	})
 
+	var hasCertUpdates bool
 	for _, pr := range rep.ProbeResults {
 		tsVal := pr.TS
 		if tsVal == 0 {
 			tsVal = now
 		}
 		if pr.CertDaysLeft != nil {
-			h.mu.Lock()
-			h.certDays[ts.NodeTaskKey{NodeID: nodeID, TaskID: pr.TaskID}] = *pr.CertDaysLeft
-			h.mu.Unlock()
+			hasCertUpdates = true
 		}
 		h.ts.EnqueueProbe(ts.ProbeRow{
 			NodeID:    nodeID,
@@ -627,6 +611,15 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 			TS:        tsVal,
 			LatencyMs: pr.LatencyMs,
 		})
+	}
+	if hasCertUpdates {
+		h.mu.Lock()
+		for _, pr := range rep.ProbeResults {
+			if pr.CertDaysLeft != nil {
+				h.certDays[ts.NodeTaskKey{NodeID: nodeID, TaskID: pr.TaskID}] = *pr.CertDaysLeft
+			}
+		}
+		h.mu.Unlock()
 	}
 }
 
@@ -896,24 +889,15 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 }
 
 func maskIPv4(ip string) string {
-	if ip == "" {
-		return ""
-	}
-	parts := make([]string, 0, 4)
-	cur := ""
-	for i := 0; i < len(ip); i++ {
-		if ip[i] == '.' {
-			parts = append(parts, cur)
-			cur = ""
-		} else {
-			cur += string(ip[i])
-		}
-	}
-	parts = append(parts, cur)
-	if len(parts) != 4 {
+	if ip == "" || strings.Count(ip, ".") != 3 {
 		return ip
 	}
-	return parts[0] + ".xx.xx." + parts[3]
+	first := strings.IndexByte(ip, '.')
+	last := strings.LastIndexByte(ip, '.')
+	if first <= 0 || last <= first || last >= len(ip)-1 {
+		return ip
+	}
+	return ip[:first] + ".xx.xx." + ip[last+1:]
 }
 
 // ---------- /ws/stream 前端实时订阅（区分公开访客与已认证管理员） ----------
@@ -971,8 +955,29 @@ func (h *Hub) DisconnectOtherStreams(keepSessionHash string) {
 	}
 }
 
+func (h *Hub) hasStreams(requireAuthed bool) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if len(h.streams) == 0 {
+		return false
+	}
+	if !requireAuthed {
+		return true
+	}
+	for c := range h.streams {
+		if c.authed {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {
 	h.mu.RLock()
+	if len(h.streams) == 0 {
+		h.mu.RUnlock()
+		return
+	}
 	clients := make([]*StreamClient, 0, len(h.streams))
 	for c := range h.streams {
 		if requireAuthed && !c.authed {
@@ -991,6 +996,9 @@ func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {
 }
 
 func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
+	if !h.hasStreams(false) {
+		return
+	}
 	patches := make([]protocol.StreamNodePatch, 0, len(nodes))
 	for _, n := range nodes {
 		patches = append(patches, protocol.StreamNodePatch{
@@ -1017,6 +1025,9 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 }
 
 func (h *Hub) BroadcastAlert(ev protocol.AlertEvent) {
+	if !h.hasStreams(false) {
+		return
+	}
 	raw, err := json.Marshal(protocol.StreamMessage{
 		Type:  "alert",
 		Event: &ev,
@@ -1028,6 +1039,9 @@ func (h *Hub) BroadcastAlert(ev protocol.AlertEvent) {
 
 // BroadcastAudit 仅向已登录认证的管理控制台订阅连接广播审计事件，防止向匿名访客泄漏后台操作记录。
 func (h *Hub) BroadcastAudit(item protocol.AuditLogItem) {
+	if !h.hasStreams(true) {
+		return
+	}
 	raw, err := json.Marshal(protocol.StreamMessage{
 		Type: "audit",
 		Item: &item,

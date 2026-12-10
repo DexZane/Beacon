@@ -240,10 +240,10 @@ export function ConsoleLayout({
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
           isApple
             ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100vh-2rem)] rounded-[24px] border border-white/75 dark:border-white/15"
-            : "border-r border-border bg-[var(--md-sys-color-surface-container)]"
+            : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
         } ${sidebarCollapsed ? "w-16" : "w-60"}`}
       >
-        <div className="flex h-12 items-center justify-between border-b border-border px-3">
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-3">
           {!sidebarCollapsed ? (
             <button
               type="button"

@@ -1,5 +1,9 @@
 import { useMemo, useState } from "react";
+import { geoMercator, geoPath } from "d3-geo";
 import { Globe2 } from "lucide-react";
+import { feature } from "topojson-client";
+import type { GeometryCollection, Topology } from "topojson-specification";
+import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import type { NodeItem } from "../types/contract";
@@ -9,64 +13,91 @@ interface WorldMapCardProps {
   onSelectNode?: (nodeId: string) => void;
 }
 
-// Equirectangular projection into a 1000 x 440 SVG viewBox (lon [-180..180], lat [80..-60])
-function project(lat: number, lon: number): [number, number] {
-  const x = ((lon + 180) / 360) * 1000;
-  const y = ((80 - lat) / 140) * 440;
-  return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+interface GeoPoint {
+  code: string;
+  label: string;
+  lat: number;
+  lon: number;
 }
 
+// Primary ISO-2 country / region coordinates
 const REGION_COORDS: Record<string, { label: string; lat: number; lon: number }> = {
-  CN: { label: "中国大陆", lat: 35.8, lon: 104.2 },
-  HK: { label: "中国香港", lat: 22.3, lon: 114.2 },
-  TW: { label: "中国台湾", lat: 25.0, lon: 121.5 },
-  MO: { label: "中国澳门", lat: 22.2, lon: 113.5 },
-  JP: { label: "日本", lat: 35.7, lon: 139.7 },
-  KR: { label: "韩国", lat: 37.5, lon: 127.0 },
-  SG: { label: "新加坡", lat: 1.35, lon: 103.8 },
-  MY: { label: "马来西亚", lat: 3.1, lon: 101.7 },
-  TH: { label: "泰国", lat: 13.7, lon: 100.5 },
-  VN: { label: "越南", lat: 21.0, lon: 105.8 },
-  IN: { label: "印度", lat: 20.6, lon: 78.9 },
-  AU: { label: "澳大利亚", lat: -33.9, lon: 151.2 },
-  US: { label: "美国", lat: 37.5, lon: -118.2 },
-  CA: { label: "加拿大", lat: 43.7, lon: -79.4 },
-  BR: { label: "巴西", lat: -23.5, lon: -46.6 },
-  GB: { label: "英国", lat: 51.5, lon: -0.1 },
-  UK: { label: "英国", lat: 51.5, lon: -0.1 },
-  DE: { label: "德国", lat: 50.1, lon: 8.7 },
-  FR: { label: "法国", lat: 48.9, lon: 2.3 },
-  NL: { label: "荷兰", lat: 52.4, lon: 4.9 },
-  CH: { label: "瑞士", lat: 47.4, lon: 8.5 },
-  SE: { label: "瑞典", lat: 59.3, lon: 18.1 },
-  FI: { label: "芬兰", lat: 60.2, lon: 24.9 },
-  PL: { label: "波兰", lat: 52.2, lon: 21.0 },
-  RU: { label: "俄罗斯", lat: 55.8, lon: 37.6 },
-  TR: { label: "土耳其", lat: 41.0, lon: 29.0 },
-  AE: { label: "阿联酋", lat: 25.2, lon: 55.3 },
-  ZA: { label: "南非", lat: -26.2, lon: 28.0 },
+  CN: { label: "中国大陆", lat: 34.5, lon: 108.9 },
+  HK: { label: "中国香港", lat: 22.32, lon: 114.17 },
+  TW: { label: "中国台湾", lat: 25.03, lon: 121.56 },
+  MO: { label: "中国澳门", lat: 22.2, lon: 113.54 },
+  JP: { label: "日本", lat: 35.68, lon: 139.69 },
+  KR: { label: "韩国", lat: 37.57, lon: 126.98 },
+  SG: { label: "新加坡", lat: 1.35, lon: 103.82 },
+  MY: { label: "马来西亚", lat: 3.14, lon: 101.69 },
+  TH: { label: "泰国", lat: 13.76, lon: 100.5 },
+  VN: { label: "越南", lat: 21.03, lon: 105.85 },
+  PH: { label: "菲律宾", lat: 14.6, lon: 120.98 },
+  ID: { label: "印度尼西亚", lat: -6.2, lon: 106.85 },
+  IN: { label: "印度", lat: 19.08, lon: 72.88 },
+  AU: { label: "澳大利亚", lat: -33.87, lon: 151.21 },
+  NZ: { label: "新西兰", lat: -36.85, lon: 174.76 },
+  US: { label: "美国", lat: 37.34, lon: -121.89 },
+  CA: { label: "加拿大", lat: 43.65, lon: -79.38 },
+  MX: { label: "墨西哥", lat: 19.43, lon: -99.13 },
+  BR: { label: "巴西", lat: -23.55, lon: -46.63 },
+  AR: { label: "阿根廷", lat: -34.6, lon: -58.38 },
+  CL: { label: "智利", lat: -33.45, lon: -70.67 },
+  GB: { label: "英国", lat: 51.51, lon: -0.13 },
+  UK: { label: "英国", lat: 51.51, lon: -0.13 },
+  IE: { label: "爱尔兰", lat: 53.35, lon: -6.26 },
+  DE: { label: "德国", lat: 50.11, lon: 8.68 },
+  FR: { label: "法国", lat: 48.86, lon: 2.35 },
+  NL: { label: "荷兰", lat: 52.37, lon: 4.9 },
+  CH: { label: "瑞士", lat: 47.37, lon: 8.54 },
+  AT: { label: "奥地利", lat: 48.21, lon: 16.37 },
+  IT: { label: "意大利", lat: 45.46, lon: 9.19 },
+  ES: { label: "西班牙", lat: 40.42, lon: -3.7 },
+  SE: { label: "瑞典", lat: 59.33, lon: 18.07 },
+  NO: { label: "挪威", lat: 59.91, lon: 10.75 },
+  FI: { label: "芬兰", lat: 60.17, lon: 24.94 },
+  PL: { label: "波兰", lat: 52.23, lon: 21.01 },
+  RU: { label: "俄罗斯", lat: 55.76, lon: 37.62 },
+  TR: { label: "土耳其", lat: 41.01, lon: 28.98 },
+  AE: { label: "阿联酋", lat: 25.2, lon: 55.27 },
+  ZA: { label: "南非", lat: -26.2, lon: 28.05 },
 };
 
-// Lightweight stylized continent silhouettes (zero external geojson dependency)
-const CONTINENT_PATHS = [
-  // North America
-  "M 55,68 L 120,45 L 210,55 L 295,88 L 285,135 L 245,162 L 212,195 L 185,205 L 145,180 L 118,145 L 82,115 Z",
-  // Greenland
-  "M 318,32 L 385,28 L 408,58 L 368,85 L 325,70 Z",
-  // South America
-  "M 232,222 L 288,236 L 335,282 L 322,340 L 285,392 L 258,388 L 248,322 L 222,265 Z",
-  // Europe
-  "M 455,68 L 535,52 L 598,64 L 610,108 L 575,132 L 520,136 L 478,125 L 452,102 Z",
-  // Africa
-  "M 458,152 L 542,148 L 595,188 L 605,248 L 568,328 L 525,358 L 495,315 L 475,248 L 442,202 Z",
-  // Asia
-  "M 595,62 L 735,48 L 870,66 L 910,115 L 865,165 L 825,212 L 772,226 L 718,218 L 672,188 L 618,152 L 595,115 Z",
-  // Japan / Taiwan / SEA islands
-  "M 868,142 L 892,135 L 896,162 L 872,168 Z",
-  "M 792,238 L 842,244 L 854,262 L 798,260 Z",
-  // Australia
-  "M 798,298 L 892,292 L 920,336 L 895,375 L 822,368 L 792,336 Z",
+// Optional finer city-level hints extracted from node name/region for multi-city countries
+const CITY_HINTS: Array<{ match: RegExp; point: GeoPoint }> = [
+  { match: /\b(lax|los\s*angeles|sjc|san\s*jose|silicon|us-w)\b/i, point: { code: "US-W", label: "美国西岸", lat: 34.05, lon: -118.24 } },
+  { match: /\b(nyc|new\s*york|ewr|iad|ashburn|us-e|miami|mia)\b/i, point: { code: "US-E", label: "美国东岸", lat: 40.71, lon: -74.01 } },
+  { match: /\b(sea|seattle|ord|chicago|dfw|dallas)\b/i, point: { code: "US-C", label: "美国中部", lat: 41.88, lon: -87.63 } },
+  { match: /\b(osa|osaka|kix)\b/i, point: { code: "JP-OSA", label: "日本大阪", lat: 34.69, lon: 135.5 } },
+  { match: /\b(tyo|tokyo|nrt|hnd)\b/i, point: { code: "JP-TYO", label: "日本东京", lat: 35.68, lon: 139.69 } },
+  { match: /\b(sha|shanghai|sh)\b/i, point: { code: "CN-SH", label: "中国上海", lat: 31.23, lon: 121.47 } },
+  { match: /\b(pek|beijing|bj)\b/i, point: { code: "CN-BJ", label: "中国北京", lat: 39.9, lon: 116.41 } },
+  { match: /\b(can|guangzhou|szx|shenzhen|gz)\b/i, point: { code: "CN-GD", label: "中国华南", lat: 23.13, lon: 113.26 } },
+  { match: /\b(fra|frankfurt)\b/i, point: { code: "DE-FRA", label: "德国法兰克福", lat: 50.11, lon: 8.68 } },
+  { match: /\b(lon|london)\b/i, point: { code: "GB-LON", label: "英国伦敦", lat: 51.51, lon: -0.13 } },
 ];
+
+function resolveNodePoint(node: NodeItem): GeoPoint | null {
+  const hintSource = `${node.name || ""} ${node.region || ""}`;
+  for (const h of CITY_HINTS) {
+    if (h.match.test(hintSource)) {
+      return h.point;
+    }
+  }
+  const raw = (node.region || "").trim().toUpperCase().slice(0, 2);
+  if (raw && REGION_COORDS[raw]) {
+    return { code: raw, ...REGION_COORDS[raw] };
+  }
+  return null;
+}
+
+const VIEW_W = 1000;
+const VIEW_H = 500;
+
+interface CountryPathItem {
+  id: string;
+  d: string;
+}
 
 interface RegionCluster {
   code: string;
@@ -78,28 +109,68 @@ interface RegionCluster {
   offlineCount: number;
 }
 
+// Precompute Natural Earth 110m Mercator paths once at module load (excluding Antarctica id "010")
+const MAP_MODEL = (() => {
+  const topology = worldAtlas as unknown as Topology<{
+    countries: GeometryCollection;
+  }>;
+  const countriesFC = feature(topology, topology.objects.countries);
+  const filteredFeatures = countriesFC.features.filter(
+    (f) => String(f.id) !== "010",
+  );
+  const collection = {
+    type: "FeatureCollection" as const,
+    features: filteredFeatures,
+  };
+
+  const projection = geoMercator().fitExtent(
+    [
+      [20, 14],
+      [VIEW_W - 20, VIEW_H - 12],
+    ],
+    collection,
+  );
+  const pathGen = geoPath(projection);
+
+  const paths: CountryPathItem[] = [];
+  for (let i = 0; i < filteredFeatures.length; i++) {
+    const f = filteredFeatures[i];
+    const d = pathGen(f);
+    if (d) {
+      paths.push({ id: String(f.id ?? i), d });
+    }
+  }
+  return { projection, paths };
+})();
+
 export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
 
   const clusters = useMemo<RegionCluster[]>(() => {
-    const map = new Map<string, NodeItem[]>();
+    const map = new Map<string, { point: GeoPoint; nodes: NodeItem[] }>();
     for (const n of nodes) {
-      const raw = (n.region || "").trim().toUpperCase().slice(0, 2);
-      if (!raw || !REGION_COORDS[raw]) continue;
-      const list = map.get(raw) ?? [];
-      list.push(n);
-      map.set(raw, list);
+      const pt = resolveNodePoint(n);
+      if (!pt) continue;
+      const existing = map.get(pt.code);
+      if (existing) {
+        existing.nodes.push(n);
+      } else {
+        map.set(pt.code, { point: pt, nodes: [n] });
+      }
     }
+
     const out: RegionCluster[] = [];
-    for (const [code, list] of map.entries()) {
-      const coord = REGION_COORDS[code];
-      const [x, y] = project(coord.lat, coord.lon);
-      const onlineCount = list.filter((n) => n.status === "online" || n.status === "grace").length;
+    for (const { point, nodes: list } of map.values()) {
+      const projected = MAP_MODEL.projection([point.lon, point.lat]);
+      if (!projected) continue;
+      const onlineCount = list.filter(
+        (n) => n.status === "online" || n.status === "grace" || n.status === "muted",
+      ).length;
       out.push({
-        code,
-        label: coord.label,
-        x,
-        y,
+        code: point.code,
+        label: point.label,
+        x: Math.round(projected[0] * 10) / 10,
+        y: Math.round(projected[1] * 10) / 10,
         nodes: list,
         onlineCount,
         offlineCount: list.length - onlineCount,
@@ -113,122 +184,241 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
   if (clusters.length === 0) return null;
 
   return (
-    <Card className="apple-card border-0 py-4">
-      <CardContent className="space-y-3 px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <Card className="m3-outlined-card overflow-hidden py-0">
+      <CardContent className="p-0">
+        {/* Compact Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <div className="flex items-center gap-2">
             <Globe2 className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">全球节点地理拓扑</h2>
-            <Badge variant="outline" className="font-mono-num text-[11px] text-muted-foreground">
-              {clusters.length} 个区域 · {nodes.length} 台节点
+            <h2 className="text-sm font-semibold text-foreground">全球节点地理分布</h2>
+            <Badge
+              variant="outline"
+              className="rounded-full font-mono-num text-[11px] text-muted-foreground"
+            >
+              {clusters.length} 区域 · {nodes.length} 节点
             </Badge>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-emerald-400" />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]" />
               全在线
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-amber-400" />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
               部分离线
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-rose-400" />
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.75)]" />
               全离线
             </span>
           </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-xl border border-border-subtle bg-surface/40">
+        {/* Cartographic SVG Viewport (Natural Earth 110m Mercator) */}
+        <div className="relative overflow-hidden bg-[#f1f5f9] dark:bg-[#0c1018]">
+          {/* Subtle atmospheric radial glow matching dark cartography aesthetic */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-70 dark:opacity-100"
+            style={{
+              background:
+                "radial-gradient(ellipse 42% 52% at 24% 68%, rgba(59,130,246,0.14), transparent 72%), radial-gradient(ellipse 40% 48% at 68% 64%, rgba(139,92,246,0.10), transparent 72%)",
+            }}
+          />
+
           <svg
-            viewBox="0 0 1000 440"
-            className="h-[220px] w-full select-none sm:h-[260px]"
+            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+            className="relative z-10 block h-[240px] w-full select-none sm:h-[300px] lg:h-[340px]"
             role="img"
             aria-label="全球节点地理分布图"
           >
-            {/* Subtle latitude/longitude grid */}
-            <g stroke="currentColor" strokeOpacity="0.06" strokeWidth="1">
-              {[110, 220, 330].map((gy) => (
-                <line key={gy} x1="0" y1={gy} x2="1000" y2={gy} strokeDasharray="3 5" />
-              ))}
-              {[200, 400, 600, 800].map((gx) => (
-                <line key={gx} x1={gx} y1="0" x2={gx} y2="440" strokeDasharray="3 5" />
+            <defs>
+              {/* Subtle square cartographic grid */}
+              <pattern
+                id="beacon-map-grid"
+                width="48"
+                height="48"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M 48 0 L 0 0 0 48"
+                  fill="none"
+                  className="stroke-slate-400/20 dark:stroke-slate-500/10"
+                  strokeWidth="1"
+                />
+              </pattern>
+
+              {/* Glowing halo gradients for each status */}
+              <radialGradient id="beacon-halo-online">
+                <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.65" />
+                <stop offset="45%" stopColor="#3b82f6" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#3b82f6" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="beacon-halo-partial">
+                <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.65" />
+                <stop offset="45%" stopColor="#f59e0b" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="beacon-halo-offline">
+                <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.65" />
+                <stop offset="45%" stopColor="#f43f5e" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#f43f5e" stopOpacity="0" />
+              </radialGradient>
+
+              <filter id="beacon-dot-glow" x="-60%" y="-60%" width="220%" height="220%">
+                <feGaussianBlur stdDeviation="2.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            {/* Grid overlay */}
+            <rect width={VIEW_W} height={VIEW_H} fill="url(#beacon-map-grid)" />
+
+            {/* Natural Earth 110m landmasses */}
+            <g className="fill-slate-300/90 stroke-slate-100/70 dark:fill-[#434a59] dark:stroke-[#1d2330]/60">
+              {MAP_MODEL.paths.map((item) => (
+                <path
+                  key={item.id}
+                  d={item.d}
+                  strokeWidth="0.6"
+                  strokeLinejoin="round"
+                />
               ))}
             </g>
 
-            {/* Continents */}
-            <g fill="currentColor" fillOpacity="0.09" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1">
-              {CONTINENT_PATHS.map((d, i) => (
-                <path key={i} d={d} />
-              ))}
-            </g>
-
-            {/* Subtle mesh links between active clusters */}
-            {clusters.length > 1 && (
-              <g stroke="currentColor" strokeOpacity="0.14" strokeWidth="1" strokeDasharray="2 4">
-                {clusters.slice(1).map((c) => (
-                  <line
-                    key={`link-${c.code}`}
-                    x1={clusters[0].x}
-                    y1={clusters[0].y}
-                    x2={c.x}
-                    y2={c.y}
-                  />
-                ))}
-              </g>
-            )}
-
-            {/* Node cluster markers */}
+            {/* Glowing Beacon Node Markers */}
             {clusters.map((c) => {
               const allOnline = c.offlineCount === 0;
               const allOffline = c.onlineCount === 0;
-              const color = allOnline ? "#34d399" : allOffline ? "#fb7185" : "#fbbf24";
+              const haloId = allOnline
+                ? "beacon-halo-online"
+                : allOffline
+                  ? "beacon-halo-offline"
+                  : "beacon-halo-partial";
+              const coreColor = allOnline
+                ? "#2563eb"
+                : allOffline
+                  ? "#e11d48"
+                  : "#d97706";
               const isHovered = hoveredCode === c.code;
+              const haloRadius = isHovered ? 30 : Math.min(26, 17 + c.nodes.length * 2);
+
               return (
                 <g
                   key={c.code}
                   transform={`translate(${c.x}, ${c.y})`}
                   className="cursor-pointer"
                   onMouseEnter={() => setHoveredCode(c.code)}
-                  onMouseLeave={() => setHoveredCode((prev) => (prev === c.code ? null : prev))}
+                  onMouseLeave={() =>
+                    setHoveredCode((prev) => (prev === c.code ? null : prev))
+                  }
                   onClick={() => {
                     if (c.nodes[0] && onSelectNode) {
                       onSelectNode(c.nodes[0].id);
                     }
                   }}
                 >
-                  <circle r={isHovered ? 16 : 12} fill={color} fillOpacity={isHovered ? 0.28 : 0.16} />
-                  <circle r={isHovered ? 7 : 5.5} fill={color} stroke="#0f172a" strokeWidth="1.5" />
-                  <text
-                    y={-12}
-                    textAnchor="middle"
-                    className="fill-foreground text-[11px] font-semibold"
-                    style={{ fontSize: "11px" }}
-                  >
-                    {c.code} ({c.nodes.length})
-                  </text>
+                  {/* Soft translucent outer glow halo */}
+                  <circle r={haloRadius} fill={`url(#${haloId})`} />
+
+                  {/* Subtle breathing pulse ring for online clusters */}
+                  {allOnline && (
+                    <circle
+                      r={isHovered ? 12 : 9}
+                      fill="none"
+                      stroke="#60a5fa"
+                      strokeOpacity={isHovered ? 0.55 : 0.3}
+                      strokeWidth="1"
+                    >
+                      <animate
+                        attributeName="r"
+                        values="6;18;6"
+                        dur="3.6s"
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="stroke-opacity"
+                        values="0.45;0;0.45"
+                        dur="3.6s"
+                        repeatCount="indefinite"
+                      />
+                    </circle>
+                  )}
+
+                  {/* Bright white ring + vivid core beacon dot */}
+                  <circle
+                    r={isHovered ? 6 : 4.6}
+                    fill="#ffffff"
+                    filter="url(#beacon-dot-glow)"
+                  />
+                  <circle r={isHovered ? 3.8 : 2.9} fill={coreColor} />
+
+                  {/* Region count badge on hover */}
+                  {isHovered && (
+                    <g transform="translate(0, -14)">
+                      <rect
+                        x={-28}
+                        y={-12}
+                        width={56}
+                        height={18}
+                        rx={9}
+                        className="fill-slate-900/90 dark:fill-slate-950/95"
+                        stroke="rgba(255,255,255,0.16)"
+                        strokeWidth="0.8"
+                      />
+                      <text
+                        y={0.5}
+                        textAnchor="middle"
+                        fill="#f8fafc"
+                        style={{ fontSize: "10px", fontWeight: 600 }}
+                      >
+                        {c.code} · {c.nodes.length}
+                      </text>
+                    </g>
+                  )}
                 </g>
               );
             })}
           </svg>
 
+          {/* Floating Glassmorphic Hover Detail Card */}
           {activeCluster && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 max-w-xs rounded-lg border border-border bg-card/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
-              <div className="font-semibold text-foreground">
-                {activeCluster.label} ({activeCluster.code}) · {activeCluster.onlineCount}/
-                {activeCluster.nodes.length} 在线
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-xs rounded-xl border border-border/80 bg-card/90 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-semibold text-foreground">
+                  {activeCluster.label} ({activeCluster.code})
+                </span>
+                <span className="font-mono-num text-[11px] text-primary">
+                  {activeCluster.onlineCount}/{activeCluster.nodes.length} 在线
+                </span>
               </div>
-              <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
-                {activeCluster.nodes.slice(0, 4).map((n) => (
-                  <div key={n.id} className="flex items-center justify-between gap-3">
-                    <span className="truncate">{n.name}</span>
-                    <span className="font-mono-num">
+              <div className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
+                {activeCluster.nodes.slice(0, 5).map((n) => (
+                  <div key={n.id} className="flex items-center justify-between gap-4">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-foreground/90">
+                      <span
+                        className={`size-1.5 shrink-0 rounded-full ${
+                          n.status === "online"
+                            ? "bg-blue-500"
+                            : n.status === "offline"
+                              ? "bg-rose-500"
+                              : "bg-amber-400"
+                        }`}
+                      />
+                      <span className="truncate">{n.name}</span>
+                    </span>
+                    <span className="shrink-0 font-mono-num text-muted-foreground">
                       CPU {Math.round(n.live?.cpu ?? 0)}%
                     </span>
                   </div>
                 ))}
-                {activeCluster.nodes.length > 4 && (
-                  <div>+{activeCluster.nodes.length - 4} 台节点（点击查看详情）</div>
+                {activeCluster.nodes.length > 5 && (
+                  <div className="pt-0.5 text-[10px] text-muted-foreground">
+                    +{activeCluster.nodes.length - 5} 台节点（点击圆点打开详情）
+                  </div>
                 )}
               </div>
             </div>

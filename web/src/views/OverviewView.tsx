@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -40,7 +40,11 @@ import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { RegionFlag } from "../components/RegionFlag";
-import { WorldMapCard } from "../components/WorldMapCard";
+import { Skeleton } from "@/components/ui/skeleton";
+
+const WorldMapCard = lazy(() =>
+  import("../components/WorldMapCard").then((m) => ({ default: m.WorldMapCard })),
+);
 import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { computeBillingSummary } from "../utils/forecast";
@@ -528,7 +532,19 @@ export function OverviewView({
       })()}
 
       {/* Global World Map Topology */}
-      <WorldMapCard nodes={nodes} onSelectNode={onSelectNode} />
+      {nodes.length > 0 && (
+        <Suspense
+          fallback={
+            <Card className="m3-outlined-card overflow-hidden py-0">
+              <CardContent className="p-4">
+                <Skeleton className="h-[240px] w-full rounded-lg sm:h-[300px]" />
+              </CardContent>
+            </Card>
+          }
+        >
+          <WorldMapCard nodes={nodes} onSelectNode={onSelectNode} />
+        </Suspense>
+      )}
 
       {/* Main Content Split: Snapshot Table + Recent Events */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

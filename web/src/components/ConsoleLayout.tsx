@@ -25,6 +25,7 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
@@ -365,8 +366,10 @@ export function ConsoleLayout({
                       }`}
                     >
                       {active && (
-                        <span
-                          className={`pointer-events-none absolute inset-0 transition-colors duration-150 ${
+                        <motion.span
+                          layoutId="beacon-desktop-nav-pill"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          className={`pointer-events-none absolute inset-0 ${
                             isApple
                               ? "rounded-xl bg-white/90 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/5 dark:bg-white/14 dark:ring-white/10"
                               : "rounded-full bg-primary-container"
@@ -511,8 +514,10 @@ export function ConsoleLayout({
                 }`}
               >
                 {active && (
-                  <span
-                    className={`pointer-events-none absolute inset-0 rounded-full transition-colors duration-150 ${
+                  <motion.span
+                    layoutId="beacon-rail-nav-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className={`pointer-events-none absolute inset-0 rounded-full ${
                       isApple
                         ? "bg-white/90 shadow-sm dark:bg-white/15"
                         : "bg-primary-container"

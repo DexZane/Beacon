@@ -22,6 +22,9 @@ export default defineConfig({
           ) {
             return "vendor-react";
           }
+          if (id.includes("/node_modules/motion/") || id.includes("/node_modules/framer-motion/")) {
+            return "vendor-motion";
+          }
           if (
             id.includes("/node_modules/radix-ui/") ||
             id.includes("/node_modules/@radix-ui/") ||

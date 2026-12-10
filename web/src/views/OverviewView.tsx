@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
@@ -797,47 +798,49 @@ export function OverviewView({
               </div>
             ) : (
               <div className="max-h-[420px] space-y-2.5 overflow-y-auto beacon-scroll pr-1">
-                {recentEvents.map((ev) => {
-                  const isFiring = ev.status === "firing";
-                  return (
-                    <AnimatedListItem key={ev.id}>
-                      <button
-                        type="button"
-                        onClick={() => onSelectNode(ev.node_id)}
-                        className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
-                      >
-                        <span
-                          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                            isFiring ? "bg-error" : "bg-success"
-                          }`}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-xs font-semibold text-foreground">
-                              {ev.rule_name}
-                            </span>
-                            <Badge
-                              variant="outline"
-                              className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
-                                isFiring
-                                  ? "bg-error/10 text-error"
-                                  : "bg-success/10 text-success"
-                              }`}
-                            >
-                              {isFiring ? "告警中" : "已恢复"}
-                            </Badge>
+                <AnimatePresence initial={false}>
+                  {recentEvents.map((ev) => {
+                    const isFiring = ev.status === "firing";
+                    return (
+                      <AnimatedListItem key={ev.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelectNode(ev.node_id)}
+                          className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
+                        >
+                          <span
+                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                              isFiring ? "bg-error" : "bg-success"
+                            }`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-foreground">
+                                {ev.rule_name}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
+                                  isFiring
+                                    ? "bg-error/10 text-error"
+                                    : "bg-success/10 text-success"
+                                }`}
+                              >
+                                {isFiring ? "告警中" : "已恢复"}
+                              </Badge>
+                            </div>
+                            <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {ev.node_name} · {ev.message}
+                            </div>
+                            <div className="mt-1 font-mono-num text-xs text-text-muted">
+                              {formatDateTime(ev.resolved_at || ev.started_at)}
+                            </div>
                           </div>
-                          <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                            {ev.node_name} · {ev.message}
-                          </div>
-                          <div className="mt-1 font-mono-num text-xs text-text-muted">
-                            {formatDateTime(ev.resolved_at || ev.started_at)}
-                          </div>
-                        </div>
-                      </button>
-                    </AnimatedListItem>
-                  );
-                })}
+                        </button>
+                      </AnimatedListItem>
+                    );
+                  })}
+                </AnimatePresence>
               </div>
             )}
           </CardContent>

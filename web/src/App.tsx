@@ -28,14 +28,33 @@ import {
   type DesignPreference,
 } from "./utils/browserEngine";
 import { loginWithPasskey } from "./utils/webauthn";
-import { AlertingView } from "./views/AlertingView";
-import { AuditView } from "./views/AuditView";
-import { EnrollView } from "./views/EnrollView";
-import { FleetView } from "./views/FleetView";
-import { OverviewView, type OverviewTimeWindow } from "./views/OverviewView";
-import { ProbesView } from "./views/ProbesView";
-import { SecurityView } from "./views/SecurityView";
-import { SystemView } from "./views/SystemView";
+import type { FleetPresetFilter } from "./views/FleetView";
+import type { OverviewTimeWindow } from "./views/OverviewView";
+
+const OverviewView = lazy(() =>
+  import("./views/OverviewView").then((m) => ({ default: m.OverviewView })),
+);
+const FleetView = lazy(() =>
+  import("./views/FleetView").then((m) => ({ default: m.FleetView })),
+);
+const ProbesView = lazy(() =>
+  import("./views/ProbesView").then((m) => ({ default: m.ProbesView })),
+);
+const AlertingView = lazy(() =>
+  import("./views/AlertingView").then((m) => ({ default: m.AlertingView })),
+);
+const EnrollView = lazy(() =>
+  import("./views/EnrollView").then((m) => ({ default: m.EnrollView })),
+);
+const SecurityView = lazy(() =>
+  import("./views/SecurityView").then((m) => ({ default: m.SecurityView })),
+);
+const AuditView = lazy(() =>
+  import("./views/AuditView").then((m) => ({ default: m.AuditView })),
+);
+const SystemView = lazy(() =>
+  import("./views/SystemView").then((m) => ({ default: m.SystemView })),
+);
 
 const AdminLoginView = lazy(() =>
   import("./components/AdminLoginView").then((m) => ({ default: m.AdminLoginView })),
@@ -115,6 +134,7 @@ export default function App() {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [fleetPresetFilter, setFleetPresetFilter] = useState<FleetPresetFilter | null>(null);
   const [compareInitialIds, setCompareInitialIds] = useState<string[] | undefined>(
     undefined,
   );
@@ -490,6 +510,7 @@ export default function App() {
         <Suspense fallback={null}>
           <NodeDetailDrawer
             node={selectedNode}
+            nodes={cp.nodes}
             probes={cp.probes}
             rules={cp.rules}
             events={cp.events}
@@ -498,6 +519,7 @@ export default function App() {
             readOnly
             maskIp={cp.site.mask_ip_on_public}
             onClose={() => setSelectedNodeId(null)}
+            onSelectNode={setSelectedNodeId}
             onToggleMute={handleToggleMute}
           />
         </Suspense>
@@ -618,6 +640,20 @@ export default function App() {
         onNavigateSurface={navigateSurface}
         onLogout={() => void handleLogout()}
       >
+        <Suspense
+          fallback={
+            <div className="space-y-4">
+              <Skeleton className="h-8 w-44 rounded-lg" />
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                <Skeleton className="h-24 rounded-xl" />
+                <Skeleton className="h-24 rounded-xl" />
+                <Skeleton className="h-24 rounded-xl" />
+                <Skeleton className="h-24 rounded-xl" />
+              </div>
+              <Skeleton className="h-72 w-full rounded-xl" />
+            </div>
+          }
+        >
         <TransitionPanel
           activeIndex={DOMAIN_ORDER.indexOf(domain)}
           transition={{ duration: 0.22, ease: "easeOut" }}
@@ -649,6 +685,7 @@ export default function App() {
               groups={groups}
               allTags={allTags}
               serverVersion={cp.appVer}
+              presetFilter={fleetPresetFilter}
               onNodesChange={cp.setNodes}
               onClearSearch={() => setSearchQuery("")}
               onSelectNode={setSelectedNodeId}
@@ -715,17 +752,20 @@ export default function App() {
             />,
           ]}
         </TransitionPanel>
+        </Suspense>
       </ConsoleLayout>
 
       <Suspense fallback={null}>
         <NodeDetailDrawer
           node={selectedNode}
+          nodes={cp.nodes}
           probes={cp.probes}
           rules={cp.rules}
           events={cp.events}
           audits={cp.audits}
           serverVersion={cp.appVer}
           onClose={() => setSelectedNodeId(null)}
+          onSelectNode={setSelectedNodeId}
           onToggleMute={handleToggleMute}
           onEditNode={(id) => {
             setSelectedNodeId(null);
@@ -766,6 +806,10 @@ export default function App() {
         onOpenCompare={() => {
           setCompareInitialIds(undefined);
           setCompareOpen(true);
+        }}
+        onQuickFilterFleet={(preset) => {
+          setDomain("fleet");
+          setFleetPresetFilter({ ...preset, nonce: Date.now() });
         }}
       />
 

@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { GitCompareArrows } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Cpu,
+  GitCompareArrows,
+  HardDrive,
+  MemoryStick,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -219,25 +226,26 @@ export function NodeCompareModal({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
+            <div className="inline-flex flex-wrap rounded-md border border-border bg-surface p-0.5">
               {(
                 [
-                  ["cpu", "CPU %"],
-                  ["ram", "内存 %"],
-                  ["disk", "磁盘 %"],
-                  ["net_in", "下行带宽"],
-                  ["net_out", "上行带宽"],
+                  ["cpu", "CPU %", Cpu],
+                  ["ram", "内存 %", MemoryStick],
+                  ["disk", "磁盘 %", HardDrive],
+                  ["net_in", "下行带宽", ArrowDown],
+                  ["net_out", "上行带宽", ArrowUp],
                 ] as const
-              ).map(([k, lbl]) => (
+              ).map(([k, lbl, MetricIcon]) => (
                 <Button
                   key={k}
                   type="button"
                   size="xs"
                   variant={metric === k ? "outline" : "ghost"}
                   onClick={() => setMetric(k)}
-                  className={metric === k ? "bg-card text-primary shadow-xs" : ""}
+                  className={`gap-1 ${metric === k ? "bg-card text-primary shadow-xs" : ""}`}
                 >
-                  {lbl}
+                  <MetricIcon className="size-3" />
+                  <span>{lbl}</span>
                 </Button>
               ))}
             </div>

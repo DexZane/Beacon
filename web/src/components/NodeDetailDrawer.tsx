@@ -4,6 +4,9 @@ import {
   ArrowUpDown,
   BadgeCheck,
   BellOff,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Coins,
   Cpu,
@@ -21,7 +24,6 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ChevronDown } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Disclosure,
@@ -79,6 +81,7 @@ import { RegionFlag } from "./RegionFlag";
 
 interface NodeDetailDrawerProps {
   node: NodeItem | null;
+  nodes?: NodeItem[];
   probes: ProbeTask[];
   rules: AlertRule[];
   events: AlertEvent[];
@@ -88,6 +91,7 @@ interface NodeDetailDrawerProps {
   maskIp?: boolean;
   spatial?: boolean;
   onClose: () => void;
+  onSelectNode?: (nodeId: string) => void;
   onToggleMute: (nodeId: string) => void;
   onEditNode?: (nodeId: string) => void;
   onDeleteNode?: (nodeId: string) => void;
@@ -110,6 +114,7 @@ function operatorSymbol(op: string): string {
 
 export function NodeDetailDrawer({
   node,
+  nodes = [],
   probes,
   rules,
   events,
@@ -119,6 +124,7 @@ export function NodeDetailDrawer({
   maskIp = false,
   spatial = false,
   onClose,
+  onSelectNode,
   onToggleMute,
   onEditNode,
   onDeleteNode,
@@ -166,11 +172,45 @@ export function NodeDetailDrawer({
     }
   };
 
+  const nodeIndex = useMemo(
+    () => (node && nodes.length > 1 ? nodes.findIndex((n) => n.id === node.id) : -1),
+    [node, nodes],
+  );
+  const prevNode =
+    nodeIndex > 0 ? nodes[nodeIndex - 1] : nodeIndex === 0 ? nodes[nodes.length - 1] : null;
+  const nextNode =
+    nodeIndex >= 0 && nodes.length > 1 ? nodes[(nodeIndex + 1) % nodes.length] : null;
+
   useEffect(() => {
     setTab("realtime");
     setConfirmDeleteOpen(false);
     setTerminalOpen(false);
   }, [node?.id, readOnly]);
+
+  useEffect(() => {
+    if (!node || !onSelectNode || nodes.length < 2 || terminalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft" && prevNode) {
+        e.preventDefault();
+        onSelectNode(prevNode.id);
+      } else if (e.key === "ArrowRight" && nextNode) {
+        e.preventDefault();
+        onSelectNode(nextNode.id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [node, nodes.length, onSelectNode, prevNode, nextNode, terminalOpen]);
 
   useEffect(() => {
     if (!node) {
@@ -290,6 +330,35 @@ export function NodeDetailDrawer({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
+                    {onSelectNode && nodes.length > 1 && prevNode && nextNode && (
+                      <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          title={`上一节点: ${prevNode.name} (←)`}
+                          aria-label={`上一节点: ${prevNode.name}`}
+                          onClick={() => onSelectNode(prevNode.id)}
+                          className="size-6"
+                        >
+                          <ChevronLeft className="size-3.5" />
+                        </Button>
+                        <span className="px-1 font-mono-num text-[11px] text-muted-foreground">
+                          {nodeIndex + 1}/{nodes.length}
+                        </span>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          title={`下一节点: ${nextNode.name} (→)`}
+                          aria-label={`下一节点: ${nextNode.name}`}
+                          onClick={() => onSelectNode(nextNode.id)}
+                          className="size-6"
+                        >
+                          <ChevronRight className="size-3.5" />
+                        </Button>
+                      </div>
+                    )}
                     <Badge variant="outline" className="gap-1.5 rounded bg-surface font-mono-num">
                       <RegionFlag region={node.region} size="xs" />
                       <span>{node.region || "默认区"}</span>
@@ -814,6 +883,42 @@ export function NodeDetailDrawer({
                           </div>
                         </div>
                       </div>
+
+                      {metricHistory.length > 0 && (() => {
+                        if (loadMetric === "net") {
+                          const inVals = metricHistory.map((p) => p.net_in_bps);
+                          const outVals = metricHistory.map((p) => p.net_out_bps);
+                          const inMax = Math.max(...inVals);
+                          const inAvg = inVals.reduce((a, b) => a + b, 0) / inVals.length;
+                          const outMax = Math.max(...outVals);
+                          const outAvg = outVals.reduce((a, b) => a + b, 0) / outVals.length;
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs">
+                              <Badge variant="secondary" className="bg-surface font-normal text-foreground">
+                                下行均值 {formatBytes(inAvg, true)} · 峰值 {formatBytes(inMax, true)}
+                              </Badge>
+                              <Badge variant="outline" className="font-normal text-muted-foreground">
+                                上行均值 {formatBytes(outAvg, true)} · 峰值 {formatBytes(outMax, true)}
+                              </Badge>
+                            </div>
+                          );
+                        }
+                        const vals = metricHistory.map((p) =>
+                          loadMetric === "cpu" ? p.cpu : loadMetric === "ram" ? p.ram_pct : p.disk_pct,
+                        );
+                        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+                        const max = Math.max(...vals);
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs">
+                            <Badge variant="secondary" className="bg-surface font-normal text-foreground">
+                              区间均值 {avg.toFixed(1)}%
+                            </Badge>
+                            <Badge variant="outline" className="font-normal text-muted-foreground">
+                              区间峰值 {max.toFixed(1)}%
+                            </Badge>
+                          </div>
+                        );
+                      })()}
 
                       <AreaChart
                         height={260}

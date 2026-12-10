@@ -1,7 +1,9 @@
 import { useMemo } from "react";
 import {
   Activity,
+  AlertCircle,
   BellRing,
+  Cpu,
   ExternalLink,
   GitCompareArrows,
   History,
@@ -43,6 +45,7 @@ interface CommandPaletteProps {
   onCycleDesignPref?: () => void;
   onToggleDark: () => void;
   onOpenCompare: () => void;
+  onQuickFilterFleet?: (preset: { status?: "__all__" | "offline"; sort?: "default" | "cpu" }) => void;
 }
 
 interface PaletteItem {
@@ -69,6 +72,7 @@ export function CommandPalette({
   onCycleDesignPref,
   onToggleDark,
   onOpenCompare,
+  onQuickFilterFleet,
 }: CommandPaletteProps) {
   const { nodeItems, navItems, actionItems } = useMemo(() => {
     const closeAnd = (fn: () => void) => () => {
@@ -181,6 +185,29 @@ export function CommandPalette({
       },
     ];
 
+    if (onQuickFilterFleet) {
+      const offlineCount = nodes.filter((n) => n.status === "offline").length;
+      actions.push(
+        {
+          id: "act-filter-offline",
+          title: "筛选离线节点",
+          subtitle: offlineCount > 0 ? `当前有 ${offlineCount} 台节点离线` : "快速定位基础设施中的离线节点",
+          badge: offlineCount > 0 ? `${offlineCount} 台` : undefined,
+          keywords: "offline down filter fleet 离线 故障 筛选",
+          icon: AlertCircle,
+          run: closeAnd(() => onQuickFilterFleet({ status: "offline", sort: "default" })),
+        },
+        {
+          id: "act-sort-high-cpu",
+          title: "查看高负载节点（按 CPU 降序）",
+          subtitle: "跳转至基础设施并按实时 CPU 使用率排序",
+          keywords: "high load cpu sort fleet 高负载 排序",
+          icon: Cpu,
+          run: closeAnd(() => onQuickFilterFleet({ status: "__all__", sort: "cpu" })),
+        },
+      );
+    }
+
     if (nodes.length >= 2) {
       actions.push({
         id: "act-compare",
@@ -226,6 +253,7 @@ export function CommandPalette({
     onNavigateSurface,
     onOpenChange,
     onOpenCompare,
+    onQuickFilterFleet,
     onSelectDomain,
     onSelectNode,
     onToggleDark,

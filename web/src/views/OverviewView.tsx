@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -46,6 +46,7 @@ import {
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
+import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { RegionFlag } from "../components/RegionFlag";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -61,7 +62,6 @@ import {
   formatDateTime,
   formatExpiry,
   formatPrice,
-  trafficTypeLabel,
 } from "../utils/format";
 
 export type OverviewTimeWindow = "15m" | "1h" | "6h" | "24h" | "Live";
@@ -124,11 +124,11 @@ export function OverviewView({
   const [mapHoveredNodeIds, setMapHoveredNodeIds] = useState<string[]>([]);
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const handleLocateOnMap = (nodeId: string) => {
+  const handleLocateOnMap = useCallback((nodeId: string) => {
     setFlyToNodeId(null);
     requestAnimationFrame(() => setFlyToNodeId(nodeId));
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  };
+  }, []);
 
   const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
 
@@ -719,27 +719,27 @@ export function OverviewView({
                 <Table containerClassName="max-h-[460px] overflow-auto beacon-scroll">
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
-                      <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
-                      <TableHead className="whitespace-nowrap text-xs font-medium">状态</TableHead>
-                      <TableHead className="whitespace-nowrap text-xs font-medium">
+                      <TableHead className="min-w-[168px] whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
+                      <TableHead className="w-[84px] min-w-[84px] whitespace-nowrap text-xs font-medium">状态</TableHead>
+                      <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Cpu className="size-3.5 text-primary/80" />
                           <span>CPU</span>
                         </span>
                       </TableHead>
-                      <TableHead className="whitespace-nowrap text-xs font-medium">
+                      <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <MemoryStick className="size-3.5 text-chart-4" />
                           <span>内存</span>
                         </span>
                       </TableHead>
-                      <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium">
+                      <TableHead className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap text-right text-xs font-medium">
                         <span className="inline-flex items-center justify-end gap-1">
                           <ArrowUpDown className="size-3.5 text-success" />
                           <span>实时速率</span>
                         </span>
                       </TableHead>
-                      <TableHead className="whitespace-nowrap pr-4 text-xs font-medium">
+                      <TableHead className="w-[196px] min-w-[196px] whitespace-nowrap pr-4 text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Network className="size-3.5 text-warning" />
                           <span>月度流量</span>
@@ -748,119 +748,17 @@ export function OverviewView({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {searchFilteredNodes.map((n) => {
-                      const sp = statusPill(n.status);
-                      const ramPct =
-                        n.mem_total > 0
-                          ? Math.min(100, (n.live.ram_used / n.mem_total) * 100)
-                          : 0;
-                      const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
-                      const unlimited = n.traffic_limit <= 0;
-                      const isMapHighlighted = mapHoveredNodeIds.includes(n.id);
-
-                      return (
-                        <TableRow
-                          key={n.id}
-                          onClick={() => onSelectNode(n.id)}
-                          onMouseEnter={() => setHoveredNodeId(n.id)}
-                          onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
-                          className={`group cursor-pointer transition-colors ${
-                            isMapHighlighted ? "bg-primary/8" : "hover:bg-surface/70"
-                          }`}
-                        >
-                          <TableCell className="py-2.5 pl-4">
-                            <div className="flex items-center gap-2">
-                              <RegionFlag region={n.region} size="sm" />
-                              <span className="whitespace-nowrap font-medium text-foreground">
-                                {n.name}
-                              </span>
-                              <AgentVersionBadge
-                                agentVersion={n.agent_version}
-                                serverVersion={serverVersion}
-                                compact
-                              />
-                              <button
-                                type="button"
-                                title="在地图上定位"
-                                aria-label={`在地图上定位 ${n.name}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleLocateOnMap(n.id);
-                                }}
-                                className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
-                              >
-                                <MapPin className="size-3.5" />
-                              </button>
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
-                              <span>{n.region || "默认区"}</span>
-                              {n.group && <span>· {n.group}</span>}
-                            </div>
-                          </TableCell>
-                          <TableCell className="py-2.5">
-                            <span
-                              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium ${sp.tone}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
-                              {sp.label}
-                            </span>
-                          </TableCell>
-                          <TableCell className="py-2.5 font-mono-num text-xs">
-                            <div className="w-20 space-y-1">
-                              <div>{n.live.cpu.toFixed(1)}%</div>
-                              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
-                            </div>
-                          </TableCell>
-                          <TableCell className="py-2.5 font-mono-num text-xs">
-                            <div className="w-20 space-y-1">
-                              <div>{ramPct.toFixed(1)}%</div>
-                              <Progress value={ramPct} variant="ram" className="h-1" />
-                            </div>
-                          </TableCell>
-                          <TableCell className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
-                            <div className="ml-auto flex w-[120px] flex-col gap-0.5 rounded-md border border-border-subtle bg-surface/60 px-2 py-1 tabular-nums">
-                              <div className="flex items-center justify-between gap-1.5 text-foreground">
-                                <ArrowDown className="size-3 shrink-0 text-success" />
-                                <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
-                              </div>
-                              <div className="flex items-center justify-between gap-1.5 text-muted-foreground">
-                                <ArrowUp className="size-3 shrink-0 text-primary" />
-                                <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell className="py-2.5 pr-4 font-mono-num text-xs">
-                            {unlimited ? (
-                              <div className="whitespace-nowrap">
-                                <div className="text-foreground">
-                                  {formatBytes(periodUsed)}
-                                </div>
-                                <div className="text-muted-foreground">不限配额</div>
-                              </div>
-                            ) : (
-                              <div className="min-w-44 space-y-1 whitespace-nowrap">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span>
-                                    <span className="text-foreground">{formatBytes(n.quota_used)}</span>
-                                    <span className="text-muted-foreground">
-                                      {" "}/ {formatBytes(n.traffic_limit)} ({trafficTypeLabel(n.traffic_limit_type)})
-                                    </span>
-                                  </span>
-                                  <span className="text-muted-foreground">
-                                    {n.quota_pct.toFixed(0)}%
-                                  </span>
-                                </div>
-                                <Progress
-                                  value={Math.min(100, n.quota_pct)}
-                                  variant="traffic"
-                                  className="h-1"
-                                />
-                              </div>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
+                    {searchFilteredNodes.map((n) => (
+                      <OverviewNodeRow
+                        key={n.id}
+                        node={n}
+                        serverVersion={serverVersion}
+                        isMapHighlighted={mapHoveredNodeIds.includes(n.id)}
+                        onSelect={onSelectNode}
+                        onHover={setHoveredNodeId}
+                        onLocate={handleLocateOnMap}
+                      />
+                    ))}
                   </TableBody>
                 </Table>
               </div>

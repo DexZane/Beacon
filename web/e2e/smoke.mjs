@@ -60,14 +60,34 @@ if (!fs.existsSync(assetsDir)) {
   fail("dist/assets directory is missing");
 }
 const assetFiles = fs.readdirSync(assetsDir);
+let cssBundleText = "";
 for (const f of assetFiles) {
   const full = path.join(assetsDir, f);
   const st = fs.statSync(full);
   if (st.isFile() && st.size === 0) {
     fail(`Empty asset chunk detected: assets/${f}`);
   }
+  if (f.endsWith(".css")) {
+    cssBundleText += fs.readFileSync(full, "utf8");
+  }
+}
+
+for (const [label, pattern] of [
+  ["data-design=apple", /data-design=["']?apple["']?/],
+  [".font-mono-num", /\.font-mono-num\b/],
+  [".beacon-scroll", /\.beacon-scroll\b/],
+  ["JetBrains Mono", /JetBrains Mono/],
+]) {
+  if (!pattern.test(cssBundleText)) {
+    fail(`Compiled CSS bundle is missing expected design token: ${label}`);
+  }
+}
+
+const lazyChunks = assetFiles.filter((f) => f.endsWith(".js") && !f.startsWith("vendor-") && !f.startsWith("index-"));
+if (lazyChunks.length < 4) {
+  fail(`Expected lazy-loaded route chunks (>=4), found ${lazyChunks.length}`);
 }
 
 console.log(
-  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${assetFiles.length} total chunks).`,
+  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${lazyChunks.length} lazy chunks, ${assetFiles.length} total assets, dual-style CSS tokens OK).`,
 );

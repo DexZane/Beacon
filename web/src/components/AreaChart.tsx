@@ -125,6 +125,10 @@ export function AreaChart({
     }
 
     const styles = getComputedStyle(host);
+    const isApple = document.documentElement.dataset.design === "apple";
+    const axisFont = isApple
+      ? '10px "SF Mono", ui-monospace, Menlo, monospace'
+      : '10px "JetBrains Mono", ui-monospace, Menlo, monospace';
     const fgMuted = styles.getPropertyValue("--muted-fg").trim() || "#787774";
     const gridStroke = styles.getPropertyValue("--border").trim() || "rgba(55,53,47,0.09)";
     const thresholdColorDefault =
@@ -179,7 +183,7 @@ export function AreaChart({
           stroke: fgMuted,
           grid: { stroke: gridStroke, width: 1 },
           ticks: { stroke: gridStroke, width: 1, size: 4 },
-          font: "10px ui-monospace, SF Mono, Menlo, monospace",
+          font: axisFont,
           values: (_u, splits) => splits.map((v) => formatShortTime(v)),
         },
         {
@@ -187,7 +191,7 @@ export function AreaChart({
           size: width < 400 ? 44 : 54,
           grid: { stroke: gridStroke, width: 1 },
           ticks: { show: false },
-          font: "10px ui-monospace, SF Mono, Menlo, monospace",
+          font: axisFont,
           values: (_u, splits) => splits.map((v) => fmtVal(v)),
         },
       ],
@@ -235,7 +239,7 @@ export function AreaChart({
             ctx.lineTo(left + bw, yPos);
             ctx.stroke();
             if (threshold.label) {
-              ctx.font = "10px ui-monospace, SF Mono, Menlo, monospace";
+              ctx.font = axisFont;
               ctx.fillStyle = tColor;
               ctx.textAlign = "right";
               ctx.fillText(threshold.label, left + bw - 4, Math.max(top + 10, yPos - 4));
@@ -345,7 +349,7 @@ export function AreaChart({
       {/* Desktop floating tooltip */}
       {hoverData && !isTouchMode && (
         <div
-          className="pointer-events-none absolute z-10 hidden min-w-[148px] rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-sm sm:block"
+          className="apple-glass pointer-events-none absolute z-10 hidden min-w-[152px] rounded-xl border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-md sm:block"
           style={{ left: hoverData.left, top: hoverData.top }}
         >
           <div className="mb-1 font-mono-num text-xs text-muted-foreground">

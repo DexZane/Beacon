@@ -6,10 +6,15 @@ import {
   ArrowUp,
   CheckCircle2,
   Clock,
+  Cpu,
   ExternalLink,
+  HardDrive,
   Layers,
   LayoutDashboard,
+  MemoryStick,
+  Microchip,
   Moon,
+  Network,
   Server,
   Sparkles,
   Sun,
@@ -510,17 +515,20 @@ export function SpatialPublicView({
                     </div>
 
                     <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface/70 p-2.5 font-mono-num text-xs">
-                      {[
-                        ["CPU", node.live.cpu],
-                        ["内存", ramPct],
-                        ["磁盘", diskPct],
-                      ].map(([lbl, val]) => (
-                        <div key={String(lbl)} className="space-y-1">
-                          <div className="flex justify-between text-muted-foreground">
-                            <span className="font-sans">{lbl}</span>
-                            <span className="text-foreground">{Math.round(Number(val))}%</span>
+                      {([
+                        ["CPU", node.live.cpu, Cpu, "text-primary/80"],
+                        ["内存", ramPct, MemoryStick, "text-chart-4"],
+                        ["磁盘", diskPct, HardDrive, "text-muted-foreground"],
+                      ] as const).map(([lbl, val, MetricIcon, iconTone]) => (
+                        <div key={lbl} className="space-y-1">
+                          <div className="flex items-center justify-between text-muted-foreground">
+                            <span className="inline-flex items-center gap-1 font-sans">
+                              <MetricIcon className={`size-3 shrink-0 ${iconTone}`} />
+                              <span>{lbl}</span>
+                            </span>
+                            <span className="text-foreground">{Math.round(val)}%</span>
                           </div>
-                          <Progress value={Math.min(100, Number(val))} className="h-1" />
+                          <Progress value={Math.min(100, val)} className="h-1" />
                         </div>
                       ))}
                     </div>
@@ -530,9 +538,12 @@ export function SpatialPublicView({
                       if (!gpu) return null;
                       return (
                         <div className="flex items-center justify-between rounded-xl bg-surface/70 px-3 py-1.5 font-mono-num text-xs">
-                          <span className="text-muted-foreground">
-                            GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
-                            {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <Microchip className="size-3.5 shrink-0 text-primary" />
+                            <span>
+                              GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
+                              {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
+                            </span>
                           </span>
                           <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
                             {gpu.maxTemp.toFixed(0)}°C
@@ -544,7 +555,10 @@ export function SpatialPublicView({
                     <div className="space-y-1.5 rounded-xl border border-border bg-card/65 px-3 py-2 font-mono-num text-xs">
                       {unlimited ? (
                         <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="font-sans">月度流量</span>
+                          <span className="inline-flex items-center gap-1 font-sans">
+                            <Network className="size-3 shrink-0 text-warning" />
+                            <span>月度流量</span>
+                          </span>
                           <span className="font-semibold text-foreground">
                             {formatBytes(periodUsed)} / 不限
                           </span>
@@ -552,8 +566,9 @@ export function SpatialPublicView({
                       ) : (
                         <>
                           <div className="flex items-center justify-between text-muted-foreground">
-                            <span className="font-sans">
-                              配额 ({trafficTypeLabel(node.traffic_limit_type)})
+                            <span className="inline-flex items-center gap-1 font-sans">
+                              <Network className="size-3 shrink-0 text-warning" />
+                              <span>配额 ({trafficTypeLabel(node.traffic_limit_type)})</span>
                             </span>
                             <span className="font-semibold text-foreground">
                               {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)}
@@ -566,9 +581,15 @@ export function SpatialPublicView({
                         </>
                       )}
                       <div className="flex items-center justify-between text-muted-foreground">
-                        <span>
-                          ↓{formatBytes(node.live.net_in_bps, true)} · ↑
-                          {formatBytes(node.live.net_out_bps, true)}
+                        <span className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-0.5">
+                            <ArrowDown className="size-3 text-success" />
+                            <span>{formatBytes(node.live.net_in_bps, true)}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <ArrowUp className="size-3 text-primary" />
+                            <span>{formatBytes(node.live.net_out_bps, true)}</span>
+                          </span>
                         </span>
                         <span className="font-sans font-medium text-primary group-hover:underline">
                           详情 →

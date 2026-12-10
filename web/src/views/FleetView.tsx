@@ -77,12 +77,22 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 
+export type FleetStatusFilter = "__all__" | "online" | "grace" | "offline" | "muted";
+export type FleetSortKey = "default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp";
+
+export interface FleetPresetFilter {
+  status?: FleetStatusFilter;
+  sort?: FleetSortKey;
+  nonce: number;
+}
+
 interface FleetViewProps {
   nodes: NodeItem[];
   searchFilteredNodes: NodeItem[];
   groups: string[];
   allTags: string[];
   serverVersion: string;
+  presetFilter?: FleetPresetFilter | null;
   onNodesChange: (updater: (prev: NodeItem[]) => NodeItem[]) => void;
   onClearSearch: () => void;
   onSelectNode: (id: string) => void;
@@ -92,8 +102,6 @@ interface FleetViewProps {
 }
 
 const FLEET_PREFS_KEY = "beacon_fleet_prefs";
-type FleetStatusFilter = "__all__" | "online" | "grace" | "offline" | "muted";
-type FleetSortKey = "default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp";
 
 const VALID_STATUSES = new Set<FleetStatusFilter>(["__all__", "online", "grace", "offline", "muted"]);
 const VALID_SORTS = new Set<FleetSortKey>(["default", "cpu", "ram", "traffic", "expiry", "gpu_free", "gpu_temp"]);
@@ -131,6 +139,7 @@ export function FleetView({
   groups,
   allTags,
   serverVersion,
+  presetFilter,
   onNodesChange,
   onClearSearch,
   onSelectNode,
@@ -142,6 +151,14 @@ export function FleetView({
   const [fleetTag, setFleetTag] = useState<string>(initialPrefs.tag);
   const [fleetStatus, setFleetStatus] = useState<FleetStatusFilter>(initialPrefs.status);
   const [fleetSort, setFleetSort] = useState<FleetSortKey>(initialPrefs.sort);
+
+  useEffect(() => {
+    if (!presetFilter) return;
+    setFleetGroup("__all__");
+    setFleetTag("__all__");
+    if (presetFilter.status !== undefined) setFleetStatus(presetFilter.status);
+    if (presetFilter.sort !== undefined) setFleetSort(presetFilter.sort);
+  }, [presetFilter]);
 
   useEffect(() => {
     try {
@@ -898,26 +915,26 @@ export function FleetView({
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">节点与 IP</TableHead>
                 <TableHead className="hidden whitespace-nowrap text-xs font-medium text-muted-foreground 2xl:table-cell">到期与成本</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">分组与标签</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+                <TableHead className="w-[84px] min-w-[84px] whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
+                <TableHead className="w-[156px] min-w-[156px] whitespace-nowrap text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <Cpu className="size-3.5 text-primary/80" />
                     <span>CPU / 内存</span>
                   </span>
                 </TableHead>
-                <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
+                <TableHead className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center justify-end gap-1">
                     <ArrowUpDown className="size-3.5 text-success" />
                     <span>实时带宽</span>
                   </span>
                 </TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+                <TableHead className="w-[164px] min-w-[164px] whitespace-nowrap text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <Network className="size-3.5 text-warning" />
                     <span>月度流量</span>
                   </span>
                 </TableHead>
-                <TableHead className="whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">
+                <TableHead className="w-[136px] min-w-[136px] whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">
                   策略同步
                 </TableHead>
               </TableRow>
@@ -1086,8 +1103,8 @@ export function FleetView({
                               : "离线"}
                       </Badge>
                     </TableCell>
-                    <TableCell>
-                      <div className="w-36 space-y-1 font-mono-num text-xs">
+                    <TableCell className="w-[156px] min-w-[156px]">
+                      <div className="w-36 space-y-1 font-mono-num text-xs tabular-nums">
                         <div className="flex items-center gap-1.5">
                           <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
                             <Cpu className="size-3 shrink-0 text-primary/80" />
@@ -1114,8 +1131,8 @@ export function FleetView({
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="w-[136px] min-w-[136px] max-w-[136px] text-right font-mono-num text-xs">
-                      <div className="ml-auto flex w-[120px] flex-col gap-0.5 rounded-md border border-border-subtle bg-surface/60 px-2 py-1 tabular-nums">
+                    <TableCell className="w-[128px] min-w-[128px] max-w-[128px] text-right font-mono-num text-xs">
+                      <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
                         <div className="flex items-center justify-between gap-1.5 text-primary">
                           <ArrowUp className="size-3 shrink-0 opacity-85" />
                           <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
@@ -1126,7 +1143,7 @@ export function FleetView({
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="min-w-28 font-mono-num text-xs">
+                    <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">
                       {unlimited ? (
                         <div className="space-y-0.5">
                           <div className="text-foreground">{formatBytes(periodUsed)}</div>

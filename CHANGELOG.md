@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.4.0 (M12 — Passkey, Disaster Recovery, Digest, Backhaul Route, Batch Ops, World Map & Demo Sandbox)
+- **Passkey (WebAuthn) Passwordless Login**: Added zero-dependency pure-Go WebAuthn ceremony & ES256/RS256 assertion verification (`internal/webauthn`), SQLite credential persistence, `/api/v1/auth/passkeys*` endpoints, `PasskeySecurityCard` in `SecurityView`, and one-click Passkey sign-in in `AdminLoginView`.
+- **Backup Integrity Verification, Restore & Node Migration**: Added SQLite `PRAGMA integrity_check` validation, automatic pre-restore safety snapshot, one-click snapshot restore (`POST /api/v1/system/backups/{name}/restore`) and `.db` upload restore (`POST /api/v1/system/backup/restore`) with automatic restart polling, plus node hardware migration/merge (`POST /api/v1/nodes/{id}/migrate`) preserving metadata, billing, traffic ledger, and `ts.db` history.
+- **Weekly / Monthly Digest Reports**: Added scheduled operational digest generator (`internal/alert/digest.go`) summarizing 7d/30d SLA, top traffic nodes, 30-day renewals, and monthly spend via configured alert channels, with `POST /api/v1/digest/send` manual test push and `DigestReportCard` in `SystemView`.
+- **Three-Network Backhaul Route Detection**: Added `kind == "route"` diagnostic runner (`internal/diag/route.go`) targeting China Telecom / Unicom / Mobile with CN2 GIA, CN2 GT, 163, 9929, 4837, CMIN2, and CMI classification and visual grade badges in `NodeDiagPanel`.
+- **Batch Controlled Ops**: Added concurrent allowlisted batch runner (`POST /api/v1/nodes/batch-ops`, max 8 concurrent workers) and `BatchOpsModal` in `FleetView`.
+- **Pure-SVG Global World Map**: Added lightweight zero-dependency `WorldMapCard` in `OverviewView` plotting nodes by region with hover status summaries and click-to-open node drawer.
+- **Read-Only Demo Sandbox Mode**: Added `-demo` / `BEACON_DEMO=1` flag (`internal/demo/demo.go`) seeding 6 global simulated nodes with 3-second live telemetry, auto-authenticated read-only console access, `403` mutation guard, and frontend Demo sandbox banner.
+- **E2E Build Smoke Test & CI**: Added `web/e2e/smoke.mjs` and wired frontend unit tests + smoke check into `.github/workflows/ci.yml`.
+
 ### v2.3.1 (Security Hardening)
 - **SSRF Protection**: Added `internal/netutil/safeclient.go` blocking loopback, private, link-local/metadata, CGNAT, and multicast IPs on dial and redirects for alert webhooks and event hooks (opt-in override via `-allow-private-webhooks` / `BEACON_ALLOW_PRIVATE_WEBHOOKS=1`).
 - **Encrypted Channel URLs**: Extended AES-256-GCM storage encryption (`internal/store/core/crypto.go`) to cover `WebhookURL` (protecting Bark/Feishu/DingTalk/WeCom/ServerChan embedded tokens).

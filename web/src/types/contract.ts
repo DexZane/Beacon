@@ -94,6 +94,11 @@ export interface SiteSettings {
   backup_enabled?: boolean;
   backup_interval_hours?: number;
   backup_retain_count?: number;
+  digest_enabled?: boolean;
+  digest_schedule?: "weekly" | "monthly" | "";
+  digest_weekday?: number;
+  digest_hour?: number;
+  digest_channel_ids?: string[];
   bg_type?: "none" | "image" | "video" | "";
   bg_url?: string;
   bg_poster_url?: string;
@@ -143,6 +148,8 @@ export interface BootstrapPayload {
   username?: string;
   site: SiteSettings;
   version: string;
+  demo_mode?: boolean;
+  passkey_enabled?: boolean;
 }
 
 export interface SetupRequest {
@@ -498,4 +505,49 @@ export interface APIToken {
 export interface CreateAPITokenResult {
   token: APIToken;
   raw_token: string;
+}
+
+export interface PasskeyItem {
+  id: string;
+  username: string;
+  name: string;
+  credential_id: string;
+  sign_count: number;
+  transports?: string;
+  created_at: number;
+  last_used_at: number;
+}
+
+export interface BatchOpsItemResult {
+  node_id: string;
+  node_name: string;
+  status: "ok" | "error" | "offline";
+  duration_ms: number;
+  output: string;
+  error?: string;
+}
+
+export interface BatchOpsResponse {
+  action: string;
+  target?: string;
+  total: number;
+  success: number;
+  results: BatchOpsItemResult[];
+}
+
+export interface BackhaulRouteEntry {
+  code: string;
+  carrier: string;
+  city: string;
+  target: string;
+  route: string;
+  grade: "premium" | "standard" | "unknown";
+  hops: number;
+  raw: string;
+  error?: string;
+}
+
+export interface BackhaulRoutePayload {
+  checked_at: number;
+  routes: BackhaulRouteEntry[];
 }

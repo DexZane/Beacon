@@ -1,13 +1,14 @@
-import { useState } from "react";
-import { Play, ShieldCheck, Terminal } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Play, Route, ShieldCheck, Terminal } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import type { BackhaulRoutePayload } from "../types/contract";
 
-export type DiagKind = "dns" | "tcp" | "http" | "traceroute";
+export type DiagKind = "dns" | "tcp" | "http" | "traceroute" | "route";
 
 export interface DiagResult {
   id: string;
@@ -31,6 +32,7 @@ const QUICK_TARGETS: Record<DiagKind, string[]> = {
   tcp: ["1.1.1.1:443", "8.8.8.8:443", "github.com:443"],
   http: ["https://github.com", "https://www.cloudflare.com", "https://www.google.com"],
   traceroute: ["1.1.1.1", "8.8.8.8", "114.114.114.114"],
+  route: ["all", "ct", "cu", "cm"],
 };
 
 const KIND_LABELS: Array<[DiagKind, string]> = [
@@ -38,6 +40,7 @@ const KIND_LABELS: Array<[DiagKind, string]> = [
   ["tcp", "TCP 连通"],
   ["http", "HTTP + SSL"],
   ["traceroute", "路由追踪"],
+  ["route", "三网回程"],
 ];
 
 export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
@@ -46,6 +49,16 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagResult | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const parsedRoute = useMemo<BackhaulRoutePayload | null>(() => {
+    if (!result || result.kind !== "route" || !result.output) return null;
+    try {
+      const obj = JSON.parse(result.output) as BackhaulRoutePayload;
+      return Array.isArray(obj.routes) ? obj : null;
+    } catch {
+      return null;
+    }
+  }, [result]);
 
   const handleKindChange = (next: DiagKind) => {
     setKind(next);
@@ -182,9 +195,56 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
                 <span className="text-muted-foreground">{result.duration_ms} ms</span>
               </div>
             </div>
-            <pre className="max-h-72 overflow-auto rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-              <code>{result.output || result.error || "(无输出)"}</code>
-            </pre>
+            {parsedRoute ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {parsedRoute.routes.map((entry) => {
+                    const badgeCls =
+                      entry.grade === "premium"
+                        ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                        : entry.grade === "standard"
+                          ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
+                          : "bg-surface-dim text-muted-foreground border-border";
+                    return (
+                      <div
+                        key={`${entry.code}-${entry.target}`}
+                        className="space-y-1.5 rounded-lg border border-border-subtle bg-background p-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                            <Route className="size-3.5 text-primary" />
+                            {entry.carrier}
+                          </span>
+                          <Badge variant="outline" className={`text-[11px] ${badgeCls}`}>
+                            {entry.route}
+                          </Badge>
+                        </div>
+                        <div className="font-mono-num text-[11px] text-muted-foreground">
+                          {entry.city} · {entry.target} · {entry.hops} 跳
+                        </div>
+                        {entry.error && (
+                          <div className="text-[11px] text-error">{entry.error}</div>
+                        )}
+                        {entry.raw && (
+                          <details className="text-[11px]">
+                            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                              查看原始路由跳数
+                            </summary>
+                            <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface p-2 font-mono-num text-[10px] leading-relaxed whitespace-pre-wrap text-foreground">
+                              {entry.raw}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <pre className="max-h-72 overflow-auto rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                <code>{result.output || result.error || "(无输出)"}</code>
+              </pre>
+            )}
           </div>
         )}
       </CardContent>

@@ -27,6 +27,7 @@ import {
   resolveDesignSystem,
   type DesignPreference,
 } from "./utils/browserEngine";
+import { loginWithPasskey } from "./utils/webauthn";
 import { AlertingView } from "./views/AlertingView";
 import { AuditView } from "./views/AuditView";
 import { EnrollView } from "./views/EnrollView";
@@ -441,9 +442,16 @@ export default function App() {
     );
   }
 
+  const demoBanner = cp.demoMode ? (
+    <div className="sticky top-0 z-50 border-b border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-center text-xs font-medium text-amber-700 backdrop-blur dark:text-amber-300">
+      只读演示沙盒模式（6 台全球模拟节点每 3 秒实时遥测 · 所有写操作与配置变更均已拦截）
+    </div>
+  ) : null;
+
   if (surface === "public") {
     return (
       <>
+        {demoBanner}
         <MinimalPublicView
           site={cp.site}
           themes={cp.themes}
@@ -506,6 +514,7 @@ export default function App() {
         <AdminLoginView
           siteName={cp.site.site_name}
           dark={dark}
+          passkeyEnabled={cp.passkeyEnabled}
           onToggleDark={() => setDark((d) => !d)}
           onLogin={async (username, password, totpCode) => {
             try {
@@ -522,6 +531,21 @@ export default function App() {
               return {
                 ok: false,
                 error: err instanceof Error ? err.message : "登录失败",
+              };
+            }
+          }}
+          onPasskeyLogin={async () => {
+            try {
+              const res = await loginWithPasskey();
+              cp.setAuthenticated(true);
+              cp.setAdminUsername(res.username);
+              await Promise.all([cp.loadPublicData(), cp.loadAdminData()]);
+              toast.success(`Passkey 验证成功，欢迎回来 ${res.username}`);
+              return { ok: true };
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : "Passkey 登录失败",
               };
             }
           }}
@@ -552,6 +576,7 @@ export default function App() {
 
   return (
     <>
+      {demoBanner}
       <ConsoleLayout
         site={cp.site}
         domain={domain}
@@ -696,8 +721,10 @@ export default function App() {
       <Suspense fallback={null}>
         <NodeEditModal
           node={editingNode}
+          allNodes={cp.nodes}
           onClose={() => setEditingNodeId(null)}
           onSave={handleSaveNode}
+          onMigrated={cp.loadPublicData}
         />
       </Suspense>
       <Suspense fallback={null}>

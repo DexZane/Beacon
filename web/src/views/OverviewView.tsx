@@ -40,6 +40,7 @@ import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { RegionFlag } from "../components/RegionFlag";
+import { WorldMapCard } from "../components/WorldMapCard";
 import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
 import { computeBillingSummary } from "../utils/forecast";
@@ -525,6 +526,9 @@ export function OverviewView({
           </Card>
         );
       })()}
+
+      {/* Global World Map Topology */}
+      <WorldMapCard nodes={nodes} onSelectNode={onSelectNode} />
 
       {/* Main Content Split: Snapshot Table + Recent Events */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

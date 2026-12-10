@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"beacon/internal/api"
+	"beacon/internal/demo"
 	"beacon/internal/hub"
 	"beacon/internal/netutil"
 	"beacon/internal/store/core"
@@ -57,6 +58,7 @@ func main() {
 	webDir := flag.String("web", "", "Optional external SPA directory override (defaults to embedded web/dist)")
 	trustedProxies := flag.String("trusted-proxies", "", "Comma-separated trusted reverse proxy CIDRs or IPs (e.g. 127.0.0.1/32,10.0.0.0/8)")
 	allowPrivateWebhooks := flag.Bool("allow-private-webhooks", false, "Allow outbound alert webhooks and event hooks to target private/loopback IPs")
+	demoFlag := flag.Bool("demo", false, "Start in read-only Demo sandbox mode with simulated global fleet")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
 
@@ -68,13 +70,24 @@ func main() {
 		netutil.SetAllowPrivateWebhooks(true)
 	}
 
-	coreStore, err := core.Open(filepath.Join(*dataDir, "core.db"))
+	isDemo := *demoFlag || strings.TrimSpace(os.Getenv("BEACON_DEMO")) == "1"
+	effectiveDataDir := *dataDir
+	if isDemo {
+		tmpDir, err := os.MkdirTemp("", "beacon-demo-*")
+		if err != nil {
+			log.Fatalf("create demo temp dir: %v", err)
+		}
+		defer os.RemoveAll(tmpDir)
+		effectiveDataDir = tmpDir
+	}
+
+	coreStore, err := core.Open(filepath.Join(effectiveDataDir, "core.db"))
 	if err != nil {
 		log.Fatalf("open core.db: %v", err)
 	}
 	defer coreStore.Close()
 
-	tsStore, err := ts.Open(filepath.Join(*dataDir, "ts.db"))
+	tsStore, err := ts.Open(filepath.Join(effectiveDataDir, "ts.db"))
 	if err != nil {
 		log.Fatalf("open ts.db: %v", err)
 	}
@@ -83,8 +96,22 @@ func main() {
 	h := hub.New(coreStore, tsStore)
 	defer h.Close()
 
+	demoCtx, demoCancel := context.WithCancel(context.Background())
+	defer demoCancel()
+	if isDemo {
+		demoIDs, err := demo.Seed(coreStore, tsStore, h)
+		if err != nil {
+			log.Fatalf("seed demo data: %v", err)
+		}
+		go demo.StartSimulator(demoCtx, h, demoIDs)
+		log.Printf("Beacon Demo sandbox enabled with %d simulated global nodes (read-only)", len(demoIDs))
+	}
+
 	srv := api.NewServer(coreStore, tsStore, h, *webDir, webui.DistFS())
 	defer srv.Close()
+	if isDemo {
+		srv.SetDemoMode(true)
+	}
 
 	restartCh := make(chan string, 1)
 	srv.SetUpgradeRestartHandler(func(execPath string) {

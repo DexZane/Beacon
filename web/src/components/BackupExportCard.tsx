@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Clock, CloudUpload, DatabaseBackup, Download, Plus, Upload } from "lucide-react";
+import { Clock, CloudUpload, DatabaseBackup, Download, Plus, RotateCcw, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,8 +18,10 @@ import {
   createSystemBackup,
   fetchRemoteBackupConfig,
   fetchSystemBackups,
+  restoreSystemBackup,
   saveRemoteBackupConfig,
   testRemoteBackup,
+  uploadRestoreSystemBackup,
 } from "../api/client";
 import type {
   BackupSnapshotItem,
@@ -66,9 +69,13 @@ export function BackupExportCard({
   onImportAssets,
 }: BackupExportCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const restoreInputRef = useRef<HTMLInputElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [creatingSnap, setCreatingSnap] = useState(false);
+  const [restoringSnap, setRestoringSnap] = useState<string | null>(null);
+  const [confirmSnapName, setConfirmSnapName] = useState<string | null>(null);
+  const [uploadingRestore, setUploadingRestore] = useState(false);
   const [snapshots, setSnapshots] = useState<BackupSnapshotItem[]>([]);
   const [intervalHours, setIntervalHours] = useState(
     String(site.backup_interval_hours || 24),
@@ -158,6 +165,61 @@ export function BackupExportCard({
       toast.error(err instanceof Error ? err.message : "创建服务端快照失败");
     } finally {
       setCreatingSnap(false);
+    }
+  };
+
+  const waitForRestartAndReload = () => {
+    let attempts = 0;
+    const poll = async () => {
+      attempts++;
+      try {
+        const res = await fetch("/api/v1/bootstrap", { cache: "no-store" });
+        if (res.ok) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // server still restarting
+      }
+      if (attempts < 25) {
+        window.setTimeout(() => void poll(), 1500);
+      }
+    };
+    window.setTimeout(() => void poll(), 2000);
+  };
+
+  const handleConfirmRestoreSnapshot = async () => {
+    if (!confirmSnapName || restoringSnap) return;
+    const target = confirmSnapName;
+    setRestoringSnap(target);
+    try {
+      const res = await restoreSystemBackup(target);
+      setConfirmSnapName(null);
+      toast.success(`已校验并恢复快照 ${res.restored_from || target}，服务正在重启...`);
+      waitForRestartAndReload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "恢复快照失败");
+    } finally {
+      setRestoringSnap(null);
+    }
+  };
+
+  const handleUploadRestoreSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || uploadingRestore) return;
+    if (!window.confirm(`确认使用上传文件「${file.name}」校验并覆盖当前 core.db？恢复前会自动留存当前库备份并重启服务。`)) {
+      return;
+    }
+    setUploadingRestore(true);
+    try {
+      const res = await uploadRestoreSystemBackup(file);
+      toast.success(`已校验并恢复 ${res.restored_from || file.name}，服务正在重启...`);
+      waitForRestartAndReload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "上传恢复失败");
+    } finally {
+      setUploadingRestore(false);
     }
   };
 
@@ -290,11 +352,28 @@ export function BackupExportCard({
             <Upload className="size-3.5" />
             <span>导入节点资产 JSON</span>
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={uploadingRestore}
+            onClick={() => restoreInputRef.current?.click()}
+          >
+            <RotateCcw className="size-3.5 text-warning" />
+            <span>{uploadingRestore ? "校验恢复中..." : "上传 .db 快照恢复"}</span>
+          </Button>
           <input
             ref={fileInputRef}
             type="file"
             accept="application/json,.json"
             onChange={(e) => void handleFileSelected(e)}
+            className="hidden"
+          />
+          <input
+            ref={restoreInputRef}
+            type="file"
+            accept=".db,.sqlite,.sqlite3,application/octet-stream"
+            onChange={(e) => void handleUploadRestoreSelected(e)}
             className="hidden"
           />
         </div>
@@ -387,12 +466,22 @@ export function BackupExportCard({
                         {formatBytes(snap.size)} · {formatDateTime(snap.created_at)}
                       </span>
                     </div>
-                    <a
-                      href={`/api/v1/system/backups/${encodeURIComponent(snap.name)}`}
-                      className="shrink-0 text-primary hover:underline"
-                    >
-                      下载
-                    </a>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(restoringSnap)}
+                        onClick={() => setConfirmSnapName(snap.name)}
+                        className="text-warning hover:underline disabled:opacity-50"
+                      >
+                        {restoringSnap === snap.name ? "恢复中..." : "校验并恢复"}
+                      </button>
+                      <a
+                        href={`/api/v1/system/backups/${encodeURIComponent(snap.name)}`}
+                        className="text-primary hover:underline"
+                      >
+                        下载
+                      </a>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -560,6 +649,17 @@ export function BackupExportCard({
           </div>
         )}
       </CardContent>
+      <ConfirmDialog
+        open={Boolean(confirmSnapName)}
+        onOpenChange={(open) => {
+          if (!open && !restoringSnap) setConfirmSnapName(null);
+        }}
+        title="确认校验并恢复数据库快照"
+        description={`将对快照「${confirmSnapName ?? ""}」执行 SQLite 完整性校验并覆盖当前 core.db（恢复前会自动留存当前库备份，完成后服务将自动重启）。`}
+        confirmLabel={restoringSnap ? "正在恢复..." : "确认校验并恢复"}
+        destructive
+        onConfirm={handleConfirmRestoreSnapshot}
+      />
     </Card>
   );
 }

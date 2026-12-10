@@ -62,6 +62,12 @@ func ValidateTarget(kind, target string) error {
 	}
 
 	switch k {
+	case "route":
+		lower := strings.ToLower(t)
+		if lower == "all" || lower == "ct" || lower == "cu" || lower == "cm" || isValidHostOrIP(t) {
+			return nil
+		}
+		return errors.New("回程检测目标应为 all/ct/cu/cm 或合法 IP")
 	case "dns", "traceroute":
 		if !isValidHostOrIP(t) {
 			return fmt.Errorf("%s 目标必须为合法域名或 IP", k)
@@ -233,6 +239,12 @@ func Run(ctx context.Context, req Request) Result {
 			res.Error = err.Error()
 		}
 		res.Output = text
+	case "route":
+		ok, outJSON, errMsg := runBackhaulRoute(runCtx, target)
+		res.DurationMs = time.Since(start).Milliseconds()
+		res.OK = ok
+		res.Output = outJSON
+		res.Error = errMsg
 	}
 	return res
 }

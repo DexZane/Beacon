@@ -16,9 +16,10 @@ import (
 
 	"beacon/internal/backup"
 	"beacon/internal/protocol"
+	"beacon/internal/store/core"
 )
 
-var backupNameRe = regexp.MustCompile(`^beacon-core-[0-9]{8}-[0-9]{6}\.db$`)
+var backupNameRe = regexp.MustCompile(`^beacon-core-(?:prerestore-)?[0-9]{8}-[0-9]{6}\.db$`)
 
 func (s *Server) backupsDir() string {
 	return filepath.Join(s.core.DataDir(), "backups")
@@ -247,4 +248,108 @@ func (s *Server) handleTestRemoteBackup(w http.ResponseWriter, r *http.Request) 
 	}
 	s.recordAudit(actor, "system.remote_backup_test", "system", cfg.Provider, fmt.Sprintf("远程备份连通性测试成功 (%s)", testName))
 	writeOK(w, http.StatusOK, map[string]string{"status": "ok", "file": testName})
+}
+
+func (s *Server) applySnapshotRestore(actor, sourceLabel, snapshotPath string) (string, error) {
+	if err := core.ValidateSnapshot(snapshotPath); err != nil {
+		return "", err
+	}
+	preName := fmt.Sprintf("beacon-core-prerestore-%s.db", time.Now().Format("20060102-150405"))
+	dir := s.backupsDir()
+	_ = os.MkdirAll(dir, 0o700)
+	prePath := filepath.Join(dir, preName)
+	if err := s.core.Backup(prePath); err == nil {
+		_ = os.Chmod(prePath, 0o600)
+	}
+
+	targetDB := filepath.Join(s.core.DataDir(), "core.db")
+	data, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		return "", fmt.Errorf("读取快照文件失败: %w", err)
+	}
+	tmpDB := targetDB + ".restore.tmp"
+	if err := os.WriteFile(tmpDB, data, 0o600); err != nil {
+		return "", fmt.Errorf("写入临时恢复文件失败: %w", err)
+	}
+	if err := os.Rename(tmpDB, targetDB); err != nil {
+		_ = os.Remove(tmpDB)
+		return "", fmt.Errorf("替换核心数据库失败: %w", err)
+	}
+	_ = os.Remove(targetDB + "-wal")
+	_ = os.Remove(targetDB + "-shm")
+
+	s.recordAudit(actor, "system.backup_restore", "system", sourceLabel, fmt.Sprintf("校验并恢复数据库快照 %s（已自动留存回滚快照 %s）", sourceLabel, preName))
+
+	if s.onUpgradeRestart != nil {
+		if exe, err := os.Executable(); err == nil {
+			go func() {
+				time.Sleep(800 * time.Millisecond)
+				s.onUpgradeRestart(exe)
+			}()
+		}
+	}
+	return preName, nil
+}
+
+func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	name := strings.TrimSpace(r.PathValue("name"))
+	if !isValidBackupFilename(name) {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "非法的备份文件名")
+		return
+	}
+	fullPath := filepath.Join(s.backupsDir(), name)
+	if _, err := os.Stat(fullPath); os.IsNotExist(err) {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "备份文件不存在")
+		return
+	}
+	preName, err := s.applySnapshotRestore(actor, name, fullPath)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, map[string]any{
+		"restored":   name,
+		"pre_backup": preName,
+		"restarting": s.onUpgradeRestart != nil,
+	})
+}
+
+func (s *Server) handleUploadRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "上传文件解析失败")
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "缺少上传的 .db 快照文件")
+		return
+	}
+	defer file.Close()
+
+	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("beacon-upload-restore-%d.db", time.Now().UnixNano()))
+	defer os.Remove(tmpFile)
+	out, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if _, err := io.Copy(out, io.LimitReader(file, 64<<20)); err != nil {
+		_ = out.Close()
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	_ = out.Close()
+
+	preName, err := s.applySnapshotRestore(actor, hdr.Filename, tmpFile)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+		return
+	}
+	writeOK(w, http.StatusOK, map[string]any{
+		"restored":   hdr.Filename,
+		"pre_backup": preName,
+		"restarting": s.onUpgradeRestart != nil,
+	})
 }

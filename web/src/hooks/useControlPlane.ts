@@ -73,6 +73,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
   const [authenticated, setAuthenticated] = useState(false);
   const [adminUsername, setAdminUsername] = useState("admin");
   const [appVer, setAppVer] = useState("v1.0.0");
+  const [demoMode, setDemoMode] = useState(false);
+  const [passkeyEnabled, setPasskeyEnabled] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [site, setSite] = useState<SiteSettings>(DEFAULT_SITE);
   const [themes, setThemes] = useState<ThemeInfo[]>(BUILTIN_THEMES_FALLBACK);
@@ -147,6 +149,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
         setAuthenticated(boot.authenticated);
         if (boot.username) setAdminUsername(boot.username);
         if (boot.version) setAppVer(boot.version);
+        setDemoMode(Boolean(boot.demo_mode));
+        setPasskeyEnabled(Boolean(boot.passkey_enabled));
         if (!boot.initialized) {
           if (window.location.pathname !== "/setup") {
             window.history.replaceState({}, "", "/setup");
@@ -240,6 +244,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
     adminUsername,
     setAdminUsername,
     appVer,
+    demoMode,
+    passkeyEnabled,
     wsConnected,
     site,
     setSite,

@@ -30,8 +30,13 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
-      - name: Build Frontend (web/dist)
-        run: cd web && npm ci && npm run build
+      - name: Build Frontend & Smoke Test (web/dist)
+        run: |
+          cd web
+          npm ci
+          npm run build
+          node --test src/utils/format.test.ts
+          node e2e/smoke.mjs
 
       - name: Setup Go
         uses: actions/setup-go@v5

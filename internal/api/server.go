@@ -155,22 +155,26 @@ func (l *loginRateLimiter) reset(ip string) {
 }
 
 type Server struct {
-	core             *core.Store
-	ts               *ts.Store
-	hub              *hub.Hub
-	themes           *themes.Manager
-	webDir           string
-	embeddedWeb      fs.FS
-	loginLimiter     *loginRateLimiter
-	trustedProxies   []netip.Prefix
-	relCache         releaseCache
-	upgradeMu        sync.Mutex
-	upgrading        bool
-	onUpgradeRestart func(execPath string)
-	mux              *http.ServeMux
-	stopCh           chan struct{}
-	stopOnce         sync.Once
-	wg               sync.WaitGroup
+	core              *core.Store
+	ts                *ts.Store
+	hub               *hub.Hub
+	themes            *themes.Manager
+	webDir            string
+	embeddedWeb       fs.FS
+	loginLimiter      *loginRateLimiter
+	passkeyChallenges *passkeyChallengeStore
+	trustedProxies    []netip.Prefix
+	relCache          releaseCache
+	upgradeMu         sync.Mutex
+	upgrading         bool
+	onUpgradeRestart  func(execPath string)
+	digestMu          sync.Mutex
+	lastDigestSlot    string
+	demoMode          bool
+	mux               *http.ServeMux
+	stopCh            chan struct{}
+	stopOnce          sync.Once
+	wg                sync.WaitGroup
 }
 
 func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWeb ...fs.FS) *Server {
@@ -179,15 +183,16 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		emb = embeddedWeb[0]
 	}
 	s := &Server{
-		core:         c,
-		ts:           t,
-		hub:          h,
-		themes:       themes.NewManager(filepath.Join(c.DataDir(), "themes")),
-		webDir:       webDir,
-		embeddedWeb:  emb,
-		loginLimiter: newLoginRateLimiter(defaultMaxLoginEntries),
-		mux:          http.NewServeMux(),
-		stopCh:       make(chan struct{}),
+		core:              c,
+		ts:                t,
+		hub:               h,
+		themes:            themes.NewManager(filepath.Join(c.DataDir(), "themes")),
+		webDir:            webDir,
+		embeddedWeb:       emb,
+		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
+		passkeyChallenges: newPasskeyChallengeStore(),
+		mux:               http.NewServeMux(),
+		stopCh:            make(chan struct{}),
 	}
 	s.registerRoutes()
 	s.startMaintenance()
@@ -204,6 +209,11 @@ func (s *Server) SetUpgradeRestartHandler(fn func(execPath string)) {
 	s.onUpgradeRestart = fn
 }
 
+// SetDemoMode enables read-only sandbox demo mode where admin views are pre-authenticated and mutating APIs are blocked.
+func (s *Server) SetDemoMode(enabled bool) {
+	s.demoMode = enabled
+}
+
 func (s *Server) startMaintenance() {
 	s.wg.Add(1)
 	go func() {
@@ -218,6 +228,7 @@ func (s *Server) startMaintenance() {
 				s.loginLimiter.evictExpired(time.Now())
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
+				s.maybeRunScheduledDigest()
 			case <-s.stopCh:
 				return
 			}
@@ -268,11 +279,17 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 
-		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB）
+		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB，备份恢复 64 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
+			if s.demoMode {
+				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "当前为只读演示沙箱模式，写操作与远程控制已禁用")
+				return
+			}
 			maxBody := int64(2 << 20)
 			if r.URL.Path == "/api/v1/branding/assets" {
 				maxBody = maxBrandingUploadBytes
+			} else if r.URL.Path == "/api/v1/system/backup/restore" {
+				maxBody = 64 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 			if _, hasBearer := extractBearerToken(r); hasBearer {
@@ -444,6 +461,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/totp/disable", s.requireAuth(s.handleDisableTOTP))
 	s.mux.HandleFunc("GET /api/v1/auth/sessions", s.requireAuth(s.handleListSessions))
 	s.mux.HandleFunc("DELETE /api/v1/auth/sessions/{id}", s.requireAuth(s.handleRevokeSession))
+	s.mux.HandleFunc("GET /api/v1/auth/passkeys", s.requireAuth(s.handleListPasskeys))
+	s.mux.HandleFunc("POST /api/v1/auth/passkeys/register/begin", s.requireAuth(s.handlePasskeyRegisterBegin))
+	s.mux.HandleFunc("POST /api/v1/auth/passkeys/register/finish", s.requireAuth(s.handlePasskeyRegisterFinish))
+	s.mux.HandleFunc("DELETE /api/v1/auth/passkeys/{id}", s.requireAuth(s.handleDeletePasskey))
+	s.mux.HandleFunc("POST /api/v1/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
+	s.mux.HandleFunc("POST /api/v1/auth/passkeys/login/finish", s.handlePasskeyLoginFinish)
 
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
@@ -452,6 +475,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
@@ -459,6 +483,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/probes", s.requireReadScope(scopeProbesRead, s.handleNodeProbes))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/timeline", s.requireAuthOrReadScope(scopeEventsRead, s.handleNodeTimeline))
 	s.mux.HandleFunc("PATCH /api/v1/nodes/batch", s.requireAuth(s.handleNodesBatch))
+	s.mux.HandleFunc("POST /api/v1/nodes/batch-ops", s.requireAuth(s.handleNodesBatchOps))
 	s.mux.HandleFunc("POST /api/v1/nodes/install-script", s.requireAuth(s.handleInstallScript))
 	s.mux.HandleFunc("GET /api/v1/nodes/enroll-token", s.requireAuth(s.handleGetEnrollToken))
 	s.mux.HandleFunc("POST /api/v1/nodes/enroll-token/rotate", s.requireAuth(s.handleRotateEnrollToken))
@@ -492,12 +517,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAudits))
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
 	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
+	s.mux.HandleFunc("POST /api/v1/system/backup/restore", s.requireAuth(s.handleUploadRestoreBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups", s.requireAuth(s.handleListBackups))
 	s.mux.HandleFunc("POST /api/v1/system/backups", s.requireAuth(s.handleCreateBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups/remote", s.requireAuth(s.handleGetRemoteBackupConfig))
 	s.mux.HandleFunc("PUT /api/v1/system/backups/remote", s.requireAuth(s.handleSaveRemoteBackupConfig))
 	s.mux.HandleFunc("POST /api/v1/system/backups/remote/test", s.requireAuth(s.handleTestRemoteBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups/{name}", s.requireAuth(s.handleDownloadBackupFile))
+	s.mux.HandleFunc("POST /api/v1/system/backups/{name}/restore", s.requireAuth(s.handleRestoreBackup))
+	s.mux.HandleFunc("POST /api/v1/system/digest/send", s.requireAuth(s.handleSendDigestNow))
 
 	// 公开状态事件公告板
 	s.mux.HandleFunc("GET /api/v1/incidents", s.handleListIncidents)
@@ -544,6 +572,9 @@ func (s *Server) registerRoutes() {
 }
 
 func (s *Server) currentActorSession(r *http.Request) (string, string, bool) {
+	if s.demoMode {
+		return "demo", "demo-session", true
+	}
 	ck, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return "", "", false
@@ -599,12 +630,18 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		authed = false
 		username = ""
 	}
+	passkeyEnabled := false
+	if initOK && !s.demoMode {
+		passkeyEnabled = s.core.HasAnyPasskeys()
+	}
 	writeOK(w, http.StatusOK, protocol.BootstrapPayload{
-		Initialized:   initOK,
-		Authenticated: authed,
-		Username:      username,
-		Site:          site,
-		Version:       version.Version,
+		Initialized:    initOK,
+		Authenticated:  authed,
+		Username:       username,
+		Site:           site,
+		Version:        version.Version,
+		DemoMode:       s.demoMode,
+		PasskeyEnabled: passkeyEnabled,
 	})
 }
 
@@ -853,6 +890,60 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(actor, "node.delete", "node", id, fmt.Sprintf("移除节点资产 %s (%s)", node.Name, id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
+}
+
+func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	targetID := r.PathValue("id")
+	var body struct {
+		SourceID     string `json:"source_id"`
+		DeleteSource bool   `json:"delete_source"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "参数格式错误")
+		return
+	}
+	body.SourceID = strings.TrimSpace(body.SourceID)
+	if body.SourceID == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "source_id 必填", "source_id")
+		return
+	}
+	if body.SourceID == targetID {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "源节点与目标节点不能相同")
+		return
+	}
+	_ = s.hub.FlushDirty()
+	srcNode, _ := s.core.GetNode(body.SourceID)
+	if srcNode == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "源节点不存在")
+		return
+	}
+	dstNode, _ := s.core.GetNode(targetID)
+	if dstNode == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "目标节点不存在")
+		return
+	}
+	if err := s.core.MigrateNodeData(body.SourceID, targetID, body.DeleteSource); err != nil {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+		return
+	}
+	if tsErr := s.ts.MigrateNodeHistory(body.SourceID, targetID); tsErr != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "迁移时序历史失败: "+tsErr.Error())
+		return
+	}
+	if body.DeleteSource {
+		s.hub.EvictNode(body.SourceID)
+	}
+	s.hub.InvalidateNodesCache()
+	_ = s.hub.PushConfigToNode(targetID)
+	s.recordAudit(actor, "node.migrate", "node", targetID, fmt.Sprintf("将旧节点 %s 资产、账本与监控历史迁移至 %s（移除旧节点=%v）", srcNode.Name, dstNode.Name, body.DeleteSource))
+	writeOK(w, http.StatusOK, map[string]any{
+		"source_id":      body.SourceID,
+		"target_id":      targetID,
+		"source_name":    srcNode.Name,
+		"target_name":    dstNode.Name,
+		"deleted_source": body.DeleteSource,
+	})
 }
 
 func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
@@ -1988,6 +2079,32 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["backup_retain_count"].(float64); ok && v >= 1 && v <= 100 {
 		cur.BackupRetainCount = int(v)
+	}
+	if v, ok := patch["digest_enabled"].(bool); ok {
+		cur.DigestEnabled = v
+	}
+	if v, ok := patch["digest_schedule"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "weekly", "monthly":
+			cur.DigestSchedule = strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	if v, ok := patch["digest_weekday"].(float64); ok && v >= 0 && v <= 6 {
+		cur.DigestWeekday = int(v)
+	}
+	if v, ok := patch["digest_hour"].(float64); ok && v >= 0 && v <= 23 {
+		cur.DigestHour = int(v)
+	}
+	if rawChs, ok := patch["digest_channel_ids"]; ok {
+		if arr, ok := rawChs.([]any); ok {
+			ids := make([]string, 0, len(arr))
+			for _, item := range arr {
+				if sID, ok := item.(string); ok && strings.TrimSpace(sID) != "" {
+					ids = append(ids, strings.TrimSpace(sID))
+				}
+			}
+			cur.DigestChannelIDs = ids
+		}
 	}
 	if v, ok := patch["bg_type"].(string); ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {

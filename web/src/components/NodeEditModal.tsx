@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Coins, Globe2, Network, Plus, RefreshCw, Tag } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Coins, Globe2, Network, Plus, RefreshCw, Tag } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { migrateNodeData } from "../api/client";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
 import { OsIcon } from "./OsIcon";
@@ -28,8 +31,10 @@ const PRESET_REGION_CODES = new Set<string>(PRESET_REGIONS.map((r) => r.code));
 
 interface NodeEditModalProps {
   node: NodeItem | null;
+  allNodes?: NodeItem[];
   onClose: () => void;
   onSave: (nodeId: string, patch: NodePatch) => Promise<void>;
+  onMigrated?: () => Promise<void>;
 }
 
 const MB_BYTES = 1024 * 1024;
@@ -50,8 +55,11 @@ function dateInputToUnix(val: string): number {
   return Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000);
 }
 
-export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
+export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated }: NodeEditModalProps) {
   const [saving, setSaving] = useState(false);
+  const [migrateSourceId, setMigrateSourceId] = useState("");
+  const [deleteSourceAfterMigrate, setDeleteSourceAfterMigrate] = useState(false);
+  const [migrating, setMigrating] = useState(false);
 
   const [name, setName] = useState("");
   const [region, setRegion] = useState("");
@@ -114,7 +122,39 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
     setBillingCycle(String(node.billing_cycle ?? 30));
     setExpiredDate(unixToDateInput(node.expired_at));
     setAutoRenew(Boolean(node.auto_renew));
+    setMigrateSourceId("");
+    setDeleteSourceAfterMigrate(false);
   }, [node?.id]);
+
+  const otherNodes = node ? allNodes.filter((n) => n.id !== node.id) : [];
+
+  const handleMigrate = async () => {
+    if (!node || !migrateSourceId || migrating) return;
+    const src = otherNodes.find((n) => n.id === migrateSourceId);
+    if (
+      !window.confirm(
+        `确认将旧节点「${src?.name ?? migrateSourceId}」的资产配置、月度流量账本与全部历史采样迁移合并到当前节点「${node.name}」？${deleteSourceAfterMigrate ? "迁移完成后将删除旧节点。" : ""}`,
+      )
+    ) {
+      return;
+    }
+    setMigrating(true);
+    try {
+      const res = await migrateNodeData(node.id, {
+        source_id: migrateSourceId,
+        delete_source: deleteSourceAfterMigrate,
+      });
+      toast.success(
+        `已将「${res.source_name}」的数据合并至「${res.target_name}」${res.deleted_source ? "（旧节点已移除）" : ""}`,
+      );
+      if (onMigrated) await onMigrated();
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "节点换机迁移失败");
+    } finally {
+      setMigrating(false);
+    }
+  };
 
   const toggleTag = (t: string) => {
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
@@ -597,6 +637,55 @@ export function NodeEditModal({ node, onClose, onSave }: NodeEditModalProps) {
                 <Switch checked={autoRenew} onCheckedChange={setAutoRenew} />
               </div>
             </section>
+
+            {otherNodes.length > 0 && (
+              <section className="space-y-3 border-t border-border-subtle pt-4">
+                <details className="rounded-md border border-border bg-surface/40 p-3">
+                  <summary className="flex cursor-pointer items-center gap-1.5 font-semibold text-foreground">
+                    <ArrowLeftRight className="size-3.5 text-primary" />
+                    <span>换机迁移（从旧节点继承资产、流量账本与历史数据）</span>
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <p className="text-xs text-muted-foreground">
+                      重装系统或更换机器后，可将旧节点的分组、标签、账单、流量配额账本及全部时序历史记录无缝迁移到当前节点。
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="sm:col-span-2">
+                        <Select value={migrateSourceId} onValueChange={setMigrateSourceId}>
+                          <SelectTrigger size="sm" className="h-8 w-full bg-card text-xs">
+                            <SelectValue placeholder="选择要继承数据的旧节点..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {otherNodes.map((n) => (
+                              <SelectItem key={n.id} value={n.id}>
+                                {n.name} ({n.ipv4 || n.region || "无IP"})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!migrateSourceId || migrating}
+                        onClick={() => void handleMigrate()}
+                        className="h-8 border-warning/40 text-xs text-warning hover:bg-warning/10"
+                      >
+                        {migrating ? "迁移中..." : "执行换机迁移"}
+                      </Button>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                      <Checkbox
+                        checked={deleteSourceAfterMigrate}
+                        onCheckedChange={(v) => setDeleteSourceAfterMigrate(Boolean(v))}
+                      />
+                      <span>迁移完成后自动删除旧节点记录</span>
+                    </label>
+                  </div>
+                </details>
+              </section>
+            )}
           </div>
 
           <DialogFooter>

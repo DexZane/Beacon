@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+/**
+ * Beacon SPA build & bundle smoke test (zero external browser dependencies).
+ * Verifies:
+ *  1. web/dist/index.html exists and mounts #root.
+ *  2. Every referenced script / stylesheet asset in dist/index.html exists and is non-empty.
+ *  3. Core vendor/app chunks contain no empty outputs.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, "..", "dist");
+const indexPath = path.join(distDir, "index.html");
+
+function fail(msg) {
+  console.error(`[e2e-smoke] FAIL: ${msg}`);
+  process.exit(1);
+}
+
+if (!fs.existsSync(indexPath)) {
+  fail(`Missing build output: ${indexPath} (run "npm run build" first)`);
+}
+
+const html = fs.readFileSync(indexPath, "utf8");
+if (!html.includes('id="root"')) {
+  fail('dist/index.html does not contain id="root" mount element');
+}
+
+const assetRefs = new Set();
+for (const m of html.matchAll(/(?:src|href)="(\/[^"?#]+)"/g)) {
+  assetRefs.add(m[1]);
+}
+
+if (assetRefs.size === 0) {
+  fail("dist/index.html references zero local assets");
+}
+
+let jsCount = 0;
+let cssCount = 0;
+for (const ref of assetRefs) {
+  const fullPath = path.join(distDir, ref.replace(/^\//, ""));
+  if (!fs.existsSync(fullPath)) {
+    fail(`Referenced asset missing on disk: ${ref}`);
+  }
+  const stat = fs.statSync(fullPath);
+  if (stat.size === 0) {
+    fail(`Referenced asset is empty (0 bytes): ${ref}`);
+  }
+  if (ref.endsWith(".js")) jsCount++;
+  if (ref.endsWith(".css")) cssCount++;
+}
+
+if (jsCount === 0) fail("No JavaScript entry bundle referenced in dist/index.html");
+if (cssCount === 0) fail("No CSS stylesheet bundle referenced in dist/index.html");
+
+const assetsDir = path.join(distDir, "assets");
+if (!fs.existsSync(assetsDir)) {
+  fail("dist/assets directory is missing");
+}
+const assetFiles = fs.readdirSync(assetsDir);
+for (const f of assetFiles) {
+  const full = path.join(assetsDir, f);
+  const st = fs.statSync(full);
+  if (st.isFile() && st.size === 0) {
+    fail(`Empty asset chunk detected: assets/${f}`);
+  }
+}
+
+console.log(
+  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${assetFiles.length} total chunks).`,
+);

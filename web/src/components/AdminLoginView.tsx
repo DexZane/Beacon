@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, KeyRound, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
+import { ArrowLeft, Fingerprint, KeyRound, Lock, Moon, ShieldCheck, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { isWebAuthnSupported } from "../utils/webauthn";
 import { BeaconLogo } from "./BeaconLogo";
 
 export interface LoginResult {
@@ -23,20 +24,24 @@ export interface LoginResult {
 interface AdminLoginViewProps {
   siteName: string;
   dark: boolean;
+  passkeyEnabled?: boolean;
   onToggleDark: () => void;
   onLogin: (
     username: string,
     password: string,
     totpCode?: string,
   ) => Promise<LoginResult>;
+  onPasskeyLogin?: () => Promise<LoginResult>;
   onBackToPublic: () => void;
 }
 
 export function AdminLoginView({
   siteName,
   dark,
+  passkeyEnabled,
   onToggleDark,
   onLogin,
+  onPasskeyLogin,
   onBackToPublic,
 }: AdminLoginViewProps) {
   const [username, setUsername] = useState("admin");
@@ -46,6 +51,8 @@ export function AdminLoginView({
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [passkeySubmitting, setPasskeySubmitting] = useState(false);
+  const canUsePasskey = Boolean(passkeyEnabled && onPasskeyLogin && isWebAuthnSupported());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,7 +245,7 @@ export function AdminLoginView({
 
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || passkeySubmitting}
                 className="w-full bg-primary text-on-primary hover:bg-primary-hover"
               >
                 {submitting ? (
@@ -256,6 +263,32 @@ export function AdminLoginView({
                       : "登录管理控制台"}
                 </span>
               </Button>
+
+              {!totpStep && canUsePasskey && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={submitting || passkeySubmitting}
+                  className="w-full"
+                  onClick={async () => {
+                    if (!onPasskeyLogin) return;
+                    setPasskeySubmitting(true);
+                    setError("");
+                    const res = await onPasskeyLogin();
+                    setPasskeySubmitting(false);
+                    if (!res.ok && res.error) {
+                      setError(res.error);
+                    }
+                  }}
+                >
+                  {passkeySubmitting ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <Fingerprint className="size-3.5 text-primary" />
+                  )}
+                  <span>{passkeySubmitting ? "等待 Passkey 验证..." : "使用 Passkey 一键无密登录"}</span>
+                </Button>
+              )}
             </form>
 
             <div className="flex items-start gap-2 rounded-md border border-border bg-surface/60 px-3 py-2.5 text-xs text-muted-foreground">

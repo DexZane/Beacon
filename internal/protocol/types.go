@@ -72,6 +72,11 @@ type SiteSettings struct {
 	BackupEnabled          bool       `json:"backup_enabled,omitempty"`
 	BackupIntervalHours    int        `json:"backup_interval_hours,omitempty"`
 	BackupRetainCount      int        `json:"backup_retain_count,omitempty"`
+	DigestEnabled          bool       `json:"digest_enabled,omitempty"`
+	DigestSchedule         string     `json:"digest_schedule,omitempty"` // weekly | monthly
+	DigestWeekday          int        `json:"digest_weekday,omitempty"`  // 0=Sun..6=Sat (for weekly), or 1-28 (for monthly)
+	DigestHour             int        `json:"digest_hour,omitempty"`     // 0-23
+	DigestChannelIDs       []string   `json:"digest_channel_ids,omitempty"`
 	BgType                 string     `json:"bg_type"`            // none | image | video
 	BgURL                  string     `json:"bg_url"`             // 公开页背景资源 URL
 	BgPosterURL            string     `json:"bg_poster_url"`      // 视频背景封面/降级图 URL
@@ -116,11 +121,13 @@ type ThemeInfo struct {
 }
 
 type BootstrapPayload struct {
-	Initialized   bool         `json:"initialized"`
-	Authenticated bool         `json:"authenticated"`
-	Username      string       `json:"username,omitempty"`
-	Site          SiteSettings `json:"site"`
-	Version       string       `json:"version"`
+	Initialized    bool         `json:"initialized"`
+	Authenticated  bool         `json:"authenticated"`
+	Username       string       `json:"username,omitempty"`
+	Site           SiteSettings `json:"site"`
+	Version        string       `json:"version"`
+	DemoMode       bool         `json:"demo_mode,omitempty"`
+	PasskeyEnabled bool         `json:"passkey_enabled,omitempty"`
 }
 
 type SetupRequest struct {

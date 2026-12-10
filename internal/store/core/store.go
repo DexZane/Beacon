@@ -340,6 +340,9 @@ CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at DESC);
 	if err := s.ensureSessionColumnsLocked(); err != nil {
 		return err
 	}
+	if err := s.ensurePasskeyTableLocked(); err != nil {
+		return err
+	}
 	return s.ensureTrafficLedgerColumnsLocked()
 }
 

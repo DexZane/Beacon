@@ -9,6 +9,7 @@ import type {
   AuditLogPage,
   AuditLogQuery,
   BackupSnapshotItem,
+  BatchOpsResponse,
   BootstrapPayload,
   ChannelConfig,
   ChannelKind,
@@ -22,6 +23,7 @@ import type {
   NodePatch,
   NodeUptimeSummary,
   NotificationChannel,
+  PasskeyItem,
   ProbeIPFamily,
   ProbeKind,
   ProbeMatrixItem,
@@ -144,6 +146,50 @@ export function fetchAdminSessions(): Promise<AdminSessionItem[]> {
 export function revokeAdminSession(id: string): Promise<{ revoked: string }> {
   return apiFetch(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, {
     method: "DELETE",
+  });
+}
+
+export function fetchPasskeys(): Promise<PasskeyItem[]> {
+  return apiFetch<PasskeyItem[]>("/api/v1/auth/passkeys");
+}
+
+export function beginPasskeyRegister(): Promise<Record<string, unknown>> {
+  return apiFetch("/api/v1/auth/passkeys/register/begin", { method: "POST" });
+}
+
+export function finishPasskeyRegister(payload: {
+  challenge: string;
+  name: string;
+  client_data_json: string;
+  attestation_object: string;
+  transports?: string[];
+}): Promise<PasskeyItem> {
+  return apiFetch<PasskeyItem>("/api/v1/auth/passkeys/register/finish", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deletePasskey(id: string): Promise<{ deleted: string }> {
+  return apiFetch(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function beginPasskeyLogin(): Promise<Record<string, unknown>> {
+  return apiFetch("/api/v1/auth/passkeys/login/begin", { method: "POST" });
+}
+
+export function finishPasskeyLogin(payload: {
+  challenge: string;
+  credential_id: string;
+  client_data_json: string;
+  authenticator_data: string;
+  signature: string;
+}): Promise<{ username: string; authenticated: boolean }> {
+  return apiFetch("/api/v1/auth/passkeys/login/finish", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -293,6 +339,82 @@ export function createSystemBackup(): Promise<BackupSnapshotItem> {
   return apiFetch<BackupSnapshotItem>("/api/v1/system/backups", {
     method: "POST",
   });
+}
+
+export function restoreSystemBackup(name: string): Promise<{
+  status: string;
+  restored_from: string;
+  safety_backup?: string;
+}> {
+  return apiFetch(`/api/v1/system/backups/${encodeURIComponent(name)}/restore`, {
+    method: "POST",
+  });
+}
+
+export async function uploadRestoreSystemBackup(file: File): Promise<{
+  status: string;
+  restored_from: string;
+  safety_backup?: string;
+}> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/v1/system/backup/restore", {
+    method: "POST",
+    credentials: "include",
+    headers: { "X-Beacon-Request": "1" },
+    body: form,
+  });
+  let payload: ApiResponse<{
+    status: string;
+    restored_from: string;
+    safety_backup?: string;
+  }> | null = null;
+  try {
+    payload = await res.json();
+  } catch {
+    // ignore
+  }
+  if (!res.ok || !payload || !payload.ok || !payload.data) {
+    throw new Error(payload?.error?.message || `快照恢复失败 (${res.status})`);
+  }
+  return payload.data;
+}
+
+export function migrateNodeData(
+  targetId: string,
+  input: { source_id: string; delete_source: boolean },
+): Promise<{
+  source_id: string;
+  target_id: string;
+  source_name: string;
+  target_name: string;
+  deleted_source: boolean;
+}> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(targetId)}/migrate`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function runBatchNodeOps(input: {
+  ids?: string[];
+  selector?: SelectorRule;
+  action: string;
+  target?: string;
+  timeout_sec?: number;
+}): Promise<BatchOpsResponse> {
+  return apiFetch<BatchOpsResponse>("/api/v1/nodes/batch-ops", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function sendDigestNow(): Promise<{
+  sent: number;
+  failed: number;
+  summary: string;
+}> {
+  return apiFetch("/api/v1/system/digest/send", { method: "POST" });
 }
 
 export function fetchRemoteBackupConfig(): Promise<RemoteBackupConfig> {

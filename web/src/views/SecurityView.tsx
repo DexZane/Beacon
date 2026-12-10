@@ -13,6 +13,7 @@ import {
 } from "../api/client";
 import { ActiveSessionsCard } from "../components/ActiveSessionsCard";
 import { ApiTokensCard } from "../components/ApiTokensCard";
+import { PasskeySecurityCard } from "../components/PasskeySecurityCard";
 import { TotpSecurityCard } from "../components/TotpSecurityCard";
 import type { LatestReleaseInfo } from "../types/contract";
 import { copyToClipboard } from "../utils/clipboard";
@@ -276,6 +277,8 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
           </form>
         </CardContent>
       </Card>
+
+      <PasskeySecurityCard />
 
       <TotpSecurityCard />
 

@@ -20,6 +20,7 @@ import {
   type NodeAssetExportItem,
 } from "../components/BackupExportCard";
 import { BrandStyleCard } from "../components/BrandStyleCard";
+import { DigestReportCard } from "../components/DigestReportCard";
 import type {
   NodeItem,
   SiteSettings,
@@ -246,6 +247,10 @@ export function SystemView({
               </div>
             </CardContent>
           </Card>
+
+          <div className="mt-4">
+            <DigestReportCard site={site} onPatchSite={handlePatchSite} />
+          </div>
         </TabsContent>
 
         <TabsContent value="branding" className="mt-0">

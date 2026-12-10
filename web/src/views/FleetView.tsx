@@ -11,6 +11,7 @@ import {
   Pencil,
   RefreshCw,
   Server,
+  Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -56,6 +57,7 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { BatchOpsModal } from "../components/BatchOpsModal";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
@@ -107,6 +109,7 @@ export function FleetView({
   const [batchQuotaGbDraft, setBatchQuotaGbDraft] = useState("");
   const [confirmMuteOpen, setConfirmMuteOpen] = useState(false);
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
+  const [batchOpsOpen, setBatchOpsOpen] = useState(false);
   const [upgradingBatch, setUpgradingBatch] = useState(false);
 
   const handleBatchUpgrade = async (targetIds?: string[]) => {
@@ -494,6 +497,15 @@ export function FleetView({
                     <span>曲线对比</span>
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setBatchOpsOpen(true)}
+                >
+                  <Terminal className="size-3.5 text-primary" />
+                  <span>批量巡检</span>
+                </Button>
                 <Button
                   type="button"
                   size="xs"
@@ -1115,6 +1127,12 @@ export function FleetView({
         description={`即将覆写已选 ${checkedIds.length} 台节点的分组/标签/月流量限额并立即触发策略下发。`}
         confirmLabel="确认覆盖并下发"
         onConfirm={handleBatchApplyMeta}
+      />
+
+      <BatchOpsModal
+        open={batchOpsOpen}
+        onOpenChange={setBatchOpsOpen}
+        nodes={nodes.filter((n) => checkedIds.includes(n.id))}
       />
     </div>
   );

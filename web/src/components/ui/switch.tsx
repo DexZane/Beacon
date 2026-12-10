@@ -16,7 +16,7 @@ function Switch({
       data-slot="switch"
       data-size={size}
       className={cn(
-        "peer group/switch inline-flex shrink-0 items-center rounded-full border-2 transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-5 data-[size=default]:w-9 data-[size=sm]:h-4 data-[size=sm]:w-7 data-[state=checked]:border-transparent data-[state=checked]:bg-primary data-[state=unchecked]:border-[var(--md-sys-color-outline)] data-[state=unchecked]:bg-[var(--md-sys-color-surface-container-highest)]",
+        "peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border-2 transition-[background-color,border-color,box-shadow] duration-200 ease-[var(--md-sys-motion-easing-emphasized)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-6 data-[size=default]:w-10 data-[size=sm]:h-4.5 data-[size=sm]:w-8 data-[state=checked]:border-transparent data-[state=checked]:bg-primary data-[state=unchecked]:border-[var(--md-sys-color-outline)] data-[state=unchecked]:bg-[var(--md-sys-color-surface-container-highest)]",
         className
       )}
       {...props}
@@ -24,9 +24,29 @@ function Switch({
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
         className={cn(
-          "pointer-events-none block rounded-full ring-0 transition-transform group-data-[size=default]/switch:size-3.5 group-data-[size=sm]/switch:size-2.5 data-[state=checked]:translate-x-4 data-[state=checked]:bg-on-primary data-[state=unchecked]:translate-x-0.5 data-[state=unchecked]:bg-[var(--md-sys-color-outline)] group-data-[size=sm]/switch:data-[state=checked]:translate-x-3"
+          "pointer-events-none flex items-center justify-center rounded-full ring-0 transition-[transform,width,height,background-color] duration-200 ease-[var(--md-sys-motion-easing-emphasized)]",
+          "group-data-[size=default]/switch:data-[state=unchecked]:size-3 group-data-[size=default]/switch:data-[state=unchecked]:translate-x-1",
+          "group-data-[size=default]/switch:data-[state=checked]:size-4.5 group-data-[size=default]/switch:data-[state=checked]:translate-x-4",
+          "group-data-[size=sm]/switch:data-[state=unchecked]:size-2.5 group-data-[size=sm]/switch:data-[state=unchecked]:translate-x-0.5",
+          "group-data-[size=sm]/switch:data-[state=checked]:size-3.5 group-data-[size=sm]/switch:data-[state=checked]:translate-x-3",
+          "group-active/switch:scale-110 data-[state=checked]:bg-on-primary data-[state=unchecked]:bg-[var(--md-sys-color-outline)]"
         )}
-      />
+      >
+        <svg
+          viewBox="0 0 12 12"
+          fill="none"
+          aria-hidden="true"
+          className="m3-switch-check size-2.5 text-primary opacity-0 transition-opacity duration-150 group-data-[state=checked]/switch:opacity-100 group-data-[size=sm]/switch:size-2"
+        >
+          <path
+            d="M2.5 6.2L4.8 8.5L9.5 3.6"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </SwitchPrimitive.Thumb>
     </SwitchPrimitive.Root>
   )
 }

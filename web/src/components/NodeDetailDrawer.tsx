@@ -737,6 +737,7 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={190}
                         maxY={100}
+                        syncKey={`node-detail-${node.id}`}
                         series={[
                           {
                             id: "preview-cpu",
@@ -814,6 +815,7 @@ export function NodeDetailDrawer({
 
                       <AreaChart
                         height={260}
+                        syncKey={`node-detail-${node.id}`}
                         maxY={loadMetric === "net" ? undefined : 100}
                         formatValue={
                           loadMetric === "net" ? (v) => formatBytes(v, true) : undefined
@@ -954,6 +956,7 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={220}
                         unit=" ms"
+                        syncKey={`node-detail-${node.id}`}
                         series={probeSeries.map((ps, idx) => ({
                           id: ps.task_id,
                           label: ps.name,

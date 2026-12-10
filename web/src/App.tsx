@@ -135,11 +135,27 @@ export default function App() {
     window.localStorage.setItem("beacon_theme", dark ? "dark" : "light");
   }, [dark]);
 
-
   useEffect(() => {
     document.documentElement.dataset.design = resolvedDesign;
     window.localStorage.setItem("beacon_design_preference", designPref);
   }, [designPref, resolvedDesign]);
+
+  useEffect(() => {
+    const themeColor =
+      resolvedDesign === "apple"
+        ? dark
+          ? "#0c100e"
+          : "#eef2ec"
+        : dark
+          ? "#121316"
+          : "#faf9f6";
+    const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.content = themeColor;
+    const metaStatus = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-status-bar-style"]',
+    );
+    if (metaStatus) metaStatus.content = dark ? "black-translucent" : "default";
+  }, [dark, resolvedDesign]);
 
   useEffect(() => {
     window.localStorage.setItem(

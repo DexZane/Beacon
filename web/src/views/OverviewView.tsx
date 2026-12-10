@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -8,6 +8,7 @@ import {
   Flame,
   GitCompareArrows,
   Loader2,
+  MapPin,
   RefreshCw,
   Server,
 } from "lucide-react";
@@ -112,6 +113,16 @@ export function OverviewView({
   const [loadingHist, setLoadingHist] = useState(false);
   const [billingDialogOpen, setBillingDialogOpen] = useState(false);
   const [renewingId, setRenewingId] = useState<string | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [flyToNodeId, setFlyToNodeId] = useState<string | null>(null);
+  const [mapHoveredNodeIds, setMapHoveredNodeIds] = useState<string[]>([]);
+  const mapSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const handleLocateOnMap = (nodeId: string) => {
+    setFlyToNodeId(null);
+    requestAnimationFrame(() => setFlyToNodeId(nodeId));
+    mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
 
   const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
 
@@ -301,8 +312,8 @@ export function OverviewView({
         </div>
       </div>
 
-      {/* 4 Material 3 Outlined KPI Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 4 Material 3 Outlined KPI Summary Cards (2x2 compact grid on mobile) */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <Card className="m3-outlined-card relative overflow-hidden py-0">
           {metrics.firingCount > 0 && (
             <BorderBeam
@@ -313,22 +324,22 @@ export function OverviewView({
               borderWidth={1.5}
             />
           )}
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">{t("overview.kpi.online")}</span>
-              <Server className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <CardContent className="p-3 sm:p-4">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+              <span className="truncate">{t("overview.kpi.online")}</span>
+              <Server className="h-3.5 w-3.5 shrink-0 text-muted-foreground sm:h-4 sm:w-4" />
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono-num text-2xl font-semibold text-foreground">
+            <div className="mt-1.5 flex items-baseline gap-1.5 sm:mt-2 sm:gap-2">
+              <span className="font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
                 <SlidingNumber value={metrics.onlineCount} />
               </span>
-              <span className="font-mono-num text-sm text-muted-foreground">
+              <span className="font-mono-num text-xs text-muted-foreground sm:text-sm">
                 / {nodes.length}
               </span>
             </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] sm:mt-2.5 sm:gap-2 sm:text-xs">
               <span
-                className={`whitespace-nowrap rounded-full px-2.5 py-0.5 font-medium ${
+                className={`whitespace-nowrap rounded-full px-2 py-0.5 font-medium sm:px-2.5 ${
                   metrics.offlineCount === 0
                     ? "bg-success/10 text-success"
                     : "bg-error/10 text-error"
@@ -341,7 +352,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigateDomain("alerting")}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-medium transition-colors sm:px-2.5 ${
                   metrics.firingCount === 0
                     ? "bg-surface text-muted-foreground hover:text-foreground"
                     : "bg-error/10 text-error hover:bg-error/15"
@@ -355,22 +366,22 @@ export function OverviewView({
         </Card>
 
         <Card className="m3-outlined-card py-0">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">{t("overview.kpi.load")}</span>
-              <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <CardContent className="p-3 sm:p-4">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+              <span className="truncate">{t("overview.kpi.load")}</span>
+              <Activity className="h-3.5 w-3.5 shrink-0 text-muted-foreground sm:h-4 sm:w-4" />
             </div>
-            <div className="mt-2 flex items-baseline gap-1">
-              <span className="inline-flex items-baseline font-mono-num text-2xl font-semibold text-foreground">
+            <div className="mt-1.5 flex items-baseline gap-1 sm:mt-2">
+              <span className="inline-flex items-baseline font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
                 <SlidingNumber value={Math.floor(metrics.avgCpu)} />
                 <span>.{Math.round((metrics.avgCpu % 1) * 10) % 10}%</span>
               </span>
-              <span className="ml-1 whitespace-nowrap text-xs text-muted-foreground">CPU</span>
+              <span className="ml-0.5 whitespace-nowrap text-[11px] text-muted-foreground sm:ml-1 sm:text-xs">CPU</span>
             </div>
-            <div className="mt-2.5 space-y-1">
+            <div className="mt-2 space-y-1 sm:mt-2.5">
               <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
-              <div className="flex justify-between font-mono-num text-xs text-muted-foreground">
-                <span className="whitespace-nowrap">{t("overview.kpi.ramAvg")}</span>
+              <div className="flex justify-between font-mono-num text-[11px] text-muted-foreground sm:text-xs">
+                <span className="truncate">{t("overview.kpi.ramAvg")}</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
               </div>
             </div>
@@ -378,23 +389,23 @@ export function OverviewView({
         </Card>
 
         <Card className="m3-outlined-card py-0">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">{t("overview.kpi.throughput")}</span>
-              <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
-                {probes.length} 项探测
+          <CardContent className="p-3 sm:p-4">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+              <span className="truncate">{t("overview.kpi.throughput")}</span>
+              <span className="whitespace-nowrap font-mono-num text-[11px] text-muted-foreground sm:text-xs">
+                {probes.length} 探测
               </span>
             </div>
-            <div className="mt-2 space-y-1 font-mono-num">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="whitespace-nowrap text-xs text-muted-foreground">下行 ↓</span>
-                <span className="whitespace-nowrap text-lg font-semibold text-foreground">
+            <div className="mt-1.5 space-y-1 font-mono-num sm:mt-2">
+              <div className="flex items-baseline justify-between gap-1 sm:gap-2">
+                <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">↓</span>
+                <span className="truncate text-sm font-semibold text-foreground sm:text-lg">
                   {formatBytes(metrics.totalInBps, true)}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="whitespace-nowrap text-xs text-muted-foreground">上行 ↑</span>
-                <span className="whitespace-nowrap text-sm font-medium text-foreground">
+              <div className="flex items-baseline justify-between gap-1 sm:gap-2">
+                <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">↑</span>
+                <span className="truncate text-xs font-medium text-foreground sm:text-sm">
                   {formatBytes(metrics.totalOutBps, true)}
                 </span>
               </div>
@@ -407,42 +418,42 @@ export function OverviewView({
           onClick={() => setBillingDialogOpen(true)}
           className="m3-outlined-card cursor-pointer py-0 transition-colors hover:border-primary/50"
         >
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="whitespace-nowrap">{t("overview.kpi.billing")}</span>
+          <CardContent className="p-3 sm:p-4">
+            <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+              <span className="truncate">{t("overview.kpi.billing")}</span>
               {billingSummary.expiringSoon.length > 0 ? (
-                <span className="whitespace-nowrap rounded-full bg-error/10 px-2 py-0.5 text-[11px] font-medium text-error">
-                  {billingSummary.expiringSoon.length} 台即将到期
+                <span className="whitespace-nowrap rounded-full bg-error/10 px-1.5 py-0.5 text-[10px] font-medium text-error sm:px-2 sm:text-[11px]">
+                  {billingSummary.expiringSoon.length} 临期
                 </span>
               ) : (
-                <Coins className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <Coins className="h-3.5 w-3.5 shrink-0 text-muted-foreground sm:h-4 sm:w-4" />
               )}
             </div>
-            <div className="mt-2 flex items-baseline gap-1.5">
+            <div className="mt-1.5 flex items-baseline gap-1 sm:mt-2 sm:gap-1.5">
               {billingSummary.pricedNodeCount > 0 ? (
                 <>
-                  <span className="inline-flex items-baseline font-mono-num text-2xl font-semibold text-foreground">
+                  <span className="inline-flex items-baseline font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
                     <span>¥</span>
                     <SlidingNumber value={Math.floor(billingSummary.monthlyCnyTotal)} />
-                    <span className="text-base font-medium text-muted-foreground">
+                    <span className="text-xs font-medium text-muted-foreground sm:text-base">
                       .{billingSummary.monthlyCnyTotal.toFixed(2).split(".")[1]}
                     </span>
                   </span>
-                  <span className="whitespace-nowrap text-xs text-muted-foreground">/月</span>
+                  <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">/月</span>
                 </>
               ) : (
-                <span className="text-lg font-semibold text-muted-foreground">
-                  暂未配置报价
+                <span className="text-sm font-semibold text-muted-foreground sm:text-lg">
+                  未配置
                 </span>
               )}
             </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
-              <span className="whitespace-nowrap font-mono-num text-muted-foreground">
+            <div className="mt-2 flex items-center justify-between gap-1 text-[11px] sm:mt-2.5 sm:gap-2 sm:text-xs">
+              <span className="truncate font-mono-num text-muted-foreground">
                 {billingSummary.pricedNodeCount > 0
-                  ? `年均 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
-                  : `${billingSummary.trafficWarnings.length} 项流量预警`}
+                  ? `年 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
+                  : `${billingSummary.trafficWarnings.length} 预警`}
               </span>
-              <span className="whitespace-nowrap font-medium text-primary">
+              <span className="shrink-0 whitespace-nowrap font-medium text-primary">
                 {t("overview.kpi.viewDetail")}
               </span>
             </div>
@@ -533,17 +544,25 @@ export function OverviewView({
 
       {/* Global World Map Topology */}
       {nodes.length > 0 && (
-        <Suspense
-          fallback={
-            <Card className="m3-outlined-card overflow-hidden py-0">
-              <CardContent className="p-4">
-                <Skeleton className="h-[240px] w-full rounded-lg sm:h-[300px]" />
-              </CardContent>
-            </Card>
-          }
-        >
-          <WorldMapCard nodes={nodes} onSelectNode={onSelectNode} />
-        </Suspense>
+        <div ref={mapSectionRef}>
+          <Suspense
+            fallback={
+              <Card className="m3-outlined-card overflow-hidden py-0">
+                <CardContent className="p-4">
+                  <Skeleton className="h-[240px] w-full rounded-lg sm:h-[300px]" />
+                </CardContent>
+              </Card>
+            }
+          >
+            <WorldMapCard
+              nodes={nodes}
+              onSelectNode={onSelectNode}
+              highlightedNodeId={hoveredNodeId}
+              flyToNodeId={flyToNodeId}
+              onHoverClusterNodes={(ids) => setMapHoveredNodeIds(ids ?? [])}
+            />
+          </Suspense>
+        </div>
       )}
 
       {/* Main Content Split: Snapshot Table + Recent Events */}
@@ -596,13 +615,17 @@ export function OverviewView({
                         : 0;
                     const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
                     const unlimited = n.traffic_limit <= 0;
+                    const isMapHighlighted = mapHoveredNodeIds.includes(n.id);
 
                     return (
-                      <button
+                      <div
                         key={n.id}
-                        type="button"
                         onClick={() => onSelectNode(n.id)}
-                        className="block w-full space-y-2 p-3.5 text-left transition-colors hover:bg-surface/70"
+                        onMouseEnter={() => setHoveredNodeId(n.id)}
+                        onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
+                        className={`block w-full cursor-pointer space-y-2 p-3.5 text-left transition-colors ${
+                          isMapHighlighted ? "bg-primary/8 ring-1 ring-inset ring-primary/35" : "hover:bg-surface/70"
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2">
@@ -616,12 +639,26 @@ export function OverviewView({
                               compact
                             />
                           </div>
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium ${sp.tone}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
-                            {sp.label}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              title="在地图上定位"
+                              aria-label={`在地图上定位 ${n.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleLocateOnMap(n.id);
+                              }}
+                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                            >
+                              <MapPin className="size-3.5" />
+                            </button>
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium ${sp.tone}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
+                              {sp.label}
+                            </span>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
@@ -654,7 +691,7 @@ export function OverviewView({
                               : `${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${n.quota_pct.toFixed(0)}%)`}
                           </span>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -681,12 +718,17 @@ export function OverviewView({
                           : 0;
                       const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
                       const unlimited = n.traffic_limit <= 0;
+                      const isMapHighlighted = mapHoveredNodeIds.includes(n.id);
 
                       return (
                         <TableRow
                           key={n.id}
                           onClick={() => onSelectNode(n.id)}
-                          className="cursor-pointer transition-colors hover:bg-surface/70"
+                          onMouseEnter={() => setHoveredNodeId(n.id)}
+                          onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
+                          className={`group cursor-pointer transition-colors ${
+                            isMapHighlighted ? "bg-primary/8" : "hover:bg-surface/70"
+                          }`}
                         >
                           <TableCell className="py-2.5 pl-4">
                             <div className="flex items-center gap-2">
@@ -699,6 +741,18 @@ export function OverviewView({
                                 serverVersion={serverVersion}
                                 compact
                               />
+                              <button
+                                type="button"
+                                title="在地图上定位"
+                                aria-label={`在地图上定位 ${n.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleLocateOnMap(n.id);
+                                }}
+                                className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
+                              >
+                                <MapPin className="size-3.5" />
+                              </button>
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
                               <span>{n.region || "默认区"}</span>

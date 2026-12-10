@@ -195,7 +195,7 @@ export function CommandPalette({
     const nodeList: PaletteItem[] = nodes.map((n) => ({
       id: `node-${n.id}`,
       title: n.name,
-      subtitle: `${n.region || "默认区"} · ${n.group}${n.ipv4 ? ` · ${n.ipv4}` : ""}`,
+      subtitle: `${n.geo_city || n.region || "默认区"} · ${n.group}${n.ipv4 ? ` · ${n.ipv4}` : ""}`,
       badge:
         n.status === "online"
           ? `CPU ${n.live.cpu.toFixed(0)}%`
@@ -212,7 +212,7 @@ export function CommandPalette({
             : n.status === "muted"
               ? "bg-muted-foreground"
               : "bg-error",
-      keywords: `${n.name} ${n.group} ${n.region} ${n.ipv4 ?? ""} ${n.tags.join(" ")}`,
+      keywords: `${n.name} ${n.group} ${n.region} ${n.geo_city ?? ""} ${n.ipv4 ?? ""} ${n.tags.join(" ")} ${n.status}`,
       icon: Server,
       run: closeAnd(() => onSelectNode(n.id)),
     }));

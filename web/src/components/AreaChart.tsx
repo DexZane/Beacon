@@ -16,6 +16,7 @@ interface AreaChartProps {
   unit?: string;
   maxY?: number;
   formatValue?: (v: number) => string;
+  syncKey?: string;
   threshold?: {
     value: number;
     label?: string;
@@ -59,12 +60,14 @@ export function AreaChart({
   unit = "",
   maxY,
   formatValue,
+  syncKey,
   threshold,
 }: AreaChartProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const plotWrapRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
   const [themeTick, setThemeTick] = useState(0);
+  const [isTouchMode, setIsTouchMode] = useState(false);
   const [hoverData, setHoverData] = useState<{
     ts: number;
     left: number;
@@ -79,11 +82,11 @@ export function AreaChart({
     );
   }, [formatValue, unit]);
 
-  // Watch html.dark class changes so Canvas colors repaint cleanly on theme switch.
+  // Watch html.dark & data-design changes so Canvas colors repaint cleanly on theme switch.
   useEffect(() => {
     const root = document.documentElement;
     const obs = new MutationObserver(() => setThemeTick((t) => t + 1));
-    obs.observe(root, { attributes: true, attributeFilter: ["class"] });
+    obs.observe(root, { attributes: true, attributeFilter: ["class", "data-design"] });
     return () => obs.disconnect();
   }, []);
 
@@ -139,6 +142,7 @@ export function AreaChart({
     const data: uPlot.AlignedData = [aligned.xs, ...aligned.ys] as uPlot.AlignedData;
 
     const width = Math.max(240, Math.floor(wrap.clientWidth || 640));
+    const syncGroup = syncKey ? uPlot.sync(syncKey) : null;
 
     const opts: uPlot.Options = {
       width,
@@ -147,6 +151,7 @@ export function AreaChart({
       legend: { show: false },
       cursor: {
         drag: { x: false, y: false },
+        ...(syncGroup ? { sync: { key: syncGroup.key } } : {}),
         points: {
           size: 7,
           width: 2,
@@ -266,6 +271,9 @@ export function AreaChart({
     };
 
     const plot = new uPlot(opts, data, wrap);
+    if (syncGroup) {
+      syncGroup.sub(plot);
+    }
     plotRef.current = plot;
 
     const ro = new ResizeObserver(() => {
@@ -277,13 +285,43 @@ export function AreaChart({
 
     return () => {
       ro.disconnect();
+      if (syncGroup) {
+        syncGroup.unsub(plot);
+      }
       plot.destroy();
       plotRef.current = null;
     };
-  }, [aligned, fmtVal, height, maxY, series, themeTick, threshold]);
+  }, [aligned, fmtVal, height, maxY, series, syncKey, themeTick, threshold]);
 
   return (
     <div ref={hostRef} className="relative w-full select-none">
+      {/* Touch / mobile sticky top readout bar (prevents finger occlusion) */}
+      {hoverData && (
+        <div
+          className={`${
+            isTouchMode ? "flex" : "flex sm:hidden"
+          } mb-1.5 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border bg-surface/90 px-2.5 py-1 text-[11px] backdrop-blur-sm`}
+        >
+          <span className="font-mono-num text-muted-foreground">
+            {formatShortTime(hoverData.ts)}
+          </span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            {hoverData.values.map((v) => (
+              <span key={v.id} className="inline-flex items-center gap-1">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: v.color }}
+                />
+                <span className="text-muted-foreground">{v.label}</span>
+                <span className="font-mono-num font-semibold text-foreground">
+                  {v.value === null ? "丢包" : fmtVal(v.value)}
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {aligned.xs.length === 0 || !aligned.hasAnyValue ? (
         <div
           className="flex items-center justify-center rounded-md border border-dashed border-border bg-surface/40 text-xs text-muted-foreground"
@@ -296,13 +334,18 @@ export function AreaChart({
           ref={plotWrapRef}
           className="relative w-full touch-pan-y"
           style={{ minHeight: height }}
+          onPointerDown={(e) => {
+            if (e.pointerType === "touch") setIsTouchMode(true);
+            else if (e.pointerType === "mouse") setIsTouchMode(false);
+          }}
           onMouseLeave={() => setHoverData(null)}
         />
       )}
 
-      {hoverData && (
+      {/* Desktop floating tooltip */}
+      {hoverData && !isTouchMode && (
         <div
-          className="pointer-events-none absolute z-10 min-w-[148px] rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-sm"
+          className="pointer-events-none absolute z-10 hidden min-w-[148px] rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-sm sm:block"
           style={{ left: hoverData.left, top: hoverData.top }}
         >
           <div className="mb-1 font-mono-num text-xs text-muted-foreground">

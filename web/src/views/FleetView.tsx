@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpCircle,
   BellOff,
@@ -84,6 +84,40 @@ interface FleetViewProps {
   onNavigateSystem: () => void;
 }
 
+const FLEET_PREFS_KEY = "beacon_fleet_prefs";
+type FleetStatusFilter = "__all__" | "online" | "grace" | "offline" | "muted";
+type FleetSortKey = "default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp";
+
+const VALID_STATUSES = new Set<FleetStatusFilter>(["__all__", "online", "grace", "offline", "muted"]);
+const VALID_SORTS = new Set<FleetSortKey>(["default", "cpu", "ram", "traffic", "expiry", "gpu_free", "gpu_temp"]);
+
+function loadFleetPrefs(): {
+  group: string;
+  tag: string;
+  status: FleetStatusFilter;
+  sort: FleetSortKey;
+} {
+  try {
+    const raw = window.localStorage.getItem(FLEET_PREFS_KEY);
+    if (!raw) return { group: "__all__", tag: "__all__", status: "__all__", sort: "default" };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const status = typeof parsed.status === "string" && VALID_STATUSES.has(parsed.status as FleetStatusFilter)
+      ? (parsed.status as FleetStatusFilter)
+      : "__all__";
+    const sort = typeof parsed.sort === "string" && VALID_SORTS.has(parsed.sort as FleetSortKey)
+      ? (parsed.sort as FleetSortKey)
+      : "default";
+    return {
+      group: typeof parsed.group === "string" ? parsed.group : "__all__",
+      tag: typeof parsed.tag === "string" ? parsed.tag : "__all__",
+      status,
+      sort,
+    };
+  } catch {
+    return { group: "__all__", tag: "__all__", status: "__all__", sort: "default" };
+  }
+}
+
 export function FleetView({
   nodes,
   searchFilteredNodes,
@@ -96,12 +130,22 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
-  const [fleetGroup, setFleetGroup] = useState<string>("__all__");
-  const [fleetTag, setFleetTag] = useState<string>("__all__");
-  const [fleetStatus, setFleetStatus] = useState<
-    "__all__" | "online" | "grace" | "offline" | "muted"
-  >("__all__");
-  const [fleetSort, setFleetSort] = useState<"default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp">("default");
+  const initialPrefs = useMemo(() => loadFleetPrefs(), []);
+  const [fleetGroup, setFleetGroup] = useState<string>(initialPrefs.group);
+  const [fleetTag, setFleetTag] = useState<string>(initialPrefs.tag);
+  const [fleetStatus, setFleetStatus] = useState<FleetStatusFilter>(initialPrefs.status);
+  const [fleetSort, setFleetSort] = useState<FleetSortKey>(initialPrefs.sort);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        FLEET_PREFS_KEY,
+        JSON.stringify({ group: fleetGroup, tag: fleetTag, status: fleetStatus, sort: fleetSort }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [fleetGroup, fleetTag, fleetStatus, fleetSort]);
   const [refreshing, setRefreshing] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [batchGroupDraft, setBatchGroupDraft] = useState("");
@@ -172,6 +216,7 @@ export function FleetView({
   ).length;
   const offlineCount = nodes.filter((n) => n.status === "offline").length;
   const graceCount = nodes.filter((n) => n.status === "grace").length;
+  const mutedCount = nodes.filter((n) => n.muted_until > nowUnix).length;
 
   const handleRefreshNodes = async () => {
     if (refreshing) return;
@@ -306,24 +351,45 @@ export function FleetView({
 
   return (
     <div className="space-y-4">
-      {/* Header: Title + Inline Status Pills + Action Buttons */}
+      {/* Header: Title + Interactive Status Quick Filter Pills + Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="mr-1 text-xl font-semibold tracking-tight text-foreground">
             基础设施
           </h1>
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
-            <span className="mr-1.5 size-1.5 rounded-full bg-success" />
-            {onlineCount} 在线
-          </Badge>
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
-            <span className="mr-1.5 size-1.5 rounded-full bg-error" />
-            {offlineCount} 离线
-          </Badge>
-          <Badge variant="outline" className="h-7 whitespace-nowrap rounded-full bg-card px-2.5 font-mono-num text-xs">
-            <span className="mr-1.5 size-1.5 rounded-full bg-warning" />
-            {graceCount} 异常
-          </Badge>
+          {([
+            { key: "__all__" as const, label: "全部", count: nodes.length, dot: "bg-primary" },
+            { key: "online" as const, label: "在线", count: onlineCount, dot: "bg-success" },
+            { key: "offline" as const, label: "离线", count: offlineCount, dot: "bg-error" },
+            ...(graceCount > 0 || fleetStatus === "grace"
+              ? [{ key: "grace" as const, label: "宽限", count: graceCount, dot: "bg-warning" }]
+              : []),
+            ...(mutedCount > 0 || fleetStatus === "muted"
+              ? [{ key: "muted" as const, label: "已静默", count: mutedCount, dot: "bg-muted-foreground" }]
+              : []),
+          ]).map((pill) => {
+            const active = fleetStatus === pill.key;
+            return (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() =>
+                  setFleetStatus((prev) =>
+                    prev === pill.key && pill.key !== "__all__" ? "__all__" : pill.key,
+                  )
+                }
+                className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono-num text-xs transition-colors ${
+                  active
+                    ? "border-primary/35 bg-primary-container font-medium text-on-primary-container"
+                    : "border-border bg-card text-muted-foreground hover:border-border-strong hover:text-foreground"
+                }`}
+              >
+                <span className={`size-1.5 rounded-full ${pill.dot}`} />
+                <span>{pill.label}</span>
+                <span className="opacity-75">{pill.count}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -87,6 +87,15 @@
   --md-sys-shape-corner-extra-large: 28px;
   --md-sys-shape-corner-full: 9999px;
 
+  /* Material Design 3 Motion & State Layer Tokens (@material/web spec) */
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --md-sys-state-hover-opacity: 0.08;
+  --md-sys-state-pressed-opacity: 0.12;
+  --md-sys-state-focus-opacity: 0.12;
+
   /* Semantic Aliases */
   --bg: var(--md-sys-color-surface);
   --fg: var(--md-sys-color-on-surface);
@@ -752,9 +761,114 @@ html.dark .beacon-public-root.has-media-bg footer {
   background: rgba(18, 20, 26, 0.72);
 }
 
+/* Material 3 5-Level Tonal Elevation & State Layers (scoped away from Apple mode) */
+html:not([data-design="apple"]) .m3-surface-1 {
+  background-color: var(--md-sys-color-surface-container-lowest);
+}
+html:not([data-design="apple"]) .m3-surface-2 {
+  background-color: var(--md-sys-color-surface-container-low);
+}
+html:not([data-design="apple"]) .m3-surface-3 {
+  background-color: var(--md-sys-color-surface-container);
+}
+html:not([data-design="apple"]) .m3-surface-4 {
+  background-color: var(--md-sys-color-surface-container-high);
+}
+html:not([data-design="apple"]) .m3-surface-5 {
+  background-color: var(--md-sys-color-surface-container-highest);
+}
+
+/* Dark mode M3 card subtle specular top rim & elevated contrast */
+html.dark:not([data-design="apple"]) .m3-outlined-card,
+html.dark:not([data-design="apple"]) .apple-card,
+html.dark:not([data-design="apple"]) [data-slot="card"] {
+  background: var(--md-sys-color-surface-container-low);
+  border-color: rgba(195, 198, 214, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html.dark:not([data-design="apple"]) [data-slot="dialog-content"],
+html.dark:not([data-design="apple"]) [data-slot="popover-content"],
+html.dark:not([data-design="apple"]) [data-slot="select-content"],
+html.dark:not([data-design="apple"]) [data-slot="dropdown-menu-content"] {
+  background: var(--md-sys-color-surface-container-high);
+  border-color: rgba(195, 198, 214, 0.18);
+  box-shadow:
+    0 16px 36px -12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* M3 State Layer: 8% hover / 12% press overlay */
+html:not([data-design="apple"]) .m3-state-layer {
+  position: relative;
+  overflow: hidden;
+}
+
+html:not([data-design="apple"]) .m3-state-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--md-sys-motion-easing-standard);
+}
+
+@media (hover: hover) {
+  html:not([data-design="apple"]) .m3-state-layer:hover:not(:disabled)::before {
+    opacity: var(--md-sys-state-hover-opacity);
+  }
+}
+
+html:not([data-design="apple"]) .m3-state-layer:active:not(:disabled)::before {
+  opacity: var(--md-sys-state-pressed-opacity);
+}
+
+/* M3 Ripple expansion keyframe */
+@keyframes m3-ripple-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.22;
+  }
+  60% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+.m3-ripple-wave {
+  position: absolute;
+  border-radius: 9999px;
+  background: currentColor;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0);
+  animation: m3-ripple-expand 520ms var(--md-sys-motion-easing-emphasized-decelerate) forwards;
+}
+
+/* Keep Apple Switch thumb minimal without M3 checkmark */
+html[data-design="apple"] .m3-switch-check {
+  display: none;
+}
+
+/* Safe-area bottom padding helper for mobile sheets & modals */
+.pb-safe-lg {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-beacon-enter,
-  .beacon-live-dot::after {
+  .beacon-live-dot::after,
+  .m3-ripple-wave {
     animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
   }
 }

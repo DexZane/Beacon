@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { AlertTriangle, Info, Megaphone } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -44,18 +45,32 @@ interface PublicUptimeBarProps {
 }
 
 export function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
+  const [selectedDay, setSelectedDay] = useState<{
+    date: string;
+    pct: number;
+  } | null>(null);
+
   if (!uptime || !uptime.days || uptime.days.length === 0) return null;
 
   return (
     <div className="space-y-1.5 border-t border-border/70 pt-2">
-      <div className="flex items-center justify-between font-mono-num text-[11px] text-muted-foreground">
-        <span>30 天可用性</span>
-        <span className="font-semibold text-foreground">
+      <div className="flex items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
+        <span className="truncate">
+          {selectedDay
+            ? selectedDay.pct < 0
+              ? `${selectedDay.date} · 无采样`
+              : `${selectedDay.date} · ${selectedDay.pct.toFixed(2)}% 在线`
+            : "30 天可用性"}
+        </span>
+        <span className="shrink-0 font-semibold text-foreground">
           {uptime.uptime_30d > 0 ? `${uptime.uptime_30d.toFixed(2)}%` : "--"}
         </span>
       </div>
-      <TooltipProvider delayDuration={80}>
-        <div className="flex h-3.5 items-end gap-[2px]">
+      <TooltipProvider delayDuration={60}>
+        <div
+          className="flex h-3.5 items-end gap-[2px]"
+          onMouseLeave={() => setSelectedDay(null)}
+        >
           {uptime.days.map((d) => {
             const color =
               d.pct < 0
@@ -65,15 +80,33 @@ export function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
                   : d.pct >= 95
                     ? "bg-warning"
                     : "bg-error";
+            const statusText =
+              d.pct < 0
+                ? "无采样数据"
+                : d.pct >= 99
+                  ? "运行正常"
+                  : d.pct >= 95
+                    ? "轻微波动"
+                    : "存在中断";
             const tip =
               d.pct < 0
                 ? `${d.date} · 无采样`
-                : `${d.date} · ${d.pct.toFixed(2)}% 在线`;
+                : `${d.date} · ${d.pct.toFixed(2)}% (${statusText})`;
+            const isSelected = selectedDay?.date === d.date;
             return (
               <Tooltip key={d.date}>
                 <TooltipTrigger asChild>
-                  <span
-                    className={`h-full flex-1 rounded-[1px] transition-opacity hover:opacity-75 ${color}`}
+                  <button
+                    type="button"
+                    aria-label={tip}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedDay((cur) => (cur?.date === d.date ? null : d));
+                    }}
+                    onFocus={() => setSelectedDay(d)}
+                    className={`h-full flex-1 rounded-[1.5px] transition-all hover:opacity-80 focus:outline-none ${color} ${
+                      isSelected ? "scale-y-115 ring-1 ring-foreground/50" : ""
+                    }`}
                   />
                 </TooltipTrigger>
                 <TooltipContent className="font-mono-num text-[11px]">

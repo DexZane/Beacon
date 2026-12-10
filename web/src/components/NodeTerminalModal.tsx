@@ -46,8 +46,33 @@ export function NodeTerminalModal({
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [copiedOutput, setCopiedOutput] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const outRef = useRef<HTMLPreElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // Adapt modal height dynamically when mobile soft keyboard opens/closes
+  useEffect(() => {
+    if (!open || typeof window === "undefined" || !window.visualViewport) {
+      setViewportHeight(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (window.innerWidth < 768) {
+        setViewportHeight(Math.max(320, Math.floor(vv.height - 20)));
+      } else {
+        setViewportHeight(null);
+      }
+    };
+    syncViewport();
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    return () => {
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || !nodeId) {
@@ -148,16 +173,14 @@ export function NodeTerminalModal({
     setCmdInput("");
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowUp") {
+  const stepHistory = (dir: "up" | "down") => {
+    if (dir === "up") {
       if (history.length === 0) return;
-      e.preventDefault();
       const nextIdx = historyIdx < 0 ? history.length - 1 : Math.max(0, historyIdx - 1);
       setHistoryIdx(nextIdx);
       setCmdInput(history[nextIdx] ?? "");
-    } else if (e.key === "ArrowDown") {
+    } else {
       if (historyIdx < 0) return;
-      e.preventDefault();
       const nextIdx = historyIdx + 1;
       if (nextIdx >= history.length) {
         setHistoryIdx(-1);
@@ -166,6 +189,16 @@ export function NodeTerminalModal({
         setHistoryIdx(nextIdx);
         setCmdInput(history[nextIdx] ?? "");
       }
+    }
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      stepHistory("up");
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      stepHistory("down");
     }
   };
 
@@ -178,10 +211,33 @@ export function NodeTerminalModal({
     });
   };
 
+  const mobileShortcuts: Array<{
+    label: string;
+    title: string;
+    action: () => void;
+  }> = [
+    { label: "Ctrl+C", title: "中断当前进程", action: () => sendData("\x03") },
+    { label: "Tab", title: "发送 Tab 补全", action: () => sendData("\t") },
+    { label: "Esc", title: "发送 Esc", action: () => sendData("\x1b") },
+    { label: "↑", title: "上一条历史命令", action: () => stepHistory("up") },
+    { label: "↓", title: "下一条历史命令", action: () => stepHistory("down") },
+    {
+      label: "|",
+      title: "插入管道符",
+      action: () => {
+        setCmdInput((prev) => `${prev}|`);
+        inputRef.current?.focus();
+      },
+    },
+  ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] max-w-3xl flex-col gap-0 p-0">
-        <DialogHeader className="border-b border-border px-5 py-3.5">
+      <DialogContent
+        className="flex max-h-[85vh] w-[calc(100vw-1rem)] max-w-3xl flex-col gap-0 p-0 sm:w-full"
+        style={viewportHeight ? { maxHeight: `${viewportHeight}px` } : undefined}
+      >
+        <DialogHeader className="border-b border-border px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
             <div className="flex items-center gap-2">
               <Terminal className="size-4 text-primary" />
@@ -213,6 +269,7 @@ export function NodeTerminalModal({
                 disabled={status !== "connected"}
                 onClick={() => sendData("\x03")}
                 title="发送 Ctrl+C 中断当前命令"
+                className="hidden sm:inline-flex"
               >
                 Ctrl+C
               </Button>
@@ -253,13 +310,13 @@ export function NodeTerminalModal({
               </Button>
             </div>
           </div>
-          <DialogDescription className="text-xs">
+          <DialogDescription className="hidden text-xs sm:block">
             需 Agent 启动时显式开启 <code className="font-mono-num">-allow-pty</code>；支持 ↑ / ↓ 翻阅历史命令，所有会话启停均写入审计。
           </DialogDescription>
         </DialogHeader>
 
         {errorMsg && (
-          <div className="flex items-center gap-2 border-b border-error/30 bg-error/10 px-5 py-2 text-xs text-error">
+          <div className="flex items-center gap-2 border-b border-error/30 bg-error/10 px-4 py-2 text-xs text-error sm:px-5">
             <XCircle className="size-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -267,32 +324,50 @@ export function NodeTerminalModal({
 
         <pre
           ref={outRef}
-          className="min-h-[300px] flex-1 overflow-auto bg-[#0d1117] px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#e6edf3]"
+          className="min-h-[180px] flex-1 overflow-auto bg-[#0d1117] px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#e6edf3] sm:min-h-[300px] sm:px-4 sm:py-3"
         >
           {output || (status === "connecting" ? "正在建立加密 WebSocket 终端隧道..." : "等待输出...")}
         </pre>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-surface/40 px-4 py-1.5">
-          <span className="text-[11px] text-muted-foreground">快捷命令:</span>
+        {/* Quick commands strip */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface/40 px-3.5 py-1.5 sm:px-4">
+          <span className="shrink-0 text-[11px] text-muted-foreground">快捷:</span>
           {QUICK_COMMANDS.map((q) => (
             <button
               key={q.label}
               type="button"
               disabled={status !== "connected"}
               onClick={() => runCommand(q.cmd)}
-              className="rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
+              className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
             >
               {q.label}
             </button>
           ))}
         </div>
 
+        {/* Mobile terminal virtual shortcut keys */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-border/70 bg-surface/70 px-3.5 py-1.5 sm:hidden">
+          {mobileShortcuts.map((s) => (
+            <button
+              key={s.label}
+              type="button"
+              disabled={status !== "connected" && s.label !== "|"}
+              onClick={s.action}
+              title={s.title}
+              className="min-w-[38px] shrink-0 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs font-medium text-foreground active:bg-primary/15 active:text-primary disabled:opacity-45"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
         <form
           onSubmit={handleSubmit}
-          className="flex items-center gap-2 border-t border-border bg-surface/60 px-4 py-2.5"
+          className="pb-safe flex items-center gap-2 border-t border-border bg-surface/60 px-3.5 py-2 sm:px-4 sm:py-2.5"
         >
           <span className="font-mono text-xs font-semibold text-primary">$</span>
           <Input
+            ref={inputRef}
             value={cmdInput}
             onChange={(e) => {
               setCmdInput(e.target.value);
@@ -300,15 +375,15 @@ export function NodeTerminalModal({
             }}
             onKeyDown={handleInputKeyDown}
             disabled={status !== "connected"}
-            placeholder={status === "connected" ? "输入 Shell 命令并回车（↑ / ↓ 翻阅历史）..." : "终端未连接"}
-            className="h-8 flex-1 font-mono text-xs"
+            placeholder={status === "connected" ? "输入 Shell 命令并回车..." : "终端未连接"}
+            className="h-9 flex-1 font-mono text-xs sm:h-8"
             autoFocus
           />
           <Button
             type="submit"
             size="sm"
             disabled={status !== "connected"}
-            className="h-8 gap-1 px-3 text-xs"
+            className="h-9 gap-1 px-3 text-xs sm:h-8"
           >
             <Send className="size-3" />
             <span>发送</span>

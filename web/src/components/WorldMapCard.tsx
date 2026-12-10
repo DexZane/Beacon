@@ -11,6 +11,9 @@ import type { NodeItem } from "../types/contract";
 interface WorldMapCardProps {
   nodes: NodeItem[];
   onSelectNode?: (nodeId: string) => void;
+  highlightedNodeId?: string | null;
+  flyToNodeId?: string | null;
+  onHoverClusterNodes?: (nodeIds: string[] | null) => void;
 }
 
 interface GeoPoint {
@@ -273,7 +276,13 @@ const MAP_MODEL = (() => {
   return { projection, paths };
 })();
 
-export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
+export function WorldMapCard({
+  nodes,
+  onSelectNode,
+  highlightedNodeId = null,
+  flyToNodeId = null,
+  onHoverClusterNodes,
+}: WorldMapCardProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [transform, setTransform] = useState<ViewTransform>({ scale: 1, tx: 0, ty: 0 });
@@ -559,6 +568,25 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
     return { clusters: out, preciseCount: preciseNodes };
   }, [nodes]);
 
+  // Fly-to a specific node's cluster when triggered from the node list
+  useEffect(() => {
+    if (!flyToNodeId) return;
+    const targetCluster = clusters.find((c) =>
+      c.nodes.some((n) => n.id === flyToNodeId),
+    );
+    if (!targetCluster) return;
+    const nextScale = 2.8;
+    const nextTx = VIEW_W / 2 - targetCluster.x * nextScale;
+    const nextTy = VIEW_H / 2 - targetCluster.y * nextScale;
+    setTransform(clampTransform(nextScale, nextTx, nextTy));
+    if (targetCluster.nodes.length > 1) {
+      setSelectedClusterId(targetCluster.id);
+    } else {
+      setSelectedClusterId(null);
+      setHoveredId(targetCluster.id);
+    }
+  }, [flyToNodeId, clusters]);
+
   const selectedCluster = clusters.find((c) => c.id === selectedClusterId) ?? null;
   const hoveredCluster = !selectedCluster
     ? clusters.find((c) => c.id === hoveredId) ?? null
@@ -676,7 +704,9 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
           <svg
             ref={svgRef}
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            className={`relative z-10 block h-[240px] w-full touch-none select-none sm:h-[300px] lg:h-[340px] ${
+            className={`relative z-10 block h-[240px] w-full select-none sm:h-[300px] lg:h-[340px] ${
+              isZoomed ? "touch-none" : "touch-pan-y"
+            } ${
               dragging
                 ? "cursor-grabbing"
                 : isZoomed
@@ -767,7 +797,10 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
                     ? "#e11d48"
                     : "#d97706";
                 const isSelected = selectedClusterId === c.id;
-                const isActive = isSelected || hoveredId === c.id;
+                const isExternallyHighlighted =
+                  Boolean(highlightedNodeId) &&
+                  c.nodes.some((n) => n.id === highlightedNodeId);
+                const isActive = isSelected || hoveredId === c.id || isExternallyHighlighted;
                 const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
 
                 return (
@@ -775,10 +808,14 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
                     key={c.id}
                     transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
                     className="cursor-pointer"
-                    onMouseEnter={() => setHoveredId(c.id)}
-                    onMouseLeave={() =>
-                      setHoveredId((prev) => (prev === c.id ? null : prev))
-                    }
+                    onMouseEnter={() => {
+                      setHoveredId(c.id);
+                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredId((prev) => (prev === c.id ? null : prev));
+                      onHoverClusterNodes?.(null);
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (suppressNextClickRef.current) {
@@ -888,12 +925,24 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
             </g>
           </svg>
 
-          {/* Interactive Multi-VPS Selector Panel (when a multi-node cluster is clicked) */}
+          {/* Mobile backdrop for bottom cluster drawer */}
           {selectedCluster && (
             <div
-              className="absolute bottom-3 left-3 z-30 w-[calc(100%-1.5rem)] max-w-sm rounded-xl border border-primary/35 bg-card/95 p-3 text-xs shadow-2xl backdrop-blur-md"
+              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] sm:hidden"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedClusterId(null);
+              }}
+            />
+          )}
+
+          {/* Interactive Multi-VPS Selector Panel (mobile bottom sheet / desktop floating card) */}
+          {selectedCluster && (
+            <div
+              className="pb-safe-lg fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-primary/35 bg-card/98 p-4 text-xs shadow-2xl backdrop-blur-md sm:absolute sm:inset-x-auto sm:bottom-3 sm:left-3 sm:z-30 sm:w-80 sm:rounded-xl sm:border sm:p-3"
               onClick={(e) => e.stopPropagation()}
             >
+              <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border sm:hidden" />
               <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <MapPin className="size-3.5 shrink-0 text-primary" />

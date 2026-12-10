@@ -3,8 +3,10 @@ import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Dialog,
   DialogContent,
@@ -231,7 +233,7 @@ export function ProbesView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
+      <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
         <div className="flex items-center gap-2.5">
           <h1 className="whitespace-nowrap text-xl font-semibold tracking-tight text-foreground">
             网络探测
@@ -244,24 +246,24 @@ export function ProbesView({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5">
+          <ToggleGroup
+            type="single"
+            value={probeKindFilter}
+            onValueChange={(v) => {
+              if (v) setProbeKindFilter(v as "all" | ProbeKind);
+            }}
+            className="inline-flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5"
+          >
             {(["all", "icmp", "tcp", "http"] as const).map((k) => (
-              <Button
+              <ToggleGroupItem
                 key={k}
-                type="button"
-                size="xs"
-                variant={probeKindFilter === k ? "secondary" : "ghost"}
-                onClick={() => setProbeKindFilter(k)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3 font-mono-num uppercase ${
-                  probeKindFilter === k
-                    ? "bg-primary-container font-semibold text-on-primary-container hover:bg-primary-container/90"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+                value={k}
+                className="h-7 shrink-0 whitespace-nowrap rounded-full px-3 font-mono-num text-xs uppercase text-muted-foreground hover:text-foreground data-[state=on]:bg-primary-container data-[state=on]:font-semibold data-[state=on]:text-on-primary-container"
               >
                 {k === "all" ? "全部" : k}
-              </Button>
+              </ToggleGroupItem>
             ))}
-          </div>
+          </ToggleGroup>
           <div className="relative flex-1 sm:w-52 sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -283,8 +285,10 @@ export function ProbesView({
         </div>
       </div>
 
+      {/* List-Detail 2-Column Workspace on xl+ */}
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
       {/* Declarative Probe List */}
-      <Card className="m3-outlined-card gap-0 overflow-hidden py-0">
+      <Card className={`m3-outlined-card gap-0 overflow-hidden py-0 ${activeProbe ? "xl:col-span-7" : "xl:col-span-12"}`}>
         <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <CardTitle className="whitespace-nowrap text-sm font-semibold">声明式探测任务列表</CardTitle>
@@ -583,8 +587,8 @@ export function ProbesView({
             .join(" && ") || "* (全部节点)";
 
         return (
-          <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
-            <CardHeader className="flex-col items-start justify-between gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center">
+          <Card className="m3-outlined-card gap-0 overflow-hidden py-0 xl:col-span-5 xl:sticky xl:top-20">
+            <CardHeader className="flex-col items-start justify-between gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center xl:flex-col xl:items-start">
               <div>
                 <div className="flex items-center gap-2">
                   <CardTitle className="text-sm font-semibold">多节点延迟与丢包热力矩阵</CardTitle>
@@ -617,7 +621,7 @@ export function ProbesView({
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+            <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
               {matrixLoading ? (
                 <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
                   正在加载延迟矩阵...
@@ -627,64 +631,69 @@ export function ProbesView({
                   暂无命中节点的探测采样数据
                 </div>
               ) : (
-                matrixRows.map((row) => {
+                matrixRows.map((row, idx) => {
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
                   const sparkPoints = buildSparklinePoints(`${activeProbe.id}:${row.node_id}`, row.avg_ms);
                   return (
-                    <button
-                      key={row.node_id}
-                      type="button"
-                      onClick={() => onSelectNode(row.node_id)}
-                      className="rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+                    <BlurFade
+                      key={`${activeProbe.id}-${row.node_id}`}
+                      delay={Math.min(idx * 0.03, 0.24)}
+                      duration={0.22}
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                        <span className="truncate font-medium text-foreground">
-                          {row.node_name}
-                          {matchedNode?.region ? ` (${matchedNode.region})` : ""}
-                        </span>
-                        <span
-                          className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono-num text-[11px] font-medium ${tier.cls}`}
-                        >
-                          {tier.badge}
-                        </span>
-                      </div>
-                      <div className="mt-2.5 flex items-end justify-between gap-3">
-                        <div className="font-mono-num">
-                          <div className="flex items-baseline gap-1">
-                            <span
-                              className={`text-xl font-semibold ${
-                                row.avg_ms >= 150 ? "text-warning" : "text-foreground"
+                      <button
+                        type="button"
+                        onClick={() => onSelectNode(row.node_id)}
+                        className="w-full rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                          <span className="truncate font-medium text-foreground">
+                            {row.node_name}
+                            {matchedNode?.region ? ` (${matchedNode.region})` : ""}
+                          </span>
+                          <span
+                            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono-num text-[11px] font-medium ${tier.cls}`}
+                          >
+                            {tier.badge}
+                          </span>
+                        </div>
+                        <div className="mt-2.5 flex items-end justify-between gap-3">
+                          <div className="font-mono-num">
+                            <div className="flex items-baseline gap-1">
+                              <span
+                                className={`text-xl font-semibold ${
+                                  row.avg_ms >= 150 ? "text-warning" : "text-foreground"
+                                }`}
+                              >
+                                {row.avg_ms}
+                              </span>
+                              <span className="text-xs text-muted-foreground">ms</span>
+                            </div>
+                            <div
+                              className={`mt-0.5 text-[11px] ${
+                                row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
                               }`}
                             >
-                              {row.avg_ms}
-                            </span>
-                            <span className="text-xs text-muted-foreground">ms</span>
+                              丢包 {row.loss_pct}%
+                            </div>
                           </div>
-                          <div
-                            className={`mt-0.5 text-[11px] ${
-                              row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
-                            }`}
+                          <svg
+                            viewBox="0 0 68 26"
+                            className="h-7 w-20 shrink-0 overflow-visible"
+                            aria-hidden="true"
                           >
-                            丢包 {row.loss_pct}%
-                          </div>
+                            <polyline
+                              fill="none"
+                              stroke={tier.stroke}
+                              strokeWidth="1.6"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={sparkPoints}
+                            />
+                          </svg>
                         </div>
-                        <svg
-                          viewBox="0 0 68 26"
-                          className="h-7 w-20 shrink-0 overflow-visible"
-                          aria-hidden="true"
-                        >
-                          <polyline
-                            fill="none"
-                            stroke={tier.stroke}
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            points={sparkPoints}
-                          />
-                        </svg>
-                      </div>
-                    </button>
+                      </button>
+                    </BlurFade>
                   );
                 })
               )}
@@ -692,6 +701,7 @@ export function ProbesView({
           </Card>
         );
       })()}
+      </div>
 
       {/* New Probe Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

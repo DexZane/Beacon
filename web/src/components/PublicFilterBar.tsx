@@ -3,6 +3,7 @@ import { Check, Link2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 interface PublicFilterBarProps {
   variant: "minimal" | "spatial";
@@ -43,23 +44,24 @@ export function PublicFilterBar({
     return (
       <div className="spatial-light-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
         <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
-          {allGroups.map((g) => {
-            const active = selectedGroup === g;
-            return (
-              <button
+          <ToggleGroup
+            type="single"
+            value={selectedGroup}
+            onValueChange={(v) => {
+              if (v) onSelectGroup(v);
+            }}
+            className="flex items-center gap-1.5"
+          >
+            {allGroups.map((g) => (
+              <ToggleGroupItem
                 key={g}
-                type="button"
-                onClick={() => onSelectGroup(g)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-all ${
-                  active
-                    ? "spatial-mint-grad font-semibold shadow-xs"
-                    : "bg-surface/70 text-muted-foreground hover:bg-surface hover:text-foreground"
-                }`}
+                value={g}
+                className="h-7 shrink-0 whitespace-nowrap rounded-full bg-surface/70 px-3 text-xs font-medium text-muted-foreground hover:bg-surface hover:text-foreground data-[state=on]:spatial-mint-grad data-[state=on]:font-semibold data-[state=on]:shadow-xs"
               >
                 {g === "__all__" ? `全部 (${totalCount})` : g}
-              </button>
-            );
-          })}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
           {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
             <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground">
               命中 {filteredCount}/{totalCount}
@@ -107,25 +109,25 @@ export function PublicFilterBar({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
       <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
-        {allGroups.map((g) => {
-          const active = selectedGroup === g;
-          return (
-            <Button
+        <ToggleGroup
+          type="single"
+          value={selectedGroup}
+          onValueChange={(v) => {
+            if (v) onSelectGroup(v);
+          }}
+          className="flex items-center gap-1.5"
+        >
+          {allGroups.map((g) => (
+            <ToggleGroupItem
               key={g}
-              type="button"
-              size="xs"
-              variant={active ? "secondary" : "outline"}
-              onClick={() => onSelectGroup(g)}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-3 text-xs ${
-                active
-                  ? "border-transparent bg-secondary-container font-semibold text-on-secondary-container hover:bg-secondary-container/90"
-                  : "border-border bg-transparent text-text-secondary hover:bg-surface hover:text-foreground"
-              }`}
+              value={g}
+              variant="outline"
+              className="h-7 shrink-0 whitespace-nowrap rounded-lg border-border bg-transparent px-3 text-xs text-text-secondary hover:bg-surface hover:text-foreground data-[state=on]:border-transparent data-[state=on]:bg-secondary-container data-[state=on]:font-semibold data-[state=on]:text-on-secondary-container"
             >
               {g === "__all__" ? `全部 (${totalCount})` : g}
-            </Button>
-          );
-        })}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
           <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-text-muted">
             命中 {filteredCount}/{totalCount}

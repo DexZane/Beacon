@@ -2,9 +2,15 @@ import { useState } from "react";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface TagMultiSelectProps {
   options: readonly string[];
@@ -20,7 +26,7 @@ export function TagMultiSelect({
   placeholder = "选择标签（可多选）",
 }: TagMultiSelectProps) {
   const [open, setOpen] = useState(false);
-  const [customDraft, setCustomDraft] = useState("");
+  const [searchDraft, setSearchDraft] = useState("");
 
   const mergedOptions = Array.from(new Set([...options, ...value]));
 
@@ -32,15 +38,19 @@ export function TagMultiSelect({
     }
   };
 
-  const addCustom = () => {
-    const parts = customDraft
+  const addCustom = (raw: string) => {
+    const parts = raw
       .split(/[,，]/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (parts.length === 0) return;
     onChange(Array.from(new Set([...value, ...parts])));
-    setCustomDraft("");
+    setSearchDraft("");
   };
+
+  const trimmedSearch = searchDraft.trim();
+  const canCreateCustom =
+    trimmedSearch.length > 0 && !mergedOptions.includes(trimmedSearch);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -92,65 +102,78 @@ export function TagMultiSelect({
 
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) p-2"
+        className="w-(--radix-popover-trigger-width) p-0"
       >
-        <ScrollArea className="max-h-52 pr-1">
-          <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
-            {mergedOptions.map((tag) => {
-              const checked = value.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggle(tag)}
-                  className={`flex items-center justify-between gap-1.5 rounded px-2 py-1.5 text-left text-xs transition-colors ${
-                    checked
-                      ? "bg-primary/12 font-medium text-primary"
-                      : "text-foreground hover:bg-surface"
-                  }`}
-                >
-                  <span className="truncate">{tag}</span>
-                  {checked && <Check className="size-3.5 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
-        </ScrollArea>
-
-        <div className="mt-2 flex items-center gap-1.5 border-t border-border-subtle pt-2">
-          <Input
-            value={customDraft}
-            onChange={(e) => setCustomDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addCustom();
-              }
-            }}
-            placeholder="自定义标签（回车添加）"
-            className="h-7 flex-1 bg-surface text-xs shadow-none"
+        <Command>
+          <CommandInput
+            value={searchDraft}
+            onValueChange={setSearchDraft}
+            placeholder="搜索或输入自定义标签..."
+            className="h-8 text-xs"
           />
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={addCustom}
-            className="h-7 px-2"
-          >
-            <Plus className="size-3" />
-          </Button>
+          <CommandList className="max-h-52">
+            <CommandEmpty className="py-3 text-center text-xs text-muted-foreground">
+              {canCreateCustom ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => addCustom(trimmedSearch)}
+                  className="gap-1 text-xs text-primary"
+                >
+                  <Plus className="size-3" />
+                  <span>创建标签「{trimmedSearch}」</span>
+                </Button>
+              ) : (
+                "未找到匹配标签"
+              )}
+            </CommandEmpty>
+            <CommandGroup>
+              {mergedOptions.map((tag) => {
+                const checked = value.includes(tag);
+                return (
+                  <CommandItem
+                    key={tag}
+                    value={tag}
+                    onSelect={() => toggle(tag)}
+                    className="flex cursor-pointer items-center justify-between text-xs"
+                  >
+                    <span className="truncate">{tag}</span>
+                    <Check
+                      className={`size-3.5 shrink-0 ${
+                        checked ? "opacity-100 text-primary" : "opacity-0"
+                      }`}
+                    />
+                  </CommandItem>
+                );
+              })}
+              {canCreateCustom && (
+                <CommandItem
+                  value={`__create__${trimmedSearch}`}
+                  onSelect={() => addCustom(trimmedSearch)}
+                  className="flex cursor-pointer items-center gap-1.5 text-xs text-primary"
+                >
+                  <Plus className="size-3.5 shrink-0" />
+                  <span>添加自定义标签「{trimmedSearch}」</span>
+                </CommandItem>
+              )}
+            </CommandGroup>
+          </CommandList>
           {value.length > 0 && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => onChange([])}
-              className="h-7 px-2 text-text-muted hover:text-foreground"
-            >
-              清空
-            </Button>
+            <div className="flex items-center justify-between border-t border-border px-2.5 py-1.5 text-[11px] text-muted-foreground">
+              <span>已选 {value.length} 个标签</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => onChange([])}
+                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                清空
+              </Button>
+            </div>
           )}
-        </div>
+        </Command>
       </PopoverContent>
     </Popover>
   );

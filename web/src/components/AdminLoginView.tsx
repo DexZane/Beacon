@@ -4,6 +4,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+} from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { BeaconLogo } from "./BeaconLogo";
@@ -37,6 +43,7 @@ export function AdminLoginView({
   const [password, setPassword] = useState("");
   const [totpStep, setTotpStep] = useState(false);
   const [totpCode, setTotpCode] = useState("");
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -91,7 +98,7 @@ export function AdminLoginView({
       </div>
 
       <div className="w-full max-w-md animate-beacon-enter">
-        <Card className="apple-card w-full border-0 py-6">
+        <Card className="m3-outlined-card w-full py-6">
           <CardContent className="space-y-6 px-6">
             <div className="space-y-2 text-center">
               <div className="mx-auto grid size-11 place-items-center rounded-xl bg-foreground text-background shadow-xs">
@@ -145,19 +152,20 @@ export function AdminLoginView({
                   </div>
                 </>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <Label
                       htmlFor="beacon-totp"
                       className="text-xs font-medium text-muted-foreground"
                     >
-                      两步验证码 / 恢复码
+                      {useRecoveryCode ? "一次性恢复码" : "6 位动态验证码"}
                     </Label>
                     <button
                       type="button"
                       onClick={() => {
                         setTotpStep(false);
                         setTotpCode("");
+                        setUseRecoveryCode(false);
                         setError("");
                       }}
                       className="text-xs text-primary hover:underline"
@@ -165,17 +173,55 @@ export function AdminLoginView({
                       返回修改账号密码
                     </button>
                   </div>
-                  <Input
-                    id="beacon-totp"
-                    type="text"
-                    inputMode="text"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder="例如 123456 或 XXXX-XXXX"
-                    className="bg-surface/70 text-center font-mono-num text-base tracking-widest"
-                  />
+
+                  {!useRecoveryCode ? (
+                    <div className="flex justify-center py-1">
+                      <InputOTP
+                        id="beacon-totp"
+                        maxLength={6}
+                        autoFocus
+                        value={totpCode}
+                        onChange={(val) => setTotpCode(val.replace(/\D/g, ""))}
+                      >
+                        <InputOTPGroup>
+                          <InputOTPSlot index={0} className="h-11 w-10 font-mono-num text-base" />
+                          <InputOTPSlot index={1} className="h-11 w-10 font-mono-num text-base" />
+                          <InputOTPSlot index={2} className="h-11 w-10 font-mono-num text-base" />
+                        </InputOTPGroup>
+                        <InputOTPSeparator />
+                        <InputOTPGroup>
+                          <InputOTPSlot index={3} className="h-11 w-10 font-mono-num text-base" />
+                          <InputOTPSlot index={4} className="h-11 w-10 font-mono-num text-base" />
+                          <InputOTPSlot index={5} className="h-11 w-10 font-mono-num text-base" />
+                        </InputOTPGroup>
+                      </InputOTP>
+                    </div>
+                  ) : (
+                    <Input
+                      id="beacon-totp"
+                      type="text"
+                      autoComplete="one-time-code"
+                      autoFocus
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      placeholder="例如 XXXX-XXXX"
+                      className="bg-surface/70 text-center font-mono-num text-base tracking-widest"
+                    />
+                  )}
+
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseRecoveryCode((v) => !v);
+                        setTotpCode("");
+                        setError("");
+                      }}
+                      className="text-xs text-muted-foreground hover:text-primary hover:underline"
+                    >
+                      {useRecoveryCode ? "改用 6 位认证器动态码" : "丢失设备？使用一次性恢复码"}
+                    </button>
+                  </div>
                 </div>
               )}
 

@@ -6,6 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+} from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 import {
   beginTotpSetup,
@@ -120,7 +126,7 @@ export function TotpSecurityCard() {
   };
 
   return (
-    <Card className="apple-card border-0 py-5">
+    <Card className="m3-outlined-card py-5">
       <CardContent className="space-y-4 px-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex items-center gap-2">
@@ -216,20 +222,28 @@ export function TotpSecurityCard() {
               </div>
             </div>
 
-            <form onSubmit={handleConfirmSetup} className="space-y-2 pt-1">
+            <form onSubmit={handleConfirmSetup} className="space-y-2.5 pt-1">
               <Label className="text-xs text-foreground">
                 第 2 步：输入认证器生成的 6 位动态码以激活
               </Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
+              <div className="flex flex-wrap items-center gap-3">
+                <InputOTP
+                  maxLength={6}
                   value={confirmCode}
-                  onChange={(e) => setConfirmCode(e.target.value)}
-                  placeholder="6 位数字验证码"
-                  className="w-44 bg-card font-mono-num tracking-widest"
-                />
+                  onChange={(val) => setConfirmCode(val.replace(/\D/g, ""))}
+                >
+                  <InputOTPGroup>
+                    <InputOTPSlot index={0} className="bg-card font-mono-num" />
+                    <InputOTPSlot index={1} className="bg-card font-mono-num" />
+                    <InputOTPSlot index={2} className="bg-card font-mono-num" />
+                  </InputOTPGroup>
+                  <InputOTPSeparator />
+                  <InputOTPGroup>
+                    <InputOTPSlot index={3} className="bg-card font-mono-num" />
+                    <InputOTPSlot index={4} className="bg-card font-mono-num" />
+                    <InputOTPSlot index={5} className="bg-card font-mono-num" />
+                  </InputOTPGroup>
+                </InputOTP>
                 <Button
                   type="submit"
                   size="sm"

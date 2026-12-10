@@ -798,7 +798,7 @@ export function FleetView({
                   />
                 </TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">节点与 IP</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">到期与成本</TableHead>
+                <TableHead className="hidden whitespace-nowrap text-xs font-medium text-muted-foreground 2xl:table-cell">到期与成本</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">分组与标签</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">CPU / 内存</TableHead>
@@ -904,9 +904,19 @@ export function FleetView({
                             {n.provider ? ` · ${n.provider}` : ""}
                           </span>
                         </div>
+                        {(priceText || exp.dateStr) && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] 2xl:hidden">
+                            {priceText && <span className="text-foreground/80">{priceText}</span>}
+                            {exp.dateStr && (
+                              <span className={exp.urgent ? "text-warning" : "text-muted-foreground"}>
+                                {exp.label}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </TableCell>
-                    <TableCell className="font-mono-num text-xs">
+                    <TableCell className="hidden font-mono-num text-xs 2xl:table-cell">
                       {priceText || exp.dateStr ? (
                         <div className="space-y-0.5">
                           {priceText && (

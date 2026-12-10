@@ -14,6 +14,7 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
+import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -414,7 +415,7 @@ export function SpatialPublicView({
             </Empty>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {filteredNodes.map((node) => {
+              {filteredNodes.map((node, idx) => {
                 const ramPct =
                   node.mem_total > 0
                     ? Math.min(100, (node.live.ram_used / node.mem_total) * 100)
@@ -439,8 +440,13 @@ export function SpatialPublicView({
                 );
 
                 return (
-                  <button
+                  <BlurFade
                     key={node.id}
+                    delay={Math.min(idx * 0.03, 0.24)}
+                    duration={0.24}
+                    className="h-full"
+                  >
+                  <button
                     type="button"
                     onClick={() => onSelectNode(node.id)}
                     className="spatial-light-card group flex h-full w-full flex-col justify-between gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/35"
@@ -571,6 +577,7 @@ export function SpatialPublicView({
                     </div>
                     <PublicUptimeBar uptime={uptimeMap[node.id]} />
                   </button>
+                  </BlurFade>
                 );
               })}
             </div>

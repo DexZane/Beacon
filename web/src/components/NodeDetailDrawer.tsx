@@ -20,7 +20,13 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ChevronDown } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Disclosure,
+  DisclosureContent,
+  DisclosureTrigger,
+} from "@/components/ui/disclosure";
 import { Progress } from "@/components/ui/progress";
 import {
   Sheet,
@@ -126,6 +132,7 @@ export function NodeDetailDrawer({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
+  const [extMetricsOpen, setExtMetricsOpen] = useState(true);
 
   const handleQuickUpgrade = async () => {
     if (!node || upgradingAgent) return;
@@ -660,7 +667,31 @@ export function NodeDetailDrawer({
 
                   <NodeGpuCard gpus={node.live.gpus} />
                   <NodeServicesCard ext={node.live.ext} />
-                  <NodeExtMetricsCard ext={node.live.ext} />
+                  {node.live.ext && Object.keys(node.live.ext).length > 0 && (
+                    <Disclosure
+                      open={extMetricsOpen}
+                      onOpenChange={setExtMetricsOpen}
+                      transition={{ duration: 0.2, ease: "easeInOut" }}
+                      className="rounded-xl border border-border bg-card"
+                    >
+                      <DisclosureTrigger>
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-foreground transition-colors hover:bg-surface/60"
+                        >
+                          <span>扩展采集指标 ({Object.keys(node.live.ext).length})</span>
+                          <ChevronDown
+                            className={`size-4 text-muted-foreground transition-transform duration-200 ${
+                              extMetricsOpen ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
+                      </DisclosureTrigger>
+                      <DisclosureContent className="px-3 pb-3">
+                        <NodeExtMetricsCard ext={node.live.ext} />
+                      </DisclosureContent>
+                    </Disclosure>
+                  )}
 
                   <Card className="py-4 shadow-none">
                     <CardContent className="space-y-3 px-4">

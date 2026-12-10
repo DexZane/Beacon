@@ -21,7 +21,7 @@ export function AuditView({
 }: AuditViewProps) {
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">操作审计</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">

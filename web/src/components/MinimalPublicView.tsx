@@ -10,6 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -357,7 +358,7 @@ export function MinimalPublicView({
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredNodes.map((n) => {
+            {filteredNodes.map((n, idx) => {
               const ramPct =
                 n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
               const diskPct =
@@ -383,8 +384,12 @@ export function MinimalPublicView({
                       : t("public.status.offline");
 
               return (
-                <Card
+                <BlurFade
                   key={n.id}
+                  delay={Math.min(idx * 0.03, 0.24)}
+                  duration={0.24}
+                >
+                <Card
                   onClick={() => onSelectNode(n.id)}
                   className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
                 >
@@ -487,6 +492,7 @@ export function MinimalPublicView({
                     <PublicUptimeBar uptime={uptimeMap[n.id]} />
                   </CardContent>
                 </Card>
+                </BlurFade>
               );
             })}
           </div>

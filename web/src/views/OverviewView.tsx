@@ -11,9 +11,14 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
+import { BorderBeam } from "@/components/ui/border-beam";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SlidingNumber } from "@/components/ui/sliding-number";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Dialog,
   DialogContent,
@@ -252,25 +257,24 @@ export function OverviewView({
         </div>
 
         <div className="flex max-w-full flex-wrap items-center gap-2">
-          <div className="flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5">
-            {(["Live", "15m", "1h", "6h", "24h"] as OverviewTimeWindow[]).map((w) => {
-              const selected = timeWindow === w;
-              return (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => onTimeWindowChange(w)}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-mono-num text-xs transition-colors ${
-                    selected
-                      ? "bg-primary-container font-semibold text-on-primary-container"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {w}
-                </button>
-              );
-            })}
-          </div>
+          <ToggleGroup
+            type="single"
+            value={timeWindow}
+            onValueChange={(v) => {
+              if (v) onTimeWindowChange(v as OverviewTimeWindow);
+            }}
+            className="flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5"
+          >
+            {(["Live", "15m", "1h", "6h", "24h"] as OverviewTimeWindow[]).map((w) => (
+              <ToggleGroupItem
+                key={w}
+                value={w}
+                className="h-7 shrink-0 whitespace-nowrap rounded-full px-3 font-mono-num text-xs text-muted-foreground hover:text-foreground data-[state=on]:bg-primary-container data-[state=on]:font-semibold data-[state=on]:text-on-primary-container"
+              >
+                {w}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
 
           {loadingHist && (
             <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
@@ -294,7 +298,16 @@ export function OverviewView({
 
       {/* 4 Material 3 Outlined KPI Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="m3-outlined-card py-0">
+        <Card className="m3-outlined-card relative overflow-hidden py-0">
+          {metrics.firingCount > 0 && (
+            <BorderBeam
+              size={90}
+              duration={6}
+              colorFrom="#ef4444"
+              colorTo="#f59e0b"
+              borderWidth={1.5}
+            />
+          )}
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="whitespace-nowrap">{t("overview.kpi.online")}</span>
@@ -302,7 +315,7 @@ export function OverviewView({
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-mono-num text-2xl font-semibold text-foreground">
-                {metrics.onlineCount}
+                <SlidingNumber value={metrics.onlineCount} />
               </span>
               <span className="font-mono-num text-sm text-muted-foreground">
                 / {nodes.length}
@@ -342,11 +355,12 @@ export function OverviewView({
               <span className="whitespace-nowrap">{t("overview.kpi.load")}</span>
               <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-mono-num text-2xl font-semibold text-foreground">
-                {metrics.avgCpu.toFixed(1)}%
+            <div className="mt-2 flex items-baseline gap-1">
+              <span className="inline-flex items-baseline font-mono-num text-2xl font-semibold text-foreground">
+                <SlidingNumber value={Math.floor(metrics.avgCpu)} />
+                <span>.{Math.round((metrics.avgCpu % 1) * 10) % 10}%</span>
               </span>
-              <span className="whitespace-nowrap text-xs text-muted-foreground">CPU</span>
+              <span className="ml-1 whitespace-nowrap text-xs text-muted-foreground">CPU</span>
             </div>
             <div className="mt-2.5 space-y-1">
               <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
@@ -402,8 +416,12 @@ export function OverviewView({
             <div className="mt-2 flex items-baseline gap-1.5">
               {billingSummary.pricedNodeCount > 0 ? (
                 <>
-                  <span className="font-mono-num text-2xl font-semibold text-foreground">
-                    ¥{billingSummary.monthlyCnyTotal.toFixed(2)}
+                  <span className="inline-flex items-baseline font-mono-num text-2xl font-semibold text-foreground">
+                    <span>¥</span>
+                    <SlidingNumber value={Math.floor(billingSummary.monthlyCnyTotal)} />
+                    <span className="text-base font-medium text-muted-foreground">
+                      .{billingSummary.monthlyCnyTotal.toFixed(2).split(".")[1]}
+                    </span>
                   </span>
                   <span className="whitespace-nowrap text-xs text-muted-foreground">/月</span>
                 </>
@@ -760,46 +778,49 @@ export function OverviewView({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {recentEvents.map((ev) => {
-                  const isFiring = ev.status === "firing";
-                  return (
-                    <button
-                      key={ev.id}
-                      type="button"
-                      onClick={() => onSelectNode(ev.node_id)}
-                      className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
-                    >
-                      <span
-                        className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                          isFiring ? "bg-error" : "bg-success"
-                        }`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-semibold text-foreground">
-                            {ev.rule_name}
-                          </span>
-                          <Badge
-                            variant="outline"
-                            className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
-                              isFiring
-                                ? "bg-error/10 text-error"
-                                : "bg-success/10 text-success"
+                <AnimatePresence initial={false}>
+                  {recentEvents.map((ev) => {
+                    const isFiring = ev.status === "firing";
+                    return (
+                      <AnimatedListItem key={ev.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelectNode(ev.node_id)}
+                          className="flex w-full items-start gap-3 rounded-xl border border-border bg-surface/40 p-2.5 text-left transition-colors hover:bg-surface"
+                        >
+                          <span
+                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                              isFiring ? "bg-error" : "bg-success"
                             }`}
-                          >
-                            {isFiring ? "告警中" : "已恢复"}
-                          </Badge>
-                        </div>
-                        <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {ev.node_name} · {ev.message}
-                        </div>
-                        <div className="mt-1 font-mono-num text-xs text-text-muted">
-                          {formatDateTime(ev.resolved_at || ev.started_at)}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-foreground">
+                                {ev.rule_name}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className={`h-5 shrink-0 whitespace-nowrap rounded-full border-0 px-2 text-xs ${
+                                  isFiring
+                                    ? "bg-error/10 text-error"
+                                    : "bg-success/10 text-success"
+                                }`}
+                              >
+                                {isFiring ? "告警中" : "已恢复"}
+                              </Badge>
+                            </div>
+                            <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {ev.node_name} · {ev.message}
+                            </div>
+                            <div className="mt-1 font-mono-num text-xs text-text-muted">
+                              {formatDateTime(ev.resolved_at || ev.started_at)}
+                            </div>
+                          </div>
+                        </button>
+                      </AnimatedListItem>
+                    );
+                  })}
+                </AnimatePresence>
               </div>
             )}
           </CardContent>

@@ -294,17 +294,11 @@ export function AlertingView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 lg:flex-row lg:items-center">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">告警中心</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            实时告警事件流、声明式阈值规则（含到期预警与扩展指标）与多渠道分发
-          </p>
-        </div>
-        <Badge variant="outline" className="h-8 self-start rounded-md bg-card px-3 text-xs text-muted-foreground">
-          <span className="mr-1.5 size-1.5 rounded-full bg-success" />
-          实时事件流同步中
-        </Badge>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">告警中心</h1>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          实时告警事件流、声明式阈值规则（含到期预警与扩展指标）与多渠道分发
+        </p>
       </div>
 
       {/* 4 Compact Summary Strip Cards */}
@@ -496,7 +490,7 @@ export function AlertingView({
               </Button>
             </CardContent>
           </Card>
-          <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
+          <Card className="m3-outlined-card gap-0 overflow-hidden py-0">
             <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
               <CardTitle className="text-sm font-semibold">声明式告警规则</CardTitle>
               <span className="hidden text-xs text-muted-foreground sm:inline">

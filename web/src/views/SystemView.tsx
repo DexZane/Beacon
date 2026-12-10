@@ -74,8 +74,8 @@ export function SystemView({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 border-b border-border-subtle pb-4 sm:flex-row sm:items-center">
+    <div className="max-w-4xl space-y-5">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">系统设置</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -123,7 +123,7 @@ export function SystemView({
         </div>
 
         <TabsContent value="general" className="mt-0">
-          <Card className="apple-card border-0 py-5">
+          <Card className="m3-outlined-card py-5">
             <CardContent className="space-y-5 px-5">
               <div className="flex items-center gap-2 border-b border-border pb-3">
                 <SlidersHorizontal className="size-4 text-primary" />

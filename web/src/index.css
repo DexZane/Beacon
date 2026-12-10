@@ -242,16 +242,16 @@ html[data-design="apple"] {
   --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.92);
   --bg: #eef2ec;
   --fg: #181c18;
-  --card: rgba(255, 255, 255, 0.68);
+  --card: #ffffff;
   --popover: rgba(248, 251, 247, 0.94);
-  --surface: rgba(247, 250, 246, 0.54);
-  --surface-dim: rgba(232, 238, 232, 0.7);
-  --surface-container: rgba(255, 255, 255, 0.72);
+  --surface: #f4f7f3;
+  --surface-dim: #e8eee8;
+  --surface-container: #edf2ec;
   --muted: rgba(86, 96, 88, 0.09);
   --muted-fg: #545c55;
   --text-secondary: #545c55;
   --text-muted: #717972;
-  --border: rgba(255, 255, 255, 0.62);
+  --border: rgba(24, 28, 24, 0.1);
   --border-subtle: rgba(24, 28, 24, 0.08);
   --border-strong: rgba(24, 28, 24, 0.16);
   --chrome-glass: rgba(250, 252, 248, 0.62);
@@ -289,16 +289,16 @@ html.dark[data-design="apple"] {
   --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.16);
   --bg: #0c100e;
   --fg: #f4f7f4;
-  --card: rgba(255, 255, 255, 0.072);
+  --card: #181d1b;
   --popover: rgba(22, 28, 25, 0.96);
-  --surface: rgba(255, 255, 255, 0.048);
-  --surface-dim: rgba(255, 255, 255, 0.095);
-  --surface-container: rgba(255, 255, 255, 0.08);
+  --surface: #121715;
+  --surface-dim: #202623;
+  --surface-container: #232a27;
   --muted: rgba(255, 255, 255, 0.08);
-  --muted-fg: rgba(244, 247, 244, 0.64);
-  --text-secondary: rgba(244, 247, 244, 0.72);
-  --text-muted: rgba(244, 247, 244, 0.46);
-  --border: rgba(255, 255, 255, 0.16);
+  --muted-fg: rgba(244, 247, 244, 0.68);
+  --text-secondary: rgba(244, 247, 244, 0.74);
+  --text-muted: rgba(244, 247, 244, 0.48);
+  --border: rgba(255, 255, 255, 0.12);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.25);
   --chrome-glass: rgba(54, 60, 54, 0.46);
@@ -340,20 +340,23 @@ html.dark[data-design="apple"] body {
     radial-gradient(50% 45% at 50% 92%, rgba(227, 251, 176, 0.05), transparent 70%);
 }
 
-/* Inner Spatial Cards: Translucent visionOS glass panes with crisp specular rim */
+/* Content Layer Cards (Apple HIG §3.1): crisp solid surface, Liquid Glass reserved strictly for chrome/navigation/popovers */
 html[data-design="apple"] .m3-outlined-card,
 html[data-design="apple"] .apple-card,
 html[data-design="apple"] [data-slot="card"] {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 22px;
-  backdrop-filter: blur(22px) saturate(1.38);
-  -webkit-backdrop-filter: blur(22px) saturate(1.38);
-  box-shadow: var(--shadow-card);
+  border-radius: 16px;
+  box-shadow: 0 2px 10px -4px rgba(24, 34, 28, 0.06);
   transition:
-    transform 0.38s var(--ease-spring),
-    box-shadow 0.35s var(--ease-out),
-    border-color 0.25s var(--ease-out);
+    box-shadow 0.25s var(--ease-out),
+    border-color 0.2s var(--ease-out);
+}
+
+html.dark[data-design="apple"] .m3-outlined-card,
+html.dark[data-design="apple"] .apple-card,
+html.dark[data-design="apple"] [data-slot="card"] {
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.35);
 }
 
 /* Functional & Navigation Layer: True visionOS Liquid Glass (28px+ blur + inset specular highlight) */

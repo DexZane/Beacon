@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Globe,
   History,
   KeyRound,
   Layers,
@@ -20,11 +21,21 @@ import {
   Search,
   Server,
   Settings2,
+  SlidersHorizontal,
   Sun,
   Terminal,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { BorderBeam } from "@/components/ui/border-beam";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,14 +45,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
 import { useI18n } from "../i18n";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
@@ -330,15 +349,26 @@ export function ConsoleLayout({
                       type="button"
                       title={sidebarCollapsed ? itemLabel : undefined}
                       onClick={() => onDomainChange(item.id)}
-                      className={`group flex w-full items-center justify-between whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors duration-150 ${
+                      className={`group relative flex w-full items-center justify-between whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors duration-150 ${
                         active
                           ? isApple
-                            ? "bg-white/90 font-semibold text-primary shadow-sm dark:bg-white/15"
-                            : "bg-primary-container font-semibold text-on-primary-container"
+                            ? "font-semibold text-primary"
+                            : "font-semibold text-on-primary-container"
                           : "text-muted-foreground hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-foreground"
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-2.5">
+                      {active && (
+                        <motion.span
+                          layoutId="beacon-desktop-nav-pill"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          className={`pointer-events-none absolute inset-0 rounded-full ${
+                            isApple
+                              ? "bg-white/90 shadow-sm dark:bg-white/15"
+                              : "bg-primary-container"
+                          }`}
+                        />
+                      )}
+                      <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                         <Icon
                           className={`h-4 w-4 shrink-0 ${
                             active ? "text-on-primary-container" : "text-muted-foreground group-hover:text-foreground"
@@ -428,6 +458,107 @@ export function ConsoleLayout({
         </div>
       </aside>
 
+      {/* Tablet Medium Breakpoint Navigation Rail (768px - 1023px) */}
+      <aside
+        className={`hidden w-16 shrink-0 flex-col items-center md:flex lg:hidden ${
+          isApple
+            ? "apple-glass sticky top-3 my-3 ml-3 h-[calc(100dvh-1.5rem)] rounded-2xl border border-white/65 dark:border-white/15"
+            : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
+        }`}
+      >
+        <div className="flex h-14 w-full items-center justify-center border-b border-border">
+          <button
+            type="button"
+            onClick={() => onDomainChange("overview")}
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-card shadow-xs ring-1 ring-border"
+            title={site.site_name || "Beacon 观测台"}
+          >
+            <BeaconLogo className="h-4 w-4" />
+          </button>
+        </div>
+
+        <nav
+          className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto px-2 py-3"
+          aria-label="平板端侧边导航"
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = domain === item.id;
+            const showFiringDot = item.id === "alerting" && firingCount > 0;
+            const itemLabel = t(item.labelKey);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={itemLabel}
+                aria-label={itemLabel}
+                onClick={() => onDomainChange(item.id)}
+                className={`relative flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
+                  active
+                    ? isApple
+                      ? "text-primary"
+                      : "text-on-primary-container"
+                    : "text-muted-foreground hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-foreground"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="beacon-rail-nav-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className={`pointer-events-none absolute inset-0 rounded-full ${
+                      isApple
+                        ? "bg-white/90 shadow-sm dark:bg-white/15"
+                        : "bg-primary-container"
+                    }`}
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4" />
+                {showFiringDot && (
+                  <span className="absolute right-1.5 top-1 flex h-2 w-2 rounded-full bg-error" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex w-full flex-col items-center gap-1.5 border-t border-border py-2.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdate()}
+            className="relative h-8 w-8 text-muted-foreground hover:text-foreground"
+            title="检查更新"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+            {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary" />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => onNavigateSurface("public")}
+            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+            title="查看公开状态页"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onLogout}
+            className="h-8 w-8 text-muted-foreground hover:text-error"
+            title="退出登录"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </aside>
+
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
@@ -439,14 +570,22 @@ export function ConsoleLayout({
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border lg:hidden">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border md:hidden">
               <BeaconLogo className="h-4 w-4" />
             </div>
-            <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-sm">
-              <span className="hidden text-muted-foreground sm:inline">{t("topbar.console")}</span>
-              <span className="hidden text-text-muted sm:inline">/</span>
-              <span className="truncate font-semibold text-foreground">{t(currentNav.labelKey)}</span>
-            </div>
+            <Breadcrumb className="min-w-0">
+              <BreadcrumbList className="flex-nowrap gap-1.5 text-sm">
+                <BreadcrumbItem className="hidden sm:inline-flex">
+                  <span className="text-muted-foreground">{t("topbar.console")}</span>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator className="hidden sm:list-item" />
+                <BreadcrumbItem className="min-w-0">
+                  <BreadcrumbPage className="truncate font-semibold text-foreground">
+                    {t(currentNav.labelKey)}
+                  </BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
@@ -498,59 +637,55 @@ export function ConsoleLayout({
               </span>
             </div>
 
-            {onCycleDesignPref && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onCycleDesignPref}
-                className="h-9 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs sm:h-8 sm:px-3"
-                title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / Apple 空间玻璃）`}
-              >
-                <Layers className="h-3.5 w-3.5 text-primary" />
-                <span className="hidden md:inline">
-                  {designPref === "auto"
-                    ? `自动 · ${resolvedDesign === "apple" ? "Apple 空间玻璃" : "Material 3"}`
-                    : designPref === "apple"
-                      ? "Apple 空间玻璃"
-                      : "Material 3"}
-                </span>
-              </Button>
-            )}
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={toggleLocale}
-              className="h-9 rounded-full border-border bg-card px-2.5 font-mono-num text-xs sm:h-8"
-              title={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
-            >
-              {locale === "zh-CN" ? "EN" : "中"}
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              onClick={onToggleDark}
-              className="h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
-              title={dark ? "切换浅色模式" : "切换暗色模式"}
-              aria-label={dark ? "切换浅色模式" : "切换暗色模式"}
-            >
-              {dark ? <Sun className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> : <Moon className="h-4 w-4 sm:h-3.5 sm:w-3.5" />}
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              onClick={() => onNavigateSurface("public")}
-              className="hidden h-8 w-8 rounded-full border-border bg-card sm:inline-flex lg:hidden"
-              title="查看公开状态页"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </Button>
+            {/* Consolidated Display & Preferences Menu */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
+                  title="显示与偏好设置"
+                  aria-label="显示与偏好设置"
+                >
+                  <SlidersHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 text-xs">
+                <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                  显示与偏好
+                </DropdownMenuLabel>
+                <DropdownMenuItem onClick={onToggleDark}>
+                  {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+                  <span>{dark ? "切换为浅色模式" : "切换为暗色模式"}</span>
+                </DropdownMenuItem>
+                {onCycleDesignPref && (
+                  <DropdownMenuItem
+                    onClick={onCycleDesignPref}
+                    title={`浏览器内核: ${browserLabel || "自动"}`}
+                  >
+                    <Layers className="size-3.5 text-primary" />
+                    <span>
+                      风格：
+                      {designPref === "auto"
+                        ? `自动 (${resolvedDesign === "apple" ? "Apple" : "M3"})`
+                        : designPref === "apple"
+                          ? "Apple 空间玻璃"
+                          : "Material 3"}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={toggleLocale}>
+                  <Globe className="size-3.5" />
+                  <span>{locale === "zh-CN" ? "语言：简体中文 → EN" : "Language: English → 中"}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onNavigateSurface("public")}>
+                  <ExternalLink className="size-3.5" />
+                  <span>查看公开状态页</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             <Button
               type="button"
@@ -584,18 +719,16 @@ export function ConsoleLayout({
         )}
 
         {/* Main Scroll Canvas */}
-        <main className="flex-1 p-3.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:p-6 lg:pb-6">
+        <main className="flex-1 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6">
           <div className="mx-auto max-w-[1600px]">{children}</div>
         </main>
 
-        {/* Mobile Bottom Navigation Bar */}
+        {/* Mobile Bottom Navigation Bar (<768px) */}
         <nav
           aria-label="移动端主导航"
-          className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] lg:hidden ${
-            isApple
-              ? "apple-glass border-white/50 dark:border-white/15"
-              : "border-border bg-[var(--md-sys-color-surface-container)]"
-          }`}
+          className={isApple
+            ? "apple-glass fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex items-center justify-around rounded-full border border-white/65 px-2 py-1.5 shadow-lg dark:border-white/15 md:hidden"
+            : "fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-border bg-[var(--md-sys-color-surface-container)] px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] md:hidden"}
         >
           {(["overview", "fleet", "probes", "alerting"] as const).map((id) => {
             const item = NAV_ITEMS.find((n) => n.id === id)!;
@@ -668,32 +801,29 @@ export function ConsoleLayout({
           </button>
         </nav>
 
-        {/* Mobile More Navigation Sheet */}
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent
-            side="bottom"
-            className="max-h-[85dvh] rounded-t-3xl border-t border-border p-0 pb-[max(1rem,env(safe-area-inset-bottom))]"
-          >
-            <SheetHeader className="border-b border-border px-5 py-4">
+        {/* Mobile More Navigation Drawer (Vaul swipe-to-dismiss) */}
+        <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <DrawerContent className="max-h-[85dvh] pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <DrawerHeader className="border-b border-border px-5 py-3 text-left">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-card ring-1 ring-border">
                   <BeaconLogo className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 text-left">
-                  <SheetTitle className="truncate text-sm font-semibold">
+                  <DrawerTitle className="truncate text-sm font-semibold">
                     {site.site_name || "Beacon 观测台"}
-                  </SheetTitle>
-                  <SheetDescription className="font-mono-num text-xs">
+                  </DrawerTitle>
+                  <DrawerDescription className="font-mono-num text-xs">
                     {adminUsername || "admin"} ·{" "}
                     {appVer
                       ? appVer.startsWith("v") || appVer === "dev"
                         ? appVer
                         : `v${appVer}`
                       : "dev"}
-                  </SheetDescription>
+                  </DrawerDescription>
                 </div>
               </div>
-            </SheetHeader>
+            </DrawerHeader>
 
             <div className="space-y-4 overflow-y-auto px-4 py-4">
               {NAV_GROUPS.map((groupKey) => {
@@ -787,12 +917,21 @@ export function ConsoleLayout({
                 </Button>
               </div>
             </div>
-          </SheetContent>
-        </Sheet>
+          </DrawerContent>
+        </Drawer>
       </div>
 
       <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="relative max-w-md overflow-hidden">
+          {(upgradePhase === "downloading" || upgradePhase === "restarting") && (
+            <BorderBeam
+              size={100}
+              duration={5}
+              colorFrom="#22c55e"
+              colorTo="#3b82f6"
+              borderWidth={1.5}
+            />
+          )}
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <span>

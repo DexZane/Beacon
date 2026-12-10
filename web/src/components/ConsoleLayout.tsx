@@ -235,11 +235,11 @@ export function ConsoleLayout({
   return (
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
-      {/* Desktop Navigation Drawer (M3 Tonal or Apple Floating Liquid Glass) */}
+      {/* Desktop Navigation Drawer (M3 Tonal Docked vs Apple Floating 24px Liquid Glass) */}
       <aside
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
           isApple
-            ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100vh-2rem)] rounded-2xl border border-white/65 dark:border-white/15"
+            ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100vh-2rem)] rounded-[24px] border border-white/75 dark:border-white/15"
             : "border-r border-border bg-[var(--md-sys-color-surface-container)]"
         } ${sidebarCollapsed ? "w-16" : "w-60"}`}
       >
@@ -334,7 +334,13 @@ export function ConsoleLayout({
             return (
               <div key={groupKey} className="space-y-1">
                 {!sidebarCollapsed && (
-                  <div className="px-2 pb-1 text-xs font-medium text-text-muted">
+                  <div
+                    className={`px-2.5 pb-1 ${
+                      isApple
+                        ? "text-[11px] font-semibold text-muted-foreground/80"
+                        : "text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                    }`}
+                  >
                     {t(groupKey)}
                   </div>
                 )}
@@ -349,7 +355,9 @@ export function ConsoleLayout({
                       type="button"
                       title={sidebarCollapsed ? itemLabel : undefined}
                       onClick={() => onDomainChange(item.id)}
-                      className={`group relative flex w-full items-center justify-between whitespace-nowrap rounded-full px-3 py-2 text-sm transition-colors duration-150 ${
+                      className={`group relative flex w-full items-center justify-between whitespace-nowrap px-3 py-2 text-sm transition-colors duration-150 ${
+                        isApple ? "rounded-xl" : "rounded-full"
+                      } ${
                         active
                           ? isApple
                             ? "font-semibold text-primary"
@@ -361,17 +369,21 @@ export function ConsoleLayout({
                         <motion.span
                           layoutId="beacon-desktop-nav-pill"
                           transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                          className={`pointer-events-none absolute inset-0 rounded-full ${
+                          className={`pointer-events-none absolute inset-0 ${
                             isApple
-                              ? "bg-white/90 shadow-sm dark:bg-white/15"
-                              : "bg-primary-container"
+                              ? "rounded-xl bg-white/90 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/5 dark:bg-white/14 dark:ring-white/10"
+                              : "rounded-full bg-primary-container"
                           }`}
                         />
                       )}
                       <span className="relative z-10 flex min-w-0 items-center gap-2.5">
                         <Icon
                           className={`h-4 w-4 shrink-0 ${
-                            active ? "text-on-primary-container" : "text-muted-foreground group-hover:text-foreground"
+                            active
+                              ? isApple
+                                ? "text-primary"
+                                : "text-on-primary-container"
+                              : "text-muted-foreground group-hover:text-foreground"
                           }`}
                         />
                         {!sidebarCollapsed && (
@@ -561,12 +573,12 @@ export function ConsoleLayout({
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
+        {/* Top App Bar (M3 Solid Tonal Bar vs Apple Floating Liquid Glass Pill) */}
         <header
-          className={`apple-glass sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 ${
+          className={`sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 ${
             isApple
-              ? "top-3 mx-3 mt-3 rounded-full border border-white/65 dark:border-white/15 sm:top-4 sm:mx-6 sm:mt-4"
-              : "top-0 border-b border-border"
+              ? "apple-glass top-3 mx-3 mt-3 rounded-full border border-white/75 dark:border-white/15 sm:top-4 sm:mx-6 sm:mt-4"
+              : "top-0 border-b border-border bg-[var(--md-sys-color-surface-container-low)]"
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -727,7 +739,7 @@ export function ConsoleLayout({
         <nav
           aria-label="移动端主导航"
           className={isApple
-            ? "apple-glass fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex items-center justify-around rounded-full border border-white/65 px-2 py-1.5 shadow-lg dark:border-white/15 md:hidden"
+            ? "apple-glass fixed inset-x-4 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex items-center justify-around rounded-[28px] border border-white/75 px-2 py-1.5 shadow-xl dark:border-white/15 md:hidden"
             : "fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-border bg-[var(--md-sys-color-surface-container)] px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] md:hidden"}
         >
           {(["overview", "fleet", "probes", "alerting"] as const).map((id) => {

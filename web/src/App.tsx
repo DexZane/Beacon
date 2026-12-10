@@ -144,8 +144,8 @@ export default function App() {
     const themeColor =
       resolvedDesign === "apple"
         ? dark
-          ? "#0c100e"
-          : "#eef2ec"
+          ? "#0b0c10"
+          : "#f5f5f7"
         : dark
           ? "#121316"
           : "#faf9f6";

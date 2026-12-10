@@ -231,190 +231,203 @@ html.dark {
   --spatial-accent: #7ee8d0;
 }
 
-/* Safari / WebKit: Apple visionOS Spatial Liquid Glass — Aurora Mint Palette */
+/* Safari / WebKit: Apple macOS & iOS 26 Liquid Glass — True Apple System Blue + Spatial Refraction */
 html[data-design="apple"] {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "PingFang SC", "Hiragino Sans GB", sans-serif;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --md-sys-color-primary: #0f9d8e;
+  --md-sys-color-primary: #007aff;
   --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: rgba(15, 157, 142, 0.14);
-  --md-sys-color-on-primary-container: #0a524a;
-  --md-sys-color-secondary-container: rgba(60, 196, 180, 0.14);
-  --md-sys-color-on-secondary-container: #0a524a;
-  --md-sys-color-surface: #eef2ec;
-  --md-sys-color-surface-container: rgba(250, 252, 248, 0.66);
-  --md-sys-color-surface-container-low: rgba(255, 255, 255, 0.54);
-  --md-sys-color-surface-container-high: rgba(255, 255, 255, 0.8);
-  --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.92);
-  --bg: #eef2ec;
-  --fg: #181c18;
+  --md-sys-color-primary-container: rgba(0, 122, 255, 0.13);
+  --md-sys-color-on-primary-container: #0051b5;
+  --md-sys-color-secondary-container: rgba(88, 86, 214, 0.12);
+  --md-sys-color-on-secondary-container: #3634a3;
+  --md-sys-color-surface: #f5f5f7;
+  --md-sys-color-surface-container: rgba(255, 255, 255, 0.72);
+  --md-sys-color-surface-container-low: rgba(255, 255, 255, 0.56);
+  --md-sys-color-surface-container-high: rgba(255, 255, 255, 0.84);
+  --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.94);
+  --bg: #f5f5f7;
+  --fg: #1d1d1f;
   --card: #ffffff;
-  --popover: rgba(248, 251, 247, 0.94);
-  --surface: #f4f7f3;
-  --surface-dim: #e8eee8;
-  --surface-container: #edf2ec;
-  --muted: rgba(86, 96, 88, 0.09);
-  --muted-fg: #545c55;
-  --text-secondary: #545c55;
-  --text-muted: #717972;
-  --border: rgba(24, 28, 24, 0.1);
-  --border-subtle: rgba(24, 28, 24, 0.08);
-  --border-strong: rgba(24, 28, 24, 0.16);
-  --chrome-glass: rgba(250, 252, 248, 0.62);
-  --primary: #0f9d8e;
-  --primary-hover: #0b8578;
+  --popover: rgba(255, 255, 255, 0.86);
+  --surface: #f2f2f7;
+  --surface-dim: #e5e5ea;
+  --surface-container: #ececf1;
+  --muted: rgba(118, 118, 128, 0.12);
+  --muted-fg: #6e6e73;
+  --text-secondary: #6e6e73;
+  --text-muted: #86868b;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.15);
+  --chrome-glass: rgba(255, 255, 255, 0.66);
+  --primary: #007aff;
+  --primary-hover: #0066d6;
   --on-primary: #ffffff;
-  --accent: rgba(15, 157, 142, 0.14);
-  --accent-fg: #0a524a;
-  --success: #169460;
-  --ok-soft: rgba(22, 148, 96, 0.14);
-  --warning: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.15);
-  --error: #e5484d;
-  --crit-soft: rgba(229, 72, 77, 0.15);
-  --chart-1: #0f9d8e;
-  --chart-2: #5bbf21;
-  --chart-3: #d97706;
-  --chart-4: #2563eb;
+  --accent: rgba(0, 122, 255, 0.12);
+  --accent-fg: #0051b5;
+  --success: #248a3d;
+  --ok-soft: rgba(52, 199, 89, 0.14);
+  --warning: #c96800;
+  --warn-soft: rgba(255, 159, 10, 0.16);
+  --error: #d70015;
+  --crit-soft: rgba(255, 59, 48, 0.14);
+  --chart-1: #007aff;
+  --chart-2: #34c759;
+  --chart-3: #ff9f0a;
+  --chart-4: #5856d6;
   --shadow-card:
-    0 12px 32px -12px rgba(24, 34, 28, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    0 10px 30px -12px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 html.dark[data-design="apple"] {
-  --md-sys-color-primary: #3cc4b4;
-  --md-sys-color-on-primary: #091c19;
-  --md-sys-color-primary-container: rgba(60, 196, 180, 0.2);
-  --md-sys-color-on-primary-container: #a8f5e6;
-  --md-sys-color-secondary-container: rgba(126, 232, 208, 0.16);
-  --md-sys-color-on-secondary-container: #a8f5e6;
-  --md-sys-color-surface: #0c100e;
-  --md-sys-color-surface-container: rgba(54, 60, 54, 0.48);
+  --md-sys-color-primary: #0a84ff;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(10, 132, 255, 0.22);
+  --md-sys-color-on-primary-container: #70b8ff;
+  --md-sys-color-secondary-container: rgba(94, 92, 230, 0.22);
+  --md-sys-color-on-secondary-container: #b4b2ff;
+  --md-sys-color-surface: #0b0c10;
+  --md-sys-color-surface-container: rgba(36, 38, 44, 0.56);
   --md-sys-color-surface-container-low: rgba(255, 255, 255, 0.05);
   --md-sys-color-surface-container-high: rgba(255, 255, 255, 0.1);
   --md-sys-color-surface-container-highest: rgba(255, 255, 255, 0.16);
-  --bg: #0c100e;
-  --fg: #f4f7f4;
-  --card: #181d1b;
-  --popover: rgba(22, 28, 25, 0.96);
-  --surface: #121715;
-  --surface-dim: #202623;
-  --surface-container: #232a27;
-  --muted: rgba(255, 255, 255, 0.08);
-  --muted-fg: rgba(244, 247, 244, 0.68);
-  --text-secondary: rgba(244, 247, 244, 0.74);
-  --text-muted: rgba(244, 247, 244, 0.48);
-  --border: rgba(255, 255, 255, 0.12);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.25);
-  --chrome-glass: rgba(54, 60, 54, 0.46);
-  --primary: #3cc4b4;
-  --primary-hover: #5cd4c6;
-  --on-primary: #091c19;
-  --accent: rgba(60, 196, 180, 0.24);
-  --accent-fg: #f4f7f4;
-  --success: #7ee8d0;
-  --ok-soft: rgba(126, 232, 208, 0.16);
-  --warning: #fbbf24;
-  --warn-soft: rgba(251, 191, 36, 0.16);
-  --error: #fb7185;
-  --crit-soft: rgba(251, 113, 133, 0.16);
-  --chart-1: #3cc4b4;
-  --chart-2: #e3fbb0;
-  --chart-3: #fbbf24;
-  --chart-4: #60a5fa;
+  --bg: #0b0c10;
+  --fg: #f5f5f7;
+  --card: #1c1c1e;
+  --popover: rgba(32, 33, 38, 0.88);
+  --surface: #151517;
+  --surface-dim: #242426;
+  --surface-container: #2c2c2e;
+  --muted: rgba(255, 255, 255, 0.09);
+  --muted-fg: rgba(235, 235, 245, 0.65);
+  --text-secondary: rgba(235, 235, 245, 0.72);
+  --text-muted: rgba(235, 235, 245, 0.45);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --chrome-glass: rgba(30, 32, 38, 0.58);
+  --primary: #0a84ff;
+  --primary-hover: #409cff;
+  --on-primary: #ffffff;
+  --accent: rgba(10, 132, 255, 0.24);
+  --accent-fg: #f5f5f7;
+  --success: #30d158;
+  --ok-soft: rgba(48, 209, 88, 0.16);
+  --warning: #ff9f0a;
+  --warn-soft: rgba(255, 159, 10, 0.18);
+  --error: #ff453a;
+  --crit-soft: rgba(255, 69, 58, 0.18);
+  --chart-1: #0a84ff;
+  --chart-2: #30d158;
+  --chart-3: #ff9f0a;
+  --chart-4: #5e5ce6;
   --shadow-card:
-    0 18px 44px -16px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    0 14px 36px -14px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* Spatial Ambient Backdrop for visionOS Aurora Mint Liquid Glass */
+/* Spatial Ambient Mesh Backdrop (macOS / iOS 26 Liquid Glass light refraction) */
 html[data-design="apple"] body {
   background-color: var(--bg);
   background-image:
-    radial-gradient(46% 50% at 14% 16%, rgba(255, 236, 190, 0.5), transparent 70%),
-    radial-gradient(44% 48% at 52% 8%, rgba(227, 251, 176, 0.34), transparent 68%),
-    radial-gradient(48% 50% at 88% 22%, rgba(142, 240, 214, 0.3), transparent 68%),
-    radial-gradient(50% 45% at 50% 94%, rgba(60, 196, 180, 0.14), transparent 70%);
+    radial-gradient(52% 48% at 12% 10%, rgba(125, 200, 255, 0.34), transparent 68%),
+    radial-gradient(46% 46% at 86% 14%, rgba(168, 162, 255, 0.26), transparent 66%),
+    radial-gradient(44% 48% at 52% 96%, rgba(110, 224, 210, 0.18), transparent 68%);
   background-attachment: fixed;
 }
 
 html.dark[data-design="apple"] body {
   background-image:
-    radial-gradient(48% 50% at 16% 18%, rgba(60, 196, 180, 0.18), transparent 68%),
-    radial-gradient(45% 48% at 84% 20%, rgba(126, 232, 208, 0.11), transparent 68%),
-    radial-gradient(50% 45% at 50% 92%, rgba(227, 251, 176, 0.05), transparent 70%);
+    radial-gradient(50% 48% at 14% 12%, rgba(10, 132, 255, 0.2), transparent 68%),
+    radial-gradient(46% 46% at 86% 16%, rgba(94, 92, 230, 0.16), transparent 66%),
+    radial-gradient(48% 46% at 50% 94%, rgba(48, 209, 88, 0.07), transparent 68%);
 }
 
-/* Content Layer Cards (Apple HIG §3.1): crisp solid surface, Liquid Glass reserved strictly for chrome/navigation/popovers */
+/* Apple Optical Typography */
+html[data-design="apple"] h1 {
+  letter-spacing: -0.028em;
+  font-weight: 700;
+}
+
+/* Content Layer Cards (Apple HIG §3.1): generous 20px squircle-like cards with soft multi-layer elevation */
 html[data-design="apple"] .m3-outlined-card,
 html[data-design="apple"] .apple-card,
 html[data-design="apple"] [data-slot="card"] {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 0 2px 10px -4px rgba(24, 34, 28, 0.06);
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
   transition:
-    box-shadow 0.25s var(--ease-out),
+    transform 0.24s var(--ease-out),
+    box-shadow 0.24s var(--ease-out),
     border-color 0.2s var(--ease-out);
 }
 
 html.dark[data-design="apple"] .m3-outlined-card,
 html.dark[data-design="apple"] .apple-card,
 html.dark[data-design="apple"] [data-slot="card"] {
-  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: var(--shadow-card);
 }
 
-/* Functional & Navigation Layer: True visionOS Liquid Glass (28px+ blur + inset specular highlight) */
+/* Functional & Navigation Layer: True Liquid Glass (40px blur + saturate(185%) + double specular rim) */
 html[data-design="apple"] .apple-glass {
   background: var(--chrome-glass);
-  backdrop-filter: blur(28px) saturate(1.45);
-  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  backdrop-filter: blur(40px) saturate(1.85);
+  -webkit-backdrop-filter: blur(40px) saturate(1.85);
   box-shadow:
-    0 24px 64px -24px rgba(30, 28, 20, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.74);
+    0 20px 56px -20px rgba(15, 23, 42, 0.2),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.36);
 }
 
 html.dark[data-design="apple"] .apple-glass {
   box-shadow:
-    0 28px 72px -22px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    0 24px 64px -18px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* Modals / Dialogs: 28px Spatial Liquid Glass */
+/* Modals / Dialogs: 26px Deep Spatial Liquid Glass */
 html[data-design="apple"] [data-slot="dialog-content"] {
-  background: rgba(248, 251, 247, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(252, 252, 255, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.78);
   border-radius: 26px;
-  backdrop-filter: blur(36px) saturate(1.55);
-  -webkit-backdrop-filter: blur(36px) saturate(1.55);
+  backdrop-filter: blur(52px) saturate(1.9);
+  -webkit-backdrop-filter: blur(52px) saturate(1.9);
   box-shadow:
-    0 28px 72px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    0 32px 84px rgba(15, 23, 42, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.4);
 }
 
 html.dark[data-design="apple"] [data-slot="dialog-content"] {
-  background: rgba(34, 42, 38, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(30, 32, 38, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
-    0 32px 80px rgba(0, 0, 0, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    0 36px 90px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* Popovers / Selects / Dropdown Menus: high-opacity frosted surface to prevent bleed-through */
+/* Popovers / Selects / Dropdown Menus: Frosted Liquid Glass with crisp edge */
 html[data-design="apple"] [data-slot="select-content"],
 html[data-design="apple"] [data-slot="dropdown-menu-content"],
 html[data-design="apple"] [data-slot="dropdown-menu-sub-content"],
 html[data-design="apple"] [data-slot="popover-content"] {
   background: var(--popover);
-  border: 1px solid rgba(24, 28, 24, 0.14);
-  backdrop-filter: blur(28px) saturate(1.5);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  border-radius: 16px;
+  backdrop-filter: blur(32px) saturate(1.85);
+  -webkit-backdrop-filter: blur(32px) saturate(1.85);
   box-shadow:
-    0 18px 44px -12px rgba(24, 34, 28, 0.18),
+    0 20px 48px -12px rgba(15, 23, 42, 0.18),
     inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -423,16 +436,35 @@ html.dark[data-design="apple"] [data-slot="dropdown-menu-content"],
 html.dark[data-design="apple"] [data-slot="dropdown-menu-sub-content"],
 html.dark[data-design="apple"] [data-slot="popover-content"] {
   background: var(--popover);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 22px 52px -12px rgba(0, 0, 0, 0.68),
+    0 24px 56px -12px rgba(0, 0, 0, 0.74),
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Apple Buttons: spring physical press + subtle luminous sheen on primary CTA */
+html[data-design="apple"] [data-slot="button"] {
+  transition:
+    transform 180ms var(--ease-spring),
+    background-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+html[data-design="apple"] [data-slot="button"]:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
+html[data-design="apple"] [data-slot="button"][data-variant="default"] {
+  box-shadow:
+    0 2px 8px -2px rgba(0, 122, 255, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 /* Apple Pill Segmented Controls (Tabs) — skip when .underline-tabs is used */
 html[data-design="apple"] [data-slot="tabs-list"]:not(.underline-tabs) {
   border-radius: 9999px;
-  background: rgba(86, 96, 88, 0.12);
+  background: rgba(118, 118, 128, 0.14);
   padding: 3px;
 }
 
@@ -442,24 +474,87 @@ html.dark[data-design="apple"] [data-slot="tabs-list"]:not(.underline-tabs) {
 
 html[data-design="apple"] [data-slot="tabs-list"]:not(.underline-tabs) [data-slot="tabs-trigger"] {
   border-radius: 9999px;
-  transition: all 0.4s var(--ease-spring);
+  transition: all 0.32s var(--ease-spring);
 }
 
 html[data-design="apple"] [data-slot="tabs-list"]:not(.underline-tabs) [data-slot="tabs-trigger"][data-state="active"] {
   background: #ffffff;
-  color: #181c18;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  color: #1d1d1f;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.1),
+    0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
 html.dark[data-design="apple"] [data-slot="tabs-list"]:not(.underline-tabs) [data-slot="tabs-trigger"][data-state="active"] {
-  background: rgba(60, 196, 180, 0.22);
-  color: #f4f7f4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  background: rgba(255, 255, 255, 0.2);
+  color: #f5f5f7;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
-/* Aurora Mint Switch */
+/* Native iOS / macOS Borderless Green Switch (distinct from M3 outlined checkmark switch) */
+html[data-design="apple"] [data-slot="switch"] {
+  border: 0 !important;
+  background-color: rgba(120, 120, 128, 0.26) !important;
+  transition: background-color 220ms var(--ease-out);
+}
+
+html.dark[data-design="apple"] [data-slot="switch"] {
+  background-color: rgba(120, 120, 128, 0.36) !important;
+}
+
 html[data-design="apple"] [data-slot="switch"][data-state="checked"] {
-  background-color: var(--primary);
+  background-color: #34c759 !important;
+}
+
+html.dark[data-design="apple"] [data-slot="switch"][data-state="checked"] {
+  background-color: #30d158 !important;
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"] {
+  width: 20px;
+  height: 20px;
+  background-color: #ffffff !important;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.12);
+  transition: transform 240ms var(--ease-spring), width 160ms var(--ease-out);
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"][data-state="unchecked"] {
+  transform: translateX(2px);
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"][data-state="checked"] {
+  transform: translateX(18px);
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+  background-color: #ffffff !important;
+  box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.22);
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"][data-state="unchecked"] {
+  transform: translateX(2px);
+}
+
+html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"][data-state="checked"] {
+  transform: translateX(16px);
+}
+
+html[data-design="apple"] [data-slot="switch"]:active [data-slot="switch-thumb"] {
+  transform-origin: center;
+  scale: 1.12 0.96;
+}
+
+/* macOS Table subtle alternating zebra rows */
+html[data-design="apple"] [data-slot="table-body"] [data-slot="table-row"]:nth-child(even) {
+  background-color: rgba(118, 118, 128, 0.035);
+}
+
+html.dark[data-design="apple"] [data-slot="table-body"] [data-slot="table-row"]:nth-child(even) {
+  background-color: rgba(255, 255, 255, 0.025);
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -474,7 +569,7 @@ html[data-design="apple"] [data-slot="switch"][data-state="checked"] {
   html[data-design="apple"] [data-slot="popover-content"] {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    background: #eef2ec;
+    background: #f5f5f7;
   }
 
   html.dark[data-design="apple"] .apple-glass,
@@ -486,7 +581,19 @@ html[data-design="apple"] [data-slot="switch"][data-state="checked"] {
   html.dark[data-design="apple"] [data-slot="dropdown-menu-content"],
   html.dark[data-design="apple"] [data-slot="dropdown-menu-sub-content"],
   html.dark[data-design="apple"] [data-slot="popover-content"] {
-    background: #181e1b;
+    background: #1c1c1e;
+  }
+}
+
+@media (prefers-contrast: more) {
+  html[data-design="apple"] {
+    --border: rgba(0, 0, 0, 0.24);
+    --muted-fg: #3a3a3c;
+  }
+
+  html.dark[data-design="apple"] {
+    --border: rgba(255, 255, 255, 0.28);
+    --muted-fg: rgba(245, 245, 247, 0.84);
   }
 }
 
@@ -847,6 +954,20 @@ html:not([data-design="apple"]) .m3-state-layer:active:not(:disabled)::before {
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0);
   animation: m3-ripple-expand 520ms var(--md-sys-motion-easing-emphasized-decelerate) forwards;
+}
+
+/* Material 3 architectural card & progress geometry (distinct from Apple 20px squircle + soft shadow) */
+html:not([data-design="apple"]) .m3-outlined-card,
+html:not([data-design="apple"]) [data-slot="card"] {
+  border-radius: 12px;
+}
+
+html:not([data-design="apple"]) [data-slot="progress"] {
+  border-radius: 2px;
+}
+
+html:not([data-design="apple"]) [data-slot="progress-indicator"] {
+  border-radius: 2px;
 }
 
 /* Keep Apple Switch thumb minimal without M3 checkmark */

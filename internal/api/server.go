@@ -163,6 +163,7 @@ type Server struct {
 	embeddedWeb       fs.FS
 	loginLimiter      *loginRateLimiter
 	passkeyChallenges *passkeyChallengeStore
+	geoCache          *ipGeoCache
 	trustedProxies    []netip.Prefix
 	relCache          releaseCache
 	upgradeMu         sync.Mutex
@@ -191,6 +192,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		embeddedWeb:       emb,
 		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
 		passkeyChallenges: newPasskeyChallengeStore(),
+		geoCache:          newIPGeoCache(),
 		mux:               http.NewServeMux(),
 		stopCh:            make(chan struct{}),
 	}
@@ -218,6 +220,8 @@ func (s *Server) startMaintenance() {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		// One-shot startup pass to backfill precise IP geo coordinates for existing nodes.
+		s.enrichAllMissingNodeGeos()
 		ticker := time.NewTicker(2 * time.Minute)
 		backupTicker := time.NewTicker(15 * time.Minute)
 		defer ticker.Stop()
@@ -2236,6 +2240,14 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			"ipv4":      n.IPv4,
 			"ipv6":      n.IPv6,
 		})
+	}
+
+	if hello.GeoLat == 0 && hello.GeoLon == 0 {
+		ipv4 := hello.IPv4
+		if ipv4 == "" {
+			ipv4 = remoteIP
+		}
+		s.enrichNodeGeoAsync(nodeID, ipv4, hello.IPv6)
 	}
 
 	_ = conn.WriteJSON(protocol.AgentWelcome{

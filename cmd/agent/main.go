@@ -338,6 +338,11 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		geo = collector.DetectGeoInfo(ctx, 3*time.Second)
 	}
 
+	regionVal := strings.TrimSpace(cfg.Region)
+	if (regionVal == "" || strings.EqualFold(regionVal, "LOCAL")) && geo.CountryCode != "" {
+		regionVal = geo.CountryCode
+	}
+
 	hello := protocol.AgentHello{
 		Type:        "agent.hello",
 		NodeToken:   st.NodeToken,
@@ -345,7 +350,7 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		Name:        cfg.Name,
 		Group:       cfg.Group,
 		Tags:        cfg.Tags,
-		Region:      cfg.Region,
+		Region:      regionVal,
 		OS:          spec.OS,
 		Arch:        spec.Arch,
 		CPUCores:    spec.CPUCores,
@@ -355,6 +360,9 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		IPv6:        pubIPs.IPv6,
 		ASN:         geo.ASN,
 		ISP:         geo.ISP,
+		GeoCity:     geo.City,
+		GeoLat:      geo.Lat,
+		GeoLon:      geo.Lon,
 		Version:     version.Version,
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))

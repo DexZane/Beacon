@@ -25,6 +25,9 @@ type demoNodeSpec struct {
 	IPv4       string
 	ASN        string
 	ISP        string
+	GeoCity    string
+	GeoLat     float64
+	GeoLon     float64
 	Provider   string
 	Price      float64
 	Currency   string
@@ -41,42 +44,42 @@ var demoFleet = []demoNodeSpec{
 	{
 		Name: "HK-CN2-GIA-01", Group: "prod", Tags: []string{"cn2-gia", "edge"}, Region: "HK",
 		OS: "Debian 12", Arch: "amd64", CPUCores: 4, MemTotal: 8 << 30, DiskTotal: 80 << 30,
-		IPv4: "45.125.44.18", ASN: "AS4809", ISP: "China Telecom CN2", Provider: "BandwagonHost",
+		IPv4: "45.125.44.18", ASN: "AS4809", ISP: "China Telecom CN2", GeoCity: "Hong Kong", GeoLat: 22.3193, GeoLon: 114.1694, Provider: "BandwagonHost",
 		Price: 49.9, Currency: "USD", LimitGB: 1000, UsedGB: 412, BaseCPU: 24, BaseRAM: 0.42,
 		BaseNetIn: 14 << 20, BaseNetOut: 18 << 20, Online: true,
 	},
 	{
 		Name: "JP-Tokyo-SoftBank", Group: "prod", Tags: []string{"asia", "proxy"}, Region: "JP",
 		OS: "Ubuntu 24.04", Arch: "amd64", CPUCores: 2, MemTotal: 4 << 30, DiskTotal: 60 << 30,
-		IPv4: "103.214.168.92", ASN: "AS17676", ISP: "SoftBank BB", Provider: "DMIT",
+		IPv4: "103.214.168.92", ASN: "AS17676", ISP: "SoftBank BB", GeoCity: "Tokyo", GeoLat: 35.6762, GeoLon: 139.6503, Provider: "DMIT",
 		Price: 36.9, Currency: "USD", LimitGB: 2000, UsedGB: 980, BaseCPU: 31, BaseRAM: 0.56,
 		BaseNetIn: 9 << 20, BaseNetOut: 11 << 20, Online: true,
 	},
 	{
 		Name: "US-LA-9929-Core", Group: "prod", Tags: []string{"9929", "us-west"}, Region: "US",
 		OS: "Alpine 3.21", Arch: "amd64", CPUCores: 4, MemTotal: 8 << 30, DiskTotal: 120 << 30,
-		IPv4: "154.17.229.61", ASN: "AS9929", ISP: "China Unicom 9929", Provider: "SpartanHost",
+		IPv4: "154.17.229.61", ASN: "AS9929", ISP: "China Unicom 9929", GeoCity: "Los Angeles", GeoLat: 34.0522, GeoLon: -118.2437, Provider: "SpartanHost",
 		Price: 16.0, Currency: "USD", LimitGB: 4000, UsedGB: 1640, BaseCPU: 18, BaseRAM: 0.35,
 		BaseNetIn: 21 << 20, BaseNetOut: 19 << 20, Online: true,
 	},
 	{
 		Name: "SG-Equinix-01", Group: "edge", Tags: []string{"sea", "cdn"}, Region: "SG",
 		OS: "Debian 12", Arch: "arm64", CPUCores: 4, MemTotal: 6 << 30, DiskTotal: 100 << 30,
-		IPv4: "139.180.194.20", ASN: "AS20473", ISP: "Vultr Singapore", Provider: "Vultr",
+		IPv4: "139.180.194.20", ASN: "AS20473", ISP: "Vultr Singapore", GeoCity: "Singapore", GeoLat: 1.3521, GeoLon: 103.8198, Provider: "Vultr",
 		Price: 24.0, Currency: "USD", LimitGB: 3000, UsedGB: 2380, BaseCPU: 48, BaseRAM: 0.64,
 		BaseNetIn: 16 << 20, BaseNetOut: 22 << 20, Online: true,
 	},
 	{
 		Name: "DE-Frankfurt-Hetzner", Group: "storage", Tags: []string{"eu", "backup"}, Region: "DE",
 		OS: "Ubuntu 24.04", Arch: "arm64", CPUCores: 8, MemTotal: 16 << 30, DiskTotal: 320 << 30,
-		IPv4: "49.13.88.141", ASN: "AS24940", ISP: "Hetzner Online", Provider: "Hetzner",
+		IPv4: "49.13.88.141", ASN: "AS24940", ISP: "Hetzner Online", GeoCity: "Frankfurt", GeoLat: 50.1109, GeoLon: 8.6821, Provider: "Hetzner",
 		Price: 12.9, Currency: "EUR", LimitGB: 20000, UsedGB: 4210, BaseCPU: 14, BaseRAM: 0.28,
 		BaseNetIn: 5 << 20, BaseNetOut: 8 << 20, Online: true,
 	},
 	{
 		Name: "GB-London-Edge", Group: "edge", Tags: []string{"eu", "canary"}, Region: "GB",
 		OS: "Alpine 3.21", Arch: "amd64", CPUCores: 2, MemTotal: 2 << 30, DiskTotal: 40 << 30,
-		IPv4: "185.199.110.53", ASN: "AS60781", ISP: "LeaseWeb UK", Provider: "Netcup",
+		IPv4: "185.199.110.53", ASN: "AS60781", ISP: "LeaseWeb UK", GeoCity: "London", GeoLat: 51.5074, GeoLon: -0.1278, Provider: "Netcup",
 		Price: 6.5, Currency: "EUR", LimitGB: 2000, UsedGB: 310, BaseCPU: 12, BaseRAM: 0.30,
 		BaseNetIn: 2 << 20, BaseNetOut: 3 << 20, Online: false,
 	},
@@ -119,6 +122,9 @@ func Seed(cs *core.Store, tsStore *ts.Store, h *hub.Hub) ([]string, error) {
 			IPv4:      spec.IPv4,
 			ASN:       spec.ASN,
 			ISP:       spec.ISP,
+			GeoCity:   spec.GeoCity,
+			GeoLat:    spec.GeoLat,
+			GeoLon:    spec.GeoLon,
 			Version:   "v2.4.0-demo",
 		}, spec.IPv4)
 		if err != nil {

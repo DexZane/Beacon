@@ -921,8 +921,19 @@ export function ConsoleLayout({
         </Drawer>
       </div>
 
-      <Dialog open={updateDialogOpen} onOpenChange={setUpdateDialogOpen}>
-        <DialogContent className="relative max-w-md overflow-hidden">
+      <Dialog
+        open={updateDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && (upgradePhase === "downloading" || upgradePhase === "restarting")) {
+            return;
+          }
+          setUpdateDialogOpen(open);
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          showCloseButton={upgradePhase !== "downloading" && upgradePhase !== "restarting"}
+        >
           {(upgradePhase === "downloading" || upgradePhase === "restarting") && (
             <BorderBeam
               size={100}

@@ -237,6 +237,9 @@ export interface NodeItem {
   ipv6?: string;
   asn?: string;
   isp?: string;
+  geo_city?: string;
+  geo_lat?: number;
+  geo_lon?: number;
   traffic_limit: number; // 字节，0 表示不限
   traffic_limit_type: TrafficLimitType;
   traffic_reset_day: number; // 1-28

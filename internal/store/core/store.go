@@ -378,6 +378,9 @@ func (s *Store) ensureNodeColumnsLocked() error {
 		{"agent_version", `ALTER TABLE nodes ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''`},
 		{"asn", `ALTER TABLE nodes ADD COLUMN asn TEXT NOT NULL DEFAULT ''`},
 		{"isp", `ALTER TABLE nodes ADD COLUMN isp TEXT NOT NULL DEFAULT ''`},
+		{"geo_city", `ALTER TABLE nodes ADD COLUMN geo_city TEXT NOT NULL DEFAULT ''`},
+		{"geo_lat", `ALTER TABLE nodes ADD COLUMN geo_lat REAL NOT NULL DEFAULT 0`},
+		{"geo_lon", `ALTER TABLE nodes ADD COLUMN geo_lon REAL NOT NULL DEFAULT 0`},
 	}
 	for _, m := range migrations {
 		if !existing[m.col] {
@@ -974,7 +977,7 @@ func (s *Store) SaveSettings(cfg protocol.SiteSettings) error {
 
 const nodeSelectCols = `
 	id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-	ipv4, ipv6, asn, isp, traffic_limit, traffic_limit_type, traffic_reset_day,
+	ipv4, ipv6, asn, isp, geo_city, geo_lat, geo_lon, traffic_limit, traffic_limit_type, traffic_reset_day,
 	billing_cycle, price, currency, expired_at, auto_renew, provider, remark, sort_order,
 	config_version, synced_version, muted_until, last_seen_at, agent_version
 `
@@ -1044,6 +1047,7 @@ func scanNode(sc scanner) (protocol.NodeItem, error) {
 	err := sc.Scan(
 		&n.ID, &n.Name, &n.Group, &tagsJSON, &n.Region, &n.OS, &n.Arch,
 		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6, &n.ASN, &n.ISP,
+		&n.GeoCity, &n.GeoLat, &n.GeoLon,
 		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay,
 		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt, &autoRenew, &n.Provider, &n.Remark, &n.SortOrder,
 		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt, &n.AgentVersion,
@@ -1090,13 +1094,14 @@ func (s *Store) EnrollNode(hello protocol.AgentHello, remoteIP string) (protocol
 	_, err := s.db.Exec(`
 		INSERT INTO nodes(
 			id, name, token_hash, group_name, tags_json, region, os, arch,
-			cpu_cores, mem_total, disk_total, ipv4, ipv6, asn, isp,
+			cpu_cores, mem_total, disk_total, ipv4, ipv6, asn, isp, geo_city, geo_lat, geo_lon,
 			config_version, synced_version, last_seen_at, agent_version, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
 	`,
 		nodeID, name, HashToken(rawToken), group, string(tagsJSON), region,
 		hello.OS, hello.Arch, hello.CPUCores, hello.MemTotal, hello.DiskTotal,
 		ipv4, hello.IPv6, strings.TrimSpace(hello.ASN), strings.TrimSpace(hello.ISP),
+		strings.TrimSpace(hello.GeoCity), hello.GeoLat, hello.GeoLon,
 		now, strings.TrimSpace(hello.Version), now, now,
 	)
 	s.writeMu.Unlock()
@@ -1116,6 +1121,7 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 	if ipv4 == "" {
 		ipv4 = remoteIP
 	}
+	hasCoords := (hello.GeoLat != 0 || hello.GeoLon != 0) && hello.GeoLat >= -90 && hello.GeoLat <= 90 && hello.GeoLon >= -180 && hello.GeoLon <= 180
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`
@@ -1129,6 +1135,9 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 		    ipv6 = COALESCE(NULLIF(?, ''), ipv6),
 		    asn = COALESCE(NULLIF(?, ''), asn),
 		    isp = COALESCE(NULLIF(?, ''), isp),
+		    geo_city = COALESCE(NULLIF(?, ''), geo_city),
+		    geo_lat = CASE WHEN ? = 1 THEN ? ELSE geo_lat END,
+		    geo_lon = CASE WHEN ? = 1 THEN ? ELSE geo_lon END,
 		    agent_version = COALESCE(NULLIF(?, ''), agent_version),
 		    last_seen_at = ?,
 		    updated_at = ?
@@ -1136,7 +1145,32 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 	`, hello.OS, hello.Arch, hello.CPUCores, hello.CPUCores,
 		hello.MemTotal, hello.MemTotal, hello.DiskTotal, hello.DiskTotal,
 		ipv4, hello.IPv6, strings.TrimSpace(hello.ASN), strings.TrimSpace(hello.ISP),
+		strings.TrimSpace(hello.GeoCity), boolInt(hasCoords), hello.GeoLat, boolInt(hasCoords), hello.GeoLon,
 		strings.TrimSpace(hello.Version), now, now, nodeID)
+	return err
+}
+
+// UpdateNodeGeo updates IP-derived geolocation fields (and backfills empty/LOCAL region, ASN, ISP).
+func (s *Store) UpdateNodeGeo(nodeID, countryCode, city string, lat, lon float64, asn, isp string) error {
+	now := time.Now().Unix()
+	hasCoords := (lat != 0 || lon != 0) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(`
+		UPDATE nodes
+		SET region = CASE WHEN (region = '' OR UPPER(region) = 'LOCAL') AND ? != '' THEN ? ELSE region END,
+		    asn = CASE WHEN asn = '' AND ? != '' THEN ? ELSE asn END,
+		    isp = CASE WHEN isp = '' AND ? != '' THEN ? ELSE isp END,
+		    geo_city = COALESCE(NULLIF(?, ''), geo_city),
+		    geo_lat = CASE WHEN ? = 1 THEN ? ELSE geo_lat END,
+		    geo_lon = CASE WHEN ? = 1 THEN ? ELSE geo_lon END,
+		    updated_at = ?
+		WHERE id = ?
+	`, strings.ToUpper(strings.TrimSpace(countryCode)), strings.ToUpper(strings.TrimSpace(countryCode)),
+		strings.TrimSpace(asn), strings.TrimSpace(asn),
+		strings.TrimSpace(isp), strings.TrimSpace(isp),
+		strings.TrimSpace(city), boolInt(hasCoords), lat, boolInt(hasCoords), lon,
+		now, nodeID)
 	return err
 }
 

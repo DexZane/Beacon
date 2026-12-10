@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
-import { Globe2 } from "lucide-react";
+import { ChevronRight, Globe2, MapPin, X } from "lucide-react";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import worldAtlas from "world-atlas/countries-110m.json";
@@ -18,9 +18,10 @@ interface GeoPoint {
   label: string;
   lat: number;
   lon: number;
+  precise?: boolean;
 }
 
-// Primary ISO-2 country / region coordinates
+// Primary ISO-2 country / region coordinates (fallback when IP geo & city hints are absent)
 const REGION_COORDS: Record<string, { label: string; lat: number; lon: number }> = {
   CN: { label: "中国大陆", lat: 34.5, lon: 108.9 },
   HK: { label: "中国香港", lat: 22.32, lon: 114.17 },
@@ -63,36 +64,138 @@ const REGION_COORDS: Record<string, { label: string; lat: number; lon: number }>
   ZA: { label: "南非", lat: -26.2, lon: 28.05 },
 };
 
-// Optional finer city-level hints extracted from node name/region for multi-city countries
+// Common datacenter city display labels (localized for Chinese UI)
+const CITY_ZH_LABELS: Record<string, string> = {
+  "los angeles": "洛杉矶",
+  "san jose": "圣何塞",
+  "santa clara": "圣克拉拉",
+  "san francisco": "旧金山",
+  "fremont": "弗里蒙特",
+  "seattle": "西雅图",
+  "dallas": "达拉斯",
+  "chicago": "芝加哥",
+  "new york": "纽约",
+  "newark": "纽瓦克",
+  "ashburn": "阿什本",
+  "miami": "迈阿密",
+  "atlanta": "亚特兰大",
+  "phoenix": "凤凰城",
+  "las vegas": "拉斯维加斯",
+  "tokyo": "东京",
+  "osaka": "大阪",
+  "hong kong": "香港",
+  "singapore": "新加坡",
+  "taipei": "台北",
+  "seoul": "首尔",
+  "frankfurt": "法兰克福",
+  "amsterdam": "阿姆斯特丹",
+  "london": "伦敦",
+  "paris": "巴黎",
+  "zurich": "苏黎世",
+  "sydney": "悉尼",
+  "melbourne": "墨尔本",
+  "toronto": "多伦多",
+  "vancouver": "温哥华",
+  "shanghai": "上海",
+  "beijing": "北京",
+  "guangzhou": "广州",
+  "shenzhen": "深圳",
+  "hangzhou": "杭州",
+  "chengdu": "成都",
+  "nuremberg": "纽伦堡",
+  "falkenstein": "法尔肯施泰因",
+  "helsinki": "赫尔辛基",
+  "stockholm": "斯德哥尔摩",
+  "moscow": "莫斯科",
+  "dubai": "迪拜",
+};
+
+// Fallback city-level hints extracted from node name/region when IP coordinates are not yet available
 const CITY_HINTS: Array<{ match: RegExp; point: GeoPoint }> = [
-  { match: /\b(lax|los\s*angeles|sjc|san\s*jose|silicon|us-w)\b/i, point: { code: "US-W", label: "美国西岸", lat: 34.05, lon: -118.24 } },
-  { match: /\b(nyc|new\s*york|ewr|iad|ashburn|us-e|miami|mia)\b/i, point: { code: "US-E", label: "美国东岸", lat: 40.71, lon: -74.01 } },
-  { match: /\b(sea|seattle|ord|chicago|dfw|dallas)\b/i, point: { code: "US-C", label: "美国中部", lat: 41.88, lon: -87.63 } },
-  { match: /\b(osa|osaka|kix)\b/i, point: { code: "JP-OSA", label: "日本大阪", lat: 34.69, lon: 135.5 } },
-  { match: /\b(tyo|tokyo|nrt|hnd)\b/i, point: { code: "JP-TYO", label: "日本东京", lat: 35.68, lon: 139.69 } },
-  { match: /\b(sha|shanghai|sh)\b/i, point: { code: "CN-SH", label: "中国上海", lat: 31.23, lon: 121.47 } },
-  { match: /\b(pek|beijing|bj)\b/i, point: { code: "CN-BJ", label: "中国北京", lat: 39.9, lon: 116.41 } },
-  { match: /\b(can|guangzhou|szx|shenzhen|gz)\b/i, point: { code: "CN-GD", label: "中国华南", lat: 23.13, lon: 113.26 } },
-  { match: /\b(fra|frankfurt)\b/i, point: { code: "DE-FRA", label: "德国法兰克福", lat: 50.11, lon: 8.68 } },
-  { match: /\b(lon|london)\b/i, point: { code: "GB-LON", label: "英国伦敦", lat: 51.51, lon: -0.13 } },
+  { match: /(\b(lax|la|los\s*angeles)\b|洛杉矶)/i, point: { code: "US-LA", label: "洛杉矶", lat: 34.0522, lon: -118.2437 } },
+  { match: /(\b(sjc|san\s*jose|silicon|fremont|sfo|san\s*francisco)\b|圣何塞|硅谷|旧金山)/i, point: { code: "US-SJC", label: "圣何塞", lat: 37.3382, lon: -121.8863 } },
+  { match: /(\b(sea|seattle)\b|西雅图)/i, point: { code: "US-SEA", label: "西雅图", lat: 47.6062, lon: -122.3321 } },
+  { match: /(\b(dfw|dallas)\b|达拉斯)/i, point: { code: "US-DFW", label: "达拉斯", lat: 32.7767, lon: -96.797 } },
+  { match: /(\b(ord|chicago)\b|芝加哥)/i, point: { code: "US-ORD", label: "芝加哥", lat: 41.8781, lon: -87.6298 } },
+  { match: /(\b(nyc|new\s*york|ewr|newark)\b|纽约)/i, point: { code: "US-NYC", label: "纽约", lat: 40.7128, lon: -74.006 } },
+  { match: /(\b(iad|ashburn|us-e)\b|阿什本|美东)/i, point: { code: "US-IAD", label: "阿什本", lat: 39.0438, lon: -77.4874 } },
+  { match: /(\b(mia|miami)\b|迈阿密)/i, point: { code: "US-MIA", label: "迈阿密", lat: 25.7617, lon: -80.1918 } },
+  { match: /(\b(us-w)\b|美西)/i, point: { code: "US-W", label: "美国西岸", lat: 34.0522, lon: -118.2437 } },
+  { match: /(\b(osa|osaka|kix)\b|大阪)/i, point: { code: "JP-OSA", label: "大阪", lat: 34.6937, lon: 135.5023 } },
+  { match: /(\b(tyo|tokyo|nrt|hnd)\b|东京)/i, point: { code: "JP-TYO", label: "东京", lat: 35.6762, lon: 139.6503 } },
+  { match: /(\b(hkg|hong\s*kong)\b|香港)/i, point: { code: "HK", label: "香港", lat: 22.3193, lon: 114.1694 } },
+  { match: /(\b(sin|sgp|singapore)\b|新加坡)/i, point: { code: "SG", label: "新加坡", lat: 1.3521, lon: 103.8198 } },
+  { match: /(\b(tpe|taipei)\b|台北)/i, point: { code: "TW-TPE", label: "台北", lat: 25.033, lon: 121.5654 } },
+  { match: /(\b(icn|sel|seoul)\b|首尔)/i, point: { code: "KR-SEL", label: "首尔", lat: 37.5665, lon: 126.978 } },
+  { match: /(\b(sha|shanghai)\b|上海)/i, point: { code: "CN-SH", label: "上海", lat: 31.2304, lon: 121.4737 } },
+  { match: /(\b(pek|beijing)\b|北京)/i, point: { code: "CN-BJ", label: "北京", lat: 39.9042, lon: 116.4074 } },
+  { match: /(\b(can|guangzhou|szx|shenzhen)\b|广州|深圳)/i, point: { code: "CN-GD", label: "广深", lat: 23.1291, lon: 113.2644 } },
+  { match: /(\b(fra|frankfurt)\b|法兰克福)/i, point: { code: "DE-FRA", label: "法兰克福", lat: 50.1109, lon: 8.6821 } },
+  { match: /(\b(ams|amsterdam)\b|阿姆斯特丹)/i, point: { code: "NL-AMS", label: "阿姆斯特丹", lat: 52.3676, lon: 4.9041 } },
+  { match: /(\b(lon|lhr|london)\b|伦敦)/i, point: { code: "GB-LON", label: "伦敦", lat: 51.5074, lon: -0.1278 } },
+  { match: /(\b(cdg|paris)\b|巴黎)/i, point: { code: "FR-PAR", label: "巴黎", lat: 48.8566, lon: 2.3522 } },
+  { match: /(\b(syd|sydney)\b|悉尼)/i, point: { code: "AU-SYD", label: "悉尼", lat: -33.8688, lon: 151.2093 } },
 ];
 
+function formatCityLabel(city: string, countryCode: string): string {
+  const cleanCity = city.trim();
+  if (cleanCity) {
+    const zh = CITY_ZH_LABELS[cleanCity.toLowerCase()];
+    if (zh) return zh;
+    return cleanCity;
+  }
+  if (countryCode && REGION_COORDS[countryCode]) {
+    return REGION_COORDS[countryCode].label;
+  }
+  return countryCode || "未知区域";
+}
+
+function hasValidGeoCoords(node: NodeItem): boolean {
+  const lat = node.geo_lat;
+  const lon = node.geo_lon;
+  if (typeof lat !== "number" || typeof lon !== "number") return false;
+  if (lat === 0 && lon === 0) return false;
+  return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
 function resolveNodePoint(node: NodeItem): GeoPoint | null {
+  const countryCode = (node.region || "").trim().toUpperCase().slice(0, 2);
+
+  // 1. Highest priority: exact IP geolocation coordinates reported by agent or enriched by server
+  if (hasValidGeoCoords(node)) {
+    const city = (node.geo_city || "").trim();
+    const label = formatCityLabel(city, countryCode);
+    const shortCode = city
+      ? `${countryCode || "IP"}-${city.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)}`
+      : countryCode || "GEO";
+    return {
+      code: shortCode,
+      label,
+      lat: node.geo_lat!,
+      lon: node.geo_lon!,
+      precise: true,
+    };
+  }
+
+  // 2. Fallback: city hint from node name or region string
   const hintSource = `${node.name || ""} ${node.region || ""}`;
   for (const h of CITY_HINTS) {
     if (h.match.test(hintSource)) {
       return h.point;
     }
   }
-  const raw = (node.region || "").trim().toUpperCase().slice(0, 2);
-  if (raw && REGION_COORDS[raw]) {
-    return { code: raw, ...REGION_COORDS[raw] };
+
+  // 3. Fallback: ISO-2 country centroid
+  if (countryCode && REGION_COORDS[countryCode]) {
+    return { code: countryCode, ...REGION_COORDS[countryCode] };
   }
   return null;
 }
 
 const VIEW_W = 1000;
 const VIEW_H = 500;
+// Merge markers within ~0.55 deg (~55km) so nearby suburbs in the same metro (e.g. LA / El Segundo / Pasadena) share one cluster
+const CLUSTER_DEG_THRESHOLD = 0.55;
 
 interface CountryPathItem {
   id: string;
@@ -100,10 +203,15 @@ interface CountryPathItem {
 }
 
 interface RegionCluster {
+  id: string;
   code: string;
   label: string;
+  countryCode: string;
+  lat: number;
+  lon: number;
   x: number;
   y: number;
+  precise: boolean;
   nodes: NodeItem[];
   onlineCount: number;
   offlineCount: number;
@@ -144,42 +252,104 @@ const MAP_MODEL = (() => {
 })();
 
 export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
-  const [hoveredCode, setHoveredCode] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
 
-  const clusters = useMemo<RegionCluster[]>(() => {
-    const map = new Map<string, { point: GeoPoint; nodes: NodeItem[] }>();
+  const { clusters, preciseCount } = useMemo(() => {
+    interface Bucket {
+      id: string;
+      code: string;
+      label: string;
+      countryCode: string;
+      latSum: number;
+      lonSum: number;
+      precise: boolean;
+      nodes: NodeItem[];
+    }
+
+    const buckets: Bucket[] = [];
+    let preciseNodes = 0;
+
     for (const n of nodes) {
       const pt = resolveNodePoint(n);
       if (!pt) continue;
-      const existing = map.get(pt.code);
-      if (existing) {
-        existing.nodes.push(n);
+      if (pt.precise) preciseNodes++;
+      const cc = (n.region || "").trim().toUpperCase().slice(0, 2);
+
+      // Find an existing bucket with the same code/label or within metro proximity
+      const match = buckets.find((b) => {
+        if (b.code === pt.code || (b.label === pt.label && b.countryCode === cc)) {
+          return true;
+        }
+        const avgLat = b.latSum / b.nodes.length;
+        const avgLon = b.lonSum / b.nodes.length;
+        return (
+          Math.abs(avgLat - pt.lat) <= CLUSTER_DEG_THRESHOLD &&
+          Math.abs(avgLon - pt.lon) <= CLUSTER_DEG_THRESHOLD
+        );
+      });
+
+      if (match) {
+        match.nodes.push(n);
+        match.latSum += pt.lat;
+        match.lonSum += pt.lon;
+        if (pt.precise) match.precise = true;
       } else {
-        map.set(pt.code, { point: pt, nodes: [n] });
+        buckets.push({
+          id: `${pt.code}-${buckets.length}`,
+          code: pt.code,
+          label: pt.label,
+          countryCode: cc,
+          latSum: pt.lat,
+          lonSum: pt.lon,
+          precise: !!pt.precise,
+          nodes: [n],
+        });
       }
     }
 
     const out: RegionCluster[] = [];
-    for (const { point, nodes: list } of map.values()) {
-      const projected = MAP_MODEL.projection([point.lon, point.lat]);
+    for (const b of buckets) {
+      const lat = b.latSum / b.nodes.length;
+      const lon = b.lonSum / b.nodes.length;
+      const projected = MAP_MODEL.projection([lon, lat]);
       if (!projected) continue;
-      const onlineCount = list.filter(
+
+      // Sort nodes inside a cluster: online first, then by name
+      const sortedNodes = [...b.nodes].sort((a, bNode) => {
+        const aOn = a.status === "online" || a.status === "grace" || a.status === "muted" ? 0 : 1;
+        const bOn = bNode.status === "online" || bNode.status === "grace" || bNode.status === "muted" ? 0 : 1;
+        if (aOn !== bOn) return aOn - bOn;
+        return a.name.localeCompare(bNode.name);
+      });
+
+      const onlineCount = sortedNodes.filter(
         (n) => n.status === "online" || n.status === "grace" || n.status === "muted",
       ).length;
+
       out.push({
-        code: point.code,
-        label: point.label,
+        id: b.id,
+        code: b.code,
+        label: b.label,
+        countryCode: b.countryCode,
+        lat,
+        lon,
         x: Math.round(projected[0] * 10) / 10,
         y: Math.round(projected[1] * 10) / 10,
-        nodes: list,
+        precise: b.precise,
+        nodes: sortedNodes,
         onlineCount,
-        offlineCount: list.length - onlineCount,
+        offlineCount: sortedNodes.length - onlineCount,
       });
     }
-    return out;
+
+    return { clusters: out, preciseCount: preciseNodes };
   }, [nodes]);
 
-  const activeCluster = clusters.find((c) => c.code === hoveredCode) ?? null;
+  const selectedCluster = clusters.find((c) => c.id === selectedClusterId) ?? null;
+  const hoveredCluster = !selectedCluster
+    ? clusters.find((c) => c.id === hoveredId) ?? null
+    : null;
 
   if (clusters.length === 0) return null;
 
@@ -197,6 +367,16 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
             >
               {clusters.length} 区域 · {nodes.length} 节点
             </Badge>
+            {preciseCount > 0 && (
+              <Badge
+                variant="secondary"
+                className="hidden rounded-full bg-primary/10 px-2 py-0 text-[10px] font-medium text-primary sm:inline-flex"
+                title="已根据节点公网 IP 自动解析城市级经纬度坐标"
+              >
+                <MapPin className="mr-0.5 size-2.5" />
+                IP 精准定位 ({preciseCount}/{nodes.length})
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
@@ -215,7 +395,12 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
         </div>
 
         {/* Cartographic SVG Viewport (Natural Earth 110m Mercator) */}
-        <div className="relative overflow-hidden bg-[#f1f5f9] dark:bg-[#0c1018]">
+        <div
+          className="relative overflow-hidden bg-[#f1f5f9] dark:bg-[#0c1018]"
+          onClick={() => {
+            if (selectedClusterId) setSelectedClusterId(null);
+          }}
+        >
           {/* Subtle atmospheric radial glow matching dark cartography aesthetic */}
           <div
             aria-hidden="true"
@@ -303,34 +488,50 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
                 : allOffline
                   ? "#e11d48"
                   : "#d97706";
-              const isHovered = hoveredCode === c.code;
-              const haloRadius = isHovered ? 30 : Math.min(26, 17 + c.nodes.length * 2);
+              const isSelected = selectedClusterId === c.id;
+              const isActive = isSelected || hoveredId === c.id;
+              const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
 
               return (
                 <g
-                  key={c.code}
+                  key={c.id}
                   transform={`translate(${c.x}, ${c.y})`}
                   className="cursor-pointer"
-                  onMouseEnter={() => setHoveredCode(c.code)}
+                  onMouseEnter={() => setHoveredId(c.id)}
                   onMouseLeave={() =>
-                    setHoveredCode((prev) => (prev === c.code ? null : prev))
+                    setHoveredId((prev) => (prev === c.id ? null : prev))
                   }
-                  onClick={() => {
-                    if (c.nodes[0] && onSelectNode) {
-                      onSelectNode(c.nodes[0].id);
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (c.nodes.length === 1) {
+                      setSelectedClusterId(null);
+                      if (onSelectNode) onSelectNode(c.nodes[0].id);
+                      return;
                     }
+                    setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
                   }}
                 >
                   {/* Soft translucent outer glow halo */}
                   <circle r={haloRadius} fill={`url(#${haloId})`} />
 
+                  {/* Active selection ring */}
+                  {isSelected && (
+                    <circle
+                      r={13}
+                      fill="none"
+                      stroke="#60a5fa"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 2"
+                    />
+                  )}
+
                   {/* Subtle breathing pulse ring for online clusters */}
                   {allOnline && (
                     <circle
-                      r={isHovered ? 12 : 9}
+                      r={isActive ? 12 : 9}
                       fill="none"
                       stroke="#60a5fa"
-                      strokeOpacity={isHovered ? 0.55 : 0.3}
+                      strokeOpacity={isActive ? 0.55 : 0.3}
                       strokeWidth="1"
                     >
                       <animate
@@ -350,23 +551,43 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
 
                   {/* Bright white ring + vivid core beacon dot */}
                   <circle
-                    r={isHovered ? 6 : 4.6}
+                    r={isActive ? 6.2 : 4.8}
                     fill="#ffffff"
                     filter="url(#beacon-dot-glow)"
                   />
-                  <circle r={isHovered ? 3.8 : 2.9} fill={coreColor} />
+                  <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
 
-                  {/* Region count badge on hover */}
-                  {isHovered && (
-                    <g transform="translate(0, -14)">
+                  {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}
+                  {c.nodes.length > 1 && !isActive && (
+                    <g transform="translate(8, -7)">
+                      <circle
+                        r={6.5}
+                        className="fill-slate-900/90 dark:fill-slate-950/95"
+                        stroke="rgba(255,255,255,0.35)"
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        y={2.8}
+                        textAnchor="middle"
+                        fill="#f8fafc"
+                        style={{ fontSize: "8.5px", fontWeight: 700 }}
+                      >
+                        {c.nodes.length}
+                      </text>
+                    </g>
+                  )}
+
+                  {/* Region label badge on hover / select */}
+                  {isActive && (
+                    <g transform="translate(0, -15)">
                       <rect
-                        x={-28}
+                        x={-36}
                         y={-12}
-                        width={56}
+                        width={72}
                         height={18}
                         rx={9}
                         className="fill-slate-900/90 dark:fill-slate-950/95"
-                        stroke="rgba(255,255,255,0.16)"
+                        stroke="rgba(255,255,255,0.18)"
                         strokeWidth="0.8"
                       />
                       <text
@@ -375,7 +596,7 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
                         fill="#f8fafc"
                         style={{ fontSize: "10px", fontWeight: 600 }}
                       >
-                        {c.code} · {c.nodes.length}
+                        {c.label} · {c.nodes.length}
                       </text>
                     </g>
                   )}
@@ -384,19 +605,96 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
             })}
           </svg>
 
-          {/* Floating Glassmorphic Hover Detail Card */}
-          {activeCluster && (
+          {/* Interactive Multi-VPS Selector Panel (when a multi-node cluster is clicked) */}
+          {selectedCluster && (
+            <div
+              className="absolute bottom-3 left-3 z-30 w-[calc(100%-1.5rem)] max-w-sm rounded-xl border border-primary/35 bg-card/95 p-3 text-xs shadow-2xl backdrop-blur-md"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <MapPin className="size-3.5 shrink-0 text-primary" />
+                  <span className="truncate font-semibold text-foreground">
+                    {selectedCluster.label}
+                    {selectedCluster.countryCode ? ` (${selectedCluster.countryCode})` : ""}
+                  </span>
+                  <Badge
+                    variant="secondary"
+                    className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
+                  >
+                    {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                  </Badge>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedClusterId(null)}
+                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                  aria-label="关闭节点选择列表"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                {selectedCluster.nodes.map((n) => {
+                  const subInfo = [n.ipv4, n.provider || n.isp].filter(Boolean).join(" · ");
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClusterId(null);
+                        if (onSelectNode) onSelectNode(n.id);
+                      }}
+                      className="group flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-surface/55 px-2.5 py-2 text-left transition-colors hover:border-primary/30 hover:bg-primary/10"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`size-2 shrink-0 rounded-full ${
+                              n.status === "online"
+                                ? "bg-blue-500"
+                                : n.status === "offline"
+                                  ? "bg-rose-500"
+                                  : "bg-amber-400"
+                            }`}
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {n.name}
+                          </span>
+                        </div>
+                        {subInfo && (
+                          <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
+                            {subInfo}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-mono-num text-[11px] text-muted-foreground">
+                          CPU {Math.round(n.live?.cpu ?? 0)}%
+                        </span>
+                        <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Lightweight Hover Preview Card (when no cluster selector is pinned) */}
+          {hoveredCluster && (
             <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-xs rounded-xl border border-border/80 bg-card/90 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-3">
                 <span className="font-semibold text-foreground">
-                  {activeCluster.label} ({activeCluster.code})
+                  {hoveredCluster.label}
+                  {hoveredCluster.countryCode ? ` (${hoveredCluster.countryCode})` : ""}
                 </span>
                 <span className="font-mono-num text-[11px] text-primary">
-                  {activeCluster.onlineCount}/{activeCluster.nodes.length} 在线
+                  {hoveredCluster.onlineCount}/{hoveredCluster.nodes.length} 在线
                 </span>
               </div>
               <div className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
-                {activeCluster.nodes.slice(0, 5).map((n) => (
+                {hoveredCluster.nodes.slice(0, 5).map((n) => (
                   <div key={n.id} className="flex items-center justify-between gap-4">
                     <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-foreground/90">
                       <span
@@ -415,11 +713,16 @@ export function WorldMapCard({ nodes, onSelectNode }: WorldMapCardProps) {
                     </span>
                   </div>
                 ))}
-                {activeCluster.nodes.length > 5 && (
+                {hoveredCluster.nodes.length > 5 && (
                   <div className="pt-0.5 text-[10px] text-muted-foreground">
-                    +{activeCluster.nodes.length - 5} 台节点（点击圆点打开详情）
+                    +{hoveredCluster.nodes.length - 5} 台更多节点
                   </div>
                 )}
+              </div>
+              <div className="mt-1.5 border-t border-border/60 pt-1 text-[10px] text-primary/90">
+                {hoveredCluster.nodes.length > 1
+                  ? `点击标记展开全部 ${hoveredCluster.nodes.length} 台 VPS 选择列表`
+                  : "点击标记查看节点详情"}
               </div>
             </div>
           )}

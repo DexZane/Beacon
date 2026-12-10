@@ -207,6 +207,9 @@ type NodeItem struct {
 	IPv6             string       `json:"ipv6,omitempty"`
 	ASN              string       `json:"asn,omitempty"`
 	ISP              string       `json:"isp,omitempty"`
+	GeoCity          string       `json:"geo_city,omitempty"`
+	GeoLat           float64      `json:"geo_lat,omitempty"`
+	GeoLon           float64      `json:"geo_lon,omitempty"`
 	TrafficLimit     int64        `json:"traffic_limit"`
 	TrafficLimitType string       `json:"traffic_limit_type"` // sum | max | min | up | down
 	TrafficResetDay  int          `json:"traffic_reset_day"`
@@ -431,6 +434,9 @@ type AgentHello struct {
 	IPv6        string   `json:"ipv6,omitempty"`
 	ASN         string   `json:"asn,omitempty"`
 	ISP         string   `json:"isp,omitempty"`
+	GeoCity     string   `json:"geo_city,omitempty"`
+	GeoLat      float64  `json:"geo_lat,omitempty"`
+	GeoLon      float64  `json:"geo_lon,omitempty"`
 	Version     string   `json:"version"`
 }
 

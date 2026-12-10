@@ -44,11 +44,12 @@
   --radius-lg: 12px;
 
   --font-sans:
-    "Inter", "Roboto", -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    "Inter", -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "MiSans",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Segoe UI", sans-serif;
   --font-mono:
-    "JetBrains Mono", "Roboto Mono", ui-monospace, "SF Mono", Menlo, Monaco,
-    Consolas, "Liberation Mono", monospace;
+    "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
 }
 
 :root {
@@ -235,7 +236,11 @@ html.dark {
 html[data-design="apple"] {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "PingFang SC", "Hiragino Sans GB", sans-serif;
+    "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono:
+    "SF Mono", ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono",
+    monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --md-sys-color-primary: #007aff;
@@ -645,9 +650,17 @@ html {
   }
 }
 
+html:not([data-design="apple"]) body {
+  font-feature-settings: "cv05" 1, "cv11" 1;
+}
+
 .font-mono-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+html:not([data-design="apple"]) .font-mono-num {
+  font-feature-settings: "zero" 1, "cv05" 1;
 }
 
 .tabular-nums {

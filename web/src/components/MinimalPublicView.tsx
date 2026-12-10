@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Clock,
+  Cpu,
+  HardDrive,
   Layers,
   LayoutDashboard,
+  MemoryStick,
+  Microchip,
   Moon,
+  Network,
   Server,
   Sun,
 } from "lucide-react";
@@ -420,22 +427,31 @@ export function MinimalPublicView({
                     {/* CPU / RAM / Disk Precision Inset Strip */}
                     <div className="grid grid-cols-3 gap-2 rounded-md bg-surface/70 p-2.5 font-mono-num text-xs">
                       <div className="space-y-1">
-                        <div className="flex justify-between text-muted-foreground">
-                          <span>{t("public.cpu")}</span>
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <Cpu className="size-3 shrink-0 text-primary/80" />
+                            <span>{t("public.cpu")}</span>
+                          </span>
                           <span className="text-foreground">{n.live.cpu.toFixed(0)}%</span>
                         </div>
                         <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
                       </div>
                       <div className="space-y-1">
-                        <div className="flex justify-between text-muted-foreground">
-                          <span>{t("public.ram")}</span>
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <MemoryStick className="size-3 shrink-0 text-chart-4" />
+                            <span>{t("public.ram")}</span>
+                          </span>
                           <span className="text-foreground">{ramPct.toFixed(0)}%</span>
                         </div>
                         <Progress value={ramPct} variant="ram" className="h-1" />
                       </div>
                       <div className="space-y-1">
-                        <div className="flex justify-between text-muted-foreground">
-                          <span>{t("public.disk")}</span>
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive className="size-3 shrink-0 text-warning" />
+                            <span>{t("public.disk")}</span>
+                          </span>
                           <span className="text-foreground">{diskPct.toFixed(0)}%</span>
                         </div>
                         <Progress value={diskPct} variant="disk" className="h-1" />
@@ -447,8 +463,9 @@ export function MinimalPublicView({
                       if (!gpu) return null;
                       return (
                         <div className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]">
-                          <span className="text-muted-foreground">
-                            GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <Microchip className="size-3 shrink-0 text-primary" />
+                            <span>GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%</span>
                           </span>
                           <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
                             {gpu.maxTemp.toFixed(0)}°C
@@ -458,9 +475,15 @@ export function MinimalPublicView({
                     })()}
 
                     <div className="flex items-center justify-between font-mono-num text-xs text-muted-foreground">
-                      <span>
-                        ↓ {formatBytes(n.live.net_in_bps, true)} · ↑{" "}
-                        {formatBytes(n.live.net_out_bps, true)}
+                      <span className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-0.5">
+                          <ArrowDown className="size-3 text-success" />
+                          <span>{formatBytes(n.live.net_in_bps, true)}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <ArrowUp className="size-3 text-primary" />
+                          <span>{formatBytes(n.live.net_out_bps, true)}</span>
+                        </span>
                       </span>
                       <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
                     </div>
@@ -469,7 +492,10 @@ export function MinimalPublicView({
                     <div className="border-t border-border pt-2.5 font-mono-num text-xs">
                       {unlimited ? (
                         <div className="flex items-center justify-between text-muted-foreground">
-                          <span>{t("public.monthlyTraffic")}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Network className="size-3 text-warning" />
+                            <span>{t("public.monthlyTraffic")}</span>
+                          </span>
                           <span className="text-foreground">
                             {formatBytes(periodUsed)} / {t("public.unlimited")}
                           </span>
@@ -477,8 +503,11 @@ export function MinimalPublicView({
                       ) : (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-muted-foreground">
-                            <span>
-                              {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
+                            <span className="inline-flex items-center gap-1">
+                              <Network className="size-3 text-warning" />
+                              <span>
+                                {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
+                              </span>
                             </span>
                             <span className="text-foreground">
                               {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} (

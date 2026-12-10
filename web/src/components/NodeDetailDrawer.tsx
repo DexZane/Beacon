@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   ArrowUpCircle,
+  ArrowUpDown,
   BadgeCheck,
   BellOff,
   Clock,
@@ -9,6 +9,7 @@ import {
   Cpu,
   HardDrive,
   Loader2,
+  MemoryStick,
   Network,
   Pencil,
   Radar,
@@ -465,7 +466,7 @@ export function NodeDetailDrawer({
               </div>
 
               <div
-                className={`flex-1 overflow-y-auto p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 ${
+                className={`flex-1 overflow-y-auto beacon-scroll p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 ${
                   spatial ? "bg-transparent" : "bg-surface/40"
                 }`}
               >
@@ -490,7 +491,7 @@ export function NodeDetailDrawer({
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">
                           <span>内存占用</span>
-                          <Activity className="size-4 text-success" />
+                          <MemoryStick className="size-4 text-chart-4" />
                         </div>
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {ramPct.toFixed(1)}%
@@ -767,23 +768,24 @@ export function NodeDetailDrawer({
                         <div className="inline-flex rounded border border-border bg-surface p-0.5">
                           {(
                             [
-                              ["cpu", "CPU"],
-                              ["ram", "内存"],
-                              ["disk", "磁盘"],
-                              ["net", "网络 ↑↓"],
+                              ["cpu", "CPU", Cpu],
+                              ["ram", "内存", MemoryStick],
+                              ["disk", "磁盘", HardDrive],
+                              ["net", "网络", ArrowUpDown],
                             ] as const
-                          ).map(([k, lbl]) => (
+                          ).map(([k, lbl, MetricIcon]) => (
                             <Button
                               key={k}
                               type="button"
                               size="xs"
                               variant={loadMetric === k ? "outline" : "ghost"}
                               onClick={() => setLoadMetric(k)}
-                              className={
+                              className={`gap-1 ${
                                 loadMetric === k ? "bg-card text-primary shadow-2xs" : ""
-                              }
+                              }`}
                             >
-                              {lbl}
+                              <MetricIcon className="size-3" />
+                              <span>{lbl}</span>
                             </Button>
                           ))}
                         </div>

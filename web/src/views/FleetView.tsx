@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpCircle,
+  ArrowUpDown,
   BellOff,
   CheckCircle2,
+  Cpu,
   ExternalLink,
   Eye,
   FilterX,
   GitCompareArrows,
+  MemoryStick,
+  Microchip,
   MoreHorizontal,
+  Network,
   Pencil,
   RefreshCw,
   Server,
@@ -705,6 +712,7 @@ export function FleetView({
                                     : "bg-primary/10 text-primary"
                               }`}
                             >
+                              <Microchip className="mr-0.5 size-3" />
                               {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
                             </Badge>
                           );
@@ -789,12 +797,18 @@ export function FleetView({
                 <div className="grid grid-cols-2 gap-3 rounded-lg border border-border-subtle bg-surface/50 px-3 py-2 font-mono-num text-xs">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">CPU</span>
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <Cpu className="size-3 text-primary/80" />
+                        <span>CPU</span>
+                      </span>
                       <span>{Math.round(n.live.cpu)}%</span>
                     </div>
                     <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 bg-surface-container" />
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">MEM</span>
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <MemoryStick className="size-3 text-chart-4" />
+                        <span>MEM</span>
+                      </span>
                       <span>{Math.round(ramPct)}%</span>
                     </div>
                     <Progress
@@ -804,9 +818,15 @@ export function FleetView({
                     />
                   </div>
                   <div className="flex flex-col justify-between text-right">
-                    <div>
-                      <div className="text-primary">↑ {formatBytes(n.live.net_out_bps, true)}</div>
-                      <div className="text-success">↓ {formatBytes(n.live.net_in_bps, true)}</div>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-end gap-1 text-primary">
+                        <ArrowUp className="size-3 shrink-0" />
+                        <span>{formatBytes(n.live.net_out_bps, true)}</span>
+                      </div>
+                      <div className="flex items-center justify-end gap-1 text-success">
+                        <ArrowDown className="size-3 shrink-0" />
+                        <span>{formatBytes(n.live.net_in_bps, true)}</span>
+                      </div>
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       {unlimited
@@ -879,11 +899,24 @@ export function FleetView({
                 <TableHead className="hidden whitespace-nowrap text-xs font-medium text-muted-foreground 2xl:table-cell">到期与成本</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">分组与标签</TableHead>
                 <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">CPU / 内存</TableHead>
-                <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
-                  实时带宽
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Cpu className="size-3.5 text-primary/80" />
+                    <span>CPU / 内存</span>
+                  </span>
                 </TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">月度流量</TableHead>
+                <TableHead className="w-[136px] min-w-[136px] max-w-[136px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
+                  <span className="inline-flex items-center justify-end gap-1">
+                    <ArrowUpDown className="size-3.5 text-success" />
+                    <span>实时带宽</span>
+                  </span>
+                </TableHead>
+                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Network className="size-3.5 text-warning" />
+                    <span>月度流量</span>
+                  </span>
+                </TableHead>
                 <TableHead className="whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">
                   策略同步
                 </TableHead>
@@ -969,6 +1002,7 @@ export function FleetView({
                                       : "bg-primary/10 text-primary"
                                 }`}
                               >
+                                <Microchip className="mr-0.5 size-3" />
                                 {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
                               </Badge>
                             );
@@ -1053,9 +1087,12 @@ export function FleetView({
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <div className="w-32 space-y-1 font-mono-num text-xs">
+                      <div className="w-36 space-y-1 font-mono-num text-xs">
                         <div className="flex items-center gap-1.5">
-                          <span className="w-7 text-muted-foreground">CPU</span>
+                          <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
+                            <Cpu className="size-3 shrink-0 text-primary/80" />
+                            <span>CPU</span>
+                          </span>
                           <Progress
                             value={Math.min(100, n.live.cpu)}
                             variant="cpu"
@@ -1064,7 +1101,10 @@ export function FleetView({
                           <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <span className="w-7 text-muted-foreground">MEM</span>
+                          <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
+                            <MemoryStick className="size-3 shrink-0 text-chart-4" />
+                            <span>MEM</span>
+                          </span>
                           <Progress
                             value={Math.min(100, ramPct)}
                             variant="ram"
@@ -1077,11 +1117,11 @@ export function FleetView({
                     <TableCell className="w-[136px] min-w-[136px] max-w-[136px] text-right font-mono-num text-xs">
                       <div className="ml-auto flex w-[120px] flex-col gap-0.5 rounded-md border border-border-subtle bg-surface/60 px-2 py-1 tabular-nums">
                         <div className="flex items-center justify-between gap-1.5 text-primary">
-                          <span className="shrink-0 opacity-75">↑</span>
+                          <ArrowUp className="size-3 shrink-0 opacity-85" />
                           <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
                         </div>
                         <div className="flex items-center justify-between gap-1.5 text-success">
-                          <span className="shrink-0 opacity-75">↓</span>
+                          <ArrowDown className="size-3 shrink-0 opacity-85" />
                           <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
                         </div>
                       </div>

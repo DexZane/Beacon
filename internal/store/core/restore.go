@@ -64,18 +64,18 @@ func (s *Store) MigrateNodeData(sourceID, targetID string, deleteSource bool) er
 	var (
 		name, groupName, tagsJSON, region, trafficLimitType, currency, provider, remark string
 		trafficLimit, expiredAt, mutedUntil                                             int64
-		trafficResetDay, billingCycle, autoRenew, sortOrder                             int
+		trafficResetDay, bandwidthMbps, billingCycle, autoRenew, sortOrder              int
 		price                                                                           float64
 	)
 	err = tx.QueryRow(`
 		SELECT name, group_name, tags_json, region,
-		       traffic_limit, traffic_limit_type, traffic_reset_day,
+		       traffic_limit, traffic_limit_type, traffic_reset_day, bandwidth_mbps,
 		       billing_cycle, price, currency, expired_at, auto_renew,
 		       provider, remark, sort_order, muted_until
 		FROM nodes WHERE id = ?
 	`, sourceID).Scan(
 		&name, &groupName, &tagsJSON, &region,
-		&trafficLimit, &trafficLimitType, &trafficResetDay,
+		&trafficLimit, &trafficLimitType, &trafficResetDay, &bandwidthMbps,
 		&billingCycle, &price, &currency, &expiredAt, &autoRenew,
 		&provider, &remark, &sortOrder, &mutedUntil,
 	)
@@ -98,14 +98,14 @@ func (s *Store) MigrateNodeData(sourceID, targetID string, deleteSource bool) er
 	if _, err := tx.Exec(`
 		UPDATE nodes
 		SET name = ?, group_name = ?, tags_json = ?, region = COALESCE(NULLIF(?, ''), region),
-		    traffic_limit = ?, traffic_limit_type = ?, traffic_reset_day = ?,
+		    traffic_limit = ?, traffic_limit_type = ?, traffic_reset_day = ?, bandwidth_mbps = ?,
 		    billing_cycle = ?, price = ?, currency = ?, expired_at = ?, auto_renew = ?,
 		    provider = ?, remark = ?, sort_order = ?, muted_until = ?,
 		    config_version = config_version + 1, updated_at = ?
 		WHERE id = ?
 	`,
 		name, groupName, tagsJSON, region,
-		trafficLimit, trafficLimitType, trafficResetDay,
+		trafficLimit, trafficLimitType, trafficResetDay, bandwidthMbps,
 		billingCycle, price, currency, expiredAt, autoRenew,
 		provider, remark, sortOrder, mutedUntil, now, targetID,
 	); err != nil {

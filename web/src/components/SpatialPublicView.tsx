@@ -40,6 +40,7 @@ import type {
   ThemeInfo,
 } from "../types/contract";
 import {
+  formatBandwidth,
   formatBytes,
   formatDateTime,
   formatExpiry,
@@ -140,6 +141,7 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
             <div className="mt-1 truncate text-xs text-muted-foreground">
               {node.region || "默认区"} · {node.cpu_cores}核 ·{" "}
               {formatBytes(node.mem_total)}
+              {formatBandwidth(node.bandwidth_mbps) ? ` · ${formatBandwidth(node.bandwidth_mbps)}` : ""}
               {maskedIp ? ` · ${maskedIp}` : ""}
             </div>
             {(node.tags.length > 0 || priceText || exp.dateStr) && (

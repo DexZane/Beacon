@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   traffic_limit      INTEGER NOT NULL DEFAULT 0,
   traffic_limit_type TEXT NOT NULL DEFAULT 'sum',
   traffic_reset_day  INTEGER NOT NULL DEFAULT 1,
+  bandwidth_mbps     INTEGER NOT NULL DEFAULT 0,
   billing_cycle      INTEGER NOT NULL DEFAULT 30,
   price              REAL NOT NULL DEFAULT 0,
   currency           TEXT NOT NULL DEFAULT 'CNY',
@@ -389,6 +390,7 @@ func (s *Store) ensureNodeColumnsLocked() error {
 		{"geo_city", `ALTER TABLE nodes ADD COLUMN geo_city TEXT NOT NULL DEFAULT ''`},
 		{"geo_lat", `ALTER TABLE nodes ADD COLUMN geo_lat REAL NOT NULL DEFAULT 0`},
 		{"geo_lon", `ALTER TABLE nodes ADD COLUMN geo_lon REAL NOT NULL DEFAULT 0`},
+		{"bandwidth_mbps", `ALTER TABLE nodes ADD COLUMN bandwidth_mbps INTEGER NOT NULL DEFAULT 0`},
 	}
 	for _, m := range migrations {
 		if !existing[m.col] {
@@ -1035,7 +1037,7 @@ func (s *Store) SaveSettings(cfg protocol.SiteSettings) error {
 
 const nodeSelectCols = `
 	id, name, group_name, tags_json, region, os, arch, cpu_cores, mem_total, disk_total,
-	ipv4, ipv6, asn, isp, geo_city, geo_lat, geo_lon, traffic_limit, traffic_limit_type, traffic_reset_day,
+	ipv4, ipv6, asn, isp, geo_city, geo_lat, geo_lon, traffic_limit, traffic_limit_type, traffic_reset_day, bandwidth_mbps,
 	billing_cycle, price, currency, expired_at, auto_renew, provider, remark, sort_order,
 	config_version, synced_version, muted_until, last_seen_at, agent_version
 `
@@ -1106,7 +1108,7 @@ func scanNode(sc scanner) (protocol.NodeItem, error) {
 		&n.ID, &n.Name, &n.Group, &tagsJSON, &n.Region, &n.OS, &n.Arch,
 		&n.CPUCores, &n.MemTotal, &n.DiskTotal, &n.IPv4, &n.IPv6, &n.ASN, &n.ISP,
 		&n.GeoCity, &n.GeoLat, &n.GeoLon,
-		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay,
+		&n.TrafficLimit, &n.TrafficLimitType, &n.TrafficResetDay, &n.BandwidthMbps,
 		&n.BillingCycle, &n.Price, &n.Currency, &n.ExpiredAt, &autoRenew, &n.Provider, &n.Remark, &n.SortOrder,
 		&n.ConfigVersion, &n.SyncedVersion, &n.MutedUntil, &n.LastSeenAt, &n.AgentVersion,
 	)
@@ -1381,6 +1383,7 @@ type NodeBatchPatch struct {
 	TrafficLimit     *int64   `json:"traffic_limit,omitempty"`
 	TrafficLimitType *string  `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int     `json:"traffic_reset_day,omitempty"`
+	BandwidthMbps    *int     `json:"bandwidth_mbps,omitempty"`
 }
 
 func (s *Store) BatchUpdateNodes(p NodeBatchPatch) error {
@@ -1444,6 +1447,15 @@ func (s *Store) BatchUpdateNodes(p NodeBatchPatch) error {
 				return err
 			}
 		}
+		if p.BandwidthMbps != nil {
+			bw := *p.BandwidthMbps
+			if bw < 0 {
+				bw = 0
+			}
+			if _, err := tx.Exec(`UPDATE nodes SET bandwidth_mbps = ?, updated_at = ? WHERE id = ?`, bw, now, id); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
 }
@@ -1456,6 +1468,7 @@ type NodePatch struct {
 	TrafficLimit     *int64    `json:"traffic_limit,omitempty"`
 	TrafficLimitType *string   `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int      `json:"traffic_reset_day,omitempty"`
+	BandwidthMbps    *int      `json:"bandwidth_mbps,omitempty"`
 	TrafficUsed      *int64    `json:"traffic_used,omitempty"`
 	TrafficInUsed    *int64    `json:"traffic_in_used,omitempty"`
 	TrafficOutUsed   *int64    `json:"traffic_out_used,omitempty"`
@@ -1562,6 +1575,16 @@ func (s *Store) UpdateNode(id string, p NodePatch) (*protocol.NodeItem, bool, er
 	if p.TrafficResetDay != nil {
 		rd := traffic.ClampResetDay(*p.TrafficResetDay)
 		if _, err := tx.Exec(`UPDATE nodes SET traffic_reset_day = ?, updated_at = ? WHERE id = ?`, rd, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.BandwidthMbps != nil {
+		bw := *p.BandwidthMbps
+		if bw < 0 {
+			bw = 0
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET bandwidth_mbps = ?, updated_at = ? WHERE id = ?`, bw, now, id); err != nil {
 			s.writeMu.Unlock()
 			return nil, false, err
 		}

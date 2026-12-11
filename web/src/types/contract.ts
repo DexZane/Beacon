@@ -243,6 +243,7 @@ export interface NodeItem {
   traffic_limit: number; // 字节，0 表示不限
   traffic_limit_type: TrafficLimitType;
   traffic_reset_day: number; // 1-28
+  bandwidth_mbps?: number; // Mbps，0 表示不限
   quota_used: number; // 后端按月度账本与配额口径计算的已用字节
   quota_pct: number; // 0-100+
   period_in?: number; // 当前月度周期累计下行字节
@@ -272,6 +273,7 @@ export interface NodePatch {
   traffic_limit?: number;
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;
+  bandwidth_mbps?: number;
   traffic_used?: number;
   traffic_in_used?: number;
   traffic_out_used?: number;

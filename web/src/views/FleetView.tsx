@@ -69,6 +69,7 @@ import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
 import {
+  formatBandwidth,
   formatBytes,
   formatExpiry,
   formatPrice,
@@ -762,6 +763,7 @@ export function FleetView({
                         <OsIcon os={n.os} size="xs" />
                         <span>
                           {n.ipv4 || "--"} · {n.region || "默认区"}
+                          {formatBandwidth(n.bandwidth_mbps) ? ` · ${formatBandwidth(n.bandwidth_mbps)}` : ""}
                           {n.provider ? ` · ${n.provider}` : ""}
                         </span>
                       </div>

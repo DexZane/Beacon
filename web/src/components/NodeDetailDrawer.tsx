@@ -60,6 +60,7 @@ import {
 } from "../api/client";
 import { computeTrafficForecast } from "../utils/forecast";
 import {
+  formatBandwidth,
   formatBytes,
   formatDateTime,
   formatExpiry,
@@ -417,7 +418,9 @@ export function NodeDetailDrawer({
                   <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-num text-xs text-text-secondary">
                     <OsIcon os={node.os} size="xs" />
                     <span>
-                      {node.os} · {node.arch} · {node.cpu_cores}核 · 分组 {node.group}
+                      {node.os} · {node.arch} · {node.cpu_cores}核
+                      {formatBandwidth(node.bandwidth_mbps) ? ` · ${formatBandwidth(node.bandwidth_mbps)}` : ""}
+                      {" · 分组 "}{node.group}
                       {node.isp ? ` · ${node.isp}` : ""}
                       {node.asn ? ` (${node.asn})` : ""} ·{" "}
                     </span>
@@ -617,6 +620,7 @@ export function NodeDetailDrawer({
                           <h3 className="text-sm font-bold">月度流量账本</h3>
                         </div>
                         <span className="text-xs text-text-muted">
+                          {formatBandwidth(node.bandwidth_mbps) ? `${formatBandwidth(node.bandwidth_mbps)} 带宽 · ` : ""}
                           每月 {node.traffic_reset_day} 日重置 ·{" "}
                           {trafficTypeLabel(node.traffic_limit_type)}聚合
                         </span>

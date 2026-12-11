@@ -13,6 +13,17 @@ export function formatBytes(bytes: number, perSec = false): string {
   return `${num} ${units[i]}${perSec ? "/s" : ""}`;
 }
 
+export function formatBandwidth(mbps?: number): string {
+  const v = Math.round(Number(mbps) || 0);
+  if (v <= 0) return "";
+  if (v >= 1000) {
+    const gbps = v / 1000;
+    const str = Number.isInteger(gbps) ? String(gbps) : gbps.toFixed(1).replace(/\.0$/, "");
+    return `${str} Gbps`;
+  }
+  return `${v} Mbps`;
+}
+
 export function formatUptime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const d = Math.floor(s / 86400);

@@ -23,7 +23,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { migrateNodeData } from "../api/client";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
-import { PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
+import { formatBandwidth, PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
 import { OsIcon } from "./OsIcon";
 import { PRESET_REGIONS, RegionFlag } from "./RegionFlag";
 
@@ -79,6 +79,7 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
   const [outUsedDirty, setOutUsedDirty] = useState(false);
   const [limitType, setLimitType] = useState<TrafficLimitType>("sum");
   const [resetDay, setResetDay] = useState("1");
+  const [bandwidthMbps, setBandwidthMbps] = useState("0");
 
   const [price, setPrice] = useState("0");
   const [currency, setCurrency] = useState("CNY");
@@ -116,6 +117,7 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
     setOutUsedDirty(false);
     setLimitType(node.traffic_limit_type || "sum");
     setResetDay(String(node.traffic_reset_day || 1));
+    setBandwidthMbps(node.bandwidth_mbps && node.bandwidth_mbps > 0 ? String(node.bandwidth_mbps) : "0");
 
     setPrice(node.price && node.price > 0 ? String(node.price) : "0");
     setCurrency(node.currency || "CNY");
@@ -180,6 +182,7 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
       const resetVal = Math.min(31, Math.max(1, Math.round(Number(resetDay) || 1)));
       const sortVal = Math.round(Number(sortOrder) || 0);
       const cycleVal = Math.max(0, Math.round(Number(billingCycle) || 0));
+      const bwVal = Math.max(0, Math.round(Number(bandwidthMbps) || 0));
 
       const patch: NodePatch = {
         name: name.trim(),
@@ -192,6 +195,7 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
         traffic_limit: Math.round(gbVal * GB_BYTES),
         traffic_limit_type: limitType,
         traffic_reset_day: resetVal,
+        bandwidth_mbps: bwVal,
         ...(inUsedDirty
           ? { traffic_in_used: Math.round(Math.max(0, Number(inUsedMb) || 0) * MB_BYTES) }
           : {}),
@@ -557,6 +561,44 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
                     );
                   })()}
                 </div>
+                <label className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">端口带宽 (Mbps, 0=不限)</span>
+                    {formatBandwidth(Number(bandwidthMbps)) && (
+                      <span className="font-mono-num text-[11px] text-primary">
+                        {formatBandwidth(Number(bandwidthMbps))}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={bandwidthMbps}
+                      onChange={(e) => setBandwidthMbps(e.target.value)}
+                      className="h-8 min-w-[120px] flex-1 bg-surface/60 font-mono-num text-xs"
+                    />
+                    {([
+                      [100, "100M"],
+                      [500, "500M"],
+                      [1000, "1G"],
+                      [2500, "2.5G"],
+                      [10000, "10G"],
+                    ] as const).map(([val, lbl]) => (
+                      <Button
+                        key={val}
+                        type="button"
+                        size="xs"
+                        variant={Number(bandwidthMbps) === val ? "default" : "outline"}
+                        onClick={() => setBandwidthMbps(String(val))}
+                        className="h-8 px-2 font-mono-num text-xs"
+                      >
+                        {lbl}
+                      </Button>
+                    ))}
+                  </div>
+                </label>
               </div>
             </section>
 

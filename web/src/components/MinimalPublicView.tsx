@@ -40,6 +40,7 @@ import type {
 } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import {
+  formatBandwidth,
   formatBytes,
   formatDateTime,
   formatUptime,
@@ -134,6 +135,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
               <div className="mt-0.5 truncate text-xs text-muted-foreground">
                 {n.region || "未知地域"}
                 {n.group ? ` · ${n.group}` : ""}
+                {formatBandwidth(n.bandwidth_mbps) ? ` · ${formatBandwidth(n.bandwidth_mbps)}` : ""}
                 {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
               </div>
             </div>

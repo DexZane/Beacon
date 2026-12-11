@@ -213,6 +213,7 @@ type NodeItem struct {
 	TrafficLimit     int64        `json:"traffic_limit"`
 	TrafficLimitType string       `json:"traffic_limit_type"` // sum | max | min | up | down
 	TrafficResetDay  int          `json:"traffic_reset_day"`
+	BandwidthMbps    int          `json:"bandwidth_mbps,omitempty"`
 	QuotaUsed        int64        `json:"quota_used"`
 	QuotaPct         float64      `json:"quota_pct"`
 	PeriodIn         int64        `json:"period_in"`

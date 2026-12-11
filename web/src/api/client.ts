@@ -504,6 +504,7 @@ export function batchPatchNodes(patch: {
   traffic_limit?: number;
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;
+  bandwidth_mbps?: number;
 }): Promise<{ updated: number }> {
   return apiFetch("/api/v1/nodes/batch", {
     method: "PATCH",

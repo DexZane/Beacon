@@ -26,6 +26,7 @@ import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { NodeItem } from "../types/contract";
 import {
+  formatBandwidth,
   formatBytes,
   formatClock,
   formatExpiry,
@@ -115,6 +116,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <OsIcon os={n.os} size="xs" />
             <span>
               {n.ipv4 || "--"} · {n.region || "默认区"}
+              {formatBandwidth(n.bandwidth_mbps) ? ` · ${formatBandwidth(n.bandwidth_mbps)}` : ""}
               {n.provider ? ` · ${n.provider}` : ""}
             </span>
           </div>

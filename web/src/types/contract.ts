@@ -24,7 +24,7 @@ export interface ApiResponse<T> {
 export type PublicViewMode = string;
 export type NodeStatus = "online" | "grace" | "offline" | "muted";
 export type TrafficLimitType = "sum" | "max" | "min" | "up" | "down";
-export type ProbeKind = "icmp" | "tcp" | "http";
+export type ProbeKind = "icmp" | "tcp" | "http" | "tls" | "dns" | "ws";
 export type ProbeIPFamily = "auto" | "ipv4" | "ipv6";
 export type AlertOperator = "gt" | "gte" | "lt" | "lte";
 export type ChannelKind =

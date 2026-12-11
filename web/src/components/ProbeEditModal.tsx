@@ -130,6 +130,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                     <SelectItem value="tcp">TCP</SelectItem>
                     <SelectItem value="icmp">ICMP</SelectItem>
                     <SelectItem value="http">HTTP</SelectItem>
+                    <SelectItem value="tls">TLS</SelectItem>
+                    <SelectItem value="dns">DNS</SelectItem>
+                    <SelectItem value="ws">WS</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

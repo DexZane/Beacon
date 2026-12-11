@@ -1415,7 +1415,7 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch strings.ToLower(body.Kind) {
-	case "icmp", "tcp", "http":
+	case "icmp", "tcp", "http", "tls", "dns", "ws":
 		body.Kind = strings.ToLower(body.Kind)
 	default:
 		body.Kind = "tcp"
@@ -1476,7 +1476,7 @@ func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Kind != "" {
 		switch strings.ToLower(body.Kind) {
-		case "icmp", "tcp", "http":
+		case "icmp", "tcp", "http", "tls", "dns", "ws":
 			updated.Kind = strings.ToLower(body.Kind)
 		default:
 			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的探测类型", "kind")

@@ -577,7 +577,7 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 					defer wg.Done()
 					lat := probe.Run(spec)
 					var certDays *int
-					if strings.EqualFold(spec.Kind, "http") {
+					if strings.EqualFold(spec.Kind, "http") || strings.EqualFold(spec.Kind, "tls") {
 						if _, _, ok := probe.ParseHostPortFromURL(spec.Target); ok {
 							cacheKey := spec.ID + "|" + spec.Target
 							certCacheMu.Lock()

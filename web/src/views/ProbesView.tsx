@@ -63,6 +63,19 @@ interface ProbesViewProps {
   onSelectNode: (id: string) => void;
 }
 
+function probeKindBadgeClass(kind: ProbeKind) {
+  switch (kind) {
+    case "http":
+      return "bg-success/10 text-success";
+    case "tls":
+    case "ws":
+    case "tcp":
+      return "bg-primary/10 text-primary";
+    default:
+      return "bg-warning/10 text-warning";
+  }
+}
+
 function latencyTier(avgMs: number, lossPct: number) {
   if (lossPct >= 10 || avgMs >= 300) {
     return { badge: "高延迟/异常", cls: "bg-error/10 text-error", stroke: "var(--color-error, #ef4444)" };
@@ -273,7 +286,7 @@ export function ProbesView({
             }}
             className="inline-flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5"
           >
-            {(["all", "icmp", "tcp", "http"] as const).map((k) => (
+            {(["all", "icmp", "tcp", "http", "tls", "dns", "ws"] as const).map((k) => (
               <ToggleGroupItem
                 key={k}
                 value={k}
@@ -359,13 +372,7 @@ export function ProbesView({
                     </span>
                     <Badge
                       variant="secondary"
-                      className={`shrink-0 rounded-sm font-mono-num text-[11px] uppercase ${
-                        p.kind === "http"
-                          ? "bg-success/10 text-success"
-                          : p.kind === "tcp"
-                            ? "bg-primary/10 text-primary"
-                            : "bg-warning/10 text-warning"
-                      }`}
+                      className={`shrink-0 rounded-sm font-mono-num text-[11px] uppercase ${probeKindBadgeClass(p.kind)}`}
                     >
                       {p.kind}
                     </Badge>
@@ -491,13 +498,7 @@ export function ProbesView({
                       <div className="inline-flex items-center gap-1">
                         <Badge
                           variant="secondary"
-                          className={`rounded-sm font-mono-num text-xs uppercase ${
-                            p.kind === "http"
-                              ? "bg-success/10 text-success"
-                              : p.kind === "tcp"
-                                ? "bg-primary/10 text-primary"
-                                : "bg-warning/10 text-warning"
-                          }`}
+                          className={`rounded-sm font-mono-num text-xs uppercase ${probeKindBadgeClass(p.kind)}`}
                         >
                           {p.kind}
                         </Badge>
@@ -751,6 +752,9 @@ export function ProbesView({
                     <SelectItem value="tcp">TCP</SelectItem>
                     <SelectItem value="icmp">ICMP</SelectItem>
                     <SelectItem value="http">HTTP</SelectItem>
+                    <SelectItem value="tls">TLS</SelectItem>
+                    <SelectItem value="dns">DNS</SelectItem>
+                    <SelectItem value="ws">WS</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"io"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -17,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
@@ -77,7 +81,7 @@ func normalizeIPFamily(raw string) string {
 	}
 }
 
-// Run 执行单次网络拨测（支持 http / tcp / icmp），返回毫秒级延迟；超时或失败返回 -1。
+// Run 执行单次网络拨测（支持 http / tcp / icmp / tls / dns / ws），返回毫秒级延迟；超时或失败返回 -1。
 func Run(p protocol.AgentProbeSpec) float64 {
 	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -90,6 +94,12 @@ func Run(p protocol.AgentProbeSpec) float64 {
 		return runHTTP(p.Target, family, timeout)
 	case "icmp":
 		return runICMP(p.Target, family, timeout)
+	case "tls":
+		return runTLS(p.Target, family, timeout)
+	case "dns":
+		return runDNS(p.Target, family, timeout)
+	case "ws":
+		return runWS(p.Target, family, timeout)
 	default: // "tcp"
 		return runTCP(p.Target, family, timeout)
 	}
@@ -114,14 +124,46 @@ func tcpNetwork(family string) string {
 	}
 }
 
-func runHTTP(target, family string, timeout time.Duration) float64 {
-	target = strings.TrimSpace(target)
-	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
-		target = "https://" + target
+func parseHTTPTarget(raw string) (reqURL, expectStatus, expectBody string) {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		s = "https://" + s
 	}
+	if idx := strings.IndexByte(s, '#'); idx >= 0 {
+		frag := s[idx+1:]
+		if q, err := url.ParseQuery(frag); err == nil && (q.Has("status") || q.Has("expect")) {
+			s = s[:idx]
+			expectStatus = strings.TrimSpace(q.Get("status"))
+			expectBody = q.Get("expect")
+		}
+	}
+	return s, expectStatus, expectBody
+}
+
+func matchHTTPStatus(code int, expect string) bool {
+	if expect == "" {
+		return code < 500
+	}
+	lower := strings.ToLower(expect)
+	switch lower {
+	case "2xx":
+		return code >= 200 && code < 300
+	case "3xx":
+		return code >= 300 && code < 400
+	case "4xx":
+		return code >= 400 && code < 500
+	}
+	if want, err := strconv.Atoi(lower); err == nil {
+		return code == want
+	}
+	return code < 500
+}
+
+func runHTTP(target, family string, timeout time.Duration) float64 {
+	reqURL, expectStatus, expectBody := parseHTTPTarget(target)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return -1
 	}
@@ -130,10 +172,119 @@ func runHTTP(target, family string, timeout time.Duration) float64 {
 	if err != nil {
 		return -1
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode >= 500 {
+	defer resp.Body.Close()
+	if !matchHTTPStatus(resp.StatusCode, expectStatus) {
 		return -1
 	}
+	if expectBody != "" {
+		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if err != nil || !bytes.Contains(bodyBytes, []byte(expectBody)) {
+			return -1
+		}
+	}
+	return roundMs(time.Since(start))
+}
+
+func runTLS(target, family string, timeout time.Duration) float64 {
+	host, addr, ok := ParseHostPortFromURL(target)
+	if !ok {
+		return -1
+	}
+	dialer := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: timeout},
+		Config: &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	start := time.Now()
+	conn, err := dialer.DialContext(ctx, tcpNetwork(family), addr)
+	if err != nil {
+		return -1
+	}
+	_ = conn.Close()
+	return roundMs(time.Since(start))
+}
+
+func runDNS(target, family string, timeout time.Duration) float64 {
+	s := strings.TrimSpace(target)
+	if s == "" {
+		return -1
+	}
+	var domain, server string
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+		domain = strings.TrimSpace(s[:at])
+		server = strings.TrimSpace(s[at+1:])
+	} else {
+		domain = s
+	}
+	domain = extractHost(domain)
+	if domain == "" {
+		return -1
+	}
+	lookupNet := "ip"
+	switch family {
+	case "ipv4":
+		lookupNet = "ip4"
+	case "ipv6":
+		lookupNet = "ip6"
+	}
+	var resolver net.Resolver
+	if server != "" {
+		if _, _, err := net.SplitHostPort(server); err != nil {
+			server = net.JoinHostPort(strings.Trim(server, "[]"), "53")
+		}
+		dialer := &net.Dialer{Timeout: timeout}
+		resolver = net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, network, server)
+			},
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	start := time.Now()
+	ips, err := resolver.LookupNetIP(ctx, lookupNet, domain)
+	if err != nil || len(ips) == 0 {
+		return -1
+	}
+	return roundMs(time.Since(start))
+}
+
+func runWS(target, family string, timeout time.Duration) float64 {
+	s := strings.TrimSpace(target)
+	switch {
+	case strings.HasPrefix(s, "http://"):
+		s = "ws://" + strings.TrimPrefix(s, "http://")
+	case strings.HasPrefix(s, "https://"):
+		s = "wss://" + strings.TrimPrefix(s, "https://")
+	case !strings.HasPrefix(s, "ws://") && !strings.HasPrefix(s, "wss://"):
+		s = "wss://" + s
+	}
+	netDialer := &net.Dialer{Timeout: timeout}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: timeout,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if family == "ipv4" || family == "ipv6" {
+				network = tcpNetwork(family)
+			}
+			return netDialer.DialContext(ctx, network, addr)
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	start := time.Now()
+	conn, resp, err := dialer.DialContext(ctx, s, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return -1
+	}
+	_ = conn.Close()
 	return roundMs(time.Since(start))
 }
 

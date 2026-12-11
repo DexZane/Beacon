@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,36 @@ func LookupIPGeo(ctx context.Context, ipStr string, timeout time.Duration) GeoIn
 	return lookupGeoFromEndpoints(ctx, ip.String(), timeout)
 }
 
+type geoCooldownBreaker struct {
+	mu            sync.Mutex
+	cooldownUntil time.Time
+}
+
+func (b *geoCooldownBreaker) allow(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return now.After(b.cooldownUntil) || now.Equal(b.cooldownUntil)
+}
+
+func (b *geoCooldownBreaker) trip(now time.Time, d time.Duration) {
+	b.mu.Lock()
+	until := now.Add(d)
+	if until.After(b.cooldownUntil) {
+		b.cooldownUntil = until
+	}
+	b.mu.Unlock()
+}
+
+func (b *geoCooldownBreaker) reset() {
+	b.mu.Lock()
+	b.cooldownUntil = time.Time{}
+	b.mu.Unlock()
+}
+
+var ipinfoBreaker = &geoCooldownBreaker{}
+
+const ipinfoCooldownDuration = 15 * time.Minute
+
 func lookupGeoFromEndpoints(ctx context.Context, ip string, timeout time.Duration) GeoInfo {
 	if timeout <= 0 {
 		timeout = 4 * time.Second
@@ -66,8 +97,10 @@ func lookupGeoFromEndpoints(ctx context.Context, ip string, timeout time.Duratio
 	defer cancel()
 
 	client := &http.Client{Timeout: timeout}
-	if info := queryIPInfo(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
-		return info
+	if ipinfoBreaker.allow(time.Now()) {
+		if info := queryIPInfo(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
+			return info
+		}
 	}
 	if info := queryIPWhoIs(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
 		return info
@@ -88,11 +121,18 @@ func queryIPInfo(ctx context.Context, client *http.Client, ip string) GeoInfo {
 		return GeoInfo{}
 	}
 	req.Header.Set("User-Agent", "beacon-agent")
+	if token := strings.TrimSpace(os.Getenv("IPINFO_TOKEN")); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return GeoInfo{}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+		ipinfoBreaker.trip(time.Now(), ipinfoCooldownDuration)
+		return GeoInfo{}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return GeoInfo{}
 	}

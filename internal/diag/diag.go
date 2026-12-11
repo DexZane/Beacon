@@ -62,6 +62,12 @@ func ValidateTarget(kind, target string) error {
 	}
 
 	switch k {
+	case "conns":
+		lower := strings.ToLower(t)
+		if lower == "all" || lower == "tcp" || lower == "udp" {
+			return nil
+		}
+		return errors.New("连接探测目标应为 all、tcp 或 udp")
 	case "route":
 		lower := strings.ToLower(t)
 		if lower == "all" || lower == "ct" || lower == "cu" || lower == "cm" || isValidHostOrIP(t) {
@@ -241,6 +247,12 @@ func Run(ctx context.Context, req Request) Result {
 		res.Output = text
 	case "route":
 		ok, outJSON, errMsg := runBackhaulRoute(runCtx, target)
+		res.DurationMs = time.Since(start).Milliseconds()
+		res.OK = ok
+		res.Output = outJSON
+		res.Error = errMsg
+	case "conns":
+		ok, outJSON, errMsg := runConnsDiag(target)
 		res.DurationMs = time.Since(start).Milliseconds()
 		res.OK = ok
 		res.Output = outJSON

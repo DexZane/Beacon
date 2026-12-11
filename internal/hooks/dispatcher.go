@@ -25,6 +25,7 @@ const (
 	EventAlertFiring          = "alert.firing"
 	EventAlertResolved        = "alert.resolved"
 	EventTrafficQuotaExceeded = "traffic.quota_exceeded"
+	EventRouteDowngrade       = "route.downgrade"
 	EventHookTest             = "hook.test"
 )
 
@@ -34,6 +35,7 @@ var ValidSubscribableEvents = []string{
 	EventAlertFiring,
 	EventAlertResolved,
 	EventTrafficQuotaExceeded,
+	EventRouteDowngrade,
 }
 
 func IsValidEvent(ev string) bool {

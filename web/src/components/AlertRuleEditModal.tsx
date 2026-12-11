@@ -165,7 +165,7 @@ export function AlertRuleEditModal({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-xs sm:px-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1">
                 <span className="text-muted-foreground">规则名称</span>
@@ -190,6 +190,9 @@ export function AlertRuleEditModal({
                     <SelectItem value="ram">ram (%)</SelectItem>
                     <SelectItem value="disk">disk (%)</SelectItem>
                     <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
+                    <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
+                    <SelectItem value="tcp_conns">tcp_conns (TCP 连接数)</SelectItem>
+                    <SelectItem value="udp_conns">udp_conns (UDP 连接数)</SelectItem>
                     <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>
@@ -238,7 +241,7 @@ export function AlertRuleEditModal({
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-3 sm:gap-3">
               <label className="space-y-1">
                 <span className="text-muted-foreground">比较符</span>
                 <Select value={operator} onValueChange={(v) => setOperator(v as AlertOperator)}>

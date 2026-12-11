@@ -98,6 +98,30 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 			promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group), n.Live.Uptime)
 	}
 
+	b.WriteString("# HELP beacon_node_tcp_conns Current TCP connection count inside node network namespace\n")
+	b.WriteString("# TYPE beacon_node_tcp_conns gauge\n")
+	b.WriteString("# HELP beacon_node_udp_conns Current UDP socket count inside node network namespace\n")
+	b.WriteString("# TYPE beacon_node_udp_conns gauge\n")
+	for _, n := range nodes {
+		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
+		tcpVal := n.Live.TCPConns
+		udpVal := n.Live.UDPConns
+		if n.Live.NetConns != nil {
+			tcpVal = n.Live.NetConns.TCPTotal
+			udpVal = n.Live.NetConns.UDPTotal
+		}
+		fmt.Fprintf(&b, "beacon_node_tcp_conns{%s} %d\n", labels, tcpVal)
+		fmt.Fprintf(&b, "beacon_node_udp_conns{%s} %d\n", labels, udpVal)
+		if n.Live.NetConns != nil {
+			fmt.Fprintf(&b, "beacon_node_tcp_established{%s} %d\n", labels, n.Live.NetConns.TCPEstablished)
+			fmt.Fprintf(&b, "beacon_node_tcp_time_wait{%s} %d\n", labels, n.Live.NetConns.TCPTimeWait)
+			if n.Live.NetConns.ConntrackMax > 0 {
+				fmt.Fprintf(&b, "beacon_node_conntrack_used{%s} %d\n", labels, n.Live.NetConns.ConntrackUsed)
+				fmt.Fprintf(&b, "beacon_node_conntrack_max{%s} %d\n", labels, n.Live.NetConns.ConntrackMax)
+			}
+		}
+	}
+
 	b.WriteString("# HELP beacon_alerts_firing_total Total number of currently firing alerts\n")
 	b.WriteString("# TYPE beacon_alerts_firing_total gauge\n")
 	fmt.Fprintf(&b, "beacon_alerts_firing_total %d\n", firingCount)

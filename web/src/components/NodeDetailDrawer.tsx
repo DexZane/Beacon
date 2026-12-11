@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   BadgeCheck,
   BellOff,
+  Cable,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -60,6 +61,7 @@ import {
 } from "../api/client";
 import { computeTrafficForecast } from "../utils/forecast";
 import {
+  computeBandwidthPct,
   formatBandwidth,
   formatBytes,
   formatDateTime,
@@ -71,6 +73,8 @@ import {
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart } from "./AreaChart";
+import { NodeConnsCard } from "./NodeConnsCard";
+import type { DiagKind } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
 import { NodeGpuCard } from "./NodeGpuCard";
 import { NodeServicesCard } from "./NodeServicesCard";
@@ -138,8 +142,9 @@ export function NodeDetailDrawer({
   onDeleteNode,
 }: NodeDetailDrawerProps) {
   const [tab, setTab] = useState<DetailTab>("realtime");
+  const [diagInitialKind, setDiagInitialKind] = useState<DiagKind | undefined>(undefined);
   const [hours, setHours] = useState<1 | 4 | 24>(4);
-  const [loadMetric, setLoadMetric] = useState<"cpu" | "ram" | "disk" | "net">("cpu");
+  const [loadMetric, setLoadMetric] = useState<"cpu" | "ram" | "disk" | "net" | "conns">("cpu");
   const [metricHistory, setMetricHistory] = useState<MetricPoint[]>([]);
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
@@ -191,6 +196,7 @@ export function NodeDetailDrawer({
 
   useEffect(() => {
     setTab("realtime");
+    setDiagInitialKind(undefined);
     setConfirmDeleteOpen(false);
     setTerminalOpen(false);
   }, [node?.id, readOnly]);
@@ -620,7 +626,12 @@ export function NodeDetailDrawer({
                           <h3 className="text-sm font-bold">月度流量账本</h3>
                         </div>
                         <span className="text-xs text-text-muted">
-                          {formatBandwidth(node.bandwidth_mbps) ? `${formatBandwidth(node.bandwidth_mbps)} 带宽 · ` : ""}
+                          {formatBandwidth(node.bandwidth_mbps) ? `${formatBandwidth(node.bandwidth_mbps)} 带宽` : ""}
+                          {(() => {
+                            const bwPct = node.status !== "offline" ? computeBandwidthPct(node.live.net_in_bps, node.live.net_out_bps, node.bandwidth_mbps) : null;
+                            return bwPct !== null ? ` (当前 ${bwPct}%)` : "";
+                          })()}
+                          {formatBandwidth(node.bandwidth_mbps) ? " · " : ""}
                           每月 {node.traffic_reset_day} 日重置 ·{" "}
                           {trafficTypeLabel(node.traffic_limit_type)}聚合
                         </span>
@@ -746,6 +757,16 @@ export function NodeDetailDrawer({
                     );
                   })()}
 
+                  <NodeConnsCard
+                    stats={node.live.net_conns}
+                    tcpTotal={node.live.tcp_conns}
+                    udpTotal={node.live.udp_conns}
+                    canInspect={!readOnly && (node.status === "online" || node.status === "muted")}
+                    onInspect={() => {
+                      setDiagInitialKind("conns");
+                      setTab("diag");
+                    }}
+                  />
                   <NodeGpuCard gpus={node.live.gpus} />
                   <NodeServicesCard ext={node.live.ext} />
                   {node.live.ext && Object.keys(node.live.ext).length > 0 && (
@@ -852,6 +873,7 @@ export function NodeDetailDrawer({
                               ["ram", "内存", MemoryStick],
                               ["disk", "磁盘", HardDrive],
                               ["net", "网络", ArrowUpDown],
+                              ["conns", "连接数", Cable],
                             ] as const
                           ).map(([k, lbl, MetricIcon]) => (
                             <Button
@@ -914,6 +936,24 @@ export function NodeDetailDrawer({
                             </div>
                           );
                         }
+                        if (loadMetric === "conns") {
+                          const tcpVals = metricHistory.map((p) => p.tcp_conns ?? 0);
+                          const udpVals = metricHistory.map((p) => p.udp_conns ?? 0);
+                          const tcpMax = Math.max(...tcpVals);
+                          const tcpAvg = Math.round(tcpVals.reduce((a, b) => a + b, 0) / tcpVals.length);
+                          const udpMax = Math.max(...udpVals);
+                          const udpAvg = Math.round(udpVals.reduce((a, b) => a + b, 0) / udpVals.length);
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs">
+                              <Badge variant="secondary" className="bg-surface font-normal text-foreground">
+                                TCP 均值 {tcpAvg} · 峰值 {tcpMax}
+                              </Badge>
+                              <Badge variant="outline" className="font-normal text-muted-foreground">
+                                UDP 均值 {udpAvg} · 峰值 {udpMax}
+                              </Badge>
+                            </div>
+                          );
+                        }
                         const vals = metricHistory.map((p) =>
                           loadMetric === "cpu" ? p.cpu : loadMetric === "ram" ? p.ram_pct : p.disk_pct,
                         );
@@ -934,9 +974,13 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={260}
                         syncKey={`node-detail-${node.id}`}
-                        maxY={loadMetric === "net" ? undefined : 100}
+                        maxY={loadMetric === "net" || loadMetric === "conns" ? undefined : 100}
                         formatValue={
-                          loadMetric === "net" ? (v) => formatBytes(v, true) : undefined
+                          loadMetric === "net"
+                            ? (v) => formatBytes(v, true)
+                            : loadMetric === "conns"
+                              ? (v) => `${Math.round(v)}`
+                              : undefined
                         }
                         series={
                           loadMetric === "net"
@@ -961,30 +1005,52 @@ export function NodeDetailDrawer({
                                   })),
                                 },
                               ]
-                            : [
-                                {
-                                  id: loadMetric,
-                                  label:
-                                    loadMetric === "cpu"
-                                      ? "CPU"
-                                      : loadMetric === "ram"
-                                        ? "内存"
-                                        : "磁盘",
-                                  color:
-                                    loadMetric === "ram"
-                                      ? "var(--chart-2)"
-                                      : "var(--chart-1)",
-                                  points: metricHistory.map((p) => ({
-                                    ts: p.ts,
-                                    value:
+                            : loadMetric === "conns"
+                              ? [
+                                  {
+                                    id: "tcp",
+                                    label: "TCP 连接",
+                                    color: "var(--chart-1)",
+                                    points: metricHistory.map((p) => ({
+                                      ts: p.ts,
+                                      value: p.tcp_conns ?? 0,
+                                    })),
+                                  },
+                                  {
+                                    id: "udp",
+                                    label: "UDP 连接",
+                                    color: "var(--chart-2)",
+                                    dashed: true,
+                                    points: metricHistory.map((p) => ({
+                                      ts: p.ts,
+                                      value: p.udp_conns ?? 0,
+                                    })),
+                                  },
+                                ]
+                              : [
+                                  {
+                                    id: loadMetric,
+                                    label:
                                       loadMetric === "cpu"
-                                        ? p.cpu
+                                        ? "CPU"
                                         : loadMetric === "ram"
-                                          ? p.ram_pct
-                                          : p.disk_pct,
-                                  })),
-                                },
-                              ]
+                                          ? "内存"
+                                          : "磁盘",
+                                    color:
+                                      loadMetric === "ram"
+                                        ? "var(--chart-2)"
+                                        : "var(--chart-1)",
+                                    points: metricHistory.map((p) => ({
+                                      ts: p.ts,
+                                      value:
+                                        loadMetric === "cpu"
+                                          ? p.cpu
+                                          : loadMetric === "ram"
+                                            ? p.ram_pct
+                                            : p.disk_pct,
+                                    })),
+                                  },
+                                ]
                         }
                       />
                     </CardContent>
@@ -1103,6 +1169,7 @@ export function NodeDetailDrawer({
                         <NodeDiagPanel
                           nodeId={node.id}
                           online={node.status === "online" || node.status === "muted"}
+                          initialKind={diagInitialKind}
                           onRun={(req) => runNodeDiag(node.id, req)}
                         />
                         <NodeOpsPanel

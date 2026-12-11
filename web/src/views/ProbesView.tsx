@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -620,6 +620,23 @@ export function ProbesView({
                 <code className="max-w-xs truncate rounded border border-border bg-surface px-2 py-0.5 font-mono-num text-xs text-muted-foreground">
                   {compiledExpr}
                 </code>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-6 gap-1 rounded-full px-2.5 text-[11px]"
+                  onClick={() => {
+                    const toTS = Math.floor(Date.now() / 1000);
+                    const fromTS = toTS - 3600;
+                    window.open(
+                      `/api/v1/probes/${encodeURIComponent(activeProbe.id)}/matrix?from=${fromTS}&to=${toTS}&format=csv`,
+                      "_blank",
+                    );
+                  }}
+                >
+                  <Download className="size-3" />
+                  <span>导出 CSV</span>
+                </Button>
                 <Badge
                   variant="secondary"
                   className={`whitespace-nowrap rounded-full font-mono-num text-xs ${
@@ -691,6 +708,9 @@ export function ProbesView({
                               }`}
                             >
                               丢包 {row.loss_pct}%
+                              {(row.p95_ms ?? 0) > 0 ? ` · P95 ${row.p95_ms}ms` : ""}
+                              {(row.p99_ms ?? 0) > 0 ? ` · P99 ${row.p99_ms}ms` : ""}
+                              {(row.jitter_ms ?? 0) > 0 ? ` · 抖动 ${row.jitter_ms}ms` : ""}
                             </div>
                           </div>
                           <svg

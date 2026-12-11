@@ -123,4 +123,24 @@ func TestRollupMetrics5mAndQueryUnion(t *testing.T) {
 	if len(pts) != 2 || pts[0].CPU != 30.0 || pts[1].CPU != 80.0 {
 		t.Fatalf("unexpected union query metrics: %+v", pts)
 	}
+
+	// Roll up 5m -> 1h
+	cutoff1h := oldBucket + 5*86400
+	if err := st.RollupMetrics1hBefore(cutoff1h); err != nil {
+		t.Fatalf("RollupMetrics1hBefore: %v", err)
+	}
+	var rollup5mCnt, rollup1hCnt int
+	_ = st.db.QueryRow(`SELECT COUNT(*) FROM metric_points_5m`).Scan(&rollup5mCnt)
+	_ = st.db.QueryRow(`SELECT COUNT(*) FROM metric_points_1h`).Scan(&rollup1hCnt)
+	if rollup5mCnt != 0 || rollup1hCnt != 1 {
+		t.Fatalf("expected 0 5m rows + 1 1h row, got 5m=%d 1h=%d", rollup5mCnt, rollup1hCnt)
+	}
+
+	pts2, err := st.QueryMetrics("n1", 1000, 1000, oldBucket-3600, recentTS+300, 3600)
+	if err != nil {
+		t.Fatalf("QueryMetrics across 1h+raw: %v", err)
+	}
+	if len(pts2) != 2 || pts2[0].CPU != 30.0 || pts2[1].CPU != 80.0 {
+		t.Fatalf("unexpected 1h union query metrics: %+v", pts2)
+	}
 }

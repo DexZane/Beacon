@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ type MetricRow struct {
 	NetTotalOut int64
 	Load1       float64
 	Uptime      int64
+	TCPConns    int
+	UDPConns    int
 }
 
 type ProbeRow struct {
@@ -50,6 +53,9 @@ type NodeTaskKey struct {
 
 type ProbeTaskNodeSeries struct {
 	AvgMs       float64
+	P95Ms       float64
+	P99Ms       float64
+	JitterMs    float64
 	LossPct     float64
 	SampleCount int
 	Points      []protocol.ProbeSeriesPoint
@@ -107,6 +113,8 @@ CREATE TABLE IF NOT EXISTS metric_points (
   net_total_out  INTEGER NOT NULL,
   load1          REAL NOT NULL,
   uptime         INTEGER NOT NULL,
+  tcp_conns      INTEGER NOT NULL DEFAULT 0,
+  udp_conns      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (node_id, ts)
 ) WITHOUT ROWID;
 
@@ -122,6 +130,25 @@ CREATE TABLE IF NOT EXISTS metric_points_5m (
   net_total_out  INTEGER NOT NULL,
   load1          REAL NOT NULL,
   uptime         INTEGER NOT NULL,
+  tcp_conns      INTEGER NOT NULL DEFAULT 0,
+  udp_conns      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (node_id, ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS metric_points_1h (
+  node_id        TEXT NOT NULL,
+  ts             INTEGER NOT NULL,
+  cpu            REAL NOT NULL,
+  ram_used       INTEGER NOT NULL,
+  disk_used      INTEGER NOT NULL,
+  net_in_bps     INTEGER NOT NULL,
+  net_out_bps    INTEGER NOT NULL,
+  net_total_in   INTEGER NOT NULL,
+  net_total_out  INTEGER NOT NULL,
+  load1          REAL NOT NULL,
+  uptime         INTEGER NOT NULL,
+  tcp_conns      INTEGER NOT NULL DEFAULT 0,
+  udp_conns      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (node_id, ts)
 ) WITHOUT ROWID;
 
@@ -139,8 +166,22 @@ CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts)
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	// 兼容已有数据库：补充 TCP/UDP 连接数列（重复列错误安全忽略）
+	alterStmts := []string{
+		`ALTER TABLE metric_points ADD COLUMN tcp_conns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE metric_points ADD COLUMN udp_conns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE metric_points_5m ADD COLUMN tcp_conns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE metric_points_5m ADD COLUMN udp_conns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE metric_points_1h ADD COLUMN tcp_conns INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE metric_points_1h ADD COLUMN udp_conns INTEGER NOT NULL DEFAULT 0`,
+	}
+	for _, q := range alterStmts {
+		_, _ = s.db.Exec(q)
+	}
+	return nil
 }
 
 func (s *Store) startBackground() {
@@ -157,6 +198,7 @@ func (s *Store) startBackground() {
 				_ = s.Flush()
 			case <-pruneTicker.C:
 				_ = s.RollupMetrics(7 * 24 * time.Hour)
+				_ = s.RollupMetrics1h(30 * 24 * time.Hour)
 				_ = s.Prune(90*24*time.Hour, 14*24*time.Hour)
 			case <-s.stopCh:
 				_ = s.Flush()
@@ -245,8 +287,8 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 		stmt, err := tx.Prepare(`
 			INSERT OR REPLACE INTO metric_points(
 				node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
-				net_total_in, net_total_out, load1, uptime
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`)
 		if err != nil {
 			return err
@@ -255,6 +297,7 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 			if _, err := stmt.Exec(
 				m.NodeID, m.TS, m.CPU, m.RAMUsed, m.DiskUsed,
 				m.NetInBps, m.NetOutBps, m.NetTotalIn, m.NetTotalOut, m.Load1, m.Uptime,
+				m.TCPConns, m.UDPConns,
 			); err != nil {
 				_ = stmt.Close()
 				return err
@@ -303,7 +346,7 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 	if _, err := tx.Exec(`
 		INSERT OR REPLACE INTO metric_points_5m(
 			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
-			net_total_in, net_total_out, load1, uptime
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
 		)
 		SELECT node_id,
 		       CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
@@ -315,7 +358,9 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 		       MAX(net_total_in),
 		       MAX(net_total_out),
 		       AVG(load1),
-		       MAX(uptime)
+		       MAX(uptime),
+		       CAST(AVG(tcp_conns) AS INTEGER),
+		       CAST(AVG(udp_conns) AS INTEGER)
 		FROM metric_points
 		WHERE ts < ?
 		GROUP BY node_id, bucket_ts
@@ -323,6 +368,53 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM metric_points WHERE ts < ?`, cutoff); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RollupMetrics1h archives 5m metric_points_5m older than olderThan into 1-hour buckets in metric_points_1h.
+func (s *Store) RollupMetrics1h(olderThan time.Duration) error {
+	cutoff := time.Now().Unix() - int64(olderThan.Seconds())
+	return s.RollupMetrics1hBefore(cutoff)
+}
+
+// RollupMetrics1hBefore archives 5m metric_points_5m with ts < cutoff into metric_points_1h.
+func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`
+		INSERT OR REPLACE INTO metric_points_1h(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		)
+		SELECT node_id,
+		       CAST(ts / 3600 AS INTEGER) * 3600 AS bucket_ts,
+		       AVG(cpu),
+		       CAST(AVG(ram_used) AS INTEGER),
+		       CAST(AVG(disk_used) AS INTEGER),
+		       CAST(AVG(net_in_bps) AS INTEGER),
+		       CAST(AVG(net_out_bps) AS INTEGER),
+		       MAX(net_total_in),
+		       MAX(net_total_out),
+		       AVG(load1),
+		       MAX(uptime),
+		       CAST(AVG(tcp_conns) AS INTEGER),
+		       CAST(AVG(udp_conns) AS INTEGER)
+		FROM metric_points_5m
+		WHERE ts < ?
+		GROUP BY node_id, bucket_ts
+	`, cutoff); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM metric_points_5m WHERE ts < ?`, cutoff); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -340,8 +432,15 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	if _, err := s.db.Exec(`DELETE FROM metric_points_5m WHERE ts < ?`, metricCutoff); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM probe_points WHERE ts < ?`, now-int64(probeTTL.Seconds()))
-	return err
+	if _, err := s.db.Exec(`DELETE FROM metric_points_1h WHERE ts < ?`, metricCutoff); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM probe_points WHERE ts < ?`, now-int64(probeTTL.Seconds())); err != nil {
+		return err
+	}
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = s.db.Exec(`PRAGMA optimize`)
+	return nil
 }
 
 // QueryMetrics 按时间窗口和步长降采样查询历史负载序列（保证前端图表控制在 200-300 点内）
@@ -359,19 +458,24 @@ func (s *Store) QueryMetrics(nodeID string, memTotal, diskTotal int64, fromTS, t
 	rows, err := s.db.Query(`
 		SELECT CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
 		       AVG(cpu), AVG(ram_used), AVG(disk_used),
-		       AVG(net_in_bps), AVG(net_out_bps), AVG(load1)
+		       AVG(net_in_bps), AVG(net_out_bps), AVG(load1),
+		       AVG(tcp_conns), AVG(udp_conns)
 		FROM (
-			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
 			FROM metric_points
 			WHERE node_id = ? AND ts >= ? AND ts <= ?
 			UNION ALL
-			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
 			FROM metric_points_5m
+			WHERE node_id = ? AND ts >= ? AND ts <= ?
+			UNION ALL
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
+			FROM metric_points_1h
 			WHERE node_id = ? AND ts >= ? AND ts <= ?
 		)
 		GROUP BY bucket_ts
 		ORDER BY bucket_ts ASC
-	`, stepSec, stepSec, nodeID, fromTS, toTS, nodeID, fromTS, toTS)
+	`, stepSec, stepSec, nodeID, fromTS, toTS, nodeID, fromTS, toTS, nodeID, fromTS, toTS)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +484,8 @@ func (s *Store) QueryMetrics(nodeID string, memTotal, diskTotal int64, fromTS, t
 	out := []protocol.MetricPoint{}
 	for rows.Next() {
 		var ts int64
-		var cpu, ramUsed, diskUsed, netIn, netOut, load1 float64
-		if err := rows.Scan(&ts, &cpu, &ramUsed, &diskUsed, &netIn, &netOut, &load1); err != nil {
+		var cpu, ramUsed, diskUsed, netIn, netOut, load1, tcpConns, udpConns float64
+		if err := rows.Scan(&ts, &cpu, &ramUsed, &diskUsed, &netIn, &netOut, &load1, &tcpConns, &udpConns); err != nil {
 			return nil, err
 		}
 		ramPct := 0.0
@@ -400,6 +504,8 @@ func (s *Store) QueryMetrics(nodeID string, memTotal, diskTotal int64, fromTS, t
 			NetInBps:  int64(netIn),
 			NetOutBps: int64(netOut),
 			Load1:     math.Round(load1*100) / 100,
+			TCPConns:  int(math.Round(tcpConns)),
+			UDPConns:  int(math.Round(udpConns)),
 		})
 	}
 	return out, rows.Err()
@@ -605,19 +711,59 @@ func (s *Store) QueryProbeTaskStats(taskID string, fromTS, toTS int64) (map[stri
 	out := make(map[string]ProbeTaskNodeSeries, len(byNode))
 	for nid, a := range byNode {
 		total := len(a.pts)
-		var avgMs, lossPct float64
+		var avgMs, p95Ms, p99Ms, jitterMs, lossPct float64
 		if a.okCnt > 0 {
 			avgMs = math.Round((a.sum/float64(a.okCnt))*10) / 10
+			okVals := make([]float64, 0, a.okCnt)
+			var jitterSum float64
+			var prevOK float64
+			hasPrev := false
+			for _, pt := range a.pts {
+				if pt.LatencyMs >= 0 {
+					okVals = append(okVals, pt.LatencyMs)
+					if hasPrev {
+						jitterSum += math.Abs(pt.LatencyMs - prevOK)
+					}
+					prevOK = pt.LatencyMs
+					hasPrev = true
+				}
+			}
+			if len(okVals) >= 2 {
+				jitterMs = math.Round((jitterSum/float64(len(okVals)-1))*10) / 10
+			}
+			sort.Float64s(okVals)
+			p95Ms = math.Round(percentileSorted(okVals, 0.95)*10) / 10
+			p99Ms = math.Round(percentileSorted(okVals, 0.99)*10) / 10
 		}
 		if total > 0 {
 			lossPct = math.Round((float64(total-a.okCnt)/float64(total))*1000) / 10
 		}
 		out[nid] = ProbeTaskNodeSeries{
 			AvgMs:       avgMs,
+			P95Ms:       p95Ms,
+			P99Ms:       p99Ms,
+			JitterMs:    jitterMs,
 			LossPct:     lossPct,
 			SampleCount: total,
 			Points:      a.pts,
 		}
 	}
 	return out, nil
+}
+
+func percentileSorted(sorted []float64, q float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	if len(sorted) == 1 {
+		return sorted[0]
+	}
+	idx := int(math.Ceil(q*float64(len(sorted)))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(sorted) {
+		idx = len(sorted) - 1
+	}
+	return sorted[idx]
 }

@@ -582,6 +582,12 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	h.dirtyLedgers[nodeID] = struct{}{}
 	h.mu.Unlock()
 
+	tcpConns := rep.Live.TCPConns
+	udpConns := rep.Live.UDPConns
+	if rep.Live.NetConns != nil {
+		tcpConns = rep.Live.NetConns.TCPTotal
+		udpConns = rep.Live.NetConns.UDPTotal
+	}
 	h.ts.EnqueueMetric(ts.MetricRow{
 		NodeID:      nodeID,
 		TS:          rep.Live.TS,
@@ -594,6 +600,8 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		NetTotalOut: rep.Live.NetTotalOut,
 		Load1:       rep.Live.Load1,
 		Uptime:      rep.Live.Uptime,
+		TCPConns:    tcpConns,
+		UDPConns:    udpConns,
 	})
 
 	var hasCertUpdates bool
@@ -817,8 +825,11 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 	if intervalSec < 1 {
 		intervalSec = 2
 	}
-	graceAfter := intervalSec * 3
-	offlineAfter := int64(15)
+	graceAfter := intervalSec * 4
+	if graceAfter < 8 {
+		graceAfter = 8
+	}
+	offlineAfter := int64(20)
 	if offlineAfter < graceAfter*2 {
 		offlineAfter = graceAfter * 2
 	}

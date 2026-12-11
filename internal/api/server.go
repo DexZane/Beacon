@@ -165,6 +165,7 @@ type Server struct {
 	loginLimiter      *loginRateLimiter
 	passkeyChallenges *passkeyChallengeStore
 	geoCache          *ipGeoCache
+	backhaul          *backhaulWatcher
 	trustedProxies    []netip.Prefix
 	relCache          releaseCache
 	upgradeMu         sync.Mutex
@@ -194,6 +195,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
 		passkeyChallenges: newPasskeyChallengeStore(),
 		geoCache:          newIPGeoCache(),
+		backhaul:          newBackhaulWatcher(),
 		mux:               http.NewServeMux(),
 		stopCh:            make(chan struct{}),
 	}
@@ -234,6 +236,7 @@ func (s *Server) startMaintenance() {
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
+				s.maybeRunBackhaulWatch()
 			case <-s.stopCh:
 				return
 			}
@@ -524,6 +527,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.requireAuth(s.handlePatchSettings))
 	s.mux.HandleFunc("GET /api/v1/system/backup", s.requireAuth(s.handleSystemBackup))
 	s.mux.HandleFunc("POST /api/v1/system/backup/restore", s.requireAuth(s.handleUploadRestoreBackup))
+	s.mux.HandleFunc("GET /api/v1/system/declarative", s.requireAuth(s.handleExportDeclarative))
+	s.mux.HandleFunc("POST /api/v1/system/declarative", s.requireAuth(s.handleImportDeclarative))
+	s.mux.HandleFunc("GET /api/v1/nodes/calendar.ics", s.requireAuthOrReadScope(scopeNodesRead, s.handleNodesICal))
 	s.mux.HandleFunc("GET /api/v1/system/backups", s.requireAuth(s.handleListBackups))
 	s.mux.HandleFunc("POST /api/v1/system/backups", s.requireAuth(s.handleCreateBackup))
 	s.mux.HandleFunc("GET /api/v1/system/backups/remote", s.requireAuth(s.handleGetRemoteBackupConfig))
@@ -535,6 +541,7 @@ func (s *Server) registerRoutes() {
 
 	// 公开状态事件公告板
 	s.mux.HandleFunc("GET /api/v1/incidents", s.handleListIncidents)
+	s.mux.HandleFunc("GET /feed.xml", s.handleIncidentsRSS)
 	s.mux.HandleFunc("POST /api/v1/incidents", s.requireAuth(s.handleCreateIncident))
 	s.mux.HandleFunc("PATCH /api/v1/incidents/{id}", s.requireAuth(s.handleUpdateIncident))
 	s.mux.HandleFunc("DELETE /api/v1/incidents/{id}", s.requireAuth(s.handleDeleteIncident))
@@ -1602,11 +1609,37 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 			Group:        n.Group,
 			Status:       n.Status,
 			AvgMs:        st.AvgMs,
+			P95Ms:        st.P95Ms,
+			P99Ms:        st.P99Ms,
+			JitterMs:     st.JitterMs,
 			LossPct:      st.LossPct,
 			SampleCount:  st.SampleCount,
 			CertDaysLeft: s.hub.CertDaysFor(n.ID, id),
 			Points:       pts,
 		})
+	}
+	if strings.EqualFold(r.URL.Query().Get("format"), "csv") {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="probe-matrix-%s.csv"`, id))
+		w.WriteHeader(http.StatusOK)
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"node_id", "node_name", "group", "status", "avg_ms", "p95_ms", "p99_ms", "jitter_ms", "loss_pct", "sample_count"})
+		for _, item := range items {
+			_ = cw.Write([]string{
+				item.NodeID,
+				item.NodeName,
+				item.Group,
+				item.Status,
+				strconv.FormatFloat(item.AvgMs, 'f', 1, 64),
+				strconv.FormatFloat(item.P95Ms, 'f', 1, 64),
+				strconv.FormatFloat(item.P99Ms, 'f', 1, 64),
+				strconv.FormatFloat(item.JitterMs, 'f', 1, 64),
+				strconv.FormatFloat(item.LossPct, 'f', 1, 64),
+				strconv.Itoa(item.SampleCount),
+			})
+		}
+		cw.Flush()
+		return
 	}
 	writeOK(w, http.StatusOK, items)
 }

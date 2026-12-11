@@ -47,8 +47,9 @@ type nicCounter struct {
 }
 
 const (
-	diskCacheTTL   = 15 * time.Second
-	nativeCacheTTL = 10 * time.Second
+	diskCacheTTL     = 15 * time.Second
+	nativeCacheTTL   = 10 * time.Second
+	netConnsCacheTTL = 2 * time.Second
 )
 
 type Collector struct {
@@ -72,9 +73,12 @@ type Collector struct {
 	lastDiskAt   time.Time
 	cachedDisks  []protocol.DiskStat
 	cachedRoot   int64
-	nativeMu     sync.Mutex
-	lastNativeAt time.Time
-	cachedNative map[string]protocol.ExtMetric
+	nativeMu       sync.Mutex
+	lastNativeAt   time.Time
+	cachedNative   map[string]protocol.ExtMetric
+	connsMu        sync.Mutex
+	lastConnsAt    time.Time
+	cachedNetConns *protocol.NetConnStat
 
 	// Injectable hooks for deterministic unit tests.
 	nowFn          func() time.Time
@@ -260,6 +264,13 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		}
 	}
 
+	netConns := c.snapshotNetConnsCached(now)
+	var tcpConns, udpConns int
+	if netConns != nil {
+		tcpConns = netConns.TCPTotal
+		udpConns = netConns.UDPTotal
+	}
+
 	return protocol.LiveSnapshot{
 		TS:          now.Unix(),
 		CPU:         cpuPct,
@@ -271,11 +282,31 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		NetTotalOut: totalOut,
 		Load1:       load1,
 		Uptime:      uptimeSec,
+		TCPConns:    tcpConns,
+		UDPConns:    udpConns,
+		NetConns:    netConns,
 		NICs:        nics,
 		Disks:       disks,
 		GPUs:        gpus,
 		Ext:         ext,
 	}
+}
+
+func (c *Collector) snapshotNetConnsCached(now time.Time) *protocol.NetConnStat {
+	c.connsMu.Lock()
+	if !c.lastConnsAt.IsZero() && now.Sub(c.lastConnsAt) < netConnsCacheTTL {
+		out := c.cachedNetConns
+		c.connsMu.Unlock()
+		return out
+	}
+	c.connsMu.Unlock()
+
+	fresh := collectNetConns()
+	c.connsMu.Lock()
+	c.cachedNetConns = fresh
+	c.lastConnsAt = now
+	c.connsMu.Unlock()
+	return fresh
 }
 
 func (c *Collector) snapshotNICs(now time.Time) (netInBps, netOutBps, totalIn, totalOut int64, stats []protocol.NICStat) {

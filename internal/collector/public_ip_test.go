@@ -138,3 +138,22 @@ func TestParseIPInfoPayload(t *testing.T) {
 		t.Fatalf("expected empty GeoInfo for bogon, got %+v", bogon)
 	}
 }
+
+func TestGeoCooldownBreakerAndToken(t *testing.T) {
+	b := &geoCooldownBreaker{}
+	now := time.Now()
+	if !b.allow(now) {
+		t.Fatalf("expected breaker to allow initially")
+	}
+	b.trip(now, 10*time.Minute)
+	if b.allow(now.Add(5 * time.Minute)) {
+		t.Fatalf("expected breaker to block during cooldown")
+	}
+	if !b.allow(now.Add(11 * time.Minute)) {
+		t.Fatalf("expected breaker to allow after cooldown expires")
+	}
+	b.reset()
+	if !b.allow(now) {
+		t.Fatalf("expected breaker to allow after reset")
+	}
+}

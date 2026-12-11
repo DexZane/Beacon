@@ -21,7 +21,7 @@ var extMetricKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 // IsValidMetric checks whether metric is a supported built-in metric or a valid ext:<key> custom metric.
 func IsValidMetric(metric string) bool {
 	switch metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "ping_loss", "ping_ms", "expire_days", "cert_days":
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "bandwidth_pct", "tcp_conns", "udp_conns", "ping_loss", "ping_ms", "expire_days", "cert_days":
 		return true
 	default:
 		if strings.HasPrefix(metric, "ext:") {
@@ -213,6 +213,35 @@ func extractMetric(
 			return 0, false
 		}
 		return n.QuotaPct, true
+	case "bandwidth_pct":
+		if n.Status == "offline" || n.BandwidthMbps <= 0 {
+			return 0, false
+		}
+		peakBps := n.Live.NetInBps
+		if n.Live.NetOutBps > peakBps {
+			peakBps = n.Live.NetOutBps
+		}
+		capBps := float64(n.BandwidthMbps) * 1_000_000.0 / 8.0
+		if capBps <= 0 {
+			return 0, false
+		}
+		return (float64(peakBps) / capBps) * 100.0, true
+	case "tcp_conns":
+		if n.Status == "offline" {
+			return 0, false
+		}
+		if n.Live.NetConns != nil {
+			return float64(n.Live.NetConns.TCPTotal), true
+		}
+		return float64(n.Live.TCPConns), true
+	case "udp_conns":
+		if n.Status == "offline" {
+			return 0, false
+		}
+		if n.Live.NetConns != nil {
+			return float64(n.Live.NetConns.UDPTotal), true
+		}
+		return float64(n.Live.UDPConns), true
 	case "expire_days":
 		if n.ExpiredAt <= 0 {
 			return 0, false

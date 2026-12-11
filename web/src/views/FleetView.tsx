@@ -494,9 +494,9 @@ export function FleetView({
 
       {/* Single-Row Dropdown Filter Bar */}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+        <div className="grid w-full grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Select value={fleetGroup} onValueChange={setFleetGroup}>
-            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
+            <SelectTrigger size="sm" className="h-8 w-full min-w-0 rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
               <span className="text-muted-foreground">分组:</span>
               <SelectValue />
             </SelectTrigger>
@@ -836,7 +836,7 @@ export function FleetView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 rounded-lg border border-border-subtle bg-surface/50 px-3 py-2 font-mono-num text-xs">
+                <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-border-subtle bg-surface/50 px-2.5 py-2 font-mono-num text-xs min-[360px]:grid-cols-2 min-[360px]:gap-3 sm:px-3">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">

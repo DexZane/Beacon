@@ -175,6 +175,23 @@ type GPUStat struct {
 	TopProc     string  `json:"top_proc,omitempty"`
 }
 
+type NetConnStat struct {
+	TCPTotal       int `json:"tcp_total"`
+	TCPEstablished int `json:"tcp_established"`
+	TCPTimeWait    int `json:"tcp_time_wait"`
+	TCPListen      int `json:"tcp_listen"`
+	TCPCloseWait   int `json:"tcp_close_wait"`
+	TCPSyn         int `json:"tcp_syn"`
+	TCPOther       int `json:"tcp_other"`
+	TCPv4          int `json:"tcp_v4"`
+	TCPv6          int `json:"tcp_v6"`
+	UDPTotal       int `json:"udp_total"`
+	UDPv4          int `json:"udp_v4"`
+	UDPv6          int `json:"udp_v6"`
+	ConntrackUsed  int `json:"conntrack_used,omitempty"`
+	ConntrackMax   int `json:"conntrack_max,omitempty"`
+}
+
 type LiveSnapshot struct {
 	TS          int64                `json:"ts"`
 	CPU         float64              `json:"cpu"`
@@ -186,6 +203,9 @@ type LiveSnapshot struct {
 	NetTotalOut int64                `json:"net_total_out"`
 	Load1       float64              `json:"load1"`
 	Uptime      int64                `json:"uptime"`
+	TCPConns    int                  `json:"tcp_conns,omitempty"`
+	UDPConns    int                  `json:"udp_conns,omitempty"`
+	NetConns    *NetConnStat         `json:"net_conns,omitempty"`
 	NICs        []NICStat            `json:"nics,omitempty"`
 	Disks       []DiskStat           `json:"disks,omitempty"`
 	GPUs        []GPUStat            `json:"gpus,omitempty"`
@@ -243,6 +263,8 @@ type MetricPoint struct {
 	NetInBps  int64   `json:"net_in_bps"`
 	NetOutBps int64   `json:"net_out_bps"`
 	Load1     float64 `json:"load1"`
+	TCPConns  int     `json:"tcp_conns,omitempty"`
+	UDPConns  int     `json:"udp_conns,omitempty"`
 }
 
 type SelectorRule struct {
@@ -284,6 +306,9 @@ type ProbeMatrixItem struct {
 	Group        string             `json:"group"`
 	Status       string             `json:"status"`
 	AvgMs        float64            `json:"avg_ms"`
+	P95Ms        float64            `json:"p95_ms"`
+	P99Ms        float64            `json:"p99_ms"`
+	JitterMs     float64            `json:"jitter_ms"`
 	LossPct      float64            `json:"loss_pct"`
 	SampleCount  int                `json:"sample_count"`
 	CertDaysLeft *int               `json:"cert_days_left,omitempty"`

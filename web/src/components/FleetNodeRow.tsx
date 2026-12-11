@@ -26,6 +26,7 @@ import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { NodeItem } from "../types/contract";
 import {
+  computeBandwidthPct,
   formatBandwidth,
   formatBytes,
   formatClock,
@@ -228,6 +229,21 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <ArrowDown className="size-3 shrink-0 opacity-85" />
             <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
+          {(() => {
+            const bwPct = n.status !== "offline" ? computeBandwidthPct(n.live.net_in_bps, n.live.net_out_bps, n.bandwidth_mbps) : null;
+            if (bwPct === null) return null;
+            return (
+              <div className={`text-right text-[10px] ${bwPct >= 85 ? "text-error" : bwPct >= 60 ? "text-warning" : "text-muted-foreground"}`}>
+                带宽 {bwPct}%
+              </div>
+            );
+          })()}
+          {n.status !== "offline" &&
+            ((n.live.tcp_conns ?? 0) > 0 || (n.live.udp_conns ?? 0) > 0) && (
+              <div className="truncate text-right text-[10px] text-muted-foreground">
+                TCP {n.live.tcp_conns ?? 0} · UDP {n.live.udp_conns ?? 0}
+              </div>
+            )}
         </div>
       </TableCell>
       <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">

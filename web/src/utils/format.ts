@@ -24,6 +24,19 @@ export function formatBandwidth(mbps?: number): string {
   return `${v} Mbps`;
 }
 
+export function computeBandwidthPct(
+  inBps: number,
+  outBps: number,
+  bandwidthMbps?: number,
+): number | null {
+  const mbps = Number(bandwidthMbps) || 0;
+  if (mbps <= 0) return null;
+  const peakBps = Math.max(0, inBps || 0, outBps || 0);
+  const capBps = (mbps * 1_000_000) / 8;
+  if (capBps <= 0) return null;
+  return Math.round((peakBps / capBps) * 1000) / 10;
+}
+
 export function formatUptime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const d = Math.floor(s / 86400);

@@ -42,10 +42,13 @@ export type BuiltinAlertMetric =
   | "ram"
   | "disk"
   | "traffic_pct"
+  | "bandwidth_pct"
   | "ping_loss"
   | "ping_ms"
   | "expire_days"
-  | "cert_days";
+  | "cert_days"
+  | "tcp_conns"
+  | "udp_conns";
 export type AlertMetric = BuiltinAlertMetric | `ext:${string}`;
 
 export interface SiteLink {
@@ -205,6 +208,23 @@ export interface GPUStat {
   top_proc?: string;
 }
 
+export interface NetConnStat {
+  tcp_total: number;
+  tcp_established: number;
+  tcp_time_wait: number;
+  tcp_listen: number;
+  tcp_close_wait: number;
+  tcp_syn: number;
+  tcp_other: number;
+  tcp_v4: number;
+  tcp_v6: number;
+  udp_total: number;
+  udp_v4: number;
+  udp_v6: number;
+  conntrack_used?: number;
+  conntrack_max?: number;
+}
+
 export interface LiveSnapshot {
   ts: number; // Unix 秒
   cpu: number; // 0-100
@@ -216,6 +236,9 @@ export interface LiveSnapshot {
   net_total_out: number; // 字节
   load1: number;
   uptime: number; // 秒
+  tcp_conns?: number;
+  udp_conns?: number;
+  net_conns?: NetConnStat;
   nics?: NICStat[];
   disks?: DiskStat[];
   gpus?: GPUStat[];
@@ -299,6 +322,8 @@ export interface MetricPoint {
   net_in_bps: number;
   net_out_bps: number;
   load1: number;
+  tcp_conns?: number;
+  udp_conns?: number;
 }
 
 export interface SelectorRule {
@@ -340,6 +365,9 @@ export interface ProbeMatrixItem {
   group: string;
   status: NodeStatus;
   avg_ms: number;
+  p95_ms?: number;
+  p99_ms?: number;
+  jitter_ms?: number;
   loss_pct: number;
   sample_count: number;
   cert_days_left?: number;
@@ -468,7 +496,8 @@ export type HookEventType =
   | "node.offline"
   | "alert.firing"
   | "alert.resolved"
-  | "traffic.quota_exceeded";
+  | "traffic.quota_exceeded"
+  | "route.downgrade";
 
 export interface EventHook {
   id: string;
@@ -558,4 +587,30 @@ export interface BackhaulRouteEntry {
 export interface BackhaulRoutePayload {
   checked_at: number;
   routes: BackhaulRouteEntry[];
+}
+
+export interface ConnPortStat {
+  port: number;
+  tcp: number;
+  udp: number;
+  established: number;
+  total: number;
+}
+
+export interface ConnPeerStat {
+  ip: string;
+  tcp: number;
+  udp: number;
+  established: number;
+  time_wait: number;
+  total: number;
+}
+
+export interface ConnDiagPayload {
+  checked_at: number;
+  scope: string;
+  filter: string;
+  summary: NetConnStat;
+  top_local_ports: ConnPortStat[];
+  top_remote_ips: ConnPeerStat[];
 }

@@ -1,14 +1,14 @@
-import { useMemo, useState } from "react";
-import { Play, Route, ShieldCheck, Terminal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Cable, Play, Route, ShieldCheck, Terminal } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { BackhaulRoutePayload } from "../types/contract";
+import type { BackhaulRoutePayload, ConnDiagPayload } from "../types/contract";
 
-export type DiagKind = "dns" | "tcp" | "http" | "traceroute" | "route";
+export type DiagKind = "dns" | "tcp" | "http" | "traceroute" | "route" | "conns";
 
 export interface DiagResult {
   id: string;
@@ -24,6 +24,7 @@ export interface DiagResult {
 interface NodeDiagPanelProps {
   nodeId: string;
   online: boolean;
+  initialKind?: DiagKind;
   onRun: (req: { kind: DiagKind; target: string }) => Promise<DiagResult>;
 }
 
@@ -33,6 +34,7 @@ const QUICK_TARGETS: Record<DiagKind, string[]> = {
   http: ["https://github.com", "https://www.cloudflare.com", "https://www.google.com"],
   traceroute: ["1.1.1.1", "8.8.8.8", "114.114.114.114"],
   route: ["all", "ct", "cu", "cm"],
+  conns: ["all", "tcp", "udp"],
 };
 
 const KIND_LABELS: Array<[DiagKind, string]> = [
@@ -41,20 +43,39 @@ const KIND_LABELS: Array<[DiagKind, string]> = [
   ["http", "HTTP + SSL"],
   ["traceroute", "路由追踪"],
   ["route", "三网回程"],
+  ["conns", "连接探测"],
 ];
 
-export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
-  const [kind, setKind] = useState<DiagKind>("http");
-  const [target, setTarget] = useState("https://github.com");
+export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps) {
+  const [kind, setKind] = useState<DiagKind>(initialKind ?? "http");
+  const [target, setTarget] = useState(
+    QUICK_TARGETS[initialKind ?? "http"][0],
+  );
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagResult | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialKind) return;
+    setKind(initialKind);
+    setTarget(QUICK_TARGETS[initialKind][0]);
+  }, [initialKind]);
 
   const parsedRoute = useMemo<BackhaulRoutePayload | null>(() => {
     if (!result || result.kind !== "route" || !result.output) return null;
     try {
       const obj = JSON.parse(result.output) as BackhaulRoutePayload;
       return Array.isArray(obj.routes) ? obj : null;
+    } catch {
+      return null;
+    }
+  }, [result]);
+
+  const parsedConns = useMemo<ConnDiagPayload | null>(() => {
+    if (!result || result.kind !== "conns" || !result.output) return null;
+    try {
+      const obj = JSON.parse(result.output) as ConnDiagPayload;
+      return obj && obj.summary ? obj : null;
     } catch {
       return null;
     }
@@ -88,7 +109,7 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
             <Terminal className="size-4 text-primary" />
             <h3 className="text-sm font-semibold">远程即时网络诊断</h3>
           </div>
-          <div className="inline-flex rounded-md border border-border bg-surface p-0.5">
+          <div className="inline-flex flex-wrap rounded-md border border-border bg-surface p-0.5">
             {KIND_LABELS.map(([k, label]) => (
               <Button
                 key={k}
@@ -108,7 +129,11 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
           <Input
             value={target}
             onChange={(e) => setTarget(e.target.value)}
-            placeholder="输入诊断目标域名、IP 或 URL..."
+            placeholder={
+              kind === "conns"
+                ? "过滤范围: all / tcp / udp"
+                : "输入诊断目标域名、IP 或 URL..."
+            }
             className="h-8 min-w-[200px] flex-1 bg-surface font-mono-num text-xs shadow-none"
             disabled={running}
           />
@@ -238,6 +263,141 @@ export function NodeDiagPanel({ online, onRun }: NodeDiagPanelProps) {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            ) : parsedConns ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-background px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-mono-num">
+                    <span className="inline-flex items-center gap-1 font-sans font-semibold text-foreground">
+                      <Cable className="size-3.5 text-primary" />
+                      TCP {parsedConns.summary.tcp_total}
+                    </span>
+                    <span className="text-emerald-500">
+                      EST {parsedConns.summary.tcp_established}
+                    </span>
+                    <span className="text-amber-500">
+                      TW {parsedConns.summary.tcp_time_wait}
+                    </span>
+                    <span className="text-sky-500">
+                      LISTEN {parsedConns.summary.tcp_listen}
+                    </span>
+                    {parsedConns.summary.tcp_close_wait > 0 && (
+                      <span className="text-rose-500">
+                        CW {parsedConns.summary.tcp_close_wait}
+                      </span>
+                    )}
+                    <span className="text-muted-foreground">|</span>
+                    <span className="font-semibold text-foreground">
+                      UDP {parsedConns.summary.udp_total}
+                    </span>
+                    <span className="text-muted-foreground">
+                      (v4:{parsedConns.summary.tcp_v4 + parsedConns.summary.udp_v4} / v6:
+                      {parsedConns.summary.tcp_v6 + parsedConns.summary.udp_v6})
+                    </span>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className="font-mono-num text-[10px] text-muted-foreground"
+                  >
+                    {parsedConns.scope}
+                  </Badge>
+                </div>
+
+                {parsedConns.summary.conntrack_max &&
+                  parsedConns.summary.conntrack_max > 0 && (
+                    <div className="rounded-md border border-border-subtle bg-background px-3 py-1.5 font-mono-num text-[11px] text-muted-foreground">
+                      NAT Conntrack:{" "}
+                      <span className="font-semibold text-foreground">
+                        {parsedConns.summary.conntrack_used ?? 0}
+                      </span>{" "}
+                      / {parsedConns.summary.conntrack_max} (
+                      {(
+                        ((parsedConns.summary.conntrack_used ?? 0) /
+                          parsedConns.summary.conntrack_max) *
+                        100
+                      ).toFixed(1)}
+                      %)
+                    </div>
+                  )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="rounded-lg border border-border-subtle bg-background p-2.5">
+                    <div className="mb-1.5 text-xs font-semibold text-foreground">
+                      Top 10 本地端口 (活跃/非监听)
+                    </div>
+                    {parsedConns.top_local_ports.length === 0 ? (
+                      <div className="py-3 text-center text-[11px] text-muted-foreground">
+                        暂无活跃端口记录
+                      </div>
+                    ) : (
+                      <div className="space-y-1 font-mono-num text-[11px]">
+                        <div className="grid grid-cols-5 border-b border-border-subtle pb-1 text-muted-foreground">
+                          <span>端口</span>
+                          <span className="text-right">TCP</span>
+                          <span className="text-right">UDP</span>
+                          <span className="text-right">活跃</span>
+                          <span className="text-right">合计</span>
+                        </div>
+                        {parsedConns.top_local_ports.map((p) => (
+                          <div
+                            key={p.port}
+                            className="grid grid-cols-5 py-0.5 text-foreground"
+                          >
+                            <span className="font-semibold text-primary">:{p.port}</span>
+                            <span className="text-right">{p.tcp}</span>
+                            <span className="text-right">{p.udp}</span>
+                            <span className="text-right text-emerald-500">
+                              {p.established}
+                            </span>
+                            <span className="text-right font-semibold">{p.total}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-border-subtle bg-background p-2.5">
+                    <div className="mb-1.5 text-xs font-semibold text-foreground">
+                      Top 10 对端 IP
+                    </div>
+                    {parsedConns.top_remote_ips.length === 0 ? (
+                      <div className="py-3 text-center text-[11px] text-muted-foreground">
+                        暂无对端连接记录
+                      </div>
+                    ) : (
+                      <div className="space-y-1 font-mono-num text-[11px]">
+                        <div className="grid grid-cols-12 border-b border-border-subtle pb-1 text-muted-foreground">
+                          <span className="col-span-5">对端 IP</span>
+                          <span className="col-span-2 text-right">TCP</span>
+                          <span className="col-span-2 text-right">UDP</span>
+                          <span className="col-span-1 text-right">TW</span>
+                          <span className="col-span-2 text-right">合计</span>
+                        </div>
+                        {parsedConns.top_remote_ips.map((pr) => (
+                          <div
+                            key={pr.ip}
+                            className="grid grid-cols-12 py-0.5 text-foreground"
+                          >
+                            <span
+                              className="col-span-5 truncate font-medium"
+                              title={pr.ip}
+                            >
+                              {pr.ip}
+                            </span>
+                            <span className="col-span-2 text-right">{pr.tcp}</span>
+                            <span className="col-span-2 text-right">{pr.udp}</span>
+                            <span className="col-span-1 text-right text-amber-500">
+                              {pr.time_wait}
+                            </span>
+                            <span className="col-span-2 text-right font-semibold">
+                              {pr.total}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (

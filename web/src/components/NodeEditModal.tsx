@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, CalendarClock, Coins, Globe2, Network, Plus, RefreshCw, Tag } from "lucide-react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -12,22 +9,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { migrateNodeData, refreshNodeGeo } from "../api/client";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
-import { formatBandwidth, PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
+import { NodeBasicSection, PRESET_REGION_CODES } from "./node-edit/NodeBasicSection";
+import { NodeBillingSection } from "./node-edit/NodeBillingSection";
+import { NodeGroupTagsSection } from "./node-edit/NodeGroupTagsSection";
+import { NodeMigrateSection } from "./node-edit/NodeMigrateSection";
+import { NodeTrafficSection } from "./node-edit/NodeTrafficSection";
 import { OsIcon } from "./OsIcon";
-import { PRESET_REGIONS, RegionFlag } from "./RegionFlag";
-
-const PRESET_REGION_CODES = new Set<string>(PRESET_REGIONS.map((r) => r.code));
 
 interface NodeEditModalProps {
   node: NodeItem | null;
@@ -289,559 +278,99 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 text-xs">
-            <section className="space-y-3">
-              <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                基础资产信息
-              </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">节点名称</span>
-                  <Input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="如: HK-DMIT-Tier1"
-                    className="h-8 bg-surface/60 text-xs"
-                    required
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">服务商 / 厂商</span>
-                  <Input
-                    value={provider}
-                    onChange={(e) => setProvider(e.target.value)}
-                    placeholder="如: DMIT / 搬瓦工 / Oracle"
-                    className="h-8 bg-surface/60 text-xs"
-                  />
-                </label>
-                <div className="space-y-1.5">
-                  <span className="text-muted-foreground">地区代号</span>
-                  {(() => {
-                    const trimmed = region.trim();
-                    const upper = trimmed.toUpperCase() === "UK" ? "GB" : trimmed.toUpperCase();
-                    const selectVal = customRegionMode
-                      ? "__custom__"
-                      : !trimmed || upper === "LOCAL"
-                        ? "__local__"
-                        : PRESET_REGION_CODES.has(upper)
-                          ? upper
-                          : "__custom__";
-                    return (
-                      <>
-                        <Select
-                          value={selectVal}
-                          onValueChange={(val) => {
-                            if (val === "__local__") {
-                              setCustomRegionMode(false);
-                              setRegion("LOCAL");
-                            } else if (val === "__custom__") {
-                              setCustomRegionMode(true);
-                            } else {
-                              setCustomRegionMode(false);
-                              setRegion(val);
-                            }
-                          }}
-                        >
-                          <SelectTrigger size="sm" className="h-8 w-full bg-surface/60 text-xs">
-                            <SelectValue placeholder="选择国家或地区" />
-                          </SelectTrigger>
-                          <SelectContent className="max-h-64">
-                            <SelectItem value="__local__">
-                              <span className="inline-flex items-center gap-2">
-                                <RegionFlag region="LOCAL" size="xs" />
-                                <span className="font-mono-num">LOCAL</span>
-                                <span className="text-muted-foreground">默认区 / 未指定</span>
-                              </span>
-                            </SelectItem>
-                            {PRESET_REGIONS.map((r) => (
-                              <SelectItem key={r.code} value={r.code}>
-                                <span className="inline-flex items-center gap-2">
-                                  <RegionFlag region={r.code} size="xs" />
-                                  <span className="font-mono-num font-medium">{r.code}</span>
-                                  <span className="text-muted-foreground">{r.label}</span>
-                                </span>
-                              </SelectItem>
-                            ))}
-                            <SelectItem value="__custom__">
-                              <span className="inline-flex items-center gap-2 text-muted-foreground">
-                                <Globe2 className="size-3.5" />
-                                <span>自定义地区代号...</span>
-                              </span>
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                        {selectVal === "__custom__" && (
-                          <div className="flex items-center gap-2">
-                            <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
-                              <RegionFlag region={region} size="sm" />
-                            </div>
-                            <Input
-                              value={region}
-                              onChange={(e) => setRegion(e.target.value)}
-                              placeholder="输入自定义地区，如: Tokyo, JP"
-                              className="h-8 bg-surface/60 font-mono-num text-xs"
-                            />
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">排序权重（越大越靠前）</span>
-                  <Input
-                    type="number"
-                    value={sortOrder}
-                    onChange={(e) => setSortOrder(e.target.value)}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-muted-foreground">城市 (GeoIP)</span>
-                  <Input
-                    value={geoCity}
-                    onChange={(e) => {
-                      setGeoCity(e.target.value);
-                      setGeoCityDirty(true);
-                    }}
-                    placeholder="如: Los Angeles / Tokyo"
-                    className="h-8 bg-surface/60 text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">纬度 (Lat)</span>
-                  <Input
-                    type="number"
-                    step="any"
-                    min="-90"
-                    max="90"
-                    value={geoLat}
-                    onChange={(e) => {
-                      setGeoLat(e.target.value);
-                      setGeoLatDirty(true);
-                    }}
-                    placeholder="34.0522"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-muted-foreground">经度 (Lon)</span>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={refreshingGeo || (!node?.ipv4 && !node?.ipv6)}
-                      onClick={() => void handleRefreshGeo()}
-                      className="h-5 px-1.5 text-[11px] text-primary hover:bg-primary/10"
-                    >
-                      <RefreshCw className={`size-3 ${refreshingGeo ? "animate-spin" : ""}`} />
-                      {refreshingGeo ? "定位中" : "重新定位"}
-                    </Button>
-                  </div>
-                  <Input
-                    type="number"
-                    step="any"
-                    min="-180"
-                    max="180"
-                    value={geoLon}
-                    onChange={(e) => {
-                      setGeoLon(e.target.value);
-                      setGeoLonDirty(true);
-                    }}
-                    placeholder="-118.2437"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-              </div>
-              <label className="block space-y-1">
-                <span className="text-muted-foreground">备注（仅管理后台可见）</span>
-                <Input
-                  value={remark}
-                  onChange={(e) => setRemark(e.target.value)}
-                  placeholder="可记录线路特点、账号邮箱或工单说明"
-                  className="h-8 bg-surface/60 text-xs"
-                />
-              </label>
-            </section>
+          <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 text-xs sm:px-5">
+            <NodeBasicSection
+              name={name}
+              onNameChange={setName}
+              provider={provider}
+              onProviderChange={setProvider}
+              region={region}
+              onRegionChange={setRegion}
+              customRegionMode={customRegionMode}
+              onCustomRegionModeChange={setCustomRegionMode}
+              sortOrder={sortOrder}
+              onSortOrderChange={setSortOrder}
+              geoCity={geoCity}
+              onGeoCityChange={(v) => {
+                setGeoCity(v);
+                setGeoCityDirty(true);
+              }}
+              geoLat={geoLat}
+              onGeoLatChange={(v) => {
+                setGeoLat(v);
+                setGeoLatDirty(true);
+              }}
+              geoLon={geoLon}
+              onGeoLonChange={(v) => {
+                setGeoLon(v);
+                setGeoLonDirty(true);
+              }}
+              remark={remark}
+              onRemarkChange={setRemark}
+              refreshingGeo={refreshingGeo}
+              canRefreshGeo={Boolean(node?.ipv4 || node?.ipv6)}
+              onRefreshGeo={() => void handleRefreshGeo()}
+            />
 
-            <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                <Globe2 className="size-3.5 text-primary" />
-                <span>分组（按地区预设或自定义）</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {PRESET_GROUPS.map((g) => (
-                  <Button
-                    key={g}
-                    type="button"
-                    size="xs"
-                    variant={group === g ? "default" : "outline"}
-                    onClick={() => setGroup(g)}
-                    className="h-7 px-2.5 text-xs"
-                  >
-                    {g}
-                  </Button>
-                ))}
-                <Input
-                  value={group}
-                  onChange={(e) => setGroup(e.target.value)}
-                  placeholder="自定义分组"
-                  className="h-7 w-32 bg-surface/60 text-xs"
-                />
-              </div>
+            <NodeGroupTagsSection
+              group={group}
+              onGroupChange={setGroup}
+              tags={tags}
+              onToggleTag={toggleTag}
+              customTagInput={customTagInput}
+              onCustomTagInputChange={setCustomTagInput}
+              onAddCustomTags={addCustomTags}
+            />
 
-              <div className="flex items-center gap-1.5 pt-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                <Tag className="size-3.5 text-primary" />
-                <span>标签（IP 属性 / 线路 / 用途预设）</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PRESET_TAGS.map((t) => {
-                  const active = tags.includes(t);
-                  return (
-                    <Button
-                      key={t}
-                      type="button"
-                      size="xs"
-                      variant={active ? "default" : "outline"}
-                      onClick={() => toggleTag(t)}
-                      className="h-6 px-2 text-xs"
-                    >
-                      {active ? "✓ " : ""}
-                      {t}
-                    </Button>
-                  );
-                })}
-              </div>
+            <NodeTrafficSection
+              quotaGb={quotaGb}
+              onQuotaGbChange={setQuotaGb}
+              limitType={limitType}
+              onLimitTypeChange={setLimitType}
+              inUsedMb={inUsedMb}
+              onInUsedMbChange={(v) => {
+                setInUsedMb(v);
+                setInUsedDirty(true);
+              }}
+              outUsedMb={outUsedMb}
+              onOutUsedMbChange={(v) => {
+                setOutUsedMb(v);
+                setOutUsedDirty(true);
+              }}
+              resetDay={resetDay}
+              onResetDayChange={setResetDay}
+              bandwidthMbps={bandwidthMbps}
+              onBandwidthMbpsChange={setBandwidthMbps}
+              onResetUsage={() => {
+                setInUsedMb("0");
+                setOutUsedMb("0");
+                setInUsedDirty(true);
+                setOutUsedDirty(true);
+              }}
+            />
 
-              {tags.filter((t) => !PRESET_TAGS.includes(t as (typeof PRESET_TAGS)[number])).length >
-                0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">已选自定义:</span>
-                  {tags
-                    .filter((t) => !PRESET_TAGS.includes(t as (typeof PRESET_TAGS)[number]))
-                    .map((t) => (
-                      <Badge
-                        key={t}
-                        variant="secondary"
-                        className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-xs text-primary"
-                        onClick={() => toggleTag(t)}
-                      >
-                        #{t} ×
-                      </Badge>
-                    ))}
-                </div>
-              )}
+            <NodeBillingSection
+              currency={currency}
+              onCurrencyChange={setCurrency}
+              price={price}
+              onPriceChange={setPrice}
+              billingCycle={billingCycle}
+              onBillingCycleChange={setBillingCycle}
+              expiredDate={expiredDate}
+              onExpiredDateChange={setExpiredDate}
+              autoRenew={autoRenew}
+              onAutoRenewChange={setAutoRenew}
+            />
 
-              <div className="flex items-center gap-2">
-                <Input
-                  value={customTagInput}
-                  onChange={(e) => setCustomTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomTags();
-                    }
-                  }}
-                  placeholder="输入自定义标签（逗号分隔，回车添加）"
-                  className="h-8 flex-1 bg-surface/60 text-xs"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={addCustomTags}
-                  className="h-8 text-xs"
-                >
-                  <Plus className="size-3.5" />
-                  添加
-                </Button>
-              </div>
-            </section>
-
-            <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  <Network className="size-3.5 text-primary" />
-                  <span>总流量配额与分向校准</span>
-                </div>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setInUsedMb("0");
-                    setOutUsedMb("0");
-                    setInUsedDirty(true);
-                    setOutUsedDirty(true);
-                  }}
-                  className="h-6 px-2 text-xs text-muted-foreground hover:text-primary"
-                >
-                  归零重算
-                </Button>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">月流量总额 (GB, 0=不限)</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={quotaGb}
-                    onChange={(e) => setQuotaGb(e.target.value)}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">计费方式（单向/双向）</span>
-                  <Select
-                    value={limitType}
-                    onValueChange={(v) => setLimitType(v as TrafficLimitType)}
-                  >
-                    <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="sum">双向累计 (入站 + 出站)</SelectItem>
-                      <SelectItem value="up">单向仅出站 (仅上行)</SelectItem>
-                      <SelectItem value="down">单向仅入站 (仅下行)</SelectItem>
-                      <SelectItem value="max">单向取大 max(入站,出站)</SelectItem>
-                      <SelectItem value="min">单向取小 min(入站,出站)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">已用入站校准 (MB, ↓ 下行)</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={inUsedMb}
-                    onChange={(e) => {
-                      setInUsedMb(e.target.value);
-                      setInUsedDirty(true);
-                    }}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">已用出站校准 (MB, ↑ 上行)</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={outUsedMb}
-                    onChange={(e) => {
-                      setOutUsedMb(e.target.value);
-                      setOutUsedDirty(true);
-                    }}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">每月重置日 (1-31)</span>
-                  <Input
-                    type="number"
-                    min="1"
-                    max="31"
-                    value={resetDay}
-                    onChange={(e) => setResetDay(e.target.value)}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <div className="flex items-end pb-1.5 font-mono-num text-xs text-muted-foreground">
-                  {(() => {
-                    const inV = Math.max(0, Number(inUsedMb) || 0);
-                    const outV = Math.max(0, Number(outUsedMb) || 0);
-                    const eff =
-                      limitType === "up"
-                        ? outV
-                        : limitType === "down"
-                          ? inV
-                          : limitType === "max"
-                            ? Math.max(inV, outV)
-                            : limitType === "min"
-                              ? Math.min(inV, outV)
-                              : inV + outV;
-                    return (
-                      <span>
-                        合计 {Math.round((inV + outV) * 100) / 100} MB · 计费口径{" "}
-                        <strong className="text-foreground">
-                          {Math.round(eff * 100) / 100} MB
-                        </strong>
-                      </span>
-                    );
-                  })()}
-                </div>
-                <label className="space-y-1 sm:col-span-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">端口带宽 (Mbps, 0=不限)</span>
-                    {formatBandwidth(Number(bandwidthMbps)) && (
-                      <span className="font-mono-num text-[11px] text-primary">
-                        {formatBandwidth(Number(bandwidthMbps))}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={bandwidthMbps}
-                      onChange={(e) => setBandwidthMbps(e.target.value)}
-                      className="h-8 min-w-[120px] flex-1 bg-surface/60 font-mono-num text-xs"
-                    />
-                    {([
-                      [100, "100M"],
-                      [500, "500M"],
-                      [1000, "1G"],
-                      [2500, "2.5G"],
-                      [10000, "10G"],
-                    ] as const).map(([val, lbl]) => (
-                      <Button
-                        key={val}
-                        type="button"
-                        size="xs"
-                        variant={Number(bandwidthMbps) === val ? "default" : "outline"}
-                        onClick={() => setBandwidthMbps(String(val))}
-                        className="h-8 px-2 font-mono-num text-xs"
-                      >
-                        {lbl}
-                      </Button>
-                    ))}
-                  </div>
-                </label>
-              </div>
-            </section>
-
-            <section className="space-y-3 border-t border-border-subtle pt-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                <Coins className="size-3.5 text-primary" />
-                <span>费用、到期时间与自动续费</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">币种</span>
-                  <Select value={currency} onValueChange={setCurrency}>
-                    <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="CNY">CNY (¥)</SelectItem>
-                      <SelectItem value="USD">USD ($)</SelectItem>
-                      <SelectItem value="EUR">EUR (€)</SelectItem>
-                      <SelectItem value="HKD">HKD (HK$)</SelectItem>
-                      <SelectItem value="JPY">JPY (¥)</SelectItem>
-                      <SelectItem value="GBP">GBP (£)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">费用金额</span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-muted-foreground">计费周期</span>
-                  <Select value={billingCycle} onValueChange={setBillingCycle}>
-                    <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="30">月付 (30天)</SelectItem>
-                      <SelectItem value="90">季付 (90天)</SelectItem>
-                      <SelectItem value="180">半年付 (180天)</SelectItem>
-                      <SelectItem value="365">年付 (365天)</SelectItem>
-                      <SelectItem value="730">两年付 (730天)</SelectItem>
-                      <SelectItem value="1095">三年付 (1095天)</SelectItem>
-                      <SelectItem value="0">一次性 / 不计周期</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </label>
-                <label className="space-y-1">
-                  <span className="flex items-center gap-1 text-muted-foreground">
-                    <CalendarClock className="size-3" />
-                    到期日期
-                  </span>
-                  <Input
-                    type="date"
-                    value={expiredDate}
-                    onChange={(e) => setExpiredDate(e.target.value)}
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
-                  />
-                </label>
-              </div>
-
-              <div className="flex items-center justify-between rounded-md border border-border bg-surface/50 px-4 py-2.5">
-                <div className="flex items-center gap-2">
-                  <RefreshCw className="size-3.5 text-primary" />
-                  <div>
-                    <div className="font-medium text-foreground">自动续费</div>
-                    <div className="text-xs text-muted-foreground">
-                      标记该实例已开启自动续费，避免到期提醒误报
-                    </div>
-                  </div>
-                </div>
-                <Switch checked={autoRenew} onCheckedChange={setAutoRenew} />
-              </div>
-            </section>
-
-            {otherNodes.length > 0 && (
-              <section className="space-y-3 border-t border-border-subtle pt-4">
-                <details className="rounded-md border border-border bg-surface/40 p-3">
-                  <summary className="flex cursor-pointer items-center gap-1.5 font-semibold text-foreground">
-                    <ArrowLeftRight className="size-3.5 text-primary" />
-                    <span>换机迁移（从旧节点继承资产、流量账本与历史数据）</span>
-                  </summary>
-                  <div className="mt-3 space-y-3">
-                    <p className="text-xs text-muted-foreground">
-                      重装系统或更换机器后，可将旧节点的分组、标签、账单、流量配额账本及全部时序历史记录无缝迁移到当前节点。
-                    </p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <div className="sm:col-span-2">
-                        <Select value={migrateSourceId} onValueChange={setMigrateSourceId}>
-                          <SelectTrigger size="sm" className="h-8 w-full bg-card text-xs">
-                            <SelectValue placeholder="选择要继承数据的旧节点..." />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {otherNodes.map((n) => (
-                              <SelectItem key={n.id} value={n.id}>
-                                {n.name} ({n.ipv4 || n.region || "无IP"})
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!migrateSourceId || migrating}
-                        onClick={() => void handleMigrate()}
-                        className="h-8 border-warning/40 text-xs text-warning hover:bg-warning/10"
-                      >
-                        {migrating ? "迁移中..." : "执行换机迁移"}
-                      </Button>
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                      <Checkbox
-                        checked={deleteSourceAfterMigrate}
-                        onCheckedChange={(v) => setDeleteSourceAfterMigrate(Boolean(v))}
-                      />
-                      <span>迁移完成后自动删除旧节点记录</span>
-                    </label>
-                  </div>
-                </details>
-              </section>
-            )}
+            <NodeMigrateSection
+              otherNodes={otherNodes}
+              migrateSourceId={migrateSourceId}
+              onMigrateSourceIdChange={setMigrateSourceId}
+              deleteSourceAfterMigrate={deleteSourceAfterMigrate}
+              onDeleteSourceAfterMigrateChange={setDeleteSourceAfterMigrate}
+              migrating={migrating}
+              onMigrate={() => void handleMigrate()}
+            />
           </div>
 
           <DialogFooter>

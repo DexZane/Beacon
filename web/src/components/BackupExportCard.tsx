@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Clock, CloudUpload, DatabaseBackup, Download, Plus, RotateCcw, Upload } from "lucide-react";
+import { Calendar, Clock, CloudUpload, DatabaseBackup, Download, FileCode2, Plus, RotateCcw, Rss, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -70,6 +70,8 @@ export function BackupExportCard({
 }: BackupExportCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
+  const declarativeInputRef = useRef<HTMLInputElement>(null);
+  const [importingDeclarative, setImportingDeclarative] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [creatingSnap, setCreatingSnap] = useState(false);
@@ -292,6 +294,41 @@ export function BackupExportCard({
       setPreviewItems(null);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleExportDeclarative = () => {
+    window.location.href = "/api/v1/system/declarative?download=1";
+  };
+
+  const handleDeclarativeSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || importingDeclarative) return;
+    setImportingDeclarative(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch("/api/v1/system/declarative", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(parsed),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error?.message || "导入声明式配置失败");
+      }
+      const d = json.data ?? {};
+      const msg = `声明式配置已应用：站点=${d.site_updated ? "已更新" : "未变更"}，探测=${d.probes_upserted ?? 0}，告警规则=${d.rules_upserted ?? 0}`;
+      setImportStatus(msg);
+      toast.success(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "导入声明式配置失败";
+      setImportStatus(msg);
+      toast.error(msg);
+    } finally {
+      setImportingDeclarative(false);
     }
   };
 
@@ -640,6 +677,65 @@ export function BackupExportCard({
             >
               {savingRemote ? "保存中..." : "保存远程配置"}
             </Button>
+          </div>
+        </div>
+
+        {/* 声明式配置与公共订阅源 */}
+        <div className="space-y-3 rounded-lg border border-border bg-surface/50 p-3.5 text-xs">
+          <div className="flex items-center gap-2">
+            <FileCode2 className="size-3.5 text-primary" />
+            <div>
+              <div className="font-semibold text-foreground">声明式配置与订阅（GitOps / RSS / iCal）</div>
+              <div className="text-muted-foreground">
+                一键导出/应用站点、拨测任务与告警规则的声明式 JSON 配置，或订阅事件 RSS 与节点到期日历
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={handleExportDeclarative}
+            >
+              <Download className="size-3.5" />
+              <span>导出声明式配置 JSON</span>
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={importingDeclarative}
+              onClick={() => declarativeInputRef.current?.click()}
+            >
+              <Upload className="size-3.5" />
+              <span>{importingDeclarative ? "应用中..." : "导入声明式配置 JSON"}</span>
+            </Button>
+            <input
+              ref={declarativeInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => void handleDeclarativeSelected(e)}
+              className="hidden"
+            />
+            <a
+              href="/feed.xml"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+            >
+              <Rss className="size-3.5 text-primary" />
+              <span>事件 RSS (/feed.xml)</span>
+            </a>
+            <a
+              href="/api/v1/nodes/calendar.ics"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+            >
+              <Calendar className="size-3.5 text-primary" />
+              <span>节点到期 iCal (.ics)</span>
+            </a>
           </div>
         </div>
 

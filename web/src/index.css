@@ -517,6 +517,10 @@ html.dark[data-design="apple"] [data-slot="switch"][data-state="checked"] {
   background-color: #30d158 !important;
 }
 
+html[data-design="apple"] [data-slot="switch"] [data-slot="switch-thumb"] {
+  translate: none !important;
+}
+
 html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"] {
   width: 20px;
   height: 20px;
@@ -538,6 +542,7 @@ html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switc
   height: 14px;
   background-color: #ffffff !important;
   box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 240ms var(--ease-spring), width 160ms var(--ease-out);
 }
 
 html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"][data-state="unchecked"] {

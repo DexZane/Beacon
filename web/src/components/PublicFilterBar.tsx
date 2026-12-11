@@ -46,6 +46,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
         <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
           <ToggleGroup
             type="single"
+            spacing={1.5}
             value={selectedGroup}
             onValueChange={(v) => {
               if (v) onSelectGroup(v);
@@ -111,6 +112,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
       <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
         <ToggleGroup
           type="single"
+          spacing={1.5}
           value={selectedGroup}
           onValueChange={(v) => {
             if (v) onSelectGroup(v);

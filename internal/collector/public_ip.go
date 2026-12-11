@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ func lookupGeoFromEndpoints(ctx context.Context, ip string, timeout time.Duratio
 	defer cancel()
 
 	client := &http.Client{Timeout: timeout}
+	if info := queryIPInfo(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
+		return info
+	}
 	if info := queryIPWhoIs(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
 		return info
 	}
@@ -72,6 +76,69 @@ func lookupGeoFromEndpoints(ctx context.Context, ip string, timeout time.Duratio
 		return info
 	}
 	return GeoInfo{}
+}
+
+func queryIPInfo(ctx context.Context, client *http.Client, ip string) GeoInfo {
+	endpoint := "https://ipinfo.io/json"
+	if ip != "" {
+		endpoint = "https://ipinfo.io/" + ip + "/json"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return GeoInfo{}
+	}
+	req.Header.Set("User-Agent", "beacon-agent")
+	resp, err := client.Do(req)
+	if err != nil {
+		return GeoInfo{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return GeoInfo{}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if err != nil {
+		return GeoInfo{}
+	}
+	return parseIPInfoPayload(body)
+}
+
+func parseIPInfoPayload(body []byte) GeoInfo {
+	var payload struct {
+		Bogon   bool   `json:"bogon"`
+		Country string `json:"country"`
+		City    string `json:"city"`
+		Loc     string `json:"loc"`
+		Org     string `json:"org"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Bogon {
+		return GeoInfo{}
+	}
+	var res GeoInfo
+	res.CountryCode = strings.ToUpper(strings.TrimSpace(payload.Country))
+	res.City = truncateRunes(strings.TrimSpace(payload.City), 64)
+	if parts := strings.SplitN(strings.TrimSpace(payload.Loc), ",", 2); len(parts) == 2 {
+		lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		lon, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if err1 == nil && err2 == nil {
+			res.Lat = lat
+			res.Lon = lon
+		}
+	}
+	if org := strings.TrimSpace(payload.Org); org != "" {
+		fields := strings.Fields(org)
+		if len(fields) > 0 && strings.HasPrefix(strings.ToUpper(fields[0]), "AS") && len(fields[0]) > 2 {
+			if _, err := strconv.Atoi(fields[0][2:]); err == nil {
+				res.ASN = strings.ToUpper(fields[0])
+				if len(fields) > 1 {
+					res.ISP = truncateRunes(strings.Join(fields[1:], " "), 64)
+				}
+				return res
+			}
+		}
+		res.ISP = truncateRunes(org, 64)
+	}
+	return res
 }
 
 func queryIPWhoIs(ctx context.Context, client *http.Client, ip string) GeoInfo {

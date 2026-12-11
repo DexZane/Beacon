@@ -113,3 +113,28 @@ func TestIsPublicIP(t *testing.T) {
 		}
 	}
 }
+
+func TestParseIPInfoPayload(t *testing.T) {
+	raw := []byte(`{"ip":"108.165.12.26","city":"Los Angeles","region":"California","country":"US","loc":"34.0522,-118.2437","org":"AS3257 GTT Communications Inc."}`)
+	got := parseIPInfoPayload(raw)
+	if got.CountryCode != "US" {
+		t.Fatalf("CountryCode = %q, want US", got.CountryCode)
+	}
+	if got.City != "Los Angeles" {
+		t.Fatalf("City = %q, want Los Angeles", got.City)
+	}
+	if got.ASN != "AS3257" {
+		t.Fatalf("ASN = %q, want AS3257", got.ASN)
+	}
+	if got.ISP != "GTT Communications Inc." {
+		t.Fatalf("ISP = %q, want GTT Communications Inc.", got.ISP)
+	}
+	if !got.HasCoords() || got.Lat != 34.0522 || got.Lon != -118.2437 {
+		t.Fatalf("coords = (%v, %v), want (34.0522, -118.2437)", got.Lat, got.Lon)
+	}
+
+	bogon := parseIPInfoPayload([]byte(`{"ip":"10.0.0.1","bogon":true}`))
+	if bogon.CountryCode != "" || bogon.HasCoords() {
+		t.Fatalf("expected empty GeoInfo for bogon, got %+v", bogon)
+	}
+}

@@ -276,6 +276,12 @@ export function putNode(nodeId: string, patch: NodePatch): Promise<NodeItem> {
   });
 }
 
+export function refreshNodeGeo(nodeId: string): Promise<NodeItem> {
+  return apiFetch<NodeItem>(`/api/v1/nodes/${encodeURIComponent(nodeId)}/geo/refresh`, {
+    method: "POST",
+  });
+}
+
 export function upgradeNodeAgent(
   nodeId: string,
   input: { version: string; url: string; sha256?: string; signature?: string },

@@ -1212,10 +1212,37 @@ func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remote
 
 // UpdateNodeGeo updates IP-derived geolocation fields (and backfills empty/LOCAL region, ASN, ISP).
 func (s *Store) UpdateNodeGeo(nodeID, countryCode, city string, lat, lon float64, asn, isp string) error {
+	return s.updateNodeGeo(nodeID, countryCode, city, lat, lon, asn, isp, false)
+}
+
+// ForceUpdateNodeGeo overwrites IP-derived geolocation fields for a node (used by manual GeoIP refresh).
+func (s *Store) ForceUpdateNodeGeo(nodeID, countryCode, city string, lat, lon float64, asn, isp string) error {
+	return s.updateNodeGeo(nodeID, countryCode, city, lat, lon, asn, isp, true)
+}
+
+func (s *Store) updateNodeGeo(nodeID, countryCode, city string, lat, lon float64, asn, isp string, force bool) error {
 	now := time.Now().Unix()
 	hasCoords := (lat != 0 || lon != 0) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+	cc := strings.ToUpper(strings.TrimSpace(countryCode))
+	asnStr := strings.TrimSpace(asn)
+	ispStr := strings.TrimSpace(isp)
+	cityStr := strings.TrimSpace(city)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if force {
+		_, err := s.db.Exec(`
+			UPDATE nodes
+			SET region = CASE WHEN ? != '' THEN ? ELSE region END,
+			    asn = CASE WHEN ? != '' THEN ? ELSE asn END,
+			    isp = CASE WHEN ? != '' THEN ? ELSE isp END,
+			    geo_city = COALESCE(NULLIF(?, ''), geo_city),
+			    geo_lat = CASE WHEN ? = 1 THEN ? ELSE geo_lat END,
+			    geo_lon = CASE WHEN ? = 1 THEN ? ELSE geo_lon END,
+			    updated_at = ?
+			WHERE id = ?
+		`, cc, cc, asnStr, asnStr, ispStr, ispStr, cityStr, boolInt(hasCoords), lat, boolInt(hasCoords), lon, now, nodeID)
+		return err
+	}
 	_, err := s.db.Exec(`
 		UPDATE nodes
 		SET region = CASE WHEN (region = '' OR UPPER(region) = 'LOCAL') AND ? != '' THEN ? ELSE region END,
@@ -1226,11 +1253,7 @@ func (s *Store) UpdateNodeGeo(nodeID, countryCode, city string, lat, lon float64
 		    geo_lon = CASE WHEN ? = 1 THEN ? ELSE geo_lon END,
 		    updated_at = ?
 		WHERE id = ?
-	`, strings.ToUpper(strings.TrimSpace(countryCode)), strings.ToUpper(strings.TrimSpace(countryCode)),
-		strings.TrimSpace(asn), strings.TrimSpace(asn),
-		strings.TrimSpace(isp), strings.TrimSpace(isp),
-		strings.TrimSpace(city), boolInt(hasCoords), lat, boolInt(hasCoords), lon,
-		now, nodeID)
+	`, cc, cc, asnStr, asnStr, ispStr, ispStr, cityStr, boolInt(hasCoords), lat, boolInt(hasCoords), lon, now, nodeID)
 	return err
 }
 
@@ -1465,6 +1488,9 @@ type NodePatch struct {
 	Group            *string   `json:"group,omitempty"`
 	Tags             *[]string `json:"tags,omitempty"`
 	Region           *string   `json:"region,omitempty"`
+	GeoCity          *string   `json:"geo_city,omitempty"`
+	GeoLat           *float64  `json:"geo_lat,omitempty"`
+	GeoLon           *float64  `json:"geo_lon,omitempty"`
 	TrafficLimit     *int64    `json:"traffic_limit,omitempty"`
 	TrafficLimitType *string   `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int      `json:"traffic_reset_day,omitempty"`
@@ -1548,6 +1574,31 @@ func (s *Store) UpdateNode(id string, p NodePatch) (*protocol.NodeItem, bool, er
 		if _, err := tx.Exec(`UPDATE nodes SET region = ?, updated_at = ? WHERE id = ?`, reg, now, id); err != nil {
 			s.writeMu.Unlock()
 			return nil, false, err
+		}
+	}
+	if p.GeoCity != nil {
+		city := strings.TrimSpace(*p.GeoCity)
+		if _, err := tx.Exec(`UPDATE nodes SET geo_city = ?, updated_at = ? WHERE id = ?`, city, now, id); err != nil {
+			s.writeMu.Unlock()
+			return nil, false, err
+		}
+	}
+	if p.GeoLat != nil {
+		lat := *p.GeoLat
+		if lat >= -90 && lat <= 90 {
+			if _, err := tx.Exec(`UPDATE nodes SET geo_lat = ?, updated_at = ? WHERE id = ?`, lat, now, id); err != nil {
+				s.writeMu.Unlock()
+				return nil, false, err
+			}
+		}
+	}
+	if p.GeoLon != nil {
+		lon := *p.GeoLon
+		if lon >= -180 && lon <= 180 {
+			if _, err := tx.Exec(`UPDATE nodes SET geo_lon = ?, updated_at = ? WHERE id = ?`, lon, now, id); err != nil {
+				s.writeMu.Unlock()
+				return nil, false, err
+			}
 		}
 	}
 	if p.TrafficLimit != nil {

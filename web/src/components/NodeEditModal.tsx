@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { migrateNodeData } from "../api/client";
+import { migrateNodeData, refreshNodeGeo } from "../api/client";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { formatBandwidth, PRESET_GROUPS, PRESET_TAGS } from "../utils/format";
 import { OsIcon } from "./OsIcon";
@@ -64,6 +64,13 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
   const [name, setName] = useState("");
   const [region, setRegion] = useState("");
   const [customRegionMode, setCustomRegionMode] = useState(false);
+  const [geoCity, setGeoCity] = useState("");
+  const [geoLat, setGeoLat] = useState("");
+  const [geoLon, setGeoLon] = useState("");
+  const [geoCityDirty, setGeoCityDirty] = useState(false);
+  const [geoLatDirty, setGeoLatDirty] = useState(false);
+  const [geoLonDirty, setGeoLonDirty] = useState(false);
+  const [refreshingGeo, setRefreshingGeo] = useState(false);
   const [provider, setProvider] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [remark, setRemark] = useState("");
@@ -96,6 +103,12 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
     setCustomRegionMode(
       Boolean(rawRegion) && upperRegion !== "LOCAL" && !PRESET_REGION_CODES.has(upperRegion),
     );
+    setGeoCity(node.geo_city || "");
+    setGeoLat(node.geo_lat ? String(node.geo_lat) : "");
+    setGeoLon(node.geo_lon ? String(node.geo_lon) : "");
+    setGeoCityDirty(false);
+    setGeoLatDirty(false);
+    setGeoLonDirty(false);
     setProvider(node.provider || "");
     setSortOrder(String(node.sort_order ?? 0));
     setRemark(node.remark || "");
@@ -127,6 +140,34 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
     setMigrateSourceId("");
     setDeleteSourceAfterMigrate(false);
   }, [node?.id]);
+
+  const handleRefreshGeo = async () => {
+    if (!node || refreshingGeo) return;
+    setRefreshingGeo(true);
+    try {
+      const updated = await refreshNodeGeo(node.id);
+      const nextRegion = (updated.region || "").trim();
+      const upper = nextRegion.toUpperCase() === "UK" ? "GB" : nextRegion.toUpperCase();
+      setRegion(nextRegion);
+      setCustomRegionMode(
+        Boolean(nextRegion) && upper !== "LOCAL" && !PRESET_REGION_CODES.has(upper),
+      );
+      setGeoCity(updated.geo_city || "");
+      setGeoLat(updated.geo_lat ? String(updated.geo_lat) : "");
+      setGeoLon(updated.geo_lon ? String(updated.geo_lon) : "");
+      setGeoCityDirty(false);
+      setGeoLatDirty(false);
+      setGeoLonDirty(false);
+      if (onMigrated) await onMigrated();
+      toast.success(
+        `已更新定位：${updated.region || "--"}${updated.geo_city ? ` · ${updated.geo_city}` : ""}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "GeoIP 重新定位失败");
+    } finally {
+      setRefreshingGeo(false);
+    }
+  };
 
   const otherNodes = node ? allNodes.filter((n) => n.id !== node.id) : [];
 
@@ -184,9 +225,23 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
       const cycleVal = Math.max(0, Math.round(Number(billingCycle) || 0));
       const bwVal = Math.max(0, Math.round(Number(bandwidthMbps) || 0));
 
+      const latVal = geoLat.trim() === "" ? 0 : Number(geoLat);
+      const lonVal = geoLon.trim() === "" ? 0 : Number(geoLon);
+      if (geoLatDirty && (Number.isNaN(latVal) || latVal < -90 || latVal > 90)) {
+        toast.error("纬度必须在 -90 到 90 之间");
+        return;
+      }
+      if (geoLonDirty && (Number.isNaN(lonVal) || lonVal < -180 || lonVal > 180)) {
+        toast.error("经度必须在 -180 到 180 之间");
+        return;
+      }
+
       const patch: NodePatch = {
         name: name.trim(),
         region: region.trim(),
+        ...(geoCityDirty ? { geo_city: geoCity.trim() } : {}),
+        ...(geoLatDirty ? { geo_lat: latVal } : {}),
+        ...(geoLonDirty ? { geo_lon: lonVal } : {}),
         provider: provider.trim(),
         remark: remark.trim(),
         sort_order: sortVal,
@@ -338,6 +393,65 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
                     type="number"
                     value={sortOrder}
                     onChange={(e) => setSortOrder(e.target.value)}
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-muted-foreground">城市 (GeoIP)</span>
+                  <Input
+                    value={geoCity}
+                    onChange={(e) => {
+                      setGeoCity(e.target.value);
+                      setGeoCityDirty(true);
+                    }}
+                    placeholder="如: Los Angeles / Tokyo"
+                    className="h-8 bg-surface/60 text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-muted-foreground">纬度 (Lat)</span>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="-90"
+                    max="90"
+                    value={geoLat}
+                    onChange={(e) => {
+                      setGeoLat(e.target.value);
+                      setGeoLatDirty(true);
+                    }}
+                    placeholder="34.0522"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-muted-foreground">经度 (Lon)</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={refreshingGeo || (!node?.ipv4 && !node?.ipv6)}
+                      onClick={() => void handleRefreshGeo()}
+                      className="h-5 px-1.5 text-[11px] text-primary hover:bg-primary/10"
+                    >
+                      <RefreshCw className={`size-3 ${refreshingGeo ? "animate-spin" : ""}`} />
+                      {refreshingGeo ? "定位中" : "重新定位"}
+                    </Button>
+                  </div>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    value={geoLon}
+                    onChange={(e) => {
+                      setGeoLon(e.target.value);
+                      setGeoLonDirty(true);
+                    }}
+                    placeholder="-118.2437"
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </label>

@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"beacon/internal/collector"
+	"beacon/internal/protocol"
 )
 
 type geoCacheEntry struct {
@@ -130,4 +133,58 @@ func (s *Server) enrichSingleNodeGeo(ctx context.Context, nodeID, ip string) {
 	if err := s.core.UpdateNodeGeo(nodeID, info.CountryCode, info.City, info.Lat, info.Lon, info.ASN, info.ISP); err == nil {
 		s.hub.InvalidateNodesCache()
 	}
+}
+
+func (s *Server) handleRefreshNodeGeo(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.currentActor(r)
+	id := r.PathValue("id")
+	node, err := s.core.GetNode(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if node == nil {
+		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
+		return
+	}
+	targetIP := strings.TrimSpace(node.IPv4)
+	if targetIP == "" {
+		targetIP = strings.TrimSpace(node.IPv6)
+	}
+	if targetIP == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "节点缺少公网 IP，无法重新定位")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+	info := collector.LookupIPGeo(ctx, targetIP, 5*time.Second)
+	if !info.HasCoords() && info.CountryCode == "" && info.City == "" {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "GeoIP 查询失败或该 IP 为内网地址，请手动填写城市与经纬度")
+		return
+	}
+	if s.geoCache != nil {
+		s.geoCache.set(targetIP, info, 24*time.Hour)
+	}
+	if err := s.core.ForceUpdateNodeGeo(id, info.CountryCode, info.City, info.Lat, info.Lon, info.ASN, info.ISP); err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	s.hub.InvalidateNodesCache()
+	s.recordAudit(actor, "node.geo_refresh", "node", id, fmt.Sprintf("重新定位节点 %s GeoIP (%s %s)", node.Name, info.CountryCode, info.City))
+
+	if nodes, err := s.hub.SnapshotNodes(false, false, false); err == nil {
+		for i := range nodes {
+			if nodes[i].ID == id {
+				writeOK(w, http.StatusOK, nodes[i])
+				return
+			}
+		}
+	}
+	updated, err := s.core.GetNode(id)
+	if err != nil || updated == nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "读取更新后的节点失败")
+		return
+	}
+	writeOK(w, http.StatusOK, updated)
 }

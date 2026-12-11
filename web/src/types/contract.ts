@@ -270,6 +270,9 @@ export interface NodePatch {
   group?: string;
   tags?: string[];
   region?: string;
+  geo_city?: string;
+  geo_lat?: number;
+  geo_lon?: number;
   traffic_limit?: number;
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;

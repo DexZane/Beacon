@@ -60,6 +60,7 @@ type SiteSettings struct {
 	PublicViewMode         string     `json:"public_view_mode"` // minimal | spatial | <external theme id>
 	MaskIPOnPublic         bool       `json:"mask_ip_on_public"`
 	MaskBillingOnPublic    bool       `json:"mask_billing_on_public"`
+	MaskConnsOnPublic      bool       `json:"mask_conns_on_public"`
 	ReportIntervalMs       int        `json:"report_interval_ms"`
 	LogoURL                string     `json:"logo_url"`
 	PrimaryColor           string     `json:"primary_color"`

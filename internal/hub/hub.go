@@ -815,7 +815,8 @@ func (h *Hub) SyncAllAgents() {
 }
 
 // SnapshotNodes 合并 core.db 静态资产 + 内存热态 + 四态心跳状态机 + 月度周期流量账本。
-func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.NodeItem, error) {
+func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool, maskConnsOpt ...bool) ([]protocol.NodeItem, error) {
+	maskConns := len(maskConnsOpt) > 0 && maskConnsOpt[0]
 	nodes, err := h.getNodesCached()
 	if err != nil {
 		return nil, err
@@ -893,6 +894,11 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool) ([]protocol.Nod
 				n.Currency = ""
 				n.ExpiredAt = 0
 				n.AutoRenew = false
+			}
+			if maskConns {
+				n.Live.TCPConns = 0
+				n.Live.UDPConns = 0
+				n.Live.NetConns = nil
 			}
 		}
 	}
@@ -1010,28 +1016,67 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 	if !h.hasStreams(false) {
 		return
 	}
-	patches := make([]protocol.StreamNodePatch, 0, len(nodes))
-	for _, n := range nodes {
-		patches = append(patches, protocol.StreamNodePatch{
-			ID:            n.ID,
-			Status:        n.Status,
-			QuotaUsed:     n.QuotaUsed,
-			QuotaPct:      n.QuotaPct,
-			PeriodIn:      n.PeriodIn,
-			PeriodOut:     n.PeriodOut,
-			SyncedVersion: n.SyncedVersion,
-			LastSeenAt:    n.LastSeenAt,
-			Live:          n.Live,
+	site, _ := h.getSettingsCached()
+	nowTS := time.Now().Unix()
+
+	buildPayload := func(maskConns bool) ([]byte, error) {
+		patches := make([]protocol.StreamNodePatch, 0, len(nodes))
+		for _, n := range nodes {
+			live := n.Live
+			if maskConns {
+				live.TCPConns = 0
+				live.UDPConns = 0
+				live.NetConns = nil
+			}
+			patches = append(patches, protocol.StreamNodePatch{
+				ID:            n.ID,
+				Status:        n.Status,
+				QuotaUsed:     n.QuotaUsed,
+				QuotaPct:      n.QuotaPct,
+				PeriodIn:      n.PeriodIn,
+				PeriodOut:     n.PeriodOut,
+				SyncedVersion: n.SyncedVersion,
+				LastSeenAt:    n.LastSeenAt,
+				Live:          live,
+			})
+		}
+		return json.Marshal(protocol.StreamMessage{
+			Type:  "snapshot",
+			TS:    nowTS,
+			Nodes: patches,
 		})
 	}
-	msg := protocol.StreamMessage{
-		Type:  "snapshot",
-		TS:    time.Now().Unix(),
-		Nodes: patches,
+
+	if !site.MaskConnsOnPublic {
+		if raw, err := buildPayload(false); err == nil {
+			h.broadcastFiltered(raw, false)
+		}
+		return
 	}
-	raw, err := json.Marshal(msg)
-	if err == nil {
-		h.broadcastFiltered(raw, false)
+
+	authedRaw, err1 := buildPayload(false)
+	publicRaw, err2 := buildPayload(true)
+	if err1 != nil && err2 != nil {
+		return
+	}
+	h.mu.RLock()
+	clients := make([]*StreamClient, 0, len(h.streams))
+	for c := range h.streams {
+		clients = append(clients, c)
+	}
+	h.mu.RUnlock()
+	for _, c := range clients {
+		payload := publicRaw
+		if c.authed {
+			payload = authedRaw
+		}
+		if len(payload) == 0 {
+			continue
+		}
+		if err := c.sendRaw(payload); err != nil {
+			h.UnregisterStream(c)
+			_ = c.conn.Close()
+		}
 	}
 }
 

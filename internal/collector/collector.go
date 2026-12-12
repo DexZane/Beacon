@@ -301,7 +301,7 @@ func (c *Collector) snapshotNetConnsCached(now time.Time) *protocol.NetConnStat 
 	}
 	c.connsMu.Unlock()
 
-	fresh := collectNetConns()
+	fresh := collectNetConnsAdaptive()
 	c.connsMu.Lock()
 	c.cachedNetConns = fresh
 	c.lastConnsAt = now

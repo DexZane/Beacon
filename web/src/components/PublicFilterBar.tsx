@@ -1,9 +1,11 @@
 import { memo, useMemo, useState } from "react";
-import { Check, Link2, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, Link2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+export type PublicSortMode = "default" | "conns";
 
 interface PublicFilterBarProps {
   variant: "minimal" | "spatial";
@@ -14,6 +16,9 @@ interface PublicFilterBarProps {
   onSearchChange: (q: string) => void;
   totalCount: number;
   filteredCount: number;
+  sortBy?: PublicSortMode;
+  onSortChange?: (sort: PublicSortMode) => void;
+  showConnSort?: boolean;
 }
 
 export const PublicFilterBar = memo(function PublicFilterBar({
@@ -25,6 +30,9 @@ export const PublicFilterBar = memo(function PublicFilterBar({
   onSearchChange,
   totalCount,
   filteredCount,
+  sortBy = "default",
+  onSortChange,
+  showConnSort = false,
 }: PublicFilterBarProps) {
   const [copiedScope, setCopiedScope] = useState(false);
   const isSpatial = variant === "spatial";
@@ -83,25 +91,44 @@ export const PublicFilterBar = memo(function PublicFilterBar({
           )}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索节点、地区或标签..."
-            className="h-9 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
-          />
-          {searchQuery && (
-            <button
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          {showConnSort && onSortChange && (
+            <Button
               type="button"
-              onClick={() => onSearchChange("")}
-              aria-label="清空搜索"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              size="xs"
+              variant={sortBy === "conns" ? "default" : "outline"}
+              onClick={() => onSortChange(sortBy === "conns" ? "default" : "conns")}
+              title="按单机 TCP+UDP 活跃连接数降序排列"
+              className={`h-8 shrink-0 gap-1 rounded-full px-3 text-xs ${
+                sortBy === "conns"
+                  ? "spatial-mint-grad border-0 font-semibold"
+                  : "border-border bg-card/80 text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <X className="size-3.5" />
-            </button>
+              <ArrowDownWideNarrow className="size-3.5" />
+              <span>{sortBy === "conns" ? "连接数降序" : "按连接数"}</span>
+            </Button>
           )}
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="搜索节点、地区或标签..."
+              className="h-9 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange("")}
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -150,25 +177,40 @@ export const PublicFilterBar = memo(function PublicFilterBar({
         )}
       </div>
 
-      <div className="relative w-full sm:w-64">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
-        <Input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="搜索节点、地区或标签..."
-          className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-8 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
-        />
-        {searchQuery && (
-          <button
+      <div className="flex w-full items-center gap-2 sm:w-auto">
+        {showConnSort && onSortChange && (
+          <Button
             type="button"
-            onClick={() => onSearchChange("")}
-            aria-label="清空搜索"
-            className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-muted hover:text-foreground"
+            size="xs"
+            variant={sortBy === "conns" ? "default" : "outline"}
+            onClick={() => onSortChange(sortBy === "conns" ? "default" : "conns")}
+            title="按单机 TCP+UDP 活跃连接数降序排列"
+            className="h-8 shrink-0 gap-1 rounded-full px-3 text-xs"
           >
-            <X className="size-3.5" />
-          </button>
+            <ArrowDownWideNarrow className="size-3.5" />
+            <span>{sortBy === "conns" ? "连接数降序" : "按连接数"}</span>
+          </Button>
         )}
+        <div className="relative flex-1 sm:w-64 sm:flex-none">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
+          <Input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="搜索节点、地区或标签..."
+            className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-8 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange("")}
+              aria-label="清空搜索"
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-muted hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

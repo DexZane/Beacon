@@ -21,7 +21,7 @@ var extMetricKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 // IsValidMetric checks whether metric is a supported built-in metric or a valid ext:<key> custom metric.
 func IsValidMetric(metric string) bool {
 	switch metric {
-	case "offline", "cpu", "ram", "disk", "traffic_pct", "bandwidth_pct", "tcp_conns", "udp_conns", "ping_loss", "ping_ms", "expire_days", "cert_days":
+	case "offline", "cpu", "ram", "disk", "traffic_pct", "bandwidth_pct", "tcp_conns", "udp_conns", "conntrack_pct", "tcp_time_wait", "ping_loss", "ping_ms", "expire_days", "cert_days":
 		return true
 	default:
 		if strings.HasPrefix(metric, "ext:") {
@@ -242,6 +242,16 @@ func extractMetric(
 			return float64(n.Live.NetConns.UDPActive), true
 		}
 		return float64(n.Live.UDPConns), true
+	case "conntrack_pct":
+		if n.Status == "offline" || n.Live.NetConns == nil || n.Live.NetConns.ConntrackMax <= 0 {
+			return 0, false
+		}
+		return (float64(n.Live.NetConns.ConntrackUsed) / float64(n.Live.NetConns.ConntrackMax)) * 100.0, true
+	case "tcp_time_wait":
+		if n.Status == "offline" || n.Live.NetConns == nil {
+			return 0, false
+		}
+		return float64(n.Live.NetConns.TCPTimeWait), true
 	case "expire_days":
 		if n.ExpiredAt <= 0 {
 			return 0, false

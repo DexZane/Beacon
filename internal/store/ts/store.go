@@ -359,8 +359,8 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 		       MAX(net_total_out),
 		       AVG(load1),
 		       MAX(uptime),
-		       CAST(AVG(tcp_conns) AS INTEGER),
-		       CAST(AVG(udp_conns) AS INTEGER)
+		       MAX(tcp_conns),
+		       MAX(udp_conns)
 		FROM metric_points
 		WHERE ts < ?
 		GROUP BY node_id, bucket_ts
@@ -406,8 +406,8 @@ func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
 		       MAX(net_total_out),
 		       AVG(load1),
 		       MAX(uptime),
-		       CAST(AVG(tcp_conns) AS INTEGER),
-		       CAST(AVG(udp_conns) AS INTEGER)
+		       MAX(tcp_conns),
+		       MAX(udp_conns)
 		FROM metric_points_5m
 		WHERE ts < ?
 		GROUP BY node_id, bucket_ts
@@ -459,7 +459,7 @@ func (s *Store) QueryMetrics(nodeID string, memTotal, diskTotal int64, fromTS, t
 		SELECT CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
 		       AVG(cpu), AVG(ram_used), AVG(disk_used),
 		       AVG(net_in_bps), AVG(net_out_bps), AVG(load1),
-		       AVG(tcp_conns), AVG(udp_conns)
+		       MAX(tcp_conns), MAX(udp_conns)
 		FROM (
 			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
 			FROM metric_points

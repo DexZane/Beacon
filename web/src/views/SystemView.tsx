@@ -202,6 +202,24 @@ export function SystemView({
                       }}
                     />
                   </div>
+
+                  <div className="flex items-center justify-between px-4 py-3">
+                    <div>
+                      <div className="text-sm font-medium">公开看板隐藏活跃连接数</div>
+                      <div className="text-xs text-muted-foreground">
+                        对未登录访客屏蔽单机与汇总的 TCP/UDP 活跃连接数与 Conntrack 详情
+                      </div>
+                    </div>
+                    <Switch
+                      checked={Boolean(site.mask_conns_on_public)}
+                      onCheckedChange={(next) => {
+                        void handlePatchSite(
+                          { mask_conns_on_public: next },
+                          next ? "已开启公开看板连接数脱敏" : "已关闭公开看板连接数脱敏",
+                        );
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 

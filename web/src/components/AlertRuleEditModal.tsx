@@ -193,6 +193,8 @@ export function AlertRuleEditModal({
                     <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
                     <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
                     <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
+                    <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
+                    <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
                     <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>

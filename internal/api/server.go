@@ -833,7 +833,7 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
 	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -846,7 +846,7 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
 	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -1582,7 +1582,7 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 
 	_, authed := s.currentActor(r)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic)
+	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
@@ -2051,6 +2051,9 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["mask_billing_on_public"].(bool); ok {
 		cur.MaskBillingOnPublic = v
+	}
+	if v, ok := patch["mask_conns_on_public"].(bool); ok {
+		cur.MaskConnsOnPublic = v
 	}
 	if v, ok := patch["report_interval_ms"].(float64); ok && v >= 1000 && v <= 60000 {
 		cur.ReportIntervalMs = int(v)

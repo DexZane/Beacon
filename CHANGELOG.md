@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### v2.5.0 (Netns Active Connections, Netlink Collector, Conntrack Alerting & Typography)
+- **Netns-Isolated Active TCP/UDP Monitoring**: Switched per-node connection counters to active connections (`TCP ESTABLISHED` & active `UDP` sessions) scoped strictly to the VPS/NAT container's own network namespace, exposed across public status cards, admin overview/fleet rows, node detail drawers, Prometheus metrics, and on-demand `conns` diagnostics.
+- **Linux `NETLINK_SOCK_DIAG` & Adaptive Sampling Cache**: Added zero-dependency Linux `AF_NETLINK` (`NETLINK_SOCK_DIAG`) connection collector with automatic fallback to `/proc/self/net/{tcp,tcp6,udp,udp6}` and adaptive TTL throttling (`< 5000` sockets immediate, `5000-14999` 3s, `>= 15000` 5s) for high-concurrency NAT instances.
+- **Conntrack & TIME_WAIT Alerting, Peak Rollup & Public Privacy**: Added `conntrack_pct` and `tcp_time_wait` alert metrics, Conntrack `>= 80%` warning badges on node cards/rows, `MAX` peak preservation for `tcp_conns`/`udp_conns` in 5m/1h TSDB rollups, `mask_conns_on_public` public privacy toggle across REST/WS/SSE, and sort-by-active-connections in public filter bars.
+- **Typography**: Set Times New Roman (`"Times New Roman", Times`) as the primary font for English letters and numerals across both Material 3 and Apple themes while preserving CJK sans-serif fallbacks and `tabular-nums`.
+
 ### v2.4.0 (M12 — Passkey, Disaster Recovery, Digest, Backhaul Route, Batch Ops, World Map & Demo Sandbox)
 - **Passkey (WebAuthn) Passwordless Login**: Added zero-dependency pure-Go WebAuthn ceremony & ES256/RS256 assertion verification (`internal/webauthn`), SQLite credential persistence, `/api/v1/auth/passkeys*` endpoints, `PasskeySecurityCard` in `SecurityView`, and one-click Passkey sign-in in `AdminLoginView`.
 - **Backup Integrity Verification, Restore & Node Migration**: Added SQLite `PRAGMA integrity_check` validation, automatic pre-restore safety snapshot, one-click snapshot restore (`POST /api/v1/system/backups/{name}/restore`) and `.db` upload restore (`POST /api/v1/system/backup/restore`) with automatic restart polling, plus node hardware migration/merge (`POST /api/v1/nodes/{id}/migrate`) preserving metadata, billing, traffic ledger, and `ts.db` history.

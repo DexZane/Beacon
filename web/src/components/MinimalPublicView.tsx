@@ -52,7 +52,7 @@ import { BecaMascot } from "./BecaMascot";
 import { summarizeNodeGPUs } from "./NodeGpuCard";
 import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
-import { PublicFilterBar } from "./PublicFilterBar";
+import { PublicFilterBar, type PublicSortMode } from "./PublicFilterBar";
 import {
   PublicAnnouncementBanner,
   PublicUptimeBar,
@@ -81,6 +81,7 @@ interface MinimalPublicViewProps {
 interface MinimalPublicNodeCardProps {
   node: NodeItem;
   uptime?: NodeUptimeSummary;
+  maskConns?: boolean;
   idx: number;
   onSelectNode: (id: string) => void;
   t: (key: string) => string;
@@ -89,6 +90,7 @@ interface MinimalPublicNodeCardProps {
 const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   node: n,
   uptime,
+  maskConns = false,
   idx,
   onSelectNode,
   t,
@@ -209,25 +211,41 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
           </div>
 
-          {n.status !== "offline" &&
+          {!maskConns &&
+            n.status !== "offline" &&
             (n.live.net_conns != null ||
               (n.live.tcp_conns ?? 0) > 0 ||
-              (n.live.udp_conns ?? 0) > 0) && (
-              <div
-                className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]"
-                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-              >
-                <span className="inline-flex items-center gap-1 text-muted-foreground">
-                  <Cable className="size-3 shrink-0 text-primary" />
-                  <span>活跃连接</span>
-                </span>
-                <span className="inline-flex items-center gap-2 text-foreground">
-                  <span>TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong></span>
-                  <span className="text-muted-foreground">·</span>
-                  <span>UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong></span>
-                </span>
-              </div>
-            )}
+              (n.live.udp_conns ?? 0) > 0) && (() => {
+              const ctMax = n.live.net_conns?.conntrack_max ?? 0;
+              const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
+              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+              return (
+                <div
+                  className="flex items-center justify-between gap-2 rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]"
+                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                >
+                  <span className="inline-flex items-center gap-1 text-muted-foreground">
+                    <Cable className="size-3 shrink-0 text-primary" />
+                    <span>活跃连接</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-foreground">
+                    <span>TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong></span>
+                    <span className="text-muted-foreground">·</span>
+                    <span>UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong></span>
+                    {ctMax > 0 && ctPct >= 80 && (
+                      <span
+                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                        className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                          ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                        }`}
+                      >
+                        CT {ctPct}%
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })()}
 
           {/* Traffic Quota */}
           <div className="border-t border-border pt-2.5 font-mono-num text-xs">
@@ -287,6 +305,7 @@ export function MinimalPublicView({
   const { locale, toggleLocale, t } = useI18n();
   const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
+  const [sortBy, setSortBy] = useState<PublicSortMode>("default");
 
   useEffect(() => {
     let cancelled = false;
@@ -316,7 +335,7 @@ export function MinimalPublicView({
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return nodes.filter((n) => {
+    const list = nodes.filter((n) => {
       if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
       if (!q) return true;
       return (
@@ -327,7 +346,23 @@ export function MinimalPublicView({
         n.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [nodes, selectedGroup, searchQuery]);
+    if (sortBy === "conns" && !site.mask_conns_on_public) {
+      return [...list].sort((a, b) => {
+        const ca =
+          a.status === "offline"
+            ? -1
+            : (a.live.net_conns?.tcp_established ?? a.live.tcp_conns ?? 0) +
+              (a.live.net_conns?.udp_active ?? a.live.udp_conns ?? 0);
+        const cb =
+          b.status === "offline"
+            ? -1
+            : (b.live.net_conns?.tcp_established ?? b.live.tcp_conns ?? 0) +
+              (b.live.net_conns?.udp_active ?? b.live.udp_conns ?? 0);
+        return cb - ca;
+      });
+    }
+    return list;
+  }, [nodes, selectedGroup, searchQuery, sortBy, site.mask_conns_on_public]);
 
   const summary = useMemo(() => {
     let online = 0;
@@ -540,6 +575,9 @@ export function MinimalPublicView({
           onSearchChange={onSearchChange}
           totalCount={nodes.length}
           filteredCount={filteredNodes.length}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          showConnSort={!site.mask_conns_on_public}
         />
 
         {/* 3-Column Precision Node Cards */}
@@ -563,6 +601,7 @@ export function MinimalPublicView({
                 key={n.id}
                 node={n}
                 uptime={uptimeMap[n.id]}
+                maskConns={Boolean(site.mask_conns_on_public)}
                 idx={idx}
                 onSelectNode={onSelectNode}
                 t={t}

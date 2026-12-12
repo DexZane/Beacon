@@ -157,7 +157,7 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 
 	sendSnapshot := func() bool {
 		curSite, _ := s.core.GetSettings()
-		nodes, err := s.hub.SnapshotNodes(applyMask, curSite.MaskIPOnPublic, curSite.MaskBillingOnPublic)
+		nodes, err := s.hub.SnapshotNodes(applyMask, curSite.MaskIPOnPublic, curSite.MaskBillingOnPublic, curSite.MaskConnsOnPublic)
 		if err != nil {
 			return false
 		}

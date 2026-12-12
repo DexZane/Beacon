@@ -784,6 +784,12 @@ export function AlertingView({
                     } else if (m === "cert_days") {
                       setNewRuleOp("lte");
                       setNewRuleThreshold("14");
+                    } else if (m === "conntrack_pct") {
+                      setNewRuleOp("gte");
+                      setNewRuleThreshold("80");
+                    } else if (m === "tcp_time_wait") {
+                      setNewRuleOp("gte");
+                      setNewRuleThreshold("2000");
                     }
                   }}
                 >
@@ -798,6 +804,8 @@ export function AlertingView({
                     <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
                     <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
                     <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
+                    <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
+                    <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
                     <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>

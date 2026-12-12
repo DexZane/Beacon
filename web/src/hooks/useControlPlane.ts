@@ -28,6 +28,7 @@ export const DEFAULT_SITE: SiteSettings = {
   public_view_mode: "minimal",
   mask_ip_on_public: true,
   mask_billing_on_public: true,
+  mask_conns_on_public: false,
   report_interval_ms: 2000,
   logo_url: "",
   primary_color: "",

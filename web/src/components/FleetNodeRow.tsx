@@ -241,15 +241,30 @@ export const FleetNodeRow = memo(function FleetNodeRow({
           {n.status !== "offline" &&
             (n.live.net_conns != null ||
               (n.live.tcp_conns ?? 0) > 0 ||
-              (n.live.udp_conns ?? 0) > 0) && (
-              <div
-                className="truncate text-right text-[10px] text-muted-foreground"
-                title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-              >
-                TCP {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · UDP{" "}
-                {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
-              </div>
-            )}
+              (n.live.udp_conns ?? 0) > 0) && (() => {
+              const ctMax = n.live.net_conns?.conntrack_max ?? 0;
+              const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
+              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+              return (
+                <div
+                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-muted-foreground"
+                  title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                >
+                  <span>
+                    TCP {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · UDP{" "}
+                    {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
+                  </span>
+                  {ctMax > 0 && ctPct >= 80 && (
+                    <span
+                      title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                      className={`font-semibold ${ctPct >= 90 ? "text-error" : "text-warning"}`}
+                    >
+                      CT{ctPct}%
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
         </div>
       </TableCell>
       <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">

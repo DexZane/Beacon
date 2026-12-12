@@ -84,6 +84,7 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 		}
 		cur.MaskIPOnPublic = cfg.Site.MaskIPOnPublic
 		cur.MaskBillingOnPublic = cfg.Site.MaskBillingOnPublic
+		cur.MaskConnsOnPublic = cfg.Site.MaskConnsOnPublic
 		if cfg.Site.ReportIntervalMs >= 1000 && cfg.Site.ReportIntervalMs <= 60000 {
 			cur.ReportIntervalMs = cfg.Site.ReportIntervalMs
 		}

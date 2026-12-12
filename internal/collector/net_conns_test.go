@@ -1,8 +1,10 @@
 package collector
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
+	"time"
 
 	"beacon/internal/protocol"
 )
@@ -32,7 +34,7 @@ func TestParseProcNetTCPAndUDP(t *testing.T) {
 
 	udp6Sample := strings.Join([]string{
 		"  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops",
-		"   0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 33333 2 0000000000000000 0",
+		"   0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00:00000000     0        0 33333 2 0000000000000000 0",
 	}, "\n")
 
 	st := &protocol.NetConnStat{}
@@ -49,5 +51,98 @@ func TestParseProcNetTCPAndUDP(t *testing.T) {
 	}
 	if st.UDPTotal != 3 || st.UDPActive != 1 || st.UDPv4 != 1 || st.UDPv6 != 0 {
 		t.Fatalf("unexpected UDP active/total stats: %+v", st)
+	}
+}
+
+func makeNetlinkDiagFrame(family, state uint8, dport uint16, dst []byte) []byte {
+	total := nlmsgHdrLen + inetDiagMsgSz
+	buf := make([]byte, total)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(total))
+	binary.LittleEndian.PutUint16(buf[4:6], sockDiagByFam)
+	msg := buf[nlmsgHdrLen:]
+	msg[0] = family
+	msg[1] = state
+	binary.BigEndian.PutUint16(msg[6:8], dport)
+	copy(msg[24:40], dst)
+	return buf
+}
+
+func makeNetlinkDoneFrame() []byte {
+	buf := make([]byte, nlmsgHdrLen)
+	binary.LittleEndian.PutUint32(buf[0:4], nlmsgHdrLen)
+	binary.LittleEndian.PutUint16(buf[4:6], nlmsgDone)
+	return buf
+}
+
+func TestParseInetDiagMessages(t *testing.T) {
+	st := &protocol.NetConnStat{}
+
+	var tcpBuf []byte
+	tcpBuf = append(tcpBuf, makeNetlinkDiagFrame(afInet4, 0x01, 443, []byte{1, 1, 1, 1})...) // ESTABLISHED
+	tcpBuf = append(tcpBuf, makeNetlinkDiagFrame(afInet4, 0x0a, 0, nil)...)                   // LISTEN
+	tcpBuf = append(tcpBuf, makeNetlinkDiagFrame(afInet4, 0x06, 443, []byte{1, 1, 1, 1})...) // TIME_WAIT
+	tcpBuf = append(tcpBuf, makeNetlinkDiagFrame(afInet4, 0x08, 443, []byte{1, 1, 1, 1})...) // CLOSE_WAIT
+	tcpBuf = append(tcpBuf, makeNetlinkDoneFrame()...)
+
+	done, errFlag := parseInetDiagMessages(tcpBuf, ipprotoTCP, false, st)
+	if !done || errFlag {
+		t.Fatalf("expected clean done for TCP netlink parse, got done=%v err=%v", done, errFlag)
+	}
+
+	var udpBuf []byte
+	udpBuf = append(udpBuf, makeNetlinkDiagFrame(afInet4, 0x07, 0, nil)...)                    // idle local listener
+	udpBuf = append(udpBuf, makeNetlinkDiagFrame(afInet4, 0x01, 53, []byte{8, 8, 8, 8})...)   // active connected UDP
+	udpBuf = append(udpBuf, makeNetlinkDiagFrame(afInet6, 0x07, 443, []byte{0x26, 0x06})...)  // active UDPv6 with remote
+	udpBuf = append(udpBuf, makeNetlinkDoneFrame()...)
+
+	done, errFlag = parseInetDiagMessages(udpBuf[:len(udpBuf)-nlmsgHdrLen-(nlmsgHdrLen+inetDiagMsgSz)], ipprotoUDP, false, st)
+	if done || errFlag {
+		t.Fatalf("unexpected status on partial UDPv4 parse: done=%v err=%v", done, errFlag)
+	}
+	done, errFlag = parseInetDiagMessages(udpBuf[2*(nlmsgHdrLen+inetDiagMsgSz):], ipprotoUDP, true, st)
+	if !done || errFlag {
+		t.Fatalf("expected clean done on UDPv6 parse: done=%v err=%v", done, errFlag)
+	}
+
+	if st.TCPTotal != 4 || st.TCPEstablished != 1 || st.TCPv4 != 1 || st.TCPListen != 1 || st.TCPTimeWait != 1 || st.TCPCloseWait != 1 {
+		t.Fatalf("unexpected TCP netlink stats: %+v", st)
+	}
+	if st.UDPTotal != 3 || st.UDPActive != 2 || st.UDPv4 != 1 || st.UDPv6 != 1 {
+		t.Fatalf("unexpected UDP netlink stats: %+v", st)
+	}
+}
+
+func TestNetConnSamplerAdaptiveThrottle(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	calls := 0
+	current := &protocol.NetConnStat{TCPTotal: 6000, TCPEstablished: 4200, UDPTotal: 200, UDPActive: 80}
+
+	sampler := &netConnSampler{
+		nowFn: func() time.Time { return now },
+		fetchFn: func() *protocol.NetConnStat {
+			calls++
+			cp := *current
+			return &cp
+		},
+	}
+
+	r1 := sampler.Sample()
+	if calls != 1 || r1.TCPEstablished != 4200 {
+		t.Fatalf("expected first sample fetch, calls=%d r1=%+v", calls, r1)
+	}
+
+	// Within 3s TTL for >=5000 sockets: should serve cached copy without re-fetching.
+	now = now.Add(2 * time.Second)
+	current.TCPEstablished = 9999
+	r2 := sampler.Sample()
+	if calls != 1 || r2.TCPEstablished != 4200 {
+		t.Fatalf("expected cached sample within 3s TTL, calls=%d r2=%+v", calls, r2)
+	}
+
+	// After 3s TTL expires: should fetch fresh stats.
+	now = now.Add(2 * time.Second)
+	r3 := sampler.Sample()
+	if calls != 2 || r3.TCPEstablished != 9999 {
+		t.Fatalf("expected fresh sample after TTL, calls=%d r3=%+v", calls, r3)
 	}
 }

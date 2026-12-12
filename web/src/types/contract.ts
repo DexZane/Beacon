@@ -48,7 +48,9 @@ export type BuiltinAlertMetric =
   | "expire_days"
   | "cert_days"
   | "tcp_conns"
-  | "udp_conns";
+  | "udp_conns"
+  | "conntrack_pct"
+  | "tcp_time_wait";
 export type AlertMetric = BuiltinAlertMetric | `ext:${string}`;
 
 export interface SiteLink {
@@ -85,6 +87,7 @@ export interface SiteSettings {
   public_view_mode: PublicViewMode;
   mask_ip_on_public: boolean;
   mask_billing_on_public: boolean;
+  mask_conns_on_public?: boolean;
   report_interval_ms: number;
   logo_url?: string;
   primary_color?: string;

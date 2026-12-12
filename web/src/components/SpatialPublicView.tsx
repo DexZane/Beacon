@@ -54,7 +54,7 @@ import { BecaMascot } from "./BecaMascot";
 import { summarizeNodeGPUs } from "./NodeGpuCard";
 import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
-import { PublicFilterBar } from "./PublicFilterBar";
+import { PublicFilterBar, type PublicSortMode } from "./PublicFilterBar";
 import {
   PublicAnnouncementBanner,
   PublicUptimeBar,
@@ -80,6 +80,7 @@ interface SpatialPublicNodeCardProps {
   node: NodeItem;
   uptime?: NodeUptimeSummary;
   maskIp?: boolean;
+  maskConns?: boolean;
   nowMinute: number;
   idx: number;
   onSelectNode: (id: string) => void;
@@ -89,6 +90,7 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
   node,
   uptime,
   maskIp,
+  maskConns = false,
   nowMinute,
   idx,
   onSelectNode,
@@ -238,23 +240,39 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
               <Progress value={Math.min(100, node.quota_pct)} className="h-1" />
             </>
           )}
-          {node.status !== "offline" &&
+          {!maskConns &&
+            node.status !== "offline" &&
             (node.live.net_conns != null ||
               (node.live.tcp_conns ?? 0) > 0 ||
-              (node.live.udp_conns ?? 0) > 0) && (
-              <div
-                className="flex items-center justify-between text-[11px] text-muted-foreground"
-                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-              >
-                <span className="inline-flex items-center gap-1 font-sans">
-                  <Cable className="size-3 shrink-0 text-primary" />
-                  <span>活跃连接</span>
-                </span>
-                <span className="text-foreground">
-                  TCP <strong>{node.live.net_conns?.tcp_established ?? node.live.tcp_conns ?? 0}</strong> · UDP <strong>{node.live.net_conns?.udp_active ?? node.live.udp_conns ?? 0}</strong>
-                </span>
-              </div>
-            )}
+              (node.live.udp_conns ?? 0) > 0) && (() => {
+              const ctMax = node.live.net_conns?.conntrack_max ?? 0;
+              const ctUsed = node.live.net_conns?.conntrack_used ?? 0;
+              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+              return (
+                <div
+                  className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground"
+                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                >
+                  <span className="inline-flex items-center gap-1 font-sans">
+                    <Cable className="size-3 shrink-0 text-primary" />
+                    <span>活跃连接</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-foreground">
+                    <span>TCP <strong>{node.live.net_conns?.tcp_established ?? node.live.tcp_conns ?? 0}</strong> · UDP <strong>{node.live.net_conns?.udp_active ?? node.live.udp_conns ?? 0}</strong></span>
+                    {ctMax > 0 && ctPct >= 80 && (
+                      <span
+                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                        className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                          ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                        }`}
+                      >
+                        CT {ctPct}%
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })()}
           <div className="flex items-center justify-between text-muted-foreground">
             <span className="inline-flex items-center gap-2">
               <span className="inline-flex items-center gap-0.5">
@@ -295,6 +313,7 @@ export function SpatialPublicView({
   usePublicBranding(site);
   const [logoFailed, setLogoFailed] = useState(false);
   const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const [sortBy, setSortBy] = useState<PublicSortMode>("default");
 
   useEffect(() => {
     let cancelled = false;
@@ -317,7 +336,7 @@ export function SpatialPublicView({
 
   const filteredNodes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return nodes.filter((n) => {
+    const list = nodes.filter((n) => {
       if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
       if (!q) return true;
       return (
@@ -327,7 +346,23 @@ export function SpatialPublicView({
         n.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [nodes, selectedGroup, searchQuery]);
+    if (sortBy === "conns" && !site.mask_conns_on_public) {
+      return [...list].sort((a, b) => {
+        const ca =
+          a.status === "offline"
+            ? -1
+            : (a.live.net_conns?.tcp_established ?? a.live.tcp_conns ?? 0) +
+              (a.live.net_conns?.udp_active ?? a.live.udp_conns ?? 0);
+        const cb =
+          b.status === "offline"
+            ? -1
+            : (b.live.net_conns?.tcp_established ?? b.live.tcp_conns ?? 0) +
+              (b.live.net_conns?.udp_active ?? b.live.udp_conns ?? 0);
+        return cb - ca;
+      });
+    }
+    return list;
+  }, [nodes, selectedGroup, searchQuery, sortBy, site.mask_conns_on_public]);
 
   const summary = useMemo(() => {
     let online = 0;
@@ -580,6 +615,9 @@ export function SpatialPublicView({
               onSearchChange={onSearchChange}
               totalCount={nodes.length}
               filteredCount={filteredNodes.length}
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              showConnSort={!site.mask_conns_on_public}
             />
           )}
 
@@ -630,6 +668,7 @@ export function SpatialPublicView({
                   node={node}
                   uptime={uptimeMap[node.id]}
                   maskIp={site.mask_ip_on_public}
+                  maskConns={Boolean(site.mask_conns_on_public)}
                   nowMinute={nowMinute}
                   idx={idx}
                   onSelectNode={onSelectNode}

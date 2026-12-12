@@ -82,11 +82,11 @@ export function AreaChart({
     );
   }, [formatValue, unit]);
 
-  // Watch html.dark & data-design changes so Canvas colors repaint cleanly on theme switch.
+  // Watch html.dark, data-design & data-palette changes so Canvas colors repaint cleanly on theme/palette switch.
   useEffect(() => {
     const root = document.documentElement;
     const obs = new MutationObserver(() => setThemeTick((t) => t + 1));
-    obs.observe(root, { attributes: true, attributeFilter: ["class", "data-design"] });
+    obs.observe(root, { attributes: true, attributeFilter: ["class", "data-design", "data-palette"] });
     return () => obs.disconnect();
   }, []);
 
@@ -125,21 +125,20 @@ export function AreaChart({
     }
 
     const styles = getComputedStyle(host);
-    const isApple = document.documentElement.dataset.design === "apple";
-    const axisFont = isApple
-      ? '10px "SF Mono", ui-monospace, Menlo, monospace'
-      : '10px "JetBrains Mono", ui-monospace, Menlo, monospace';
-    const fgMuted = styles.getPropertyValue("--muted-fg").trim() || "#787774";
-    const gridStroke = styles.getPropertyValue("--border").trim() || "rgba(55,53,47,0.09)";
+    const axisFont = '500 11px "Times New Roman", Times, ui-monospace, Menlo, monospace';
+    const fgMuted = styles.getPropertyValue("--muted-fg").trim() || "#3b404c";
+    const gridStroke = styles.getPropertyValue("--border").trim() || "rgba(15, 23, 42, 0.16)";
     const thresholdColorDefault =
-      styles.getPropertyValue("--error").trim() || "#e03e3e";
+      styles.getPropertyValue("--error").trim() || "#be123c";
+    const chart1Fallback = styles.getPropertyValue("--chart-1").trim() || "#1e40af";
+    const chart2Fallback = styles.getPropertyValue("--chart-2").trim() || "#047857";
 
     const resolvedSeries = series.map((s, idx) => ({
       ...s,
       resolvedColor: resolveColor(
         s.color,
         host,
-        idx === 0 ? "#2383e2" : "#0f7b6c",
+        idx === 0 ? chart1Fallback : chart2Fallback,
       ),
     }));
 
@@ -159,7 +158,7 @@ export function AreaChart({
         points: {
           size: 7,
           width: 2,
-          fill: (_u, si) => resolvedSeries[si - 1]?.resolvedColor ?? "#2383e2",
+          fill: (_u, si) => resolvedSeries[si - 1]?.resolvedColor ?? chart1Fallback,
           stroke: styles.getPropertyValue("--card").trim() || "#ffffff",
         },
       },

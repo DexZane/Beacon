@@ -21,6 +21,13 @@ import {
   resolveDesignSystem,
   type DesignPreference,
 } from "./utils/browserEngine";
+import {
+  COLOR_PALETTES,
+  COLOR_PALETTE_STORAGE_KEY,
+  getColorPaletteMeta,
+  loadSavedColorPalette,
+  type ColorPaletteId,
+} from "./utils/colorPalette";
 import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
@@ -126,6 +133,7 @@ export default function App() {
     return "auto";
   });
   const resolvedDesign = resolveDesignSystem(designPref, browserInfo);
+  const [colorPalette, setColorPalette] = useState<ColorPaletteId>(loadSavedColorPalette);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem("beacon_sidebar_collapsed") === "1";
@@ -165,21 +173,20 @@ export default function App() {
   }, [designPref, resolvedDesign]);
 
   useEffect(() => {
-    const themeColor =
-      resolvedDesign === "apple"
-        ? dark
-          ? "#0b0c10"
-          : "#f5f5f7"
-        : dark
-          ? "#121316"
-          : "#faf9f6";
+    document.documentElement.dataset.palette = colorPalette;
+    window.localStorage.setItem(COLOR_PALETTE_STORAGE_KEY, colorPalette);
+  }, [colorPalette]);
+
+  useEffect(() => {
+    const paletteMeta = getColorPaletteMeta(colorPalette);
+    const themeColor = dark ? paletteMeta.themeColorDark : paletteMeta.themeColorLight;
     const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (metaTheme) metaTheme.content = themeColor;
     const metaStatus = document.querySelector<HTMLMetaElement>(
       'meta[name="apple-mobile-web-app-status-bar-style"]',
     );
     if (metaStatus) metaStatus.content = dark ? "black-translucent" : "default";
-  }, [dark, resolvedDesign]);
+  }, [dark, colorPalette]);
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -221,6 +228,17 @@ export default function App() {
       toast.success(`已切换设计风格：${label}`);
       return next;
     });
+  };
+
+  const handleSelectColorPalette = (next: ColorPaletteId) => {
+    setColorPalette(next);
+    toast.success(`已切换配色方案：${getColorPaletteMeta(next).name}`);
+  };
+
+  const cycleColorPalette = () => {
+    const idx = COLOR_PALETTES.findIndex((p) => p.id === colorPalette);
+    const next = COLOR_PALETTES[(idx + 1) % COLOR_PALETTES.length].id;
+    handleSelectColorPalette(next);
   };
 
   const navigateSurface = (next: SurfaceMode) => {
@@ -466,11 +484,13 @@ export default function App() {
             nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
+            colorPalette={colorPalette}
             dark={dark}
             onSelectDomain={setDomain}
             onSelectNode={(id) => setSelectedNodeId(id)}
             onNavigateSurface={navigateSurface}
             onCycleDesignPref={cycleDesignPref}
+            onCycleColorPalette={cycleColorPalette}
             onToggleDark={() => setDark((d) => !d)}
             onOpenCompare={() => {
               setCompareInitialIds(undefined);
@@ -505,6 +525,8 @@ export default function App() {
             resolvedDesign={resolvedDesign}
             browserLabel={browserInfo.label}
             onCycleDesignPref={cycleDesignPref}
+            colorPalette={colorPalette}
+            onSelectColorPalette={handleSelectColorPalette}
             selectedGroup={publicGroup}
             onSelectGroup={setPublicGroup}
             searchQuery={publicSearch}
@@ -541,11 +563,13 @@ export default function App() {
               nodes={cp.nodes}
               designPref={designPref}
               resolvedDesign={resolvedDesign}
+              colorPalette={colorPalette}
               dark={dark}
               onSelectDomain={setDomain}
               onSelectNode={(id) => setSelectedNodeId(id)}
               onNavigateSurface={navigateSurface}
               onCycleDesignPref={cycleDesignPref}
+              onCycleColorPalette={cycleColorPalette}
               onToggleDark={() => setDark((d) => !d)}
               onOpenCompare={() => {
                 setCompareInitialIds(undefined);
@@ -610,11 +634,13 @@ export default function App() {
             nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
+            colorPalette={colorPalette}
             dark={dark}
             onSelectDomain={setDomain}
             onSelectNode={(id) => setSelectedNodeId(id)}
             onNavigateSurface={navigateSurface}
             onCycleDesignPref={cycleDesignPref}
+            onCycleColorPalette={cycleColorPalette}
             onToggleDark={() => setDark((d) => !d)}
             onOpenCompare={() => {
               setCompareInitialIds(undefined);
@@ -642,6 +668,8 @@ export default function App() {
         resolvedDesign={resolvedDesign}
         browserLabel={browserInfo.label}
         onCycleDesignPref={cycleDesignPref}
+        colorPalette={colorPalette}
+        onSelectColorPalette={handleSelectColorPalette}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         wsConnected={cp.wsConnected}
@@ -763,6 +791,8 @@ export default function App() {
               site={cp.site}
               themes={cp.themes}
               nodes={cp.nodes}
+              colorPalette={colorPalette}
+              onSelectColorPalette={handleSelectColorPalette}
               onSiteChange={cp.setSite}
               onThemesChange={cp.setThemes}
               onImportAssets={handleImportAssets}
@@ -823,11 +853,13 @@ export default function App() {
             nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
+            colorPalette={colorPalette}
             dark={dark}
             onSelectDomain={setDomain}
             onSelectNode={(id) => setSelectedNodeId(id)}
             onNavigateSurface={navigateSurface}
             onCycleDesignPref={cycleDesignPref}
+            onCycleColorPalette={cycleColorPalette}
             onToggleDark={() => setDark((d) => !d)}
             onOpenCompare={() => {
               setCompareInitialIds(undefined);

@@ -115,16 +115,26 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
   const priceText = formatPrice(node.price, node.currency, node.billing_cycle);
   const gpu = summarizeNodeGPUs(node.live.gpus);
 
+  const showConns =
+    !maskConns &&
+    node.status !== "offline" &&
+    (node.live.net_conns != null ||
+      (node.live.tcp_conns ?? 0) > 0 ||
+      (node.live.udp_conns ?? 0) > 0);
+  const ctMax = node.live.net_conns?.conntrack_max ?? 0;
+  const ctUsed = node.live.net_conns?.conntrack_used ?? 0;
+  const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+
   return (
     <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24} className="h-full">
       <button
         type="button"
         onClick={() => onSelectNode(node.id)}
-        className="spatial-light-card group flex h-full w-full flex-col justify-between gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/35"
+        className="spatial-light-card group flex h-full w-full flex-col justify-between gap-2.5 rounded-2xl p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/35 sm:p-4"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span
                 className={`size-2 shrink-0 rounded-full ${
                   isMuted
@@ -137,18 +147,17 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
                 }`}
               />
               <RegionFlag region={node.region} size="sm" />
-              <span className="truncate text-sm font-semibold text-foreground">
+              <span className="truncate text-base font-semibold leading-tight text-foreground">
                 {node.name}
               </span>
-            </div>
-            <div className="mt-1 truncate text-xs text-muted-foreground">
-              {node.region || "默认区"} · {node.cpu_cores}核 ·{" "}
-              {formatBytes(node.mem_total)}
-              {formatBandwidth(node.bandwidth_mbps) ? ` · ${formatBandwidth(node.bandwidth_mbps)}` : ""}
-              {maskedIp ? ` · ${maskedIp}` : ""}
+              <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                {node.region || "默认区"} · {node.cpu_cores}核 · {formatBytes(node.mem_total)}
+                {formatBandwidth(node.bandwidth_mbps) ? ` · ${formatBandwidth(node.bandwidth_mbps)}` : ""}
+                {maskedIp ? ` · ${maskedIp}` : ""}
+              </span>
             </div>
             {(node.tags.length > 0 || priceText || exp.dateStr) && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono-num text-xs">
+              <div className="mt-1 flex flex-wrap items-center gap-1 font-mono-num text-[11px]">
                 {node.tags.slice(0, 3).map((t) => (
                   <span
                     key={t}
@@ -181,29 +190,78 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface/70 p-2.5 font-mono-num text-xs">
+        <div className="grid grid-cols-3 gap-3 rounded-xl bg-surface/75 px-3 py-2 font-mono-num">
           {([
-            ["CPU", node.live.cpu, Cpu, "text-primary/80"],
-            ["内存", ramPct, MemoryStick, "text-chart-4"],
-            ["磁盘", diskPct, HardDrive, "text-muted-foreground"],
-          ] as const).map(([lbl, val, MetricIcon, iconTone]) => (
+            ["CPU", node.live.cpu, Cpu, "text-metric-cpu", "cpu"],
+            ["内存", ramPct, MemoryStick, "text-metric-ram", "ram"],
+            ["磁盘", diskPct, HardDrive, "text-metric-disk", "disk"],
+          ] as const).map(([lbl, val, MetricIcon, iconTone, barVariant]) => (
             <div key={lbl} className="space-y-1">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1 font-sans">
-                  <MetricIcon className={`size-3 shrink-0 ${iconTone}`} />
+              <div className="flex items-baseline justify-between gap-1">
+                <span className={`inline-flex items-center gap-1 font-sans text-xs font-medium ${iconTone}`}>
+                  <MetricIcon className="size-3 shrink-0" />
                   <span>{lbl}</span>
                 </span>
-                <span className="text-foreground">{Math.round(val)}%</span>
+                <span className="text-base font-semibold leading-none text-foreground">
+                  {Math.round(val)}%
+                </span>
               </div>
-              <Progress value={Math.min(100, val)} className="h-1" />
+              <Progress value={Math.min(100, val)} variant={barVariant} className="h-1.5" />
             </div>
           ))}
         </div>
 
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/75 px-2.5 py-1.5 font-mono-num ${
+              showConns ? "" : "sm:col-span-2"
+            }`}
+          >
+            <span className="shrink-0 font-sans text-[11px] text-muted-foreground">实时速率</span>
+            <span className="inline-flex items-center gap-2.5 text-sm text-foreground">
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowDown className="size-3.5 text-metric-net-in" />
+                <span>{formatBytes(node.live.net_in_bps, true)}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <ArrowUp className="size-3.5 text-metric-net-out" />
+                <span>{formatBytes(node.live.net_out_bps, true)}</span>
+              </span>
+            </span>
+          </div>
+
+          {showConns && (
+            <div
+              className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/75 px-2.5 py-1.5 font-mono-num"
+              title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+            >
+              <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-metric-conns">
+                <Cable className="size-3 shrink-0" />
+                <span>活跃连接</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-sm text-foreground">
+                <span>
+                  TCP <strong>{node.live.net_conns?.tcp_established ?? node.live.tcp_conns ?? 0}</strong> · UDP <strong>{node.live.net_conns?.udp_active ?? node.live.udp_conns ?? 0}</strong>
+                </span>
+                {ctMax > 0 && ctPct >= 80 && (
+                  <span
+                    title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                    className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                      ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                    }`}
+                  >
+                    CT {ctPct}%
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+
         {gpu && (
-          <div className="flex items-center justify-between rounded-xl bg-surface/70 px-3 py-1.5 font-mono-num text-xs">
+          <div className="flex items-center justify-between rounded-xl bg-surface/75 px-3 py-1 font-mono-num text-xs">
             <span className="inline-flex items-center gap-1 text-muted-foreground">
-              <Microchip className="size-3.5 shrink-0 text-primary" />
+              <Microchip className="size-3.5 shrink-0 text-metric-ram" />
               <span>
                 GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存{" "}
                 {(gpu.usedMB / 1024).toFixed(1)}/{(gpu.totalMB / 1024).toFixed(1)}G ({gpu.vramPct}%)
@@ -215,11 +273,11 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
           </div>
         )}
 
-        <div className="space-y-1.5 rounded-xl border border-border bg-card/65 px-3 py-2 font-mono-num text-xs">
+        <div className="space-y-1.5 border-t border-border/70 pt-2 font-mono-num text-xs">
           {unlimited ? (
             <div className="flex items-center justify-between text-muted-foreground">
-              <span className="inline-flex items-center gap-1 font-sans">
-                <Network className="size-3 shrink-0 text-warning" />
+              <span className="inline-flex items-center gap-1 font-sans font-medium text-metric-traffic">
+                <Network className="size-3 shrink-0" />
                 <span>月度流量</span>
               </span>
               <span className="font-semibold text-foreground">
@@ -227,69 +285,21 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
               </span>
             </div>
           ) : (
-            <>
+            <div className="space-y-1">
               <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1 font-sans">
-                  <Network className="size-3 shrink-0 text-warning" />
+                <span className="inline-flex items-center gap-1 font-sans font-medium text-metric-traffic">
+                  <Network className="size-3 shrink-0" />
                   <span>配额 ({trafficTypeLabel(node.traffic_limit_type)})</span>
                 </span>
                 <span className="font-semibold text-foreground">
-                  {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)}
+                  {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)} ({node.quota_pct.toFixed(0)}%)
                 </span>
               </div>
-              <Progress value={Math.min(100, node.quota_pct)} className="h-1" />
-            </>
+              <Progress value={Math.min(100, node.quota_pct)} variant="traffic" className="h-1.5" />
+            </div>
           )}
-          {!maskConns &&
-            node.status !== "offline" &&
-            (node.live.net_conns != null ||
-              (node.live.tcp_conns ?? 0) > 0 ||
-              (node.live.udp_conns ?? 0) > 0) && (() => {
-              const ctMax = node.live.net_conns?.conntrack_max ?? 0;
-              const ctUsed = node.live.net_conns?.conntrack_used ?? 0;
-              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
-              return (
-                <div
-                  className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground"
-                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-                >
-                  <span className="inline-flex items-center gap-1 font-sans">
-                    <Cable className="size-3 shrink-0 text-primary" />
-                    <span>活跃连接</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-foreground">
-                    <span>TCP <strong>{node.live.net_conns?.tcp_established ?? node.live.tcp_conns ?? 0}</strong> · UDP <strong>{node.live.net_conns?.udp_active ?? node.live.udp_conns ?? 0}</strong></span>
-                    {ctMax > 0 && ctPct >= 80 && (
-                      <span
-                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
-                        className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
-                          ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
-                        }`}
-                      >
-                        CT {ctPct}%
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })()}
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="inline-flex items-center gap-2">
-              <span className="inline-flex items-center gap-0.5">
-                <ArrowDown className="size-3 text-success" />
-                <span>{formatBytes(node.live.net_in_bps, true)}</span>
-              </span>
-              <span className="inline-flex items-center gap-0.5">
-                <ArrowUp className="size-3 text-primary" />
-                <span>{formatBytes(node.live.net_out_bps, true)}</span>
-              </span>
-            </span>
-            <span className="font-sans font-medium text-primary group-hover:underline">
-              详情 →
-            </span>
-          </div>
+          <PublicUptimeBar uptime={uptime} />
         </div>
-        <PublicUptimeBar uptime={uptime} />
       </button>
     </BlurFade>
   );
@@ -398,7 +408,7 @@ export function SpatialPublicView({
     <div className="beacon-public-root spatial-light-bg relative min-h-dvh w-full overflow-x-hidden px-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 text-foreground sm:px-6 sm:pb-12 sm:pt-5">
       <PublicBackgroundLayer site={site} dark={dark} />
       {/* Top Floating Pill Bar (HAVEN Spatial Light style) */}
-      <header className="relative z-10 mx-auto mb-4 flex max-w-6xl flex-wrap items-center justify-center sm:mb-5">
+      <header className="relative z-10 mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-center sm:mb-5">
         <div className="spatial-light-glass flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 sm:w-auto sm:rounded-full sm:px-4 sm:py-1.5">
           <div className="flex items-center gap-2 pr-2">
             <div className="grid size-8 place-items-center overflow-hidden rounded-full bg-card/90 shadow-xs">
@@ -471,7 +481,7 @@ export function SpatialPublicView({
       </header>
 
       {/* Spatial Stage: Left Floating Rail + Centered Frosted Window */}
-      <div className="relative z-10 mx-auto flex max-w-6xl items-start gap-4">
+      <div className="relative z-10 mx-auto flex max-w-7xl items-start gap-4">
         <aside
           aria-label="节点分组快捷栏"
           className="spatial-light-glass sticky top-6 hidden shrink-0 flex-col items-center gap-2 rounded-full p-2 lg:flex"
@@ -509,7 +519,7 @@ export function SpatialPublicView({
         </aside>
 
         {/* Main Frosted Glass Window */}
-        <main className="spatial-light-glass min-w-0 flex-1 space-y-5 rounded-3xl p-4 sm:p-6">
+        <main className="spatial-light-glass min-w-0 flex-1 space-y-4 rounded-3xl p-4 sm:p-5">
           <PublicAnnouncementBanner site={site} />
           {/* Top Mint-Gradient Health Hero + Summary Tiles */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -661,7 +671,7 @@ export function SpatialPublicView({
               </EmptyContent>
             </Empty>
           ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
               {filteredNodes.map((node, idx) => (
                 <SpatialPublicNodeCard
                   key={node.id}

@@ -38,6 +38,21 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
+  --color-metric-cpu: var(--metric-cpu);
+  --color-metric-ram: var(--metric-ram);
+  --color-metric-disk: var(--metric-disk);
+  --color-metric-traffic: var(--metric-traffic);
+  --color-metric-conns: var(--metric-conns);
+  --color-metric-net-in: var(--metric-net-in);
+  --color-metric-net-out: var(--metric-net-out);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -54,31 +69,31 @@
 }
 
 :root {
-  /* Material Design 3 System Color Tokens (Light) */
-  --md-sys-color-primary: #0b57d0;
+  /* Default Palette: Swiss Financial Terminal (Light — Pure White / Ink Black High Contrast) */
+  --md-sys-color-primary: #0f3d91;
   --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #d3e3fd;
-  --md-sys-color-on-primary-container: #041e49;
-  --md-sys-color-secondary: #505f75;
-  --md-sys-color-secondary-container: #d1e1fb;
-  --md-sys-color-on-secondary-container: #0c1d30;
-  --md-sys-color-tertiary: #146c2e;
-  --md-sys-color-tertiary-container: #c4eed0;
-  --md-sys-color-on-tertiary-container: #072711;
-  --md-sys-color-error: #ba1a1a;
-  --md-sys-color-error-container: #ffdad6;
-  --md-sys-color-on-error-container: #410002;
+  --md-sys-color-primary-container: #dbe7ff;
+  --md-sys-color-on-primary-container: #072257;
+  --md-sys-color-secondary: #3b404c;
+  --md-sys-color-secondary-container: #e4e7ee;
+  --md-sys-color-on-secondary-container: #141821;
+  --md-sys-color-tertiary: #047857;
+  --md-sys-color-tertiary-container: #d1fae5;
+  --md-sys-color-on-tertiary-container: #064e3b;
+  --md-sys-color-error: #be123c;
+  --md-sys-color-error-container: #ffe4e6;
+  --md-sys-color-on-error-container: #4c0519;
 
-  --md-sys-color-surface: #faf9f6;
+  --md-sys-color-surface: #ffffff;
   --md-sys-color-surface-container-lowest: #ffffff;
-  --md-sys-color-surface-container-low: #f4f3f0;
-  --md-sys-color-surface-container: #efeeeb;
-  --md-sys-color-surface-container-high: #e9e8e5;
-  --md-sys-color-surface-container-highest: #e3e2df;
-  --md-sys-color-on-surface: #1b1c1a;
-  --md-sys-color-on-surface-variant: #424654;
-  --md-sys-color-outline: #737785;
-  --md-sys-color-outline-variant: #c3c6d6;
+  --md-sys-color-surface-container-low: #f4f5f7;
+  --md-sys-color-surface-container: #eceef2;
+  --md-sys-color-surface-container-high: #e2e6ed;
+  --md-sys-color-surface-container-highest: #d5dbe6;
+  --md-sys-color-on-surface: #0a0b0e;
+  --md-sys-color-on-surface-variant: #3b404c;
+  --md-sys-color-outline: #646b7a;
+  --md-sys-color-outline-variant: #c4cad6;
 
   /* Material Design 3 Shape Corner Scale */
   --md-sys-shape-corner-none: 0px;
@@ -109,128 +124,148 @@
   --muted: var(--md-sys-color-surface-container-low);
   --muted-fg: var(--md-sys-color-on-surface-variant);
   --text-secondary: var(--md-sys-color-on-surface-variant);
-  --text-muted: #737785;
-  --border: rgba(115, 119, 133, 0.22);
-  --border-subtle: rgba(115, 119, 133, 0.12);
-  --border-strong: rgba(115, 119, 133, 0.34);
-  --chrome-glass: rgba(250, 249, 246, 0.88);
+  --text-muted: #525866;
+  --border: rgba(15, 23, 42, 0.18);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.3);
+  --chrome-glass: rgba(255, 255, 255, 0.92);
 
   --primary: var(--md-sys-color-primary);
-  --primary-hover: #0842a0;
+  --primary-hover: #0a2d6e;
   --on-primary: var(--md-sys-color-on-primary);
   --brand-soft: var(--md-sys-color-primary-container);
   --accent: var(--md-sys-color-primary-container);
   --accent-fg: var(--md-sys-color-on-primary-container);
 
-  --success: #146c2e;
-  --ok-soft: #c4eed0;
-  --warning: #b25e00;
-  --warn-soft: #ffeed6;
-  --error: var(--md-sys-color-error);
-  --crit-soft: var(--md-sys-color-error-container);
+  --success: #047857;
+  --ok-soft: #d1fae5;
+  --warning: #b45309;
+  --warn-soft: #fef3c7;
+  --error: #be123c;
+  --crit-soft: #ffe4e6;
 
-  --chart-1: #0b57d0;
-  --chart-2: #146c2e;
-  --chart-3: #b25e00;
-  --chart-4: #7c4dff;
-  --chart-5: #ad1a72;
-  --chart-6: #505f75;
-  --chart-7: #ba1a1a;
-  --chart-8: #737785;
+  /* 6-Hue High-Contrast Metric Palette (Swiss Financial Terminal Light) */
+  --metric-cpu: #1e40af;
+  --metric-ram: #6d28d9;
+  --metric-disk: #b45309;
+  --metric-traffic: #be123c;
+  --metric-conns: #0e7490;
+  --metric-net-in: #047857;
+  --metric-net-out: #1d4ed8;
 
-  --shadow-card: none;
+  --chart-1: #1e40af;
+  --chart-2: #047857;
+  --chart-3: #b45309;
+  --chart-4: #6d28d9;
+  --chart-5: #be123c;
+  --chart-6: #0e7490;
+  --chart-7: #dc2626;
+  --chart-8: #475569;
+
+  --shadow-card: 0 1px 2px rgba(10, 11, 14, 0.05);
   --shadow-window:
-    0 20px 44px -12px rgba(15, 15, 15, 0.16), 0 0 0 1px var(--border);
+    0 20px 44px -12px rgba(10, 11, 14, 0.18), 0 0 0 1px var(--border);
 
-  --spatial-bg-a: #f4f6f1;
-  --spatial-bg-b: #e6efe9;
-  --spatial-glass: rgba(255, 255, 255, 0.72);
-  --spatial-glass-border: rgba(255, 255, 255, 0.82);
-  --spatial-card: rgba(255, 255, 255, 0.68);
-  --spatial-card-border: rgba(55, 53, 47, 0.08);
-  --spatial-mint-grad: linear-gradient(135deg, #e3fbb0 0%, #8ef0d6 45%, #3cc4b4 100%);
-  --spatial-mint-ink: #123c37;
-  --spatial-accent: #3cc4b4;
+  --spatial-bg-a: #f5f7fb;
+  --spatial-bg-b: #e7edf8;
+  --spatial-glass: rgba(255, 255, 255, 0.8);
+  --spatial-glass-border: rgba(15, 23, 42, 0.14);
+  --spatial-card: rgba(255, 255, 255, 0.86);
+  --spatial-card-border: rgba(15, 23, 42, 0.14);
+  --spatial-mint-grad: linear-gradient(135deg, #dbeafe 0%, #c7d2fe 48%, #99f6e4 100%);
+  --spatial-mint-ink: #0c1f4a;
+  --spatial-accent: #0f3d91;
 }
 
 html.dark {
-  /* Material Design 3 System Color Tokens (Dark) */
-  --md-sys-color-primary: #a8c7fa;
-  --md-sys-color-on-primary: #062e6f;
-  --md-sys-color-primary-container: #0842a0;
-  --md-sys-color-on-primary-container: #d3e3fd;
-  --md-sys-color-secondary: #b9c7e0;
-  --md-sys-color-secondary-container: #39485d;
-  --md-sys-color-on-secondary-container: #d5e3fd;
-  --md-sys-color-tertiary: #6dd58c;
-  --md-sys-color-tertiary-container: #0f5223;
-  --md-sys-color-on-tertiary-container: #c4eed0;
-  --md-sys-color-error: #ffb4ab;
-  --md-sys-color-error-container: #93000a;
-  --md-sys-color-on-error-container: #ffdad6;
+  /* Default Palette: Swiss Financial Terminal (Dark — Deep Ink / Crisp High Contrast) */
+  --md-sys-color-primary: #60a5fa;
+  --md-sys-color-on-primary: #06142e;
+  --md-sys-color-primary-container: #152b55;
+  --md-sys-color-on-primary-container: #dbeafe;
+  --md-sys-color-secondary: #cbd5e1;
+  --md-sys-color-secondary-container: #1e293b;
+  --md-sys-color-on-secondary-container: #e2e8f0;
+  --md-sys-color-tertiary: #34d399;
+  --md-sys-color-tertiary-container: #064e3b;
+  --md-sys-color-on-tertiary-container: #d1fae5;
+  --md-sys-color-error: #fb7185;
+  --md-sys-color-error-container: #4c0519;
+  --md-sys-color-on-error-container: #ffe4e6;
 
-  --md-sys-color-surface: #121316;
-  --md-sys-color-surface-container-lowest: #0d0e11;
-  --md-sys-color-surface-container-low: #1a1b1f;
-  --md-sys-color-surface-container: #1e2025;
-  --md-sys-color-surface-container-high: #282a30;
-  --md-sys-color-surface-container-highest: #33353c;
-  --md-sys-color-on-surface: #e3e2e6;
-  --md-sys-color-on-surface-variant: #c3c6d6;
-  --md-sys-color-outline: #8d909f;
-  --md-sys-color-outline-variant: #424654;
+  --md-sys-color-surface: #08090c;
+  --md-sys-color-surface-container-lowest: #050608;
+  --md-sys-color-surface-container-low: #111318;
+  --md-sys-color-surface-container: #171a21;
+  --md-sys-color-surface-container-high: #20242e;
+  --md-sys-color-surface-container-highest: #2b313f;
+  --md-sys-color-on-surface: #f8fafc;
+  --md-sys-color-on-surface-variant: #a8b1c2;
+  --md-sys-color-outline: #64748b;
+  --md-sys-color-outline-variant: #334155;
 
   /* Semantic Aliases */
   --bg: var(--md-sys-color-surface);
   --fg: var(--md-sys-color-on-surface);
-  --card: var(--md-sys-color-surface-container);
+  --card: var(--md-sys-color-surface-container-low);
   --popover: var(--md-sys-color-surface-container);
-  --surface: var(--md-sys-color-surface-container-low);
+  --surface: var(--md-sys-color-surface-container);
   --surface-dim: var(--md-sys-color-surface-container-high);
   --surface-container: var(--md-sys-color-surface-container-highest);
-  --muted: var(--md-sys-color-surface-container-low);
+  --muted: var(--md-sys-color-surface-container);
   --muted-fg: var(--md-sys-color-on-surface-variant);
   --text-secondary: var(--md-sys-color-on-surface-variant);
-  --text-muted: #8d909f;
-  --border: rgba(195, 198, 214, 0.16);
-  --border-subtle: rgba(195, 198, 214, 0.09);
-  --border-strong: rgba(195, 198, 214, 0.28);
-  --chrome-glass: rgba(18, 19, 22, 0.88);
+  --text-muted: #94a3b8;
+  --border: rgba(248, 250, 252, 0.16);
+  --border-subtle: rgba(248, 250, 252, 0.09);
+  --border-strong: rgba(248, 250, 252, 0.28);
+  --chrome-glass: rgba(8, 9, 12, 0.9);
 
   --primary: var(--md-sys-color-primary);
-  --primary-hover: #8ab4f8;
+  --primary-hover: #93c5fd;
   --on-primary: var(--md-sys-color-on-primary);
   --brand-soft: var(--md-sys-color-primary-container);
-  --accent: rgba(168, 199, 250, 0.16);
-  --accent-fg: #e3e2e6;
+  --accent: rgba(96, 165, 250, 0.2);
+  --accent-fg: #f8fafc;
 
-  --success: #6dd58c;
-  --ok-soft: #0f5223;
-  --warning: #ffb74d;
-  --warn-soft: #4e2b00;
-  --error: var(--md-sys-color-error);
-  --crit-soft: var(--md-sys-color-error-container);
+  --success: #34d399;
+  --ok-soft: #064e3b;
+  --warning: #fbbf24;
+  --warn-soft: #451a03;
+  --error: #fb7185;
+  --crit-soft: #4c0519;
 
-  --chart-1: #a8c7fa;
-  --chart-2: #6dd58c;
-  --chart-3: #ffb74d;
-  --chart-4: #b285d1;
-  --chart-5: #d4559d;
-  --chart-6: #b9c7e0;
-  --chart-7: #ffb4ab;
-  --chart-8: #8d909f;
+  /* 6-Hue High-Contrast Metric Palette (Swiss Financial Terminal Dark) */
+  --metric-cpu: #60a5fa;
+  --metric-ram: #a78bfa;
+  --metric-disk: #fbbf24;
+  --metric-traffic: #fb7185;
+  --metric-conns: #22d3ee;
+  --metric-net-in: #34d399;
+  --metric-net-out: #60a5fa;
+
+  --chart-1: #60a5fa;
+  --chart-2: #34d399;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+  --chart-6: #22d3ee;
+  --chart-7: #f87171;
+  --chart-8: #94a3b8;
 
   --shadow-card: none;
   --shadow-window:
-    0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border);
+    0 24px 48px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border);
 
-  --spatial-bg-a: #0c1110;
-  --spatial-bg-b: #141e1a;
-  --spatial-glass: rgba(26, 33, 30, 0.66);
-  --spatial-glass-border: rgba(255, 255, 255, 0.18);
+  --spatial-bg-a: #070a10;
+  --spatial-bg-b: #0f172a;
+  --spatial-glass: rgba(17, 20, 28, 0.78);
+  --spatial-glass-border: rgba(255, 255, 255, 0.16);
   --spatial-card: rgba(255, 255, 255, 0.06);
-  --spatial-card-border: rgba(255, 255, 255, 0.12);
-  --spatial-accent: #7ee8d0;
+  --spatial-card-border: rgba(255, 255, 255, 0.14);
+  --spatial-mint-grad: linear-gradient(135deg, #1e3a8a 0%, #312e81 52%, #0f766e 100%);
+  --spatial-mint-ink: #f8fafc;
+  --spatial-accent: #60a5fa;
 }
 
 /* Safari / WebKit: Apple macOS & iOS 26 Liquid Glass — True Apple System Blue + Spatial Refraction */
@@ -338,6 +373,400 @@ html.dark[data-design="apple"] {
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
+/* =========================================================================
+   Multi-Hue High-Contrast Color Palettes (overrides Material & Apple hues)
+   ========================================================================= */
+
+/* Palette 1: Swiss Financial Terminal */
+html[data-palette="swiss"] {
+  --md-sys-color-primary: #0f3d91;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #dbe7ff;
+  --md-sys-color-on-primary-container: #072257;
+  --bg: #ffffff;
+  --fg: #0a0b0e;
+  --card: #ffffff;
+  --surface: #f4f5f7;
+  --surface-dim: #eceef2;
+  --surface-container: #e2e6ed;
+  --muted-fg: #3b404c;
+  --text-secondary: #3b404c;
+  --text-muted: #525866;
+  --border: rgba(15, 23, 42, 0.18);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.3);
+  --primary: #0f3d91;
+  --primary-hover: #0a2d6e;
+  --on-primary: #ffffff;
+  --accent: #dbe7ff;
+  --accent-fg: #072257;
+  --success: #047857;
+  --warning: #b45309;
+  --error: #be123c;
+  --metric-cpu: #1e40af;
+  --metric-ram: #6d28d9;
+  --metric-disk: #b45309;
+  --metric-traffic: #be123c;
+  --metric-conns: #0e7490;
+  --metric-net-in: #047857;
+  --metric-net-out: #1d4ed8;
+  --chart-1: #1e40af;
+  --chart-2: #047857;
+  --chart-3: #b45309;
+  --chart-4: #6d28d9;
+  --chart-5: #be123c;
+  --chart-6: #0e7490;
+}
+
+html.dark[data-palette="swiss"] {
+  --md-sys-color-primary: #60a5fa;
+  --md-sys-color-on-primary: #06142e;
+  --md-sys-color-primary-container: #152b55;
+  --md-sys-color-on-primary-container: #dbeafe;
+  --bg: #08090c;
+  --fg: #f8fafc;
+  --card: #111318;
+  --surface: #171a21;
+  --surface-dim: #20242e;
+  --surface-container: #2b313f;
+  --muted-fg: #a8b1c2;
+  --text-secondary: #a8b1c2;
+  --text-muted: #94a3b8;
+  --border: rgba(248, 250, 252, 0.16);
+  --border-subtle: rgba(248, 250, 252, 0.09);
+  --border-strong: rgba(248, 250, 252, 0.28);
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  --on-primary: #06142e;
+  --accent: rgba(96, 165, 250, 0.2);
+  --accent-fg: #f8fafc;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --error: #fb7185;
+  --metric-cpu: #60a5fa;
+  --metric-ram: #a78bfa;
+  --metric-disk: #fbbf24;
+  --metric-traffic: #fb7185;
+  --metric-conns: #22d3ee;
+  --metric-net-in: #34d399;
+  --metric-net-out: #60a5fa;
+  --chart-1: #60a5fa;
+  --chart-2: #34d399;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+  --chart-6: #22d3ee;
+}
+
+/* Palette 2: Jewel Dashboard */
+html[data-palette="jewel"] {
+  --md-sys-color-primary: #1d4ed8;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #dbeafe;
+  --md-sys-color-on-primary-container: #1e3a8a;
+  --md-sys-color-surface: #faf9f5;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f2f0e8;
+  --md-sys-color-surface-container: #eae6dc;
+  --md-sys-color-surface-container-high: #e0dbd0;
+  --md-sys-color-surface-container-highest: #d4cec1;
+  --bg: #faf9f5;
+  --fg: #141519;
+  --card: #ffffff;
+  --surface: #f2f0e8;
+  --surface-dim: #eae6dc;
+  --surface-container: #e0dbd0;
+  --muted-fg: #444854;
+  --text-secondary: #444854;
+  --text-muted: #5f6473;
+  --border: rgba(20, 21, 25, 0.16);
+  --border-subtle: rgba(20, 21, 25, 0.09);
+  --border-strong: rgba(20, 21, 25, 0.28);
+  --chrome-glass: rgba(250, 249, 245, 0.9);
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --on-primary: #ffffff;
+  --accent: #dbeafe;
+  --accent-fg: #1e3a8a;
+  --success: #059669;
+  --warning: #d97706;
+  --error: #dc2626;
+  --metric-cpu: #2563eb;
+  --metric-ram: #7c3aed;
+  --metric-disk: #d97706;
+  --metric-traffic: #db2777;
+  --metric-conns: #0891b2;
+  --metric-net-in: #059669;
+  --metric-net-out: #2563eb;
+  --chart-1: #2563eb;
+  --chart-2: #059669;
+  --chart-3: #d97706;
+  --chart-4: #7c3aed;
+  --chart-5: #db2777;
+  --chart-6: #0891b2;
+  --spatial-bg-a: #faf8f2;
+  --spatial-bg-b: #f1ede2;
+  --spatial-mint-grad: linear-gradient(135deg, #fde68a 0%, #a7f3d0 50%, #93c5fd 100%);
+  --spatial-mint-ink: #1e293b;
+}
+
+html.dark[data-palette="jewel"] {
+  --md-sys-color-primary: #60a5fa;
+  --md-sys-color-on-primary: #0b1630;
+  --md-sys-color-primary-container: #1e3a8a;
+  --md-sys-color-on-primary-container: #dbeafe;
+  --md-sys-color-surface: #0d0e12;
+  --md-sys-color-surface-container-lowest: #08090c;
+  --md-sys-color-surface-container-low: #15171e;
+  --md-sys-color-surface-container: #1c1f28;
+  --md-sys-color-surface-container-high: #262a36;
+  --md-sys-color-surface-container-highest: #313646;
+  --bg: #0d0e12;
+  --fg: #f5f4f0;
+  --card: #15171e;
+  --surface: #1c1f28;
+  --surface-dim: #262a36;
+  --surface-container: #313646;
+  --muted-fg: #b0b5c4;
+  --text-secondary: #b0b5c4;
+  --text-muted: #9399ab;
+  --border: rgba(245, 244, 240, 0.15);
+  --border-subtle: rgba(245, 244, 240, 0.08);
+  --border-strong: rgba(245, 244, 240, 0.28);
+  --chrome-glass: rgba(13, 14, 18, 0.9);
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  --on-primary: #0b1630;
+  --accent: rgba(96, 165, 250, 0.2);
+  --accent-fg: #f5f4f0;
+  --success: #34d399;
+  --warning: #f59e0b;
+  --error: #f87171;
+  --metric-cpu: #60a5fa;
+  --metric-ram: #c084fc;
+  --metric-disk: #f59e0b;
+  --metric-traffic: #f472b6;
+  --metric-conns: #22d3ee;
+  --metric-net-in: #34d399;
+  --metric-net-out: #60a5fa;
+  --chart-1: #60a5fa;
+  --chart-2: #34d399;
+  --chart-3: #f59e0b;
+  --chart-4: #c084fc;
+  --chart-5: #f472b6;
+  --chart-6: #22d3ee;
+  --spatial-bg-a: #0d0e12;
+  --spatial-bg-b: #181a24;
+  --spatial-mint-grad: linear-gradient(135deg, #1d4ed8 0%, #7c3aed 52%, #059669 100%);
+  --spatial-mint-ink: #f8fafc;
+}
+
+/* Palette 3: Cyber Signal High-Saturation */
+html[data-palette="cyber"] {
+  --md-sys-color-primary: #2563eb;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #dbeafe;
+  --md-sys-color-on-primary-container: #172554;
+  --md-sys-color-surface: #f4f7fc;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #e9eff8;
+  --md-sys-color-surface-container: #dfe7f4;
+  --md-sys-color-surface-container-high: #d2deef;
+  --md-sys-color-surface-container-highest: #c3d2e8;
+  --bg: #f4f7fc;
+  --fg: #090d16;
+  --card: #ffffff;
+  --surface: #e9eff8;
+  --surface-dim: #dfe7f4;
+  --surface-container: #d2deef;
+  --muted-fg: #334155;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --border: rgba(15, 23, 42, 0.17);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.3);
+  --chrome-glass: rgba(244, 247, 252, 0.9);
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --on-primary: #ffffff;
+  --accent: #dbeafe;
+  --accent-fg: #172554;
+  --success: #059669;
+  --warning: #ea580c;
+  --error: #e11d48;
+  --metric-cpu: #0284c7;
+  --metric-ram: #9333ea;
+  --metric-disk: #ea580c;
+  --metric-traffic: #e11d48;
+  --metric-conns: #06b6d4;
+  --metric-net-in: #059669;
+  --metric-net-out: #2563eb;
+  --chart-1: #0284c7;
+  --chart-2: #059669;
+  --chart-3: #ea580c;
+  --chart-4: #9333ea;
+  --chart-5: #e11d48;
+  --chart-6: #06b6d4;
+  --spatial-bg-a: #eff6ff;
+  --spatial-bg-b: #e0f2fe;
+  --spatial-mint-grad: linear-gradient(135deg, #bae6fd 0%, #e9d5ff 52%, #a7f3d0 100%);
+  --spatial-mint-ink: #0f172a;
+}
+
+html.dark[data-palette="cyber"] {
+  --md-sys-color-primary: #38bdf8;
+  --md-sys-color-on-primary: #041322;
+  --md-sys-color-primary-container: #0c4a6e;
+  --md-sys-color-on-primary-container: #e0f2fe;
+  --md-sys-color-surface: #060913;
+  --md-sys-color-surface-container-lowest: #03050b;
+  --md-sys-color-surface-container-low: #0e1526;
+  --md-sys-color-surface-container: #141e35;
+  --md-sys-color-surface-container-high: #1d2a47;
+  --md-sys-color-surface-container-highest: #27375b;
+  --bg: #060913;
+  --fg: #f1f5f9;
+  --card: #0e1526;
+  --surface: #141e35;
+  --surface-dim: #1d2a47;
+  --surface-container: #27375b;
+  --muted-fg: #94a3b8;
+  --text-secondary: #94a3b8;
+  --text-muted: #7c8ea8;
+  --border: rgba(148, 163, 184, 0.22);
+  --border-subtle: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.34);
+  --chrome-glass: rgba(6, 9, 19, 0.9);
+  --primary: #38bdf8;
+  --primary-hover: #7dd3fc;
+  --on-primary: #041322;
+  --accent: rgba(56, 189, 248, 0.22);
+  --accent-fg: #f1f5f9;
+  --success: #10b981;
+  --warning: #fb923c;
+  --error: #fb7185;
+  --metric-cpu: #38bdf8;
+  --metric-ram: #c084fc;
+  --metric-disk: #fb923c;
+  --metric-traffic: #fb7185;
+  --metric-conns: #22d3ee;
+  --metric-net-in: #10b981;
+  --metric-net-out: #38bdf8;
+  --chart-1: #38bdf8;
+  --chart-2: #10b981;
+  --chart-3: #fb923c;
+  --chart-4: #c084fc;
+  --chart-5: #fb7185;
+  --chart-6: #22d3ee;
+  --spatial-bg-a: #060913;
+  --spatial-bg-b: #0d1630;
+  --spatial-mint-grad: linear-gradient(135deg, #0284c7 0%, #9333ea 52%, #059669 100%);
+  --spatial-mint-ink: #f8fafc;
+}
+
+/* Palette 4: Aurora Multi-Tone */
+html[data-palette="aurora"] {
+  --md-sys-color-primary: #0369a1;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #e0f2fe;
+  --md-sys-color-on-primary-container: #0c4a6e;
+  --md-sys-color-surface: #f6f8fb;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #edf2f8;
+  --md-sys-color-surface-container: #e2eaf3;
+  --md-sys-color-surface-container-high: #d6e1ee;
+  --md-sys-color-surface-container-highest: #c7d6e8;
+  --bg: #f6f8fb;
+  --fg: #0f172a;
+  --card: #ffffff;
+  --surface: #edf2f8;
+  --surface-dim: #e2eaf3;
+  --surface-container: #d6e1ee;
+  --muted-fg: #3f4e66;
+  --text-secondary: #3f4e66;
+  --text-muted: #596982;
+  --border: rgba(15, 23, 42, 0.16);
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.28);
+  --chrome-glass: rgba(246, 248, 251, 0.9);
+  --primary: #0369a1;
+  --primary-hover: #075985;
+  --on-primary: #ffffff;
+  --accent: #e0f2fe;
+  --accent-fg: #0c4a6e;
+  --success: #059669;
+  --warning: #ea580c;
+  --error: #e11d48;
+  --metric-cpu: #2563eb;
+  --metric-ram: #8b5cf6;
+  --metric-disk: #f97316;
+  --metric-traffic: #f43f5e;
+  --metric-conns: #0d9488;
+  --metric-net-in: #059669;
+  --metric-net-out: #0369a1;
+  --chart-1: #2563eb;
+  --chart-2: #059669;
+  --chart-3: #f97316;
+  --chart-4: #8b5cf6;
+  --chart-5: #f43f5e;
+  --chart-6: #0d9488;
+  --spatial-bg-a: #f0f9ff;
+  --spatial-bg-b: #f3e8ff;
+  --spatial-mint-grad: linear-gradient(135deg, #99f6e4 0%, #bae6fd 48%, #ddd6fe 100%);
+  --spatial-mint-ink: #0f172a;
+}
+
+html.dark[data-palette="aurora"] {
+  --md-sys-color-primary: #38bdf8;
+  --md-sys-color-on-primary: #071929;
+  --md-sys-color-primary-container: #0c4a6e;
+  --md-sys-color-on-primary-container: #e0f2fe;
+  --md-sys-color-surface: #0b1020;
+  --md-sys-color-surface-container-lowest: #070b17;
+  --md-sys-color-surface-container-low: #131b31;
+  --md-sys-color-surface-container: #1a2440;
+  --md-sys-color-surface-container-high: #233052;
+  --md-sys-color-surface-container-highest: #2e3d66;
+  --bg: #0b1020;
+  --fg: #f1f5f9;
+  --card: #131b31;
+  --surface: #1a2440;
+  --surface-dim: #233052;
+  --surface-container: #2e3d66;
+  --muted-fg: #a3b2cc;
+  --text-secondary: #a3b2cc;
+  --text-muted: #8496b5;
+  --border: rgba(163, 178, 204, 0.18);
+  --border-subtle: rgba(163, 178, 204, 0.1);
+  --border-strong: rgba(163, 178, 204, 0.3);
+  --chrome-glass: rgba(11, 16, 32, 0.9);
+  --primary: #38bdf8;
+  --primary-hover: #7dd3fc;
+  --on-primary: #071929;
+  --accent: rgba(56, 189, 248, 0.2);
+  --accent-fg: #f1f5f9;
+  --success: #34d399;
+  --warning: #fb923c;
+  --error: #fb7185;
+  --metric-cpu: #60a5fa;
+  --metric-ram: #a78bfa;
+  --metric-disk: #fb923c;
+  --metric-traffic: #fb7185;
+  --metric-conns: #2dd4bf;
+  --metric-net-in: #34d399;
+  --metric-net-out: #38bdf8;
+  --chart-1: #60a5fa;
+  --chart-2: #34d399;
+  --chart-3: #fb923c;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+  --chart-6: #2dd4bf;
+  --spatial-bg-a: #0b1020;
+  --spatial-bg-b: #191738;
+  --spatial-mint-grad: linear-gradient(135deg, #0d9488 0%, #2563eb 52%, #8b5cf6 100%);
+  --spatial-mint-ink: #f8fafc;
+}
+
 /* Spatial Ambient Mesh Backdrop (macOS / iOS 26 Liquid Glass light refraction) */
 html[data-design="apple"] body {
   background-color: var(--bg);
@@ -378,7 +807,7 @@ html[data-design="apple"] [data-slot="card"] {
 html.dark[data-design="apple"] .m3-outlined-card,
 html.dark[data-design="apple"] .apple-card,
 html.dark[data-design="apple"] [data-slot="card"] {
-  border-color: rgba(255, 255, 255, 0.09);
+  border-color: var(--border);
   box-shadow: var(--shadow-card);
 }
 
@@ -914,7 +1343,7 @@ html.dark:not([data-design="apple"]) .m3-outlined-card,
 html.dark:not([data-design="apple"]) .apple-card,
 html.dark:not([data-design="apple"]) [data-slot="card"] {
   background: var(--md-sys-color-surface-container-low);
-  border-color: rgba(195, 198, 214, 0.14);
+  border-color: var(--border);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
@@ -923,7 +1352,7 @@ html.dark:not([data-design="apple"]) [data-slot="popover-content"],
 html.dark:not([data-design="apple"]) [data-slot="select-content"],
 html.dark:not([data-design="apple"]) [data-slot="dropdown-menu-content"] {
   background: var(--md-sys-color-surface-container-high);
-  border-color: rgba(195, 198, 214, 0.18);
+  border-color: var(--border-strong);
   box-shadow:
     0 16px 36px -12px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);

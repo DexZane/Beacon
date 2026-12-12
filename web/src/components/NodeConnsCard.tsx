@@ -30,38 +30,38 @@ const TCP_STATES: Array<{
   {
     key: "tcp_established",
     label: "ESTABLISHED",
-    barCls: "bg-emerald-500",
-    dotCls: "bg-emerald-500",
+    barCls: "bg-success",
+    dotCls: "bg-success",
   },
   {
     key: "tcp_time_wait",
     label: "TIME_WAIT",
-    barCls: "bg-amber-500",
-    dotCls: "bg-amber-500",
+    barCls: "bg-warning",
+    dotCls: "bg-warning",
   },
   {
     key: "tcp_listen",
     label: "LISTEN",
-    barCls: "bg-sky-500",
-    dotCls: "bg-sky-500",
+    barCls: "bg-metric-cpu",
+    dotCls: "bg-metric-cpu",
   },
   {
     key: "tcp_close_wait",
     label: "CLOSE_WAIT",
-    barCls: "bg-rose-500",
-    dotCls: "bg-rose-500",
+    barCls: "bg-error",
+    dotCls: "bg-error",
   },
   {
     key: "tcp_syn",
     label: "SYN",
-    barCls: "bg-violet-500",
-    dotCls: "bg-violet-500",
+    barCls: "bg-metric-ram",
+    dotCls: "bg-metric-ram",
   },
   {
     key: "tcp_other",
     label: "OTHER",
-    barCls: "bg-slate-400",
-    dotCls: "bg-slate-400",
+    barCls: "bg-muted-foreground/50",
+    dotCls: "bg-muted-foreground/50",
   },
 ];
 
@@ -102,7 +102,7 @@ export function NodeConnsCard({
       <CardContent className="space-y-3 px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Cable className="size-4 text-primary" />
+            <Cable className="size-4 text-metric-conns" />
             <h3 className="text-sm font-bold">TCP / UDP 活跃连接</h3>
             <Badge
               variant="secondary"
@@ -178,7 +178,7 @@ export function NodeConnsCard({
             ) : (
               <>
                 <div className="text-[11px] text-muted-foreground">活跃 / 监听</div>
-                <div className="mt-0.5 font-mono-num text-lg font-bold text-emerald-500">
+                <div className="mt-0.5 font-mono-num text-lg font-bold text-success">
                   {(stats?.tcp_established ?? 0).toLocaleString()}
                   <span className="ml-1.5 text-xs font-normal text-muted-foreground">
                     / {(stats?.tcp_listen ?? 0).toLocaleString()} LISTEN

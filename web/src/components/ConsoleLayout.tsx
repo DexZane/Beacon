@@ -65,9 +65,11 @@ import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client
 import { useI18n } from "../i18n";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
+import type { ColorPaletteId } from "../utils/colorPalette";
 import { copyToClipboard } from "../utils/clipboard";
 import { isAgentOutdated } from "../utils/format";
 import { BeaconLogo } from "./BeaconLogo";
+import { PaletteSwitcher } from "./PaletteSwitcher";
 
 export type Domain = "overview" | "fleet" | "probes" | "alerting" | "enroll" | "security" | "audit" | "system";
 export type SurfaceMode = "console" | "public";
@@ -82,6 +84,8 @@ interface ConsoleLayoutProps {
   resolvedDesign?: DesignSystem;
   browserLabel?: string;
   onCycleDesignPref?: () => void;
+  colorPalette?: ColorPaletteId;
+  onSelectColorPalette?: (next: ColorPaletteId) => void;
   dark: boolean;
   onToggleDark: () => void;
   wsConnected: boolean;
@@ -134,6 +138,8 @@ export function ConsoleLayout({
   resolvedDesign = "material",
   browserLabel = "",
   onCycleDesignPref,
+  colorPalette = "swiss",
+  onSelectColorPalette,
   dark,
   onToggleDark,
   wsConnected,
@@ -648,6 +654,14 @@ export function ConsoleLayout({
                 {wsConnected ? "实时连接" : "重连中"}
               </span>
             </div>
+
+            {/* One-Click Color Palette Switcher */}
+            {onSelectColorPalette && (
+              <PaletteSwitcher
+                palette={colorPalette}
+                onSelectPalette={onSelectColorPalette}
+              />
+            )}
 
             {/* Consolidated Display & Preferences Menu */}
             <DropdownMenu>

@@ -40,6 +40,7 @@ import type {
   ThemeInfo,
 } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
+import type { ColorPaletteId } from "../utils/colorPalette";
 import {
   formatBandwidth,
   formatBytes,
@@ -50,6 +51,7 @@ import {
 import { BeaconLogo } from "./BeaconLogo";
 import { BecaMascot } from "./BecaMascot";
 import { summarizeNodeGPUs } from "./NodeGpuCard";
+import { PaletteSwitcher } from "./PaletteSwitcher";
 import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
 import { PublicFilterBar, type PublicSortMode } from "./PublicFilterBar";
@@ -68,6 +70,8 @@ interface MinimalPublicViewProps {
   resolvedDesign?: DesignSystem;
   browserLabel?: string;
   onCycleDesignPref?: () => void;
+  colorPalette?: ColorPaletteId;
+  onSelectColorPalette?: (next: ColorPaletteId) => void;
   selectedGroup: string;
   onSelectGroup: (group: string) => void;
   searchQuery: string;
@@ -120,75 +124,145 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
           ? t("public.status.muted")
           : t("public.status.offline");
 
+  const showConns =
+    !maskConns &&
+    n.status !== "offline" &&
+    (n.live.net_conns != null ||
+      (n.live.tcp_conns ?? 0) > 0 ||
+      (n.live.udp_conns ?? 0) > 0);
+  const ctMax = n.live.net_conns?.conntrack_max ?? 0;
+  const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
+  const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+
   return (
     <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24}>
       <Card
         onClick={() => onSelectNode(n.id)}
         className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
       >
-        <CardContent className="space-y-3.5 p-4">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <RegionFlag region={n.region} size="sm" />
-                <span className="truncate text-sm font-semibold text-foreground">
-                  {n.name}
-                </span>
-              </div>
-              <div className="mt-0.5 truncate text-xs text-muted-foreground">
+        <CardContent className="space-y-2.5 p-3.5 sm:p-4">
+          {/* Compact Editorial Header */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <RegionFlag region={n.region} size="sm" />
+              <span className="truncate text-base font-semibold leading-tight text-foreground">
+                {n.name}
+              </span>
+              <Badge
+                variant="outline"
+                className="shrink-0 gap-1 whitespace-nowrap rounded-full border-border bg-surface/70 px-2 py-0 text-[11px] font-medium"
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${statusColor}`} />
+                <span>{statusLabel}</span>
+              </Badge>
+              <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                 {n.region || "未知地域"}
                 {n.group ? ` · ${n.group}` : ""}
                 {formatBandwidth(n.bandwidth_mbps) ? ` · ${formatBandwidth(n.bandwidth_mbps)}` : ""}
                 {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
-              </div>
+              </span>
             </div>
-            <Badge
-              variant="outline"
-              className="shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-surface/70 px-2.5 py-0.5 text-xs font-medium"
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${statusColor}`} />
-              <span>{statusLabel}</span>
-            </Badge>
+            <span className="shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground">
+              {t("public.uptime")} {formatUptime(n.live.uptime)}
+            </span>
           </div>
 
-          {/* CPU / RAM / Disk Precision Inset Strip */}
-          <div className="grid grid-cols-3 gap-2 rounded-md bg-surface/70 p-2.5 font-mono-num text-xs">
+          {/* CPU / RAM / Disk Large Editorial Metrics */}
+          <div className="grid grid-cols-3 gap-3 pt-0.5 font-mono-num">
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Cpu className="size-3 shrink-0 text-primary/80" />
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-cpu">
+                  <Cpu className="size-3 shrink-0" />
                   <span>{t("public.cpu")}</span>
                 </span>
-                <span className="text-foreground">{n.live.cpu.toFixed(0)}%</span>
+                <span className="text-base font-semibold leading-none text-foreground">
+                  {n.live.cpu.toFixed(0)}%
+                </span>
               </div>
-              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
+              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5" />
             </div>
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <MemoryStick className="size-3 shrink-0 text-chart-4" />
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-ram">
+                  <MemoryStick className="size-3 shrink-0" />
                   <span>{t("public.ram")}</span>
                 </span>
-                <span className="text-foreground">{ramPct.toFixed(0)}%</span>
+                <span className="text-base font-semibold leading-none text-foreground">
+                  {ramPct.toFixed(0)}%
+                </span>
               </div>
-              <Progress value={ramPct} variant="ram" className="h-1" />
+              <Progress value={ramPct} variant="ram" className="h-1.5" />
             </div>
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <HardDrive className="size-3 shrink-0 text-warning" />
+              <div className="flex items-baseline justify-between gap-1">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-disk">
+                  <HardDrive className="size-3 shrink-0" />
                   <span>{t("public.disk")}</span>
                 </span>
-                <span className="text-foreground">{diskPct.toFixed(0)}%</span>
+                <span className="text-base font-semibold leading-none text-foreground">
+                  {diskPct.toFixed(0)}%
+                </span>
               </div>
-              <Progress value={diskPct} variant="disk" className="h-1" />
+              <Progress value={diskPct} variant="disk" className="h-1.5" />
             </div>
+          </div>
+
+          {/* Side-by-Side Network Speed & Active Connections */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div
+              className={`flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface/75 px-2.5 py-1.5 font-mono-num ${
+                showConns ? "" : "sm:col-span-2"
+              }`}
+            >
+              <span className="shrink-0 text-[11px] text-muted-foreground">实时速率</span>
+              <span className="inline-flex items-center gap-2.5 text-sm text-foreground">
+                <span className="inline-flex items-center gap-0.5">
+                  <ArrowDown className="size-3.5 text-metric-net-in" />
+                  <span>{formatBytes(n.live.net_in_bps, true)}</span>
+                </span>
+                <span className="inline-flex items-center gap-0.5">
+                  <ArrowUp className="size-3.5 text-metric-net-out" />
+                  <span>{formatBytes(n.live.net_out_bps, true)}</span>
+                </span>
+              </span>
+            </div>
+
+            {showConns && (
+              <div
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface/75 px-2.5 py-1.5 font-mono-num"
+                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-metric-conns">
+                  <Cable className="size-3 shrink-0" />
+                  <span>活跃连接</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-sm text-foreground">
+                  <span>
+                    TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong>
+                  </span>
+                  <span className="text-muted-foreground">·</span>
+                  <span>
+                    UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong>
+                  </span>
+                  {ctMax > 0 && ctPct >= 80 && (
+                    <span
+                      title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                      className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                        ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                      }`}
+                    >
+                      CT {ctPct}%
+                    </span>
+                  )}
+                </span>
+              </div>
+            )}
           </div>
 
           {gpu && (
-            <div className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]">
+            <div className="flex items-center justify-between rounded-lg bg-surface/75 px-2.5 py-1 font-mono-num text-xs">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <Microchip className="size-3 shrink-0 text-primary" />
+                <Microchip className="size-3 shrink-0 text-metric-ram" />
                 <span>GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%</span>
               </span>
               <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
@@ -197,62 +271,12 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </div>
           )}
 
-          <div className="flex items-center justify-between font-mono-num text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-2">
-              <span className="inline-flex items-center gap-0.5">
-                <ArrowDown className="size-3 text-success" />
-                <span>{formatBytes(n.live.net_in_bps, true)}</span>
-              </span>
-              <span className="inline-flex items-center gap-0.5">
-                <ArrowUp className="size-3 text-primary" />
-                <span>{formatBytes(n.live.net_out_bps, true)}</span>
-              </span>
-            </span>
-            <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
-          </div>
-
-          {!maskConns &&
-            n.status !== "offline" &&
-            (n.live.net_conns != null ||
-              (n.live.tcp_conns ?? 0) > 0 ||
-              (n.live.udp_conns ?? 0) > 0) && (() => {
-              const ctMax = n.live.net_conns?.conntrack_max ?? 0;
-              const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
-              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
-              return (
-                <div
-                  className="flex items-center justify-between gap-2 rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]"
-                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-                >
-                  <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    <Cable className="size-3 shrink-0 text-primary" />
-                    <span>活跃连接</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-foreground">
-                    <span>TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong></span>
-                    <span className="text-muted-foreground">·</span>
-                    <span>UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong></span>
-                    {ctMax > 0 && ctPct >= 80 && (
-                      <span
-                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
-                        className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
-                          ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
-                        }`}
-                      >
-                        CT {ctPct}%
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })()}
-
-          {/* Traffic Quota */}
-          <div className="border-t border-border pt-2.5 font-mono-num text-xs">
+          {/* Traffic Quota & 30-Day Uptime */}
+          <div className="space-y-1.5 border-t border-border/70 pt-2 font-mono-num text-xs">
             {unlimited ? (
               <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Network className="size-3 text-warning" />
+                <span className="inline-flex items-center gap-1 font-medium text-metric-traffic">
+                  <Network className="size-3" />
                   <span>{t("public.monthlyTraffic")}</span>
                 </span>
                 <span className="text-foreground">
@@ -260,10 +284,10 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                 </span>
               </div>
             ) : (
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="inline-flex items-center gap-1">
-                    <Network className="size-3 text-warning" />
+                  <span className="inline-flex items-center gap-1 font-medium text-metric-traffic">
+                    <Network className="size-3" />
                     <span>
                       {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
                     </span>
@@ -273,11 +297,11 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                     {n.quota_pct.toFixed(0)}%)
                   </span>
                 </div>
-                <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1" />
+                <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1.5" />
               </div>
             )}
+            <PublicUptimeBar uptime={uptime} />
           </div>
-          <PublicUptimeBar uptime={uptime} />
         </CardContent>
       </Card>
     </BlurFade>
@@ -293,6 +317,8 @@ export function MinimalPublicView({
   resolvedDesign = "material",
   browserLabel = "",
   onCycleDesignPref,
+  colorPalette = "swiss",
+  onSelectColorPalette,
   selectedGroup,
   onSelectGroup,
   searchQuery,
@@ -404,7 +430,7 @@ export function MinimalPublicView({
       <header
         className={
           isApple
-            ? "sticky top-3 z-30 mx-auto max-w-6xl px-3 pt-3 sm:px-6"
+            ? "sticky top-3 z-30 mx-auto max-w-7xl px-3 pt-3 sm:px-6"
             : "apple-glass sticky top-0 z-30 border-b border-border"
         }
       >
@@ -412,7 +438,7 @@ export function MinimalPublicView({
           className={
             isApple
               ? "apple-glass flex h-14 items-center justify-between gap-2 rounded-full border border-white/65 px-3.5 dark:border-white/15 sm:gap-4 sm:px-5"
-              : "mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6"
+              : "mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6"
           }
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -433,6 +459,12 @@ export function MinimalPublicView({
           </div>
 
           <div className="flex items-center gap-2">
+            {onSelectColorPalette && (
+              <PaletteSwitcher
+                palette={colorPalette}
+                onSelectPalette={onSelectColorPalette}
+              />
+            )}
             {onCycleDesignPref && (
               <Button
                 type="button"
@@ -490,7 +522,7 @@ export function MinimalPublicView({
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+      <main className="relative z-10 mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
         <PublicAnnouncementBanner site={site} />
         {activeIncidents.length > 0 && (
           <section className="space-y-2">
@@ -595,7 +627,7 @@ export function MinimalPublicView({
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
             {filteredNodes.map((n, idx) => (
               <MinimalPublicNodeCard
                 key={n.id}
@@ -655,7 +687,7 @@ export function MinimalPublicView({
         </section>
       </main>
 
-      <footer className="relative z-10 mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
+      <footer className="relative z-10 mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
         <span className="font-mono-num">
           © {site.site_name || "Beacon Status"} ·{" "}
           {summary.latestSeen > 0

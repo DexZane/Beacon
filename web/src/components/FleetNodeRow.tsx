@@ -194,8 +194,8 @@ export const FleetNodeRow = memo(function FleetNodeRow({
       <TableCell className="w-[156px] min-w-[156px]">
         <div className="w-36 space-y-1 font-mono-num text-xs tabular-nums">
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
-              <Cpu className="size-3 shrink-0 text-primary/80" />
+            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-metric-cpu">
+              <Cpu className="size-3 shrink-0" />
               <span>CPU</span>
             </span>
             <Progress
@@ -206,8 +206,8 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-muted-foreground">
-              <MemoryStick className="size-3 shrink-0 text-chart-4" />
+            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-metric-ram">
+              <MemoryStick className="size-3 shrink-0" />
               <span>MEM</span>
             </span>
             <Progress
@@ -221,12 +221,12 @@ export const FleetNodeRow = memo(function FleetNodeRow({
       </TableCell>
       <TableCell className="w-[128px] min-w-[128px] max-w-[128px] text-right font-mono-num text-xs">
         <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
-          <div className="flex items-center justify-between gap-1.5 text-primary">
-            <ArrowUp className="size-3 shrink-0 opacity-85" />
+          <div className="flex items-center justify-between gap-1.5 text-metric-net-out">
+            <ArrowUp className="size-3 shrink-0 opacity-90" />
             <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
           </div>
-          <div className="flex items-center justify-between gap-1.5 text-success">
-            <ArrowDown className="size-3 shrink-0 opacity-85" />
+          <div className="flex items-center justify-between gap-1.5 text-metric-net-in">
+            <ArrowDown className="size-3 shrink-0 opacity-90" />
             <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
           {(() => {
@@ -247,7 +247,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
               return (
                 <div
-                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-muted-foreground"
+                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-metric-conns"
                   title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
                 >
                   <span>

@@ -405,7 +405,7 @@ export function OverviewView({
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
               <span className="truncate">{t("overview.kpi.load")}</span>
-              <Cpu className="h-3.5 w-3.5 shrink-0 text-primary sm:h-4 sm:w-4" />
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-metric-cpu sm:h-4 sm:w-4" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-1 sm:mt-2">
               <span className="inline-flex items-baseline font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
@@ -428,7 +428,7 @@ export function OverviewView({
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
               <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                <ArrowUpDown className="size-3.5 shrink-0 text-success" />
+                <ArrowUpDown className="size-3.5 shrink-0 text-metric-net-in" />
                 <span className="truncate">{t("overview.kpi.throughput")}</span>
               </span>
               <span className="whitespace-nowrap font-mono-num text-[11px] text-muted-foreground sm:text-xs">
@@ -437,13 +437,13 @@ export function OverviewView({
             </div>
             <div className="mt-1.5 space-y-1 font-mono-num sm:mt-2">
               <div className="flex items-center justify-between gap-1 sm:gap-2">
-                <ArrowDown className="size-3.5 shrink-0 text-success" />
+                <ArrowDown className="size-3.5 shrink-0 text-metric-net-in" />
                 <span className="truncate text-sm font-semibold text-foreground sm:text-lg">
                   {formatBytes(metrics.totalInBps, true)}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-1 sm:gap-2">
-                <ArrowUp className="size-3.5 shrink-0 text-primary" />
+                <ArrowUp className="size-3.5 shrink-0 text-metric-net-out" />
                 <span className="truncate text-xs font-medium text-foreground sm:text-sm">
                   {formatBytes(metrics.totalOutBps, true)}
                 </span>
@@ -680,25 +680,25 @@ export function OverviewView({
                         <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
                           <div>
                             <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                              <Cpu className="size-3 text-primary/80" />
+                              <Cpu className="size-3 text-metric-cpu" />
                               <span>{n.live.cpu.toFixed(0)}%</span>
                             </div>
                             <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="mt-1 h-1" />
                           </div>
                           <div>
                             <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                              <MemoryStick className="size-3 text-chart-4" />
+                              <MemoryStick className="size-3 text-metric-ram" />
                               <span>{ramPct.toFixed(0)}%</span>
                             </div>
                             <Progress value={ramPct} variant="ram" className="mt-1 h-1" />
                           </div>
                           <div className="space-y-0.5 text-right text-[11px]">
                             <div className="flex items-center justify-end gap-1 text-foreground">
-                              <ArrowDown className="size-3 shrink-0 text-success" />
+                              <ArrowDown className="size-3 shrink-0 text-metric-net-in" />
                               <span>{formatBytes(n.live.net_in_bps, true)}</span>
                             </div>
                             <div className="flex items-center justify-end gap-1 text-muted-foreground">
-                              <ArrowUp className="size-3 shrink-0 text-primary" />
+                              <ArrowUp className="size-3 shrink-0 text-metric-net-out" />
                               <span>{formatBytes(n.live.net_out_bps, true)}</span>
                             </div>
                           </div>
@@ -734,25 +734,25 @@ export function OverviewView({
                       <TableHead className="w-[84px] min-w-[84px] whitespace-nowrap text-xs font-medium">状态</TableHead>
                       <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
-                          <Cpu className="size-3.5 text-primary/80" />
+                          <Cpu className="size-3.5 text-metric-cpu" />
                           <span>CPU</span>
                         </span>
                       </TableHead>
                       <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
-                          <MemoryStick className="size-3.5 text-chart-4" />
+                          <MemoryStick className="size-3.5 text-metric-ram" />
                           <span>内存</span>
                         </span>
                       </TableHead>
                       <TableHead className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap text-right text-xs font-medium">
                         <span className="inline-flex items-center justify-end gap-1">
-                          <ArrowUpDown className="size-3.5 text-success" />
+                          <ArrowUpDown className="size-3.5 text-metric-net-in" />
                           <span>实时速率</span>
                         </span>
                       </TableHead>
                       <TableHead className="w-[196px] min-w-[196px] whitespace-nowrap pr-4 text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
-                          <Network className="size-3.5 text-warning" />
+                          <Network className="size-3.5 text-metric-traffic" />
                           <span>月度流量</span>
                         </span>
                       </TableHead>

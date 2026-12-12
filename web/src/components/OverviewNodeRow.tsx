@@ -110,11 +110,11 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
       <TableCell className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
         <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
           <div className="flex items-center justify-between gap-1.5 text-foreground">
-            <ArrowDown className="size-3 shrink-0 text-success" />
+            <ArrowDown className="size-3 shrink-0 text-metric-net-in" />
             <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
           <div className="flex items-center justify-between gap-1.5 text-muted-foreground">
-            <ArrowUp className="size-3 shrink-0 text-primary" />
+            <ArrowUp className="size-3 shrink-0 text-metric-net-out" />
             <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
           </div>
           {n.status !== "offline" &&
@@ -126,7 +126,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
               return (
                 <div
-                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-muted-foreground"
+                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-metric-conns"
                   title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
                 >
                   <span>

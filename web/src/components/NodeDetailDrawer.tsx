@@ -561,7 +561,7 @@ export function NodeDetailDrawer({
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">
                           <span>CPU 负载</span>
-                          <Cpu className="size-4 text-primary" />
+                          <Cpu className="size-4 text-metric-cpu" />
                         </div>
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {node.live.cpu.toFixed(1)}%
@@ -576,7 +576,7 @@ export function NodeDetailDrawer({
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">
                           <span>内存占用</span>
-                          <MemoryStick className="size-4 text-chart-4" />
+                          <MemoryStick className="size-4 text-metric-ram" />
                         </div>
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {ramPct.toFixed(1)}%
@@ -591,7 +591,7 @@ export function NodeDetailDrawer({
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">
                           <span>磁盘占用</span>
-                          <HardDrive className="size-4 text-text-secondary" />
+                          <HardDrive className="size-4 text-metric-disk" />
                         </div>
                         <div className="mt-2 font-mono-num text-xl font-bold">
                           {diskPct.toFixed(1)}%
@@ -622,7 +622,7 @@ export function NodeDetailDrawer({
                     <CardContent className="space-y-3 px-4">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <Network className="size-4 text-primary" />
+                          <Network className="size-4 text-metric-traffic" />
                           <h3 className="text-sm font-bold">月度流量账本</h3>
                         </div>
                         <span className="text-xs text-text-muted">
@@ -644,7 +644,7 @@ export function NodeDetailDrawer({
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
                         <div>
                           已用{" "}
-                          <span className="font-bold text-primary">
+                          <span className="font-bold text-metric-traffic">
                             {formatBytes(node.quota_used)}
                           </span>{" "}
                           <span className="text-text-secondary">
@@ -659,10 +659,10 @@ export function NodeDetailDrawer({
                             累计 ↑{formatBytes(node.period_out ?? 0)} ↓
                             {formatBytes(node.period_in ?? 0)}
                           </span>
-                          <span className="text-primary">
+                          <span className="text-metric-net-out">
                             ↑ {formatBytes(node.live.net_out_bps, true)}
                           </span>
-                          <span className="text-success">
+                          <span className="text-metric-net-in">
                             ↓ {formatBytes(node.live.net_in_bps, true)}
                           </span>
                         </div>
@@ -802,11 +802,11 @@ export function NodeDetailDrawer({
                           <h3 className="text-sm font-bold">CPU 与内存遥测趋势</h3>
                           <div className="mt-1 flex items-center gap-4 text-xs text-text-secondary">
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2 rounded-full bg-primary" />
+                              <span className="size-2 rounded-full bg-metric-cpu" />
                               CPU 使用率 (%)
                             </span>
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2 rounded-full bg-success" />
+                              <span className="size-2 rounded-full bg-metric-ram" />
                               内存占用 (%)
                             </span>
                           </div>
@@ -844,13 +844,13 @@ export function NodeDetailDrawer({
                           {
                             id: "preview-cpu",
                             label: "CPU",
-                            color: "var(--chart-1)",
+                            color: "var(--metric-cpu)",
                             points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
                           },
                           {
                             id: "preview-ram",
                             label: "内存",
-                            color: "var(--chart-2)",
+                            color: "var(--metric-ram)",
                             points: metricHistory.map((p) => ({
                               ts: p.ts,
                               value: p.ram_pct,
@@ -988,7 +988,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "in",
                                   label: "下行",
-                                  color: "var(--chart-1)",
+                                  color: "var(--metric-net-in)",
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
                                     value: p.net_in_bps,
@@ -997,7 +997,7 @@ export function NodeDetailDrawer({
                                 {
                                   id: "out",
                                   label: "上行",
-                                  color: "var(--chart-2)",
+                                  color: "var(--metric-net-out)",
                                   dashed: true,
                                   points: metricHistory.map((p) => ({
                                     ts: p.ts,
@@ -1010,7 +1010,7 @@ export function NodeDetailDrawer({
                                   {
                                     id: "tcp",
                                     label: "TCP 连接",
-                                    color: "var(--chart-1)",
+                                    color: "var(--metric-conns)",
                                     points: metricHistory.map((p) => ({
                                       ts: p.ts,
                                       value: p.tcp_conns ?? 0,
@@ -1019,7 +1019,7 @@ export function NodeDetailDrawer({
                                   {
                                     id: "udp",
                                     label: "UDP 连接",
-                                    color: "var(--chart-2)",
+                                    color: "var(--metric-ram)",
                                     dashed: true,
                                     points: metricHistory.map((p) => ({
                                       ts: p.ts,
@@ -1038,8 +1038,10 @@ export function NodeDetailDrawer({
                                           : "磁盘",
                                     color:
                                       loadMetric === "ram"
-                                        ? "var(--chart-2)"
-                                        : "var(--chart-1)",
+                                        ? "var(--metric-ram)"
+                                        : loadMetric === "disk"
+                                          ? "var(--metric-disk)"
+                                          : "var(--metric-cpu)",
                                     points: metricHistory.map((p) => ({
                                       ts: p.ts,
                                       value:

@@ -5,13 +5,20 @@ import { I18nProvider } from "./i18n";
 import "./index.css";
 import App from "./App";
 
-// 首次渲染前同步恢复持久化暗色主题，避免刷新闪白
+import { COLOR_PALETTE_STORAGE_KEY, DEFAULT_COLOR_PALETTE, isValidColorPalette } from "./utils/colorPalette";
+
+// 首次渲染前同步恢复持久化暗色主题与配色方案，避免刷新闪白
 try {
   const savedTheme = window.localStorage.getItem("beacon_theme");
   const preferDark =
     savedTheme === "dark" ||
     (!savedTheme && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", preferDark);
+
+  const savedPalette = window.localStorage.getItem(COLOR_PALETTE_STORAGE_KEY);
+  document.documentElement.dataset.palette = isValidColorPalette(savedPalette)
+    ? savedPalette
+    : DEFAULT_COLOR_PALETTE;
 } catch {
   // ignore storage access errors
 }

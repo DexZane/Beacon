@@ -11,6 +11,7 @@ import {
   Layers,
   LayoutDashboard,
   Moon,
+  Palette,
   Search,
   Server,
   Settings2,
@@ -30,6 +31,7 @@ import {
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import type { NodeItem } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
+import { getColorPaletteMeta, type ColorPaletteId } from "../utils/colorPalette";
 import type { Domain, SurfaceMode } from "./ConsoleLayout";
 
 interface CommandPaletteProps {
@@ -38,11 +40,13 @@ interface CommandPaletteProps {
   nodes: NodeItem[];
   designPref?: DesignPreference;
   resolvedDesign?: DesignSystem;
+  colorPalette?: ColorPaletteId;
   dark: boolean;
   onSelectDomain: (d: Domain) => void;
   onSelectNode: (id: string) => void;
   onNavigateSurface: (s: SurfaceMode) => void;
   onCycleDesignPref?: () => void;
+  onCycleColorPalette?: () => void;
   onToggleDark: () => void;
   onOpenCompare: () => void;
   onQuickFilterFleet?: (preset: { status?: "__all__" | "offline"; sort?: "default" | "cpu" }) => void;
@@ -65,11 +69,13 @@ export function CommandPalette({
   nodes,
   designPref = "auto",
   resolvedDesign = "material",
+  colorPalette = "swiss",
   dark,
   onSelectDomain,
   onSelectNode,
   onNavigateSurface,
   onCycleDesignPref,
+  onCycleColorPalette,
   onToggleDark,
   onOpenCompare,
   onQuickFilterFleet,
@@ -175,6 +181,18 @@ export function CommandPalette({
             },
           ]
         : []),
+      ...(onCycleColorPalette
+        ? [
+            {
+              id: "act-color-palette",
+              title: `切换配色方案（当前：${getColorPaletteMeta(colorPalette).name}）`,
+              subtitle: "在瑞士金融终端 / 宝石仪表盘 / 赛博信号 / 极光多色阶之间切换",
+              keywords: "palette color theme swiss jewel cyber aurora 配色 色彩 颜色 瑞士 宝石 赛博 极光",
+              icon: Palette,
+              run: closeAnd(onCycleColorPalette),
+            },
+          ]
+        : []),
       {
         id: "act-theme",
         title: dark ? "切换为浅色模式" : "切换为暗色模式",
@@ -246,9 +264,11 @@ export function CommandPalette({
 
     return { nodeItems: nodeList, navItems: nav, actionItems: actions };
   }, [
+    colorPalette,
     dark,
     designPref,
     nodes,
+    onCycleColorPalette,
     onCycleDesignPref,
     onNavigateSurface,
     onOpenChange,

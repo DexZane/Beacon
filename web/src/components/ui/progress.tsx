@@ -6,31 +6,21 @@ export type ProgressVariant = "default" | "cpu" | "ram" | "disk" | "traffic"
 
 function resolveIndicatorClass(variant: ProgressVariant, value: number): string {
   if (variant === "default") return "bg-primary"
-  if (value >= 85) {
-    return variant === "cpu" || variant === "traffic"
-      ? "bg-gradient-to-r from-orange-500 to-rose-600"
-      : "bg-gradient-to-r from-rose-500 to-red-600"
+  if (value >= 88) {
+    return "bg-error"
   }
-  if (value >= 70) {
-    return "bg-gradient-to-r from-amber-400 to-orange-500"
+  if (value >= 75) {
+    return "bg-warning"
   }
   switch (variant) {
     case "cpu":
-      return value >= 50
-        ? "bg-gradient-to-r from-blue-500 to-indigo-500"
-        : "bg-gradient-to-r from-sky-500 to-blue-600"
+      return "bg-metric-cpu"
     case "ram":
-      return value >= 50
-        ? "bg-gradient-to-r from-teal-500 to-cyan-500"
-        : "bg-gradient-to-r from-emerald-400 to-teal-500"
+      return "bg-metric-ram"
     case "disk":
-      return value >= 50
-        ? "bg-gradient-to-r from-purple-500 to-fuchsia-500"
-        : "bg-gradient-to-r from-violet-400 to-purple-500"
+      return "bg-metric-disk"
     case "traffic":
-      return value >= 50
-        ? "bg-gradient-to-r from-sky-500 to-indigo-500"
-        : "bg-gradient-to-r from-cyan-400 to-sky-500"
+      return "bg-metric-traffic"
   }
 }
 
@@ -51,7 +41,7 @@ function Progress({
     <ProgressPrimitive.Root
       data-slot="progress"
       className={cn(
-        "relative h-2 w-full overflow-hidden rounded-full bg-[var(--md-sys-color-surface-container-highest)]",
+        "relative h-2 w-full overflow-hidden rounded-full bg-surface-container",
         className
       )}
       {...props}

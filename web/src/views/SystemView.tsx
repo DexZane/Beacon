@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { DatabaseBackup, Palette, SlidersHorizontal } from "lucide-react";
+import { Check, DatabaseBackup, Palette, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadSystemBackup, patchSettings } from "../api/client";
 import type { NodeAssetExportItem } from "../components/BackupExportCard";
 import { DigestReportCard } from "../components/DigestReportCard";
+import { COLOR_PALETTES, type ColorPaletteId } from "../utils/colorPalette";
 
 const BackupExportCard = lazy(() =>
   import("../components/BackupExportCard").then((m) => ({ default: m.BackupExportCard })),
@@ -37,6 +38,8 @@ interface SystemViewProps {
   site: SiteSettings;
   themes: ThemeInfo[];
   nodes: NodeItem[];
+  colorPalette?: ColorPaletteId;
+  onSelectColorPalette?: (next: ColorPaletteId) => void;
   onSiteChange: (next: SiteSettings) => void;
   onThemesChange: (themes: ThemeInfo[]) => void;
   onImportAssets: (
@@ -48,6 +51,8 @@ export function SystemView({
   site,
   themes,
   nodes,
+  colorPalette = "swiss",
+  onSelectColorPalette,
   onSiteChange,
   onThemesChange,
   onImportAssets,
@@ -275,7 +280,60 @@ export function SystemView({
           </div>
         </TabsContent>
 
-        <TabsContent value="branding" className="mt-0">
+        <TabsContent value="branding" className="mt-0 space-y-4">
+          {onSelectColorPalette && (
+            <Card className="m3-outlined-card py-5">
+              <CardContent className="space-y-4 px-5">
+                <div className="flex items-center justify-between border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <Palette className="size-4 text-primary" />
+                    <h2 className="text-sm font-semibold">系统配色方案（全局生效 · 明暗双模）</h2>
+                  </div>
+                  <span className="text-xs text-muted-foreground">即时切换并本地持久化</span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {COLOR_PALETTES.map((item) => {
+                    const active = item.id === colorPalette;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onSelectColorPalette(item.id)}
+                        className={`flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-colors ${
+                          active
+                            ? "border-primary bg-primary/8 ring-1 ring-primary/30"
+                            : "border-border bg-surface/50 hover:border-primary/45"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className={`text-sm font-semibold ${active ? "text-primary" : "text-foreground"}`}>
+                            {item.name}
+                          </span>
+                          {active && (
+                            <Badge variant="default" className="gap-1 rounded-full px-2 py-0 text-[11px]">
+                              <Check className="size-3" />
+                              <span>当前使用</span>
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">{item.description}</p>
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          {item.swatches.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="h-4 w-7 rounded-md ring-1 ring-black/10 dark:ring-white/15"
+                              style={{ backgroundColor: hex }}
+                              title={hex}
+                            />
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          )}
           {section === "branding" && (
             <Suspense fallback={<Skeleton className="h-72 w-full rounded-xl" />}>
               <BrandStyleCard

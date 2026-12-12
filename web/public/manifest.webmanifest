@@ -1,7 +1,6 @@
 {
   "name": "Beacon 观测台",
   "short_name": "Beacon",
-  "description": "轻量大厂级服务器观测与声明式控制面",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

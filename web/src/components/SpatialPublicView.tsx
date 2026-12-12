@@ -549,9 +549,9 @@ export function SpatialPublicView({
                 <h1 className="text-xl font-bold tracking-tight">
                   {site.site_name || "Beacon 空间状态面板"}
                 </h1>
-                <p className="mt-1 text-xs opacity-85">
-                  {site.description || "实时基础设施遥测与服务健康空间视图"}
-                </p>
+                {site.description && (
+                  <p className="mt-1 text-xs opacity-85">{site.description}</p>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 font-mono-num text-xs opacity-85">

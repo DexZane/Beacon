@@ -1059,7 +1059,7 @@ func (s *Store) RotateEnrollTokenWithOptions(ttlSec int64, maxUses int) (EnrollT
 func defaultSiteSettings() protocol.SiteSettings {
 	return protocol.SiteSettings{
 		SiteName:            "Beacon 观测台",
-		Description:         "轻量大厂级服务器观测与声明式控制面",
+		Description:         "",
 		PublicViewMode:      "minimal",
 		MaskIPOnPublic:      true,
 		MaskBillingOnPublic: true,
@@ -1079,6 +1079,9 @@ func defaultSiteSettings() protocol.SiteSettings {
 }
 
 func applyPersonalizationDefaults(cfg *protocol.SiteSettings) {
+	if strings.TrimSpace(cfg.Description) == "轻量大厂级服务器观测与声明式控制面" {
+		cfg.Description = ""
+	}
 	if cfg.BgType == "" {
 		cfg.BgType = "video"
 		if cfg.BgURL == "" {

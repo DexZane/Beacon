@@ -615,11 +615,12 @@ body {
   color: var(--fg);
   overflow-x: hidden;
   overscroll-behavior-y: contain;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
 }
 
 html {
+  font-size: 111%;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
@@ -663,7 +664,9 @@ html:not([data-design="apple"]) body {
 
 .font-mono-num {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: 0.01em;
 }
 
 html:not([data-design="apple"]) .font-mono-num {
@@ -841,6 +844,7 @@ html.dark .spatial-light-glass {
 
 .uplot {
   font-family: var(--font-mono) !important;
+  font-weight: 500;
 }
 
 .uplot .u-wrap {

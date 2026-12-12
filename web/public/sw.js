@@ -1,4 +1,4 @@
-const CACHE_NAME = "beacon-shell-v5";
+const CACHE_NAME = "beacon-shell-v6";
 const SHELL_ASSETS = [
   "/",
   "/favicon.svg",
@@ -6,6 +6,13 @@ const SHELL_ASSETS = [
   "/splash.mp4",
   "/splash-poster.jpg",
 ];
+const IMMUTABLE_STATIC_PATHS = new Set([
+  "/splash-poster.jpg",
+  "/favicon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+]);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -123,10 +130,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 开屏封面图采用 Cache-First
-  if (url.pathname === "/splash-poster.jpg") {
+  // 带内容哈希的 Vite /assets/* 产物与静态图标采用 Cache-First，双端二次打开 0ms 秒读本地缓存
+  if (url.pathname.startsWith("/assets/") || IMMUTABLE_STATIC_PATHS.has(url.pathname)) {
+    const cacheKey = url.pathname.startsWith("/assets/") ? req : url.pathname;
     event.respondWith(
-      caches.match(url.pathname).then(
+      caches.match(cacheKey).then(
         (cached) =>
           cached ||
           fetch(req).then((res) => {
@@ -134,7 +142,7 @@ self.addEventListener("fetch", (event) => {
               const clone = res.clone();
               caches
                 .open(CACHE_NAME)
-                .then((cache) => cache.put(url.pathname, clone))
+                .then((cache) => cache.put(cacheKey, clone))
                 .catch(() => undefined);
             }
             return res;
@@ -144,10 +152,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // HTML 导航与 manifest 采用 Network-First，保证发版即时更新同时支持弱网/离线兜底
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.status === 200 && (url.pathname.startsWith("/assets/") || SHELL_ASSETS.includes(url.pathname))) {
+        if (res.status === 200 && SHELL_ASSETS.includes(url.pathname)) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => undefined);
         }

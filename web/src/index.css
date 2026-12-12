@@ -1467,6 +1467,14 @@ html.dark[data-palette="rainbow"]:root body {
   html[data-palette="rainbow"]:root body {
     background-attachment: scroll;
   }
+
+  /* 移动端降低多卡片毛玻璃模糊半径，避免 iOS Safari 多节点渲染与滚动掉帧 */
+  html[data-palette="rainbow"]:root .m3-outlined-card,
+  html[data-palette="rainbow"]:root .apple-card,
+  html[data-palette="rainbow"]:root [data-slot="card"] {
+    backdrop-filter: blur(10px) saturate(1.45);
+    -webkit-backdrop-filter: blur(10px) saturate(1.45);
+  }
 }
 
 /* Flowing Neon Rainbow Border Ring on Cards (supports translucent glass via mask-composite) */

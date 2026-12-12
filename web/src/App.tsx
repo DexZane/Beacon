@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
-import { TransitionPanel } from "@/components/ui/transition-panel";
 import {
   batchPatchNodes,
   deleteNode,
@@ -45,18 +44,35 @@ import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
 
+const loadConsoleLayout = () => import("./components/ConsoleLayout");
+const loadMinimalPublicView = () => import("./components/MinimalPublicView");
+const loadOverviewView = () => import("./views/OverviewView");
+
+// 首屏并行预取当前路由核心 chunk，与 bootstrap API 并发下载，消除串行等待
+if (typeof window !== "undefined") {
+  if (window.location.pathname.startsWith("/admin")) {
+    void loadConsoleLayout();
+    void loadOverviewView();
+  } else if (window.location.pathname !== "/setup") {
+    void loadMinimalPublicView();
+  }
+}
+
 const ConsoleLayout = lazy(() =>
-  import("./components/ConsoleLayout").then((m) => ({ default: m.ConsoleLayout })),
+  loadConsoleLayout().then((m) => ({ default: m.ConsoleLayout })),
 );
 const MinimalPublicView = lazy(() =>
-  import("./components/MinimalPublicView").then((m) => ({ default: m.MinimalPublicView })),
+  loadMinimalPublicView().then((m) => ({ default: m.MinimalPublicView })),
+);
+const TransitionPanel = lazy(() =>
+  import("@/components/ui/transition-panel").then((m) => ({ default: m.TransitionPanel })),
 );
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
 
 const OverviewView = lazy(() =>
-  import("./views/OverviewView").then((m) => ({ default: m.OverviewView })),
+  loadOverviewView().then((m) => ({ default: m.OverviewView })),
 );
 const FleetView = lazy(() =>
   import("./views/FleetView").then((m) => ({ default: m.FleetView })),

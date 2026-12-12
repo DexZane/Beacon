@@ -143,6 +143,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
     let cancelled = false;
     (async () => {
       try {
+        // 并行发起 bootstrap 与公开数据拉取，消除首屏串行 RTT 瀑布流
+        const publicDataPromise = loadPublicData().catch(() => undefined);
         const boot = await fetchBootstrap();
         if (cancelled) return;
         setInitialized(boot.initialized);
@@ -158,9 +160,10 @@ export function useControlPlane(pauseSnapshot: boolean) {
           }
           return;
         }
-        await loadPublicData();
+        await publicDataPromise;
+        // 管理员扩展数据在后台非阻塞拉取，不拖慢首屏渲染
         if (boot.authenticated && !cancelled) {
-          await loadAdminData();
+          void loadAdminData().catch(() => undefined);
         }
       } catch (err) {
         if (!cancelled) {

@@ -26,7 +26,7 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import { motion } from "motion/react";
+import { MotionConfig, motion } from "motion/react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
@@ -242,6 +242,10 @@ export function ConsoleLayout({
   const isApple = resolvedDesign === "apple";
 
   return (
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
+    >
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
       {/* Desktop Navigation Drawer (M3 Tonal Docked vs Apple Floating 24px Liquid Glass) */}
@@ -1082,5 +1086,6 @@ export function ConsoleLayout({
       </Dialog>
       </div>
     </div>
+    </MotionConfig>
   );
 }

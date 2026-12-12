@@ -5,6 +5,14 @@ All notable changes to **Beacon** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.3] - 2026-12-12
+
+### Desktop & Mobile Startup Performance Optimization
+- **30% Smaller Initial JS Entry**: Moved `MotionConfig` into lazy-loaded `ConsoleLayout`, lazy-loaded `TransitionPanel`, and pinned `vite/preload-helper` to `vendor-react` in `web/vite.config.ts`, completely removing `vendor-motion` (`165.6 KB` / `57.8 KB` gzip) from the initial entry bundle (`558.4 KB → 392.7 KB` raw).
+- **Parallelized First-Paint Waterfall**: Started `fetchBootstrap()`, `loadPublicData()`, and route-aware chunk prefetching (`MinimalPublicView` / `ConsoleLayout` + `OverviewView`) concurrently at startup, and moved admin auxiliary fetches (`loadAdminData()`) to non-blocking background execution.
+- **Instant Repeat Opens (`beacon-shell-v6`)**: Upgraded `web/public/sw.js` to serve content-hashed Vite `/assets/*` (JS, CSS, `AlloVariable.woff2`) and static icons Cache-First while keeping HTML navigation Network-First with offline fallback.
+- **Mobile Paint Acceleration**: Reduced rainbow card `backdrop-filter` blur radius on narrow mobile viewports (`<= 767px`) from `22px` to `10px` to improve scroll and paint smoothness on mobile Safari.
+
 ## [4.4.2] - 2026-12-12
 
 ### LiquidGlass Rounded Rainbow Border Fix

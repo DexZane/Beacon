@@ -142,7 +142,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
       >
         <CardContent className="space-y-2.5 p-3.5 sm:p-4">
           {/* Compact Editorial Header */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 border-b border-border/80 pb-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               <RegionFlag region={n.region} size="sm" />
               <span className="truncate text-base font-semibold leading-tight text-foreground">
@@ -167,96 +167,118 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </span>
           </div>
 
-          {/* CPU / RAM / Disk Large Editorial Metrics */}
-          <div className="grid grid-cols-3 gap-3 pt-0.5 font-mono-num">
-            <div className="space-y-1">
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-cpu">
-                  <Cpu className="size-3 shrink-0" />
+          {/* Plan A: Symmetric 50/50 Two-Column Editorial Split */}
+          <div className="grid grid-cols-1 gap-3 py-0.5 font-mono-num sm:grid-cols-2 sm:gap-0">
+            {/* Left Column: CPU → RAM → Disk (Single-Line Compact Meters) */}
+            <div className="flex flex-col justify-center space-y-2.5 sm:border-r sm:border-border/80 sm:pr-4">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex w-13 shrink-0 items-center gap-1.5 text-xs font-medium text-metric-cpu">
+                  <Cpu className="size-3.5 shrink-0" />
                   <span>{t("public.cpu")}</span>
                 </span>
-                <span className="text-base font-semibold leading-none text-foreground">
+                <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 flex-1" />
+                <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {n.live.cpu.toFixed(0)}%
                 </span>
               </div>
-              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-ram">
-                  <MemoryStick className="size-3 shrink-0" />
+
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex w-13 shrink-0 items-center gap-1.5 text-xs font-medium text-metric-ram">
+                  <MemoryStick className="size-3.5 shrink-0" />
                   <span>{t("public.ram")}</span>
                 </span>
-                <span className="text-base font-semibold leading-none text-foreground">
+                <Progress value={ramPct} variant="ram" className="h-1.5 flex-1" />
+                <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {ramPct.toFixed(0)}%
                 </span>
               </div>
-              <Progress value={ramPct} variant="ram" className="h-1.5" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-baseline justify-between gap-1">
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-metric-disk">
-                  <HardDrive className="size-3 shrink-0" />
+
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex w-13 shrink-0 items-center gap-1.5 text-xs font-medium text-metric-disk">
+                  <HardDrive className="size-3.5 shrink-0" />
                   <span>{t("public.disk")}</span>
                 </span>
-                <span className="text-base font-semibold leading-none text-foreground">
+                <Progress value={diskPct} variant="disk" className="h-1.5 flex-1" />
+                <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {diskPct.toFixed(0)}%
                 </span>
               </div>
-              <Progress value={diskPct} variant="disk" className="h-1.5" />
-            </div>
-          </div>
-
-          {/* Side-by-Side Network Speed & Active Connections */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div
-              className={`flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface/75 px-2.5 py-1.5 font-mono-num ${
-                showConns ? "" : "sm:col-span-2"
-              }`}
-            >
-              <span className="shrink-0 text-[11px] text-muted-foreground">实时速率</span>
-              <span className="inline-flex items-center gap-2.5 text-sm text-foreground">
-                <span className="inline-flex items-center gap-0.5">
-                  <ArrowDown className="size-3.5 text-metric-net-in" />
-                  <span>{formatBytes(n.live.net_in_bps, true)}</span>
-                </span>
-                <span className="inline-flex items-center gap-0.5">
-                  <ArrowUp className="size-3.5 text-metric-net-out" />
-                  <span>{formatBytes(n.live.net_out_bps, true)}</span>
-                </span>
-              </span>
             </div>
 
-            {showConns && (
-              <div
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface/75 px-2.5 py-1.5 font-mono-num"
-                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
-              >
-                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-metric-conns">
-                  <Cable className="size-3 shrink-0" />
-                  <span>活跃连接</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-sm text-foreground">
-                  <span>
-                    TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong>
+            {/* Right Column: Speed → Connections → Monthly Quota */}
+            <div className="flex flex-col justify-center space-y-2.5 border-t border-border/70 pt-2.5 sm:border-t-0 sm:pt-0 sm:pl-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="shrink-0 text-xs text-muted-foreground">实时速率</span>
+                <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-foreground">
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowDown className="size-3.5 text-metric-net-in" />
+                    <span>{formatBytes(n.live.net_in_bps, true)}</span>
                   </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span>
-                    UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong>
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowUp className="size-3.5 text-metric-net-out" />
+                    <span>{formatBytes(n.live.net_out_bps, true)}</span>
                   </span>
-                  {ctMax > 0 && ctPct >= 80 && (
-                    <span
-                      title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
-                      className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
-                        ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
-                      }`}
-                    >
-                      CT {ctPct}%
-                    </span>
-                  )}
                 </span>
               </div>
-            )}
+
+              {showConns && (
+                <div
+                  className="flex items-center justify-between gap-2"
+                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                >
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-metric-conns">
+                    <Cable className="size-3.5 shrink-0" />
+                    <span>活跃连接</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-sm text-foreground">
+                    <span>
+                      TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong>
+                    </span>
+                    <span className="text-muted-foreground">·</span>
+                    <span>
+                      UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong>
+                    </span>
+                    {ctMax > 0 && ctPct >= 80 && (
+                      <span
+                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                        className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                          ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                        }`}
+                      >
+                        CT {ctPct}%
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {unlimited ? (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-metric-traffic">
+                    <Network className="size-3.5 shrink-0" />
+                    <span>{t("public.monthlyTraffic")}</span>
+                  </span>
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {formatBytes(periodUsed)} / {t("public.unlimited")}
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-metric-traffic">
+                      <Network className="size-3.5 shrink-0" />
+                      <span>
+                        {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
+                      </span>
+                    </span>
+                    <span className="truncate text-xs font-semibold text-foreground">
+                      {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} ({n.quota_pct.toFixed(0)}%)
+                    </span>
+                  </div>
+                  <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1.5" />
+                </div>
+              )}
+            </div>
           </div>
 
           {gpu && (
@@ -271,37 +293,8 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </div>
           )}
 
-          {/* Traffic Quota & 30-Day Uptime */}
-          <div className="space-y-1.5 border-t border-border/70 pt-2 font-mono-num text-xs">
-            {unlimited ? (
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span className="inline-flex items-center gap-1 font-medium text-metric-traffic">
-                  <Network className="size-3" />
-                  <span>{t("public.monthlyTraffic")}</span>
-                </span>
-                <span className="text-foreground">
-                  {formatBytes(periodUsed)} / {t("public.unlimited")}
-                </span>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="inline-flex items-center gap-1 font-medium text-metric-traffic">
-                    <Network className="size-3" />
-                    <span>
-                      {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
-                    </span>
-                  </span>
-                  <span className="text-foreground">
-                    {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} (
-                    {n.quota_pct.toFixed(0)}%)
-                  </span>
-                </div>
-                <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1.5" />
-              </div>
-            )}
-            <PublicUptimeBar uptime={uptime} />
-          </div>
+          {/* 30-Day Uptime Bar (Unchanged) */}
+          <PublicUptimeBar uptime={uptime} />
         </CardContent>
       </Card>
     </BlurFade>

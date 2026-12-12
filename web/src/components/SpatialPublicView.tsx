@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Cable,
   CheckCircle2,
   Clock,
   Cpu,
@@ -237,6 +238,23 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
               <Progress value={Math.min(100, node.quota_pct)} className="h-1" />
             </>
           )}
+          {node.status !== "offline" &&
+            (node.live.net_conns != null ||
+              (node.live.tcp_conns ?? 0) > 0 ||
+              (node.live.udp_conns ?? 0) > 0) && (
+              <div
+                className="flex items-center justify-between text-[11px] text-muted-foreground"
+                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+              >
+                <span className="inline-flex items-center gap-1 font-sans">
+                  <Cable className="size-3 shrink-0 text-primary" />
+                  <span>活跃连接</span>
+                </span>
+                <span className="text-foreground">
+                  TCP <strong>{node.live.net_conns?.tcp_established ?? node.live.tcp_conns ?? 0}</strong> · UDP <strong>{node.live.net_conns?.udp_active ?? node.live.udp_conns ?? 0}</strong>
+                </span>
+              </div>
+            )}
           <div className="flex items-center justify-between text-muted-foreground">
             <span className="inline-flex items-center gap-2">
               <span className="inline-flex items-center gap-0.5">

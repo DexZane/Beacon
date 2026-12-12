@@ -585,8 +585,8 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	tcpConns := rep.Live.TCPConns
 	udpConns := rep.Live.UDPConns
 	if rep.Live.NetConns != nil {
-		tcpConns = rep.Live.NetConns.TCPTotal
-		udpConns = rep.Live.NetConns.UDPTotal
+		tcpConns = rep.Live.NetConns.TCPEstablished
+		udpConns = rep.Live.NetConns.UDPActive
 	}
 	h.ts.EnqueueMetric(ts.MetricRow{
 		NodeID:      nodeID,

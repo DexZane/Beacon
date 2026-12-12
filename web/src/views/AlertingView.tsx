@@ -796,8 +796,8 @@ export function AlertingView({
                     <SelectItem value="disk">disk (%)</SelectItem>
                     <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
                     <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
-                    <SelectItem value="tcp_conns">tcp_conns (TCP 连接数)</SelectItem>
-                    <SelectItem value="udp_conns">udp_conns (UDP 连接数)</SelectItem>
+                    <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
+                    <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
                     <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
                     <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
                     <SelectItem value="offline">offline (1)</SelectItem>

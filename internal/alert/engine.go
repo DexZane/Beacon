@@ -231,7 +231,7 @@ func extractMetric(
 			return 0, false
 		}
 		if n.Live.NetConns != nil {
-			return float64(n.Live.NetConns.TCPTotal), true
+			return float64(n.Live.NetConns.TCPEstablished), true
 		}
 		return float64(n.Live.TCPConns), true
 	case "udp_conns":
@@ -239,7 +239,7 @@ func extractMetric(
 			return 0, false
 		}
 		if n.Live.NetConns != nil {
-			return float64(n.Live.NetConns.UDPTotal), true
+			return float64(n.Live.NetConns.UDPActive), true
 		}
 		return float64(n.Live.UDPConns), true
 	case "expire_days":

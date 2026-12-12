@@ -271,10 +271,10 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                   <div className="flex flex-wrap items-center gap-2 font-mono-num">
                     <span className="inline-flex items-center gap-1 font-sans font-semibold text-foreground">
                       <Cable className="size-3.5 text-primary" />
-                      TCP {parsedConns.summary.tcp_total}
+                      TCP 活跃 {parsedConns.summary.tcp_established}
                     </span>
-                    <span className="text-emerald-500">
-                      EST {parsedConns.summary.tcp_established}
+                    <span className="text-muted-foreground">
+                      (总 {parsedConns.summary.tcp_total})
                     </span>
                     <span className="text-amber-500">
                       TW {parsedConns.summary.tcp_time_wait}
@@ -289,7 +289,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                     )}
                     <span className="text-muted-foreground">|</span>
                     <span className="font-semibold text-foreground">
-                      UDP {parsedConns.summary.udp_total}
+                      UDP 活跃 {parsedConns.summary.udp_active ?? 0}
                     </span>
                     <span className="text-muted-foreground">
                       (v4:{parsedConns.summary.tcp_v4 + parsedConns.summary.udp_v4} / v6:

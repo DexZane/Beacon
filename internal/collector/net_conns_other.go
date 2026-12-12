@@ -19,14 +19,14 @@ func collectNetConns() *protocol.NetConnStat {
 		readAny = true
 		for _, c := range tcpConns {
 			st.TCPTotal++
-			if c.Family == syscall.AF_INET6 {
-				st.TCPv6++
-			} else {
-				st.TCPv4++
-			}
 			switch strings.ToUpper(strings.TrimSpace(c.Status)) {
 			case "ESTABLISHED":
 				st.TCPEstablished++
+				if c.Family == syscall.AF_INET6 {
+					st.TCPv6++
+				} else {
+					st.TCPv4++
+				}
 			case "TIME_WAIT":
 				st.TCPTimeWait++
 			case "LISTEN":
@@ -45,10 +45,14 @@ func collectNetConns() *protocol.NetConnStat {
 		readAny = true
 		for _, c := range udpConns {
 			st.UDPTotal++
-			if c.Family == syscall.AF_INET6 {
-				st.UDPv6++
-			} else {
-				st.UDPv4++
+			hasRemote := c.Raddr.Port > 0 && c.Raddr.IP != "" && c.Raddr.IP != "0.0.0.0" && c.Raddr.IP != "::" && c.Raddr.IP != "*"
+			if hasRemote || strings.EqualFold(strings.TrimSpace(c.Status), "ESTABLISHED") {
+				st.UDPActive++
+				if c.Family == syscall.AF_INET6 {
+					st.UDPv6++
+				} else {
+					st.UDPv4++
+				}
 			}
 		}
 	}

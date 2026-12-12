@@ -72,9 +72,9 @@ export function NodeConnsCard({
   canInspect = false,
   onInspect,
 }: NodeConnsCardProps) {
-  const tcp = stats?.tcp_total ?? tcpTotal ?? 0;
-  const udp = stats?.udp_total ?? udpTotal ?? 0;
-  if (!stats && tcp === 0 && udp === 0) return null;
+  const tcpActive = stats?.tcp_established ?? tcpTotal ?? 0;
+  const udpActive = stats?.udp_active ?? udpTotal ?? 0;
+  if (!stats && tcpActive === 0 && udpActive === 0) return null;
 
   const conntrackUsed = stats?.conntrack_used ?? 0;
   const conntrackMax = stats?.conntrack_max ?? 0;
@@ -103,7 +103,7 @@ export function NodeConnsCard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cable className="size-4 text-primary" />
-            <h3 className="text-sm font-bold">TCP / UDP 实时连接</h3>
+            <h3 className="text-sm font-bold">TCP / UDP 活跃连接</h3>
             <Badge
               variant="secondary"
               className="rounded-full bg-surface px-2 py-0 text-[10px] font-normal text-muted-foreground"
@@ -127,9 +127,9 @@ export function NodeConnsCard({
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <div className="rounded-lg border border-border-subtle bg-surface/60 px-3 py-2">
-            <div className="text-[11px] text-muted-foreground">TCP 总连接</div>
+            <div className="text-[11px] text-muted-foreground">TCP 活跃 (EST)</div>
             <div className="mt-0.5 font-mono-num text-lg font-bold text-foreground">
-              {tcp.toLocaleString()}
+              {tcpActive.toLocaleString()}
             </div>
             {stats && (
               <div className="font-mono-num text-[11px] text-muted-foreground">
@@ -139,9 +139,9 @@ export function NodeConnsCard({
           </div>
 
           <div className="rounded-lg border border-border-subtle bg-surface/60 px-3 py-2">
-            <div className="text-[11px] text-muted-foreground">UDP 总连接</div>
+            <div className="text-[11px] text-muted-foreground">UDP 活跃会话</div>
             <div className="mt-0.5 font-mono-num text-lg font-bold text-foreground">
-              {udp.toLocaleString()}
+              {udpActive.toLocaleString()}
             </div>
             {stats && (
               <div className="font-mono-num text-[11px] text-muted-foreground">

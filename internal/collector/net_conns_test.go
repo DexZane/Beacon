@@ -41,13 +41,13 @@ func TestParseProcNetTCPAndUDP(t *testing.T) {
 	parseProcNetUDP(strings.NewReader(udpSample), st, false)
 	parseProcNetUDP(strings.NewReader(udp6Sample), st, true)
 
-	if st.TCPTotal != 8 || st.TCPv4 != 6 || st.TCPv6 != 2 {
-		t.Fatalf("unexpected TCP totals: %+v", st)
+	if st.TCPTotal != 8 || st.TCPEstablished != 2 || st.TCPv4 != 1 || st.TCPv6 != 1 {
+		t.Fatalf("unexpected TCP active/total stats: %+v", st)
 	}
-	if st.TCPEstablished != 2 || st.TCPListen != 2 || st.TCPTimeWait != 1 || st.TCPCloseWait != 1 || st.TCPSyn != 1 || st.TCPOther != 1 {
+	if st.TCPListen != 2 || st.TCPTimeWait != 1 || st.TCPCloseWait != 1 || st.TCPSyn != 1 || st.TCPOther != 1 {
 		t.Fatalf("unexpected TCP state breakdown: %+v", st)
 	}
-	if st.UDPTotal != 3 || st.UDPv4 != 2 || st.UDPv6 != 1 {
-		t.Fatalf("unexpected UDP totals: %+v", st)
+	if st.UDPTotal != 3 || st.UDPActive != 1 || st.UDPv4 != 1 || st.UDPv6 != 0 {
+		t.Fatalf("unexpected UDP active/total stats: %+v", st)
 	}
 }

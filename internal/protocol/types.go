@@ -186,6 +186,7 @@ type NetConnStat struct {
 	TCPv4          int `json:"tcp_v4"`
 	TCPv6          int `json:"tcp_v6"`
 	UDPTotal       int `json:"udp_total"`
+	UDPActive      int `json:"udp_active"`
 	UDPv4          int `json:"udp_v4"`
 	UDPv6          int `json:"udp_v6"`
 	ConntrackUsed  int `json:"conntrack_used,omitempty"`

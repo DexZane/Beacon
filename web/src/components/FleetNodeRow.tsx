@@ -239,9 +239,15 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             );
           })()}
           {n.status !== "offline" &&
-            ((n.live.tcp_conns ?? 0) > 0 || (n.live.udp_conns ?? 0) > 0) && (
-              <div className="truncate text-right text-[10px] text-muted-foreground">
-                TCP {n.live.tcp_conns ?? 0} · UDP {n.live.udp_conns ?? 0}
+            (n.live.net_conns != null ||
+              (n.live.tcp_conns ?? 0) > 0 ||
+              (n.live.udp_conns ?? 0) > 0) && (
+              <div
+                className="truncate text-right text-[10px] text-muted-foreground"
+                title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+              >
+                TCP {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · UDP{" "}
+                {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
               </div>
             )}
         </div>

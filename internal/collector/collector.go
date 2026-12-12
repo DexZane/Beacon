@@ -267,8 +267,8 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 	netConns := c.snapshotNetConnsCached(now)
 	var tcpConns, udpConns int
 	if netConns != nil {
-		tcpConns = netConns.TCPTotal
-		udpConns = netConns.UDPTotal
+		tcpConns = netConns.TCPEstablished
+		udpConns = netConns.UDPActive
 	}
 
 	return protocol.LiveSnapshot{

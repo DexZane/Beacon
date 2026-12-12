@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Cable,
   CheckCircle2,
   Clock,
   Cpu,
@@ -207,6 +208,26 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </span>
             <span>{t("public.uptime")} {formatUptime(n.live.uptime)}</span>
           </div>
+
+          {n.status !== "offline" &&
+            (n.live.net_conns != null ||
+              (n.live.tcp_conns ?? 0) > 0 ||
+              (n.live.udp_conns ?? 0) > 0) && (
+              <div
+                className="flex items-center justify-between rounded-md bg-surface/70 px-2.5 py-1.5 font-mono-num text-[11px]"
+                title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+              >
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Cable className="size-3 shrink-0 text-primary" />
+                  <span>活跃连接</span>
+                </span>
+                <span className="inline-flex items-center gap-2 text-foreground">
+                  <span>TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong></span>
+                  <span className="text-muted-foreground">·</span>
+                  <span>UDP <strong>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</strong></span>
+                </span>
+              </div>
+            )}
 
           {/* Traffic Quota */}
           <div className="border-t border-border pt-2.5 font-mono-num text-xs">

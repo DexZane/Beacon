@@ -13,9 +13,9 @@ import (
 // parseProcNetTCP parses /proc/self/net/tcp or /proc/self/net/tcp6 content.
 // On Linux, /proc/self/net/* is strictly scoped to the current network namespace
 // (the VPS / NAT container itself, never the hypervisor host).
+// TCPv4/TCPv6 count active (ESTABLISHED) connections so v4+v6 == TCPEstablished.
 func parseProcNetTCP(r io.Reader, dst *protocol.NetConnStat, isV6 bool) {
 	sc := bufio.NewScanner(r)
-	// Allow long lines safely while keeping allocations minimal.
 	buf := make([]byte, 0, 64*1024)
 	sc.Buffer(buf, 512*1024)
 	first := true
@@ -24,19 +24,19 @@ func parseProcNetTCP(r io.Reader, dst *protocol.NetConnStat, isV6 bool) {
 			first = false
 			continue
 		}
-		st, ok := extractProcNetState(sc.Bytes())
+		_, st, ok := extractProcNetRemAndState(sc.Bytes())
 		if !ok {
 			continue
 		}
 		dst.TCPTotal++
-		if isV6 {
-			dst.TCPv6++
-		} else {
-			dst.TCPv4++
-		}
 		switch st {
-		case 0x01: // TCP_ESTABLISHED
+		case 0x01: // TCP_ESTABLISHED (active connection)
 			dst.TCPEstablished++
+			if isV6 {
+				dst.TCPv6++
+			} else {
+				dst.TCPv4++
+			}
 		case 0x02, 0x03: // TCP_SYN_SENT, TCP_SYN_RECV
 			dst.TCPSyn++
 		case 0x06: // TCP_TIME_WAIT
@@ -52,6 +52,8 @@ func parseProcNetTCP(r io.Reader, dst *protocol.NetConnStat, isV6 bool) {
 }
 
 // parseProcNetUDP parses /proc/self/net/udp or /proc/self/net/udp6 content.
+// UDPActive/UDPv4/UDPv6 count active UDP sessions (state 0x01 or non-zero remote address),
+// excluding idle local listening sockets (rem_address 00000000:0000 / 0000...0000:0000).
 func parseProcNetUDP(r io.Reader, dst *protocol.NetConnStat, isV6 bool) {
 	sc := bufio.NewScanner(r)
 	buf := make([]byte, 0, 64*1024)
@@ -62,25 +64,30 @@ func parseProcNetUDP(r io.Reader, dst *protocol.NetConnStat, isV6 bool) {
 			first = false
 			continue
 		}
-		if _, ok := extractProcNetState(sc.Bytes()); !ok {
+		remAddr, st, ok := extractProcNetRemAndState(sc.Bytes())
+		if !ok {
 			continue
 		}
 		dst.UDPTotal++
-		if isV6 {
-			dst.UDPv6++
-		} else {
-			dst.UDPv4++
+		if st == 0x01 || !isZeroProcAddr(remAddr) {
+			dst.UDPActive++
+			if isV6 {
+				dst.UDPv6++
+			} else {
+				dst.UDPv4++
+			}
 		}
 	}
 }
 
-// extractProcNetState extracts the 4th whitespace-separated field (hex socket state "st")
+// extractProcNetRemAndState extracts the 3rd field (rem_address) and 4th field (hex socket state "st")
 // from a /proc/net/{tcp,tcp6,udp,udp6} line without allocating a slice of strings.
 // Format: "   0: 0100007F:1F90 00000000:0000 0A ..."
-func extractProcNetState(line []byte) (byte, bool) {
+func extractProcNetRemAndState(line []byte) ([]byte, byte, bool) {
 	n := len(line)
 	i := 0
 	field := 0
+	var remAddr []byte
 	for i < n {
 		for i < n && (line[i] == ' ' || line[i] == '\t') {
 			i++
@@ -92,21 +99,37 @@ func extractProcNetState(line []byte) (byte, bool) {
 		for i < n && line[i] != ' ' && line[i] != '\t' {
 			i++
 		}
-		if field == 3 {
+		if field == 2 {
+			remAddr = line[start:i]
+		} else if field == 3 {
 			tok := line[start:i]
 			if len(tok) != 2 {
-				return 0, false
+				return nil, 0, false
 			}
 			hi, ok1 := fromHexNibble(tok[0])
 			lo, ok2 := fromHexNibble(tok[1])
 			if !ok1 || !ok2 {
-				return 0, false
+				return nil, 0, false
 			}
-			return (hi << 4) | lo, true
+			return remAddr, (hi << 4) | lo, true
 		}
 		field++
 	}
-	return 0, false
+	return nil, 0, false
+}
+
+// isZeroProcAddr returns true if a /proc/net hex addr:port token represents an unspecified
+// remote endpoint (all zeros, e.g. "00000000:0000" or "00000000000000000000000000000000:0000").
+func isZeroProcAddr(tok []byte) bool {
+	if len(tok) == 0 {
+		return true
+	}
+	for _, b := range tok {
+		if b != '0' && b != ':' {
+			return false
+		}
+	}
+	return true
 }
 
 func fromHexNibble(b byte) (byte, bool) {

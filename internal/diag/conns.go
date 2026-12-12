@@ -56,14 +56,14 @@ func newConnAggregator() *connAggregator {
 
 func (a *connAggregator) recordTCP(isV6 bool, state byte, localPort int, remoteIP string) {
 	a.summary.TCPTotal++
-	if isV6 {
-		a.summary.TCPv6++
-	} else {
-		a.summary.TCPv4++
-	}
 	switch state {
 	case 0x01:
 		a.summary.TCPEstablished++
+		if isV6 {
+			a.summary.TCPv6++
+		} else {
+			a.summary.TCPv4++
+		}
 	case 0x02, 0x03:
 		a.summary.TCPSyn++
 	case 0x06:
@@ -107,12 +107,16 @@ func (a *connAggregator) recordTCP(isV6 bool, state byte, localPort int, remoteI
 
 func (a *connAggregator) recordUDP(isV6 bool, localPort int, remoteIP string) {
 	a.summary.UDPTotal++
-	if isV6 {
-		a.summary.UDPv6++
-	} else {
-		a.summary.UDPv4++
+	active := remoteIP != "" && !isUnspecifiedIP(remoteIP)
+	if active {
+		a.summary.UDPActive++
+		if isV6 {
+			a.summary.UDPv6++
+		} else {
+			a.summary.UDPv4++
+		}
 	}
-	if localPort > 0 {
+	if localPort > 0 && active {
 		ps := a.ports[localPort]
 		if ps == nil {
 			ps = &ConnPortStat{Port: localPort}
@@ -121,7 +125,7 @@ func (a *connAggregator) recordUDP(isV6 bool, localPort int, remoteIP string) {
 		ps.UDP++
 		ps.Total++
 	}
-	if remoteIP != "" && !isUnspecifiedIP(remoteIP) {
+	if active {
 		pr := a.peers[remoteIP]
 		if pr == nil {
 			pr = &ConnPeerStat{IP: remoteIP}

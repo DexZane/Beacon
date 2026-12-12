@@ -704,10 +704,15 @@ export function OverviewView({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
                           <span>
                             {n.region || "默认区"}
                             {n.group ? ` · ${n.group}` : ""}
+                            {n.status !== "offline" &&
+                              (n.live.net_conns != null ||
+                                (n.live.tcp_conns ?? 0) > 0 ||
+                                (n.live.udp_conns ?? 0) > 0) &&
+                              ` · TCP ${n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} / UDP ${n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}`}
                           </span>
                           <span>
                             {unlimited

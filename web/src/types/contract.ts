@@ -219,6 +219,7 @@ export interface NetConnStat {
   tcp_v4: number;
   tcp_v6: number;
   udp_total: number;
+  udp_active: number;
   udp_v4: number;
   udp_v6: number;
   conntrack_used?: number;

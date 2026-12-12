@@ -1528,13 +1528,31 @@ html.dark[data-palette="rainbow"]:root [data-slot="card"]:hover {
     0 0 26px -6px rgba(0, 217, 255, 0.36);
 }
 
-/* Flowing Rainbow Header / Chrome Bar Bottom Ribbon */
+/* Flowing Rainbow Header / Chrome Bar Ring (respects rounded-full / pill / squircle border-radius) */
+html[data-palette="rainbow"]:root .apple-glass:not(.sticky):not(.fixed):not(.absolute) {
+  position: relative;
+}
+
 html[data-palette="rainbow"]:root .apple-glass {
-  border-bottom: 1.5px solid transparent;
-  border-image: var(--rainbow-spectrum) 1;
+  border-color: transparent;
   box-shadow:
     0 12px 32px -14px rgba(124, 58, 237, 0.26),
     0 4px 16px -8px rgba(0, 194, 255, 0.2);
+}
+
+html[data-palette="rainbow"]:root .apple-glass::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: var(--rainbow-border-rest);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
 }
 
 html.dark[data-palette="rainbow"]:root .apple-glass {
@@ -1542,6 +1560,13 @@ html.dark[data-palette="rainbow"]:root .apple-glass {
     0 14px 38px -12px rgba(0, 0, 0, 0.78),
     0 4px 20px -8px rgba(255, 46, 147, 0.24),
     0 2px 16px -8px rgba(0, 217, 255, 0.24);
+}
+
+/* Smooth 12px LiquidGlass form controls (eliminates tight/sharp input corners) */
+html[data-design="apple"] [data-slot="input"],
+html[data-design="apple"] [data-slot="textarea"],
+html[data-design="apple"] [data-slot="select-trigger"] {
+  border-radius: 12px;
 }
 
 /* Dialog / Modal Flowing Rainbow Top Aurora Edge */

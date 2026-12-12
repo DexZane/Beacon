@@ -2122,10 +2122,10 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["default_palette"].(string); ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "", "swiss", "rainbow":
-			cur.DefaultPalette = strings.ToLower(strings.TrimSpace(v))
+		case "", "rainbow":
+			cur.DefaultPalette = "rainbow"
 		default:
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "default_palette 仅支持 swiss 或 rainbow", "default_palette")
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "default_palette 仅支持 rainbow", "default_palette")
 			return
 		}
 	}
@@ -2259,10 +2259,10 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "", "none":
 			cur.BgType = "none"
-		case "image", "video":
-			cur.BgType = strings.ToLower(strings.TrimSpace(v))
+		case "image":
+			cur.BgType = "image"
 		default:
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "bg_type 仅支持 none、image 或 video", "bg_type")
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "bg_type 仅支持 none 或 image", "bg_type")
 			return
 		}
 	}

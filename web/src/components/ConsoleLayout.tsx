@@ -140,7 +140,7 @@ export function ConsoleLayout({
   resolvedDesign = "material",
   browserLabel = "",
   onCycleDesignPref,
-  colorPalette = "swiss",
+  colorPalette = "rainbow",
   onSelectColorPalette,
   onOpenThemeStudio,
   dark,

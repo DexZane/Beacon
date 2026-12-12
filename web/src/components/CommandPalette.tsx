@@ -11,7 +11,6 @@ import {
   Layers,
   LayoutDashboard,
   Moon,
-  Palette,
   Search,
   Server,
   Settings2,
@@ -32,7 +31,7 @@ import {
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import type { NodeItem } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
-import { getColorPaletteMeta, type ColorPaletteId } from "../utils/colorPalette";
+import type { ColorPaletteId } from "../utils/colorPalette";
 import type { Domain, SurfaceMode } from "./ConsoleLayout";
 
 interface CommandPaletteProps {
@@ -71,7 +70,7 @@ export function CommandPalette({
   nodes,
   designPref = "auto",
   resolvedDesign = "material",
-  colorPalette = "swiss",
+  colorPalette = "rainbow",
   dark,
   onSelectDomain,
   onSelectNode,
@@ -196,18 +195,7 @@ export function CommandPalette({
             },
           ]
         : []),
-      ...(onCycleColorPalette
-        ? [
-            {
-              id: "act-color-palette",
-              title: `切换配色方案（当前：${getColorPaletteMeta(colorPalette).name}）`,
-              subtitle: "在瑞士金融终端 / 通透柔光棱镜（彩虹）之间切换",
-              keywords: "palette color theme swiss rainbow 配色 色彩 颜色 彩虹 瑞士",
-              icon: Palette,
-              run: closeAnd(onCycleColorPalette),
-            },
-          ]
-        : []),
+
       {
         id: "act-theme",
         title: dark ? "切换为浅色模式" : "切换为暗色模式",

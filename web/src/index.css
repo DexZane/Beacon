@@ -382,111 +382,8 @@ html.dark[data-design="apple"] {
 }
 
 /* =========================================================================
-   Multi-Hue High-Contrast Color Palettes (overrides Material & Apple hues)
+   High-Saturation Neon Aurora Rainbow Palette (霓虹极光彩虹 — Light & Dark)
    ========================================================================= */
-
-/* Palette 1: Swiss Financial Terminal (Pure White/Black + Deep Cobalt Blue) */
-html[data-palette="swiss"] {
-  --md-sys-color-primary: #0f3d91;
-  --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #dbe7ff;
-  --md-sys-color-on-primary-container: #072257;
-  --md-sys-color-surface: #ffffff;
-  --md-sys-color-surface-container-lowest: #ffffff;
-  --md-sys-color-surface-container-low: #f4f5f7;
-  --md-sys-color-surface-container: #eceef2;
-  --md-sys-color-surface-container-high: #e2e6ed;
-  --md-sys-color-surface-container-highest: #d5dbe6;
-  --bg: #ffffff;
-  --fg: #0a0b0e;
-  --card: #ffffff;
-  --surface: #f4f5f7;
-  --surface-dim: #eceef2;
-  --surface-container: #e2e6ed;
-  --muted-fg: #3b404c;
-  --text-secondary: #3b404c;
-  --text-muted: #525866;
-  --border: rgba(15, 23, 42, 0.2);
-  --border-subtle: rgba(15, 23, 42, 0.11);
-  --border-strong: rgba(15, 23, 42, 0.34);
-  --chrome-glass: rgba(255, 255, 255, 0.92);
-  --primary: #0f3d91;
-  --primary-hover: #0a2d6e;
-  --on-primary: #ffffff;
-  --accent: #dbe7ff;
-  --accent-fg: #072257;
-  --success: #047857;
-  --warning: #b45309;
-  --error: #be123c;
-  --metric-cpu: #1e40af;
-  --metric-ram: #6d28d9;
-  --metric-disk: #b45309;
-  --metric-traffic: #be123c;
-  --metric-conns: #0e7490;
-  --metric-net-in: #047857;
-  --metric-net-out: #1d4ed8;
-  --chart-1: #1e40af;
-  --chart-2: #047857;
-  --chart-3: #b45309;
-  --chart-4: #6d28d9;
-  --chart-5: #be123c;
-  --chart-6: #0e7490;
-  --apple-mesh-1: rgba(147, 197, 253, 0.22);
-  --apple-mesh-2: rgba(196, 181, 253, 0.16);
-  --apple-mesh-3: rgba(153, 246, 228, 0.14);
-}
-
-html.dark[data-palette="swiss"] {
-  --md-sys-color-primary: #60a5fa;
-  --md-sys-color-on-primary: #06142e;
-  --md-sys-color-primary-container: #152b55;
-  --md-sys-color-on-primary-container: #dbeafe;
-  --md-sys-color-surface: #07080a;
-  --md-sys-color-surface-container-lowest: #040507;
-  --md-sys-color-surface-container-low: #111318;
-  --md-sys-color-surface-container: #171a21;
-  --md-sys-color-surface-container-high: #20242e;
-  --md-sys-color-surface-container-highest: #2b313f;
-  --bg: #07080a;
-  --fg: #f8fafc;
-  --card: #111318;
-  --surface: #171a21;
-  --surface-dim: #20242e;
-  --surface-container: #2b313f;
-  --muted-fg: #a8b1c2;
-  --text-secondary: #a8b1c2;
-  --text-muted: #94a3b8;
-  --border: rgba(248, 250, 252, 0.17);
-  --border-subtle: rgba(248, 250, 252, 0.09);
-  --border-strong: rgba(248, 250, 252, 0.3);
-  --chrome-glass: rgba(7, 8, 10, 0.9);
-  --primary: #60a5fa;
-  --primary-hover: #93c5fd;
-  --on-primary: #06142e;
-  --accent: rgba(96, 165, 250, 0.2);
-  --accent-fg: #f8fafc;
-  --success: #34d399;
-  --warning: #fbbf24;
-  --error: #fb7185;
-  --metric-cpu: #60a5fa;
-  --metric-ram: #a78bfa;
-  --metric-disk: #fbbf24;
-  --metric-traffic: #fb7185;
-  --metric-conns: #22d3ee;
-  --metric-net-in: #34d399;
-  --metric-net-out: #60a5fa;
-  --chart-1: #60a5fa;
-  --chart-2: #34d399;
-  --chart-3: #fbbf24;
-  --chart-4: #a78bfa;
-  --chart-5: #fb7185;
-  --chart-6: #22d3ee;
-  --apple-mesh-1: rgba(59, 130, 246, 0.16);
-  --apple-mesh-2: rgba(139, 92, 246, 0.12);
-  --apple-mesh-3: rgba(16, 185, 129, 0.08);
-}
-
-/* Palette 2: High-Saturation Neon Aurora Rainbow (霓虹极光彩虹 — Light & Dark) */
 @keyframes rainbow-aurora-flow {
   0% {
     background-position: 0% 50%;
@@ -893,7 +790,7 @@ html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="
   height: 20px;
   background-color: #ffffff !important;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.12);
-  transition: transform 240ms var(--ease-spring), width 160ms var(--ease-out);
+  transition: transform 240ms var(--ease-spring), scale 160ms var(--ease-out), width 160ms var(--ease-out);
 }
 
 html[data-design="apple"] [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"][data-state="unchecked"] {
@@ -909,7 +806,7 @@ html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switc
   height: 14px;
   background-color: #ffffff !important;
   box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.22);
-  transition: transform 240ms var(--ease-spring), width 160ms var(--ease-out);
+  transition: transform 240ms var(--ease-spring), scale 160ms var(--ease-out), width 160ms var(--ease-out);
 }
 
 html[data-design="apple"] [data-slot="switch"][data-size="sm"] [data-slot="switch-thumb"][data-state="unchecked"] {
@@ -1619,9 +1516,14 @@ html[data-palette="rainbow"]:root [data-slot="button"][data-variant="default"]:h
     inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
-/* Neon Rainbow Checked Switch */
+/* Neon Rainbow Checked Switch (border-box origin prevents gradient tiling in transparent 2px border) */
 html[data-palette="rainbow"]:root [data-slot="switch"][data-state="checked"] {
-  background: var(--rainbow-cta-grad) !important;
+  background-image: var(--rainbow-cta-grad) !important;
+  background-origin: border-box !important;
+  background-clip: border-box !important;
+  background-repeat: no-repeat !important;
+  background-size: 100% 100% !important;
+  border-color: transparent !important;
   box-shadow: 0 0 14px -2px rgba(255, 46, 147, 0.55);
 }
 

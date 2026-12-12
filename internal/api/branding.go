@@ -28,8 +28,6 @@ var allowedBrandingExts = map[string]bool{
 	".jpeg": true,
 	".webp": true,
 	".gif":  true,
-	".mp4":  true,
-	".webm": true,
 }
 
 func validateBrandingMagic(ext string, head []byte) bool {
@@ -45,10 +43,6 @@ func validateBrandingMagic(ext string, head []byte) bool {
 		return len(head) >= 6 && (bytes.Equal(head[:6], []byte("GIF87a")) || bytes.Equal(head[:6], []byte("GIF89a")))
 	case ".webp":
 		return len(head) >= 12 && bytes.Equal(head[:4], []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WEBP"))
-	case ".mp4":
-		return len(head) >= 8 && bytes.Equal(head[4:8], []byte("ftyp"))
-	case ".webm":
-		return bytes.Equal(head[:4], []byte{0x1a, 0x45, 0xdf, 0xa3})
 	default:
 		return false
 	}
@@ -76,7 +70,7 @@ func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Reques
 
 	ext := strings.ToLower(filepath.Ext(header.Filename))
 	if !allowedBrandingExts[ext] {
-		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "仅支持 png/jpg/jpeg/webp/gif/mp4/webm 格式文件", "file")
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "仅支持 png/jpg/jpeg/webp/gif 格式图片文件", "file")
 		return
 	}
 
@@ -88,7 +82,7 @@ func (s *Server) handleUploadBrandingAsset(w http.ResponseWriter, r *http.Reques
 	}
 	head := headBuf[:nHead]
 	if !validateBrandingMagic(ext, head) {
-		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "文件内容与扩展名不匹配，请上传合法的图片或视频文件", "file")
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "文件内容与扩展名不匹配，请上传合法的图片文件", "file")
 		return
 	}
 

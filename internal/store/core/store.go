@@ -1061,14 +1061,15 @@ func defaultSiteSettings() protocol.SiteSettings {
 		SiteName:            "Beacon 观测台",
 		Description:         "",
 		PublicViewMode:      "minimal",
+		DefaultPalette:      "rainbow",
 		MaskIPOnPublic:      true,
 		MaskBillingOnPublic: true,
 		ReportIntervalMs:    2000,
-		BgType:              "video",
-		BgURL:               "/branding/kyoto-bg.mp4",
-		BgPosterURL:         "/branding/kyoto-bg-poster.jpg",
-		BgBlur:              4,
-		BgOverlayOpacity:    35,
+		BgType:              "image",
+		BgURL:               "/branding/rainbow-bg.jpg",
+		BgPosterURL:         "",
+		BgBlur:              2,
+		BgOverlayOpacity:    25,
 		MascotEnabled:       true,
 		MascotName:          "Beca",
 		MascotNormalURL:     "/branding/beca-normal.gif",
@@ -1082,19 +1083,22 @@ func applyPersonalizationDefaults(cfg *protocol.SiteSettings) {
 	if strings.TrimSpace(cfg.Description) == "轻量大厂级服务器观测与声明式控制面" {
 		cfg.Description = ""
 	}
-	if cfg.BgType == "" {
-		cfg.BgType = "video"
-		if cfg.BgURL == "" {
-			cfg.BgURL = "/branding/kyoto-bg.mp4"
-		}
-		if cfg.BgPosterURL == "" {
-			cfg.BgPosterURL = "/branding/kyoto-bg-poster.jpg"
-		}
+	if cfg.DefaultPalette == "" || cfg.DefaultPalette == "swiss" {
+		cfg.DefaultPalette = "rainbow"
+	}
+	legacyVideoBg := cfg.BgType == "" ||
+		cfg.BgType == "video" ||
+		cfg.BgURL == "/branding/kyoto-bg.mp4" ||
+		cfg.BgURL == "/branding/aurora-bg.mp4"
+	if legacyVideoBg {
+		cfg.BgType = "image"
+		cfg.BgURL = "/branding/rainbow-bg.jpg"
+		cfg.BgPosterURL = ""
 		if cfg.BgBlur == 0 {
-			cfg.BgBlur = 4
+			cfg.BgBlur = 2
 		}
 		if cfg.BgOverlayOpacity == 0 {
-			cfg.BgOverlayOpacity = 35
+			cfg.BgOverlayOpacity = 25
 		}
 		if !cfg.MascotEnabled && cfg.MascotName == "" && cfg.MascotNormalURL == "" {
 			cfg.MascotEnabled = true

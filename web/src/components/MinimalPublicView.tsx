@@ -658,7 +658,7 @@ export function MinimalPublicView({
   resolvedDesign = "material",
   browserLabel = "",
   onCycleDesignPref,
-  colorPalette = "swiss",
+  colorPalette = "rainbow",
   onSelectColorPalette,
   onOpenThemeStudio,
   selectedGroup,
@@ -897,7 +897,7 @@ export function MinimalPublicView({
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
+      <main className="relative z-10 mx-auto max-w-7xl space-y-4 px-4 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
         <PublicAnnouncementBanner site={site} />
         {activeIncidents.length > 0 && (
           <section className="space-y-2">
@@ -1073,29 +1073,6 @@ export function MinimalPublicView({
           )}
         </section>
       </main>
-
-      <footer className="relative z-10 mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:px-6">
-        <span className="font-mono-num">
-          © {site.site_name || "Beacon Status"} ·{" "}
-          {summary.latestSeen > 0
-            ? `${t("public.sync")} ${formatDateTime(summary.latestSeen)}`
-            : t("public.waiting")}
-        </span>
-        <div className="flex flex-wrap items-center gap-3">
-          {(site.custom_links ?? []).map((lnk, idx) => (
-            <a
-              key={idx}
-              href={lnk.url}
-              target="_blank"
-              rel="noreferrer"
-              className="transition-colors hover:text-primary"
-            >
-              {lnk.label}
-            </a>
-          ))}
-          <span>{t("public.footerTagline")}</span>
-        </div>
-      </footer>
       <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
     </div>
   );

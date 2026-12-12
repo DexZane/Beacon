@@ -121,7 +121,7 @@ export function ThemeStudioModal({
   const activePalette = getColorPaletteMeta(colorPalette);
   const normalizedSiteDefault: ColorPaletteId = isValidColorPalette(siteDefaultPalette)
     ? siteDefaultPalette
-    : "swiss";
+    : "rainbow";
   const isSiteDefault = normalizedSiteDefault === colorPalette;
 
   const handleSaveDefault = async () => {
@@ -238,7 +238,7 @@ export function ThemeStudioModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <Palette className="size-3.5 text-primary" />
-                  <span>色彩光谱（2 套预设）</span>
+                  <span>色彩光谱（霓虹极光彩虹）</span>
                 </div>
                 <span className="text-[11px] text-muted-foreground">支持明暗双模</span>
               </div>

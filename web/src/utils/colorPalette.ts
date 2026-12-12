@@ -1,4 +1,4 @@
-export type ColorPaletteId = "swiss" | "rainbow";
+export type ColorPaletteId = "rainbow";
 
 export interface ColorPaletteMeta {
   id: ColorPaletteId;
@@ -13,19 +13,10 @@ export interface ColorPaletteMeta {
   prismGradient?: string;
 }
 
-export const DEFAULT_COLOR_PALETTE: ColorPaletteId = "swiss";
+export const DEFAULT_COLOR_PALETTE: ColorPaletteId = "rainbow";
 export const COLOR_PALETTE_STORAGE_KEY = "beacon_color_palette";
 
 export const COLOR_PALETTES: readonly ColorPaletteMeta[] = [
-  {
-    id: "swiss",
-    name: "瑞士金融终端",
-    shortName: "瑞士金融",
-    description: "纯黑白强反差 + 深钴蓝主色，利落冷静",
-    swatches: ["#0F3D91", "#6D28D9", "#B45309", "#BE123C", "#047857", "#0E7490"],
-    themeColorLight: "#ffffff",
-    themeColorDark: "#07080a",
-  },
   {
     id: "rainbow",
     name: "霓虹极光彩虹",
@@ -40,11 +31,11 @@ export const COLOR_PALETTES: readonly ColorPaletteMeta[] = [
 ] as const;
 
 export function isValidColorPalette(value: string | null | undefined): value is ColorPaletteId {
-  return value === "swiss" || value === "rainbow";
+  return value === "rainbow";
 }
 
-export function getColorPaletteMeta(id: ColorPaletteId): ColorPaletteMeta {
-  return COLOR_PALETTES.find((p) => p.id === id) ?? COLOR_PALETTES[0];
+export function getColorPaletteMeta(_id?: ColorPaletteId): ColorPaletteMeta {
+  return COLOR_PALETTES[0];
 }
 
 export function hasSavedColorPalette(): boolean {
@@ -57,12 +48,5 @@ export function hasSavedColorPalette(): boolean {
 }
 
 export function loadSavedColorPalette(): ColorPaletteId {
-  if (typeof window === "undefined") return DEFAULT_COLOR_PALETTE;
-  try {
-    const saved = window.localStorage.getItem(COLOR_PALETTE_STORAGE_KEY);
-    if (isValidColorPalette(saved)) return saved;
-  } catch {
-    // ignore storage errors
-  }
   return DEFAULT_COLOR_PALETTE;
 }

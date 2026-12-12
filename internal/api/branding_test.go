@@ -42,10 +42,10 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	_ = bootResp.Body.Close()
 
 	site := bootEnv.Data.Site
-	if site.BgType != "video" || site.BgURL != "/branding/kyoto-bg.mp4" || site.BgPosterURL != "/branding/kyoto-bg-poster.jpg" {
+	if site.BgType != "image" || site.BgURL != "/branding/rainbow-bg.jpg" || site.BgPosterURL != "" {
 		t.Fatalf("unexpected default bg settings: %+v", site)
 	}
-	if site.BgBlur != 4 || site.BgOverlayOpacity != 35 {
+	if site.BgBlur != 2 || site.BgOverlayOpacity != 25 {
 		t.Fatalf("unexpected default bg blur/opacity: blur=%d opacity=%d", site.BgBlur, site.BgOverlayOpacity)
 	}
 	if !site.MascotEnabled || site.MascotName != "Beca" || site.MascotNormalURL != "/branding/beca-normal.gif" {
@@ -111,7 +111,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 		t.Fatalf("expected 400 for spoofed .png upload, got %d", spoofResp.StatusCode)
 	}
 
-	// 4c. Valid MP4 (ftyp header) upload -> 201
+	// 4c. Reject video upload (.mp4) -> 400
 	mp4Payload := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00}
 	var mp4Buf bytes.Buffer
 	mp4MW := multipart.NewWriter(&mp4Buf)
@@ -128,8 +128,8 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 		t.Fatalf("mp4 upload: %v", err)
 	}
 	_ = mp4Resp.Body.Close()
-	if mp4Resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 for valid .mp4 upload, got %d", mp4Resp.StatusCode)
+	if mp4Resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for .mp4 upload, got %d", mp4Resp.StatusCode)
 	}
 
 	// 5. Valid upload (.png) -> 201 and GET /branding/{name} serves exact content
@@ -249,8 +249,8 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	}]
 	_ = json.NewDecoder(listResp.Body).Decode(&listEnv)
 	_ = listResp.Body.Close()
-	if len(listEnv.Data) < 2 {
-		t.Fatalf("expected at least 2 uploaded branding assets, got %d", len(listEnv.Data))
+	if len(listEnv.Data) < 1 {
+		t.Fatalf("expected at least 1 uploaded branding asset, got %d", len(listEnv.Data))
 	}
 
 	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/v1/branding/assets/"+upEnv.Data.Filename, nil)

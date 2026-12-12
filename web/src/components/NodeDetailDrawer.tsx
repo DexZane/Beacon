@@ -331,7 +331,7 @@ export function NodeDetailDrawer({
     <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        className={`w-full gap-0 p-0 sm:max-w-[760px] ${spatial ? "spatial-drawer" : ""}`}
+        className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
       >
         {node && (
           <>

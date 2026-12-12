@@ -52,7 +52,7 @@ export function SystemView({
   site,
   themes,
   nodes,
-  colorPalette = "swiss",
+  colorPalette = "rainbow",
   onSelectColorPalette,
   onOpenThemeStudio,
   onSiteChange,

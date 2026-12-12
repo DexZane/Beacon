@@ -1374,11 +1374,20 @@ html.dark[data-palette="rainbow"]:root body {
   }
 }
 
+/* Default positioning in @layer components so Tailwind @layer utilities (sticky, xl:sticky, fixed, absolute) always win */
+@layer components {
+  html[data-palette="rainbow"]:root .m3-outlined-card,
+  html[data-palette="rainbow"]:root .apple-card,
+  html[data-palette="rainbow"]:root [data-slot="card"],
+  html[data-palette="rainbow"]:root .apple-glass {
+    position: relative;
+  }
+}
+
 /* Flowing Neon Rainbow Border Ring on Cards (supports translucent glass via mask-composite) */
 html[data-palette="rainbow"]:root .m3-outlined-card,
 html[data-palette="rainbow"]:root .apple-card,
 html[data-palette="rainbow"]:root [data-slot="card"] {
-  position: relative;
   background: var(--card);
   border-color: transparent;
   backdrop-filter: blur(22px) saturate(1.75);
@@ -1434,9 +1443,6 @@ html.dark[data-palette="rainbow"]:root [data-slot="card"]:hover {
 }
 
 /* Flowing Rainbow Header / Chrome Bar Ring (respects rounded-full / pill / squircle border-radius) */
-html[data-palette="rainbow"]:root .apple-glass:not(.sticky):not(.fixed):not(.absolute) {
-  position: relative;
-}
 
 html[data-palette="rainbow"]:root .apple-glass {
   border-color: transparent;

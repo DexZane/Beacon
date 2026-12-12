@@ -5,6 +5,12 @@ All notable changes to **Beacon** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.2] - 2026-12-12
+
+### LiquidGlass Rounded Rainbow Border Fix
+- **Eliminated Sharp Corners on LiquidGlass Containers**: Replaced `border-image` on `.apple-glass` (which ignored `border-radius` on floating pill navbars, rounded sidebars, mobile bottom docks, and chart tooltips) with a `mask-composite: exclude` pseudo-element rainbow ring that inherits `border-radius` cleanly without disrupting `sticky`/`fixed`/`absolute` positioning.
+- **Unified Form Control Radii**: Smoothed `input`, `textarea`, and `select-trigger` corners to `12px` in LiquidGlass mode.
+
 ## [4.4.1] - 2026-12-12
 
 ### Neon Aurora Rainbow Release & Idempotent GoReleaser Publishing

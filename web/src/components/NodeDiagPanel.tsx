@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Cable, Play, Route, ShieldCheck, Terminal } from "lucide-react";
+import { Cable, ChevronDown, Play, Route, ShieldCheck, Terminal } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DiagResult | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [expandedRoutes, setExpandedRoutes] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!initialKind) return;
@@ -94,6 +95,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
     try {
       const res = await onRun({ kind, target: target.trim() });
       setResult(res);
+      setExpandedRoutes({});
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "诊断执行失败");
     } finally {
@@ -221,69 +223,93 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
               </div>
             </div>
             {parsedRoute ? (
-              <div className="space-y-2">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {parsedRoute.routes.map((entry) => {
-                    const badgeCls =
-                      entry.grade === "premium"
-                        ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
-                        : entry.grade === "standard"
-                          ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
-                          : "bg-surface-dim text-muted-foreground border-border";
-                    return (
-                      <div
-                        key={`${entry.code}-${entry.target}`}
-                        className="space-y-1.5 rounded-lg border border-border-subtle bg-background p-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="inline-flex items-center gap-1 font-semibold text-foreground">
-                            <Route className="size-3.5 text-primary" />
-                            {entry.carrier}
+              <div className="divide-y divide-border/80 overflow-hidden rounded-lg border border-border bg-background">
+                {parsedRoute.routes.map((entry) => {
+                  const key = `${entry.code}-${entry.target}`;
+                  const isExpanded = Boolean(expandedRoutes[key]);
+                  const badgeCls =
+                    entry.grade === "premium"
+                      ? "border-success/35 bg-success/12 text-success"
+                      : entry.grade === "standard"
+                        ? "border-warning/35 bg-warning/12 text-warning"
+                        : "border-border bg-surface text-muted-foreground";
+                  return (
+                    <div key={key} className="p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                        {/* Left: Carrier + Route Quality Badge */}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="inline-flex w-14 shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-foreground">
+                            <Route className="size-3.5 shrink-0 text-primary" />
+                            <span>{entry.carrier}</span>
                           </span>
-                          <Badge variant="outline" className={`text-[11px] ${badgeCls}`}>
+                          <Badge
+                            variant="outline"
+                            className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
+                          >
                             {entry.route}
                           </Badge>
                         </div>
-                        <div className="font-mono-num text-[11px] text-muted-foreground">
-                          {entry.city} · {entry.target} · {entry.hops} 跳
+
+                        {/* Right: City · Target IP · Hops + Expand Button */}
+                        <div className="flex flex-wrap items-center gap-2.5 font-mono-num text-xs text-muted-foreground">
+                          <span className="whitespace-nowrap">
+                            {entry.city} · <span className="text-foreground">{entry.target}</span> ·{" "}
+                            <strong className="text-foreground">{entry.hops}</strong> 跳
+                          </span>
+                          {entry.raw && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedRoutes((prev) => ({
+                                  ...prev,
+                                  [key]: !prev[key],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface/80 px-2 py-0.5 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                            >
+                              <span>{isExpanded ? "收起跳数" : "原始跳数"}</span>
+                              <ChevronDown
+                                className={`size-3 transition-transform duration-150 ${
+                                  isExpanded ? "rotate-180" : ""
+                                }`}
+                              />
+                            </button>
+                          )}
                         </div>
-                        {entry.error && (
-                          <div className="text-[11px] text-error">{entry.error}</div>
-                        )}
-                        {entry.raw && (
-                          <details className="text-[11px]">
-                            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                              查看原始路由跳数
-                            </summary>
-                            <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface p-2 font-mono-num text-[10px] leading-relaxed whitespace-pre-wrap text-foreground">
-                              {entry.raw}
-                            </pre>
-                          </details>
-                        )}
                       </div>
-                    );
-                  })}
-                </div>
+
+                      {entry.error && (
+                        <div className="mt-1.5 text-[11px] text-error">{entry.error}</div>
+                      )}
+
+                      {entry.raw && isExpanded && (
+                        <pre className="mt-2.5 max-h-52 overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
+                          {entry.raw}
+                        </pre>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : parsedConns ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-background px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2 font-mono-num">
                     <span className="inline-flex items-center gap-1 font-sans font-semibold text-foreground">
-                      <Cable className="size-3.5 text-primary" />
+                      <Cable className="size-3.5 text-metric-conns" />
                       TCP 活跃 {parsedConns.summary.tcp_established}
                     </span>
                     <span className="text-muted-foreground">
                       (总 {parsedConns.summary.tcp_total})
                     </span>
-                    <span className="text-amber-500">
+                    <span className="text-warning">
                       TW {parsedConns.summary.tcp_time_wait}
                     </span>
-                    <span className="text-sky-500">
+                    <span className="text-metric-cpu">
                       LISTEN {parsedConns.summary.tcp_listen}
                     </span>
                     {parsedConns.summary.tcp_close_wait > 0 && (
-                      <span className="text-rose-500">
+                      <span className="text-error">
                         CW {parsedConns.summary.tcp_close_wait}
                       </span>
                     )}
@@ -347,7 +373,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                             <span className="font-semibold text-primary">:{p.port}</span>
                             <span className="text-right">{p.tcp}</span>
                             <span className="text-right">{p.udp}</span>
-                            <span className="text-right text-emerald-500">
+                            <span className="text-right text-success">
                               {p.established}
                             </span>
                             <span className="text-right font-semibold">{p.total}</span>
@@ -387,7 +413,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                             </span>
                             <span className="col-span-2 text-right">{pr.tcp}</span>
                             <span className="col-span-2 text-right">{pr.udp}</span>
-                            <span className="col-span-1 text-right text-amber-500">
+                            <span className="col-span-1 text-right text-warning">
                               {pr.time_wait}
                             </span>
                             <span className="col-span-2 text-right font-semibold">

@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,11 +31,18 @@ const (
 	maxServerBinaryBytes = 200 << 20 // 200 MiB
 )
 
-// ReleaseAsset describes a single downloadable binary and its optional SHA-256 digest.
+// ServerUpgradePublicKey is an optional hex- or base64-encoded Ed25519 public key
+// injected at build time via -ldflags "-X beacon/internal/api.ServerUpgradePublicKey=...".
+// When non-empty (or set via BEACON_UPGRADE_PUBKEY), server self-upgrades strictly verify
+// the Ed25519 signature over the 32-byte SHA-256 digest of the downloaded binary.
+var ServerUpgradePublicKey = ""
+
+// ReleaseAsset describes a single downloadable binary and its optional SHA-256 digest and Ed25519 signature.
 type ReleaseAsset struct {
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256,omitempty"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256,omitempty"`
+	Signature string `json:"signature,omitempty"`
 }
 
 // LatestReleaseInfo summarizes the latest GitHub Release for one-click server/agent upgrades.
@@ -76,11 +85,73 @@ func parseChecksumsTxt(raw string) map[string]string {
 	return out
 }
 
-func extractAssetsByPrefix(payload ghReleasePayload, prefix string, checksums map[string]string) map[string]ReleaseAsset {
+func parseSignaturesTxt(raw string) map[string]string {
+	out := make(map[string]string)
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 {
+			sig := strings.TrimSpace(fields[0])
+			name := strings.TrimPrefix(fields[1], "*")
+			if sig != "" && name != "" {
+				out[name] = sig
+			}
+		}
+	}
+	return out
+}
+
+func decodeEd25519Bytes(raw string, wantLen int) ([]byte, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, errors.New("empty value")
+	}
+	if b, err := hex.DecodeString(s); err == nil && len(b) == wantLen {
+		return b, nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == wantLen {
+		return b, nil
+	}
+	if b, err := base64.RawStdEncoding.DecodeString(s); err == nil && len(b) == wantLen {
+		return b, nil
+	}
+	return nil, fmt.Errorf("invalid Ed25519 encoding (expected %d bytes in hex or base64)", wantLen)
+}
+
+func verifyEd25519Digest(pubKeyRaw, sigRaw string, digest []byte) error {
+	pubKeyRaw = strings.TrimSpace(pubKeyRaw)
+	sigRaw = strings.TrimSpace(sigRaw)
+	if pubKeyRaw == "" {
+		return nil
+	}
+	if sigRaw == "" {
+		return errors.New("已配置升级公钥，但 Release 缺少 Ed25519 签名，已拒绝安装")
+	}
+	pubBytes, err := decodeEd25519Bytes(pubKeyRaw, ed25519.PublicKeySize)
+	if err != nil {
+		return fmt.Errorf("无效的服务端升级 Ed25519 公钥: %w", err)
+	}
+	sigBytes, err := decodeEd25519Bytes(sigRaw, ed25519.SignatureSize)
+	if err != nil {
+		return fmt.Errorf("无效的 Ed25519 签名格式: %w", err)
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), digest, sigBytes) {
+		return errors.New("Ed25519 升级包签名校验失败，已拒绝安装")
+	}
+	return nil
+}
+
+func effectiveServerUpgradePubKey() string {
+	if v := strings.TrimSpace(os.Getenv("BEACON_UPGRADE_PUBKEY")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(ServerUpgradePublicKey)
+}
+
+func extractAssetsByPrefix(payload ghReleasePayload, prefix string, checksums, signatures map[string]string) map[string]ReleaseAsset {
 	assets := make(map[string]ReleaseAsset)
 	for _, a := range payload.Assets {
 		name := strings.TrimSpace(a.Name)
-		if !strings.HasPrefix(name, prefix) {
+		if !strings.HasPrefix(name, prefix) || strings.HasSuffix(name, ".sig") {
 			continue
 		}
 		trimmed := strings.TrimPrefix(name, prefix)
@@ -91,9 +162,10 @@ func extractAssetsByPrefix(payload ghReleasePayload, prefix string, checksums ma
 		}
 		key := strings.ToLower(parts[0] + "-" + parts[1])
 		assets[key] = ReleaseAsset{
-			Name:   name,
-			URL:    a.BrowserDownloadURL,
-			SHA256: checksums[name],
+			Name:      name,
+			URL:       a.BrowserDownloadURL,
+			SHA256:    checksums[name],
+			Signature: signatures[name],
 		}
 	}
 	return assets
@@ -132,20 +204,37 @@ func (s *Server) fetchLatestRelease(ctx context.Context, forceRefresh bool) (*La
 	}
 
 	checksums := map[string]string{}
+	signatures := map[string]string{}
+	fetchSmallText := func(downloadURL string) string {
+		cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+		if err != nil {
+			return ""
+		}
+		cReq.Header.Set("User-Agent", "Beacon-Control-Plane")
+		cResp, err := client.Do(cReq)
+		if err != nil {
+			return ""
+		}
+		defer cResp.Body.Close()
+		if cResp.StatusCode < 200 || cResp.StatusCode >= 300 {
+			return ""
+		}
+		body, err := io.ReadAll(io.LimitReader(cResp.Body, 256<<10))
+		if err != nil {
+			return ""
+		}
+		return string(body)
+	}
+
 	for _, a := range payload.Assets {
-		if a.Name == "checksums.txt" && a.BrowserDownloadURL != "" {
-			if cReq, err := http.NewRequestWithContext(ctx, http.MethodGet, a.BrowserDownloadURL, nil); err == nil {
-				cReq.Header.Set("User-Agent", "Beacon-Control-Plane")
-				if cResp, err := client.Do(cReq); err == nil {
-					if cResp.StatusCode >= 200 && cResp.StatusCode < 300 {
-						if body, err := io.ReadAll(io.LimitReader(cResp.Body, 256<<10)); err == nil {
-							checksums = parseChecksumsTxt(string(body))
-						}
-					}
-					_ = cResp.Body.Close()
-				}
-			}
-			break
+		if a.BrowserDownloadURL == "" {
+			continue
+		}
+		switch a.Name {
+		case "checksums.txt":
+			checksums = parseChecksumsTxt(fetchSmallText(a.BrowserDownloadURL))
+		case "signatures.txt":
+			signatures = parseSignaturesTxt(fetchSmallText(a.BrowserDownloadURL))
 		}
 	}
 
@@ -153,8 +242,8 @@ func (s *Server) fetchLatestRelease(ctx context.Context, forceRefresh bool) (*La
 		Version:      strings.TrimSpace(payload.TagName),
 		PublishedAt:  payload.PublishedAt,
 		HTMLURL:      payload.HTMLURL,
-		Assets:       extractAssetsByPrefix(payload, "beacon-agent-", checksums),
-		ServerAssets: extractAssetsByPrefix(payload, "beacon-server-", checksums),
+		Assets:       extractAssetsByPrefix(payload, "beacon-agent-", checksums, signatures),
+		ServerAssets: extractAssetsByPrefix(payload, "beacon-server-", checksums, signatures),
 	}
 
 	s.relCache.mu.Lock()
@@ -191,6 +280,10 @@ func defaultServerExecPath() (string, error) {
 }
 
 func downloadAndReplaceBinary(ctx context.Context, targetURL, expectedSHAHex, execPath string) error {
+	return downloadAndReplaceBinaryVerified(ctx, nil, targetURL, expectedSHAHex, "", effectiveServerUpgradePubKey(), execPath)
+}
+
+func downloadAndReplaceBinaryVerified(ctx context.Context, client *http.Client, targetURL, expectedSHAHex, signature, pubKey, execPath string) error {
 	parsed, err := url.Parse(strings.TrimSpace(targetURL))
 	if err != nil || parsed.Host == "" {
 		return fmt.Errorf("无效的下载地址: %q", targetURL)
@@ -204,7 +297,13 @@ func downloadAndReplaceBinary(ctx context.Context, targetURL, expectedSHAHex, ex
 		return errors.New("Release 缺少有效 SHA-256 校验值，已拒绝自动安装")
 	}
 
-	client := &http.Client{Timeout: 3 * time.Minute}
+	if err := verifyEd25519Digest(pubKey, signature, expectedSHA); err != nil {
+		return err
+	}
+
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Minute}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return fmt.Errorf("构造下载请求失败: %w", err)
@@ -253,6 +352,9 @@ func downloadAndReplaceBinary(ctx context.Context, targetURL, expectedSHAHex, ex
 	actualSHA := hasher.Sum(nil)
 	if subtle.ConstantTimeCompare(actualSHA, expectedSHA) != 1 {
 		return fmt.Errorf("SHA-256 校验失败: got %x, want %s", actualSHA, expectedSHAHex)
+	}
+	if err := verifyEd25519Digest(pubKey, signature, actualSHA); err != nil {
+		return err
 	}
 
 	mode := os.FileMode(0o755)
@@ -331,7 +433,7 @@ func (s *Server) handleSystemUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := downloadAndReplaceBinary(ctx, asset.URL, asset.SHA256, execPath); err != nil {
+	if err := downloadAndReplaceBinaryVerified(ctx, nil, asset.URL, asset.SHA256, asset.Signature, effectiveServerUpgradePubKey(), execPath); err != nil {
 		writeErr(w, http.StatusBadGateway, protocol.ErrInternal, err.Error())
 		return
 	}

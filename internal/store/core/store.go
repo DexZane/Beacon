@@ -352,7 +352,48 @@ CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at DESC);
 	if err := s.ensurePasskeyTableLocked(); err != nil {
 		return err
 	}
+	if err := s.ensureEnrollTokenColumnsLocked(); err != nil {
+		return err
+	}
 	return s.ensureTrafficLedgerColumnsLocked()
+}
+
+func (s *Store) ensureEnrollTokenColumnsLocked() error {
+	rows, err := s.db.Query(`PRAGMA table_info(enroll_tokens)`)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	migrations := []struct {
+		col string
+		ddl string
+	}{
+		{"expires_at", `ALTER TABLE enroll_tokens ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`},
+		{"max_uses", `ALTER TABLE enroll_tokens ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 0`},
+		{"use_count", `ALTER TABLE enroll_tokens ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, m := range migrations {
+		if !existing[m.col] {
+			if _, err := s.db.Exec(m.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) ensureNodeColumnsLocked() error {
@@ -862,13 +903,86 @@ func (s *Store) DeleteSession(rawToken string) error {
 	return err
 }
 
+type EnrollTokenInfo struct {
+	Token     string `json:"enroll_token"`
+	ExpiresAt int64  `json:"expires_at"`
+	MaxUses   int    `json:"max_uses"`
+	UseCount  int    `json:"use_count"`
+	CreatedAt int64  `json:"created_at"`
+}
+
 func (s *Store) ValidateEnrollToken(rawToken string) bool {
 	if rawToken == "" {
 		return false
 	}
-	var cnt int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM enroll_tokens WHERE token_hash = ?`, HashToken(rawToken)).Scan(&cnt)
-	return err == nil && cnt > 0
+	var expiresAt int64
+	var maxUses, useCount int
+	err := s.db.QueryRow(
+		`SELECT expires_at, max_uses, use_count FROM enroll_tokens WHERE token_hash = ?`,
+		HashToken(rawToken),
+	).Scan(&expiresAt, &maxUses, &useCount)
+	if err != nil {
+		return false
+	}
+	if expiresAt > 0 && time.Now().Unix() >= expiresAt {
+		return false
+	}
+	if maxUses > 0 && useCount >= maxUses {
+		return false
+	}
+	return true
+}
+
+// ConsumeEnrollToken atomically validates an enroll token (checking TTL and max_uses)
+// and increments its use_count when valid.
+func (s *Store) ConsumeEnrollToken(rawToken string) bool {
+	if rawToken == "" {
+		return false
+	}
+	hash := HashToken(rawToken)
+	now := time.Now().Unix()
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var expiresAt int64
+	var maxUses, useCount int
+	err = tx.QueryRow(
+		`SELECT expires_at, max_uses, use_count FROM enroll_tokens WHERE token_hash = ?`,
+		hash,
+	).Scan(&expiresAt, &maxUses, &useCount)
+	if err != nil {
+		return false
+	}
+	if expiresAt > 0 && now >= expiresAt {
+		return false
+	}
+	if maxUses > 0 && useCount >= maxUses {
+		return false
+	}
+	if _, err := tx.Exec(`UPDATE enroll_tokens SET use_count = use_count + 1 WHERE token_hash = ?`, hash); err != nil {
+		return false
+	}
+	return tx.Commit() == nil
+}
+
+func (s *Store) GetActiveEnrollTokenInfo() (EnrollTokenInfo, error) {
+	tok, err := s.GetOrCreateEnrollToken()
+	if err != nil {
+		return EnrollTokenInfo{}, err
+	}
+	info := EnrollTokenInfo{Token: tok}
+	_ = s.db.QueryRow(
+		`SELECT expires_at, max_uses, use_count, created_at FROM enroll_tokens WHERE token_hash = ?`,
+		HashToken(tok),
+	).Scan(&info.ExpiresAt, &info.MaxUses, &info.UseCount, &info.CreatedAt)
+	return info, nil
 }
 
 func (s *Store) GetOrCreateEnrollToken() (string, error) {
@@ -881,37 +995,63 @@ func (s *Store) GetOrCreateEnrollToken() (string, error) {
 }
 
 func (s *Store) RotateEnrollToken() (string, error) {
+	info, err := s.RotateEnrollTokenWithOptions(0, 0)
+	if err != nil {
+		return "", err
+	}
+	return info.Token, nil
+}
+
+// RotateEnrollTokenWithOptions issues a new enroll token with optional TTL (seconds, 0 = never expires)
+// and maxUses (0 = unlimited), revoking all previous enroll tokens.
+func (s *Store) RotateEnrollTokenWithOptions(ttlSec int64, maxUses int) (EnrollTokenInfo, error) {
+	if ttlSec < 0 {
+		ttlSec = 0
+	}
+	if maxUses < 0 {
+		maxUses = 0
+	}
 	newToken := "bcn_enroll_" + RandomHex(16)
 	now := time.Now().Unix()
+	var expiresAt int64
+	if ttlSec > 0 {
+		expiresAt = now + ttlSec
+	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
 	tx, err := s.db.Begin()
 	if err != nil {
-		return "", err
+		return EnrollTokenInfo{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`DELETE FROM enroll_tokens`); err != nil {
-		return "", err
+		return EnrollTokenInfo{}, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO enroll_tokens(token_hash, label, created_at) VALUES (?, ?, ?)`,
-		HashToken(newToken), "rotated-enroll", now,
+		`INSERT INTO enroll_tokens(token_hash, label, created_at, expires_at, max_uses, use_count) VALUES (?, ?, ?, ?, ?, 0)`,
+		HashToken(newToken), "rotated-enroll", now, expiresAt, maxUses,
 	); err != nil {
-		return "", err
+		return EnrollTokenInfo{}, err
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO settings(key, value) VALUES ('active_enroll_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		newToken,
 	); err != nil {
-		return "", err
+		return EnrollTokenInfo{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return "", err
+		return EnrollTokenInfo{}, err
 	}
-	return newToken, nil
+	return EnrollTokenInfo{
+		Token:     newToken,
+		ExpiresAt: expiresAt,
+		MaxUses:   maxUses,
+		UseCount:  0,
+		CreatedAt: now,
+	}, nil
 }
 
 // ---------- 站点设置 ----------
@@ -1329,6 +1469,27 @@ func (s *Store) UpdateNodeSync(nodeID string, syncedVersion int, lastSeen int64)
 		syncedVersion, lastSeen, nodeID,
 	)
 	return err
+}
+
+// RotateNodeToken replaces a single node's authentication token hash and returns the new raw token.
+// Returns empty string and nil error if the node does not exist.
+func (s *Store) RotateNodeToken(nodeID string) (string, error) {
+	newToken := "bcn_node_" + RandomHex(20)
+	now := time.Now().Unix()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(
+		`UPDATE nodes SET token_hash = ?, updated_at = ? WHERE id = ?`,
+		HashToken(newToken), now, nodeID,
+	)
+	if err != nil {
+		return "", err
+	}
+	aff, _ := res.RowsAffected()
+	if aff == 0 {
+		return "", nil
+	}
+	return newToken, nil
 }
 
 func (s *Store) DeleteNode(nodeID string) error {

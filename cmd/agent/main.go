@@ -124,6 +124,7 @@ func main() {
 	enableThermal := flag.Bool("thermal", false, "启用 Linux 硬件温度传感器观测")
 	allowOpsRestart := flag.Bool("allow-ops-restart", false, "允许控制面通过受控指令远程重启系统服务（默认关闭）")
 	allowPTY := flag.Bool("allow-pty", false, "允许管理员通过控制面建立远程终端会话（默认关闭，需显式开启）")
+	disablePTY := flag.Bool("disable-pty", false, "强制禁用远程终端会话（优先级高于 -allow-pty，亦可通过环境变量 BEACON_DISABLE_PTY=1 开启）")
 	noGeo := flag.Bool("no-geo", false, "禁用启动时公网 ASN/ISP 归属探测")
 	allowInsecureUpgrade := flag.Bool("allow-insecure-upgrade", false, "允许通过明文 HTTP 下载远程升级包（默认仅允许 HTTPS）")
 	flag.Parse()
@@ -192,6 +193,7 @@ func main() {
 		},
 	})
 
+	effectiveAllowPTY := *allowPTY && !*disablePTY && strings.TrimSpace(os.Getenv("BEACON_DISABLE_PTY")) != "1"
 	sessCfg := sessionConfig{
 		WSURL:           wsURL,
 		EnrollToken:     enrollTok,
@@ -204,7 +206,7 @@ func main() {
 		FallbackLANIP:   *fallbackLANIP,
 		NoGeo:           *noGeo,
 		AllowOpsRestart: *allowOpsRestart,
-		AllowPTY:        *allowPTY,
+		AllowPTY:        effectiveAllowPTY,
 		ProxyFn:         proxyFn,
 		Upgrader: &Upgrader{
 			PublicKey:         strings.TrimSpace(*upgradePubKey),

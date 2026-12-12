@@ -124,8 +124,8 @@ func (e *ExtCollector) scan(ctx context.Context) map[string]protocol.ExtMetric {
 		}
 
 		fullPath := filepath.Join(e.dir, name)
-		info, err := os.Stat(fullPath)
-		if err != nil || info.IsDir() || !info.Mode().IsRegular() {
+		info, err := os.Lstat(fullPath)
+		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			continue
 		}
 
@@ -142,6 +142,10 @@ func (e *ExtCollector) scan(ctx context.Context) map[string]protocol.ExtMetric {
 			continue
 		default:
 			if !isExecutableFile(name, info) {
+				continue
+			}
+			if err := verifyExtScriptSecurity(fullPath); err != nil {
+				e.warn("ext collector: script %s rejected by security check: %v", name, err)
 				continue
 			}
 			metrics, err := e.runScript(ctx, fullPath, name)

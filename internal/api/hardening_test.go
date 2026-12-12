@@ -1,0 +1,345 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"beacon/internal/hub"
+	"beacon/internal/protocol"
+	"beacon/internal/store/core"
+	"beacon/internal/store/ts"
+)
+
+func newTestHardeningServer(t *testing.T) (*Server, *core.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	coreStore, err := core.Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatalf("open core: %v", err)
+	}
+	t.Cleanup(func() { _ = coreStore.Close() })
+
+	tsStore, err := ts.Open(filepath.Join(dir, "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts: %v", err)
+	}
+	t.Cleanup(func() { _ = tsStore.Close() })
+
+	h := hub.New(coreStore, tsStore)
+	t.Cleanup(h.Close)
+
+	sessTok, _, _, err := coreStore.SetupInitialSystem(protocol.SetupRequest{
+		Username: "admin",
+		Password: "test-admin-pass-2026",
+		SiteName: "Beacon Test",
+	}, 24*time.Hour)
+	if err != nil {
+		t.Fatalf("setup initial system: %v", err)
+	}
+
+	srv := NewServer(coreStore, tsStore, h, "")
+	t.Cleanup(srv.Close)
+	return srv, coreStore, sessTok
+}
+
+func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	handler := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", strings.NewReader(`{"ttl_sec":600,"max_uses":3}`))
+	req.Host = "beacon.local"
+	req.Header.Set("Origin", "http://beacon.local")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate enroll token status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Token     string `json:"enroll_token"`
+			ExpiresAt int64  `json:"expires_at"`
+			MaxUses   int    `json:"max_uses"`
+			UseCount  int    `json:"use_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || !env.OK || env.Data.Token == "" || env.Data.MaxUses != 3 || env.Data.ExpiresAt == 0 {
+		t.Fatalf("unexpected enroll rotate response: %s", rec.Body.String())
+	}
+
+	node, oldTok, err := coreStore.EnrollNode(protocol.AgentHello{
+		Type:  "agent.hello",
+		Name:  "node-alpha",
+		Group: "prod",
+	}, "192.0.2.1")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+
+	rotReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
+	rotReq.Host = "beacon.local"
+	rotReq.Header.Set("Origin", "http://beacon.local")
+	rotReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rotRec := httptest.NewRecorder()
+	handler.ServeHTTP(rotRec, rotReq)
+	if rotRec.Code != http.StatusOK {
+		t.Fatalf("rotate node token status=%d body=%s", rotRec.Code, rotRec.Body.String())
+	}
+	if found, _ := coreStore.FindNodeByToken(oldTok); found != nil {
+		t.Fatalf("expected old node token to be revoked after rotation")
+	}
+}
+
+func TestHardening_StepUpAuthFlow(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	srv.SetRequireStepUp(true)
+	handler := srv.Handler()
+
+	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
+		Type:  "agent.hello",
+		Name:  "node-stepup",
+		Group: "prod",
+	}, "192.0.2.2")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
+	req.Host = "beacon.local"
+	req.Header.Set("Origin", "http://beacon.local")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), errCodeStepUp) {
+		t.Fatalf("expected 403 STEP_UP_REQUIRED before step-up, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	badStepReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/step-up", strings.NewReader(`{"password":"wrong-password"}`))
+	badStepReq.Host = "beacon.local"
+	badStepReq.Header.Set("Origin", "http://beacon.local")
+	badStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	badStepRec := httptest.NewRecorder()
+	handler.ServeHTTP(badStepRec, badStepReq)
+	if badStepRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong step-up password, got %d", badStepRec.Code)
+	}
+
+	okStepReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/step-up", strings.NewReader(`{"password":"test-admin-pass-2026"}`))
+	okStepReq.Host = "beacon.local"
+	okStepReq.Header.Set("Origin", "http://beacon.local")
+	okStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	okStepRec := httptest.NewRecorder()
+	handler.ServeHTTP(okStepRec, okStepReq)
+	if okStepRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid step-up, got %d body=%s", okStepRec.Code, okStepRec.Body.String())
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
+	req2.Host = "beacon.local"
+	req2.Header.Set("Origin", "http://beacon.local")
+	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 after step-up, got %d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
+	srv, _, sessTok := newTestHardeningServer(t)
+	srv.publicLimiter = newPublicRateLimiter(60, 2, 100)
+	handler := srv.Handler()
+
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+		req.RemoteAddr = "198.51.100.7:12345"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i <= 2 && rec.Code != http.StatusOK {
+			t.Fatalf("req %d expected 200, got %d", i, rec.Code)
+		}
+		if i == 3 {
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("req 3 expected 429, got %d", rec.Code)
+			}
+			if rec.Header().Get("Retry-After") == "" {
+				t.Fatalf("expected Retry-After header on 429")
+			}
+		}
+	}
+
+	adminReq := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	adminReq.RemoteAddr = "198.51.100.7:12345"
+	adminReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	adminRec := httptest.NewRecorder()
+	handler.ServeHTTP(adminRec, adminReq)
+	if adminRec.Code != http.StatusOK {
+		t.Fatalf("expected admin request to bypass public rate limiter, got %d", adminRec.Code)
+	}
+
+	tracker := newWSConnTracker(2, 3)
+	if ok, _ := tracker.acquire("198.51.100.1"); !ok {
+		t.Fatal("acquire 1 failed")
+	}
+	if ok, _ := tracker.acquire("198.51.100.1"); !ok {
+		t.Fatal("acquire 2 failed")
+	}
+	if ok, _ := tracker.acquire("198.51.100.1"); ok {
+		t.Fatal("expected 3rd connection from same IP to be rejected")
+	}
+	if ok, _ := tracker.acquire("198.51.100.2"); !ok {
+		t.Fatal("acquire global 3rd from another IP failed")
+	}
+	if ok, _ := tracker.acquire("198.51.100.3"); ok {
+		t.Fatal("expected 4th global connection to be rejected")
+	}
+	tracker.release("198.51.100.1")
+	if ok, _ := tracker.acquire("198.51.100.3"); !ok {
+		t.Fatal("expected acquire to succeed after release")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestHardening_UpgradeEd25519Verification(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	payload := []byte("beacon-server-test-binary-v4.5.0")
+	digest := sha256.Sum256(payload)
+	shaHex := hex.EncodeToString(digest[:])
+	sigHex := hex.EncodeToString(ed25519.Sign(priv, digest[:]))
+	pubHex := hex.EncodeToString(pub)
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewReader(payload)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	target := filepath.Join(t.TempDir(), "beacon-server")
+	if err := os.WriteFile(target, []byte("old-binary"), 0o755); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+
+	if err := downloadAndReplaceBinaryVerified(context.Background(), client, "https://beacon.local/beacon", shaHex, "", pubHex, target); err == nil {
+		t.Fatalf("expected error when signature is missing while pubkey is configured")
+	}
+
+	badSig := strings.Repeat("00", ed25519.SignatureSize)
+	if err := downloadAndReplaceBinaryVerified(context.Background(), client, "https://beacon.local/beacon", shaHex, badSig, pubHex, target); err == nil {
+		t.Fatalf("expected error for invalid Ed25519 signature")
+	}
+
+	if err := downloadAndReplaceBinaryVerified(context.Background(), client, "https://beacon.local/beacon", shaHex, sigHex, pubHex, target); err != nil {
+		t.Fatalf("expected valid Ed25519 signature to pass, got: %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("replaced binary content mismatch: err=%v", err)
+	}
+}
+
+func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	if err := srv.SetTrustedProxies([]string{"127.0.0.1/32"}); err != nil {
+		t.Fatalf("set trusted proxies: %v", err)
+	}
+
+	themesDir := filepath.Join(t.TempDir(), "themes")
+	themeDir := filepath.Join(themesDir, "neon-custom")
+	if err := os.MkdirAll(themeDir, 0o755); err != nil {
+		t.Fatalf("mkdir theme: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(themeDir, "theme.json"), []byte(`{"id":"neon-custom","name":"Neon Custom","entry":"index.html"}`), 0o644); err != nil {
+		t.Fatalf("write theme.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(themeDir, "index.html"), []byte("<html><body>custom theme</body></html>"), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(themeDir, "app.js"), []byte("console.log('theme');"), 0o644); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+	srv.SetThemesDir(themesDir)
+
+	handler := srv.Handler()
+
+	httpsReq := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+	httpsReq.RemoteAddr = "127.0.0.1:54321"
+	httpsReq.Header.Set("X-Forwarded-Proto", "https")
+	httpsRec := httptest.NewRecorder()
+	handler.ServeHTTP(httpsRec, httpsReq)
+	if got := httpsRec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=31536000") {
+		t.Fatalf("expected HSTS header on HTTPS request, got %q", got)
+	}
+
+	httpReq := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+	httpReq.RemoteAddr = "127.0.0.1:54321"
+	httpRec := httptest.NewRecorder()
+	handler.ServeHTTP(httpRec, httpReq)
+	if got := httpRec.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Fatalf("expected no HSTS header on plain HTTP request, got %q", got)
+	}
+
+	themeReq := httptest.NewRequest(http.MethodGet, "/themes/neon-custom/app.js", nil)
+	themeRec := httptest.NewRecorder()
+	handler.ServeHTTP(themeRec, themeReq)
+	if themeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for theme asset, got %d", themeRec.Code)
+	}
+	if themeRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
+		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 on external theme asset")
+	}
+	if csp := themeRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'none'") || !strings.Contains(csp, "base-uri 'none'") {
+		t.Fatalf("expected strict external theme CSP, got %q", csp)
+	}
+
+	site, err := coreStore.GetSettings()
+	if err != nil {
+		t.Fatalf("get settings: %v", err)
+	}
+	site.PublicViewMode = "neon-custom"
+	if err := coreStore.SaveSettings(site); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	rootReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	rootRec := httptest.NewRecorder()
+	handler.ServeHTTP(rootRec, rootReq)
+	if rootRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
+		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 when serving external theme at /")
+	}
+
+	mutReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", nil)
+	mutReq.Host = "beacon.local"
+	mutReq.Header.Set("Origin", "http://beacon.local")
+	mutReq.Header.Set("Referer", "http://beacon.local/themes/neon-custom/index.html")
+	mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	mutRec := httptest.NewRecorder()
+	handler.ServeHTTP(mutRec, mutReq)
+	if mutRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for mutating /api/* request from /themes/ Referer, got %d body=%s", mutRec.Code, mutRec.Body.String())
+	}
+}

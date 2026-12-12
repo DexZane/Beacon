@@ -156,6 +156,13 @@ func (s *Server) handleListThemes(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, s.themes.List())
 }
 
+const externalThemeCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+func applyExternalThemeHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", externalThemeCSP)
+	w.Header().Set("X-Beacon-Theme-Isolated", "1")
+}
+
 func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	relPath := r.PathValue("path")
@@ -165,6 +172,7 @@ func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		applyExternalThemeHeaders(w)
 		http.ServeFile(w, r, ext.EntryPath)
 		return
 	}
@@ -173,6 +181,7 @@ func (s *Server) handleThemeAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	applyExternalThemeHeaders(w)
 	http.ServeFile(w, r, absPath)
 }
 

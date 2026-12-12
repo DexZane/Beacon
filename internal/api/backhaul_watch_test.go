@@ -31,7 +31,7 @@ func TestEvaluateBackhaulResultsDetectsDowngrade(t *testing.T) {
 	defer srv.Close()
 
 	// Initial premium baseline should not trigger downgrade.
-	srv.evaluateBackhaulResults("node-1", "JP-Tokyo", []diag.BackhaulResult{
+	srv.evaluateBackhaulResults("node-1", "JP-Tokyo", 1700000000, []diag.BackhaulResult{
 		{Code: "ct", Carrier: "电信", City: "上海", Route: "电信 CN2 GIA (AS4809)", Grade: "premium", Hops: 9},
 		{Code: "cu", Carrier: "联通", City: "上海", Route: "联通 9929 精品网 (AS9929)", Grade: "premium", Hops: 10},
 	})
@@ -45,7 +45,7 @@ func TestEvaluateBackhaulResultsDetectsDowngrade(t *testing.T) {
 	}
 
 	// Downgrade ct from premium to standard; cu stays premium.
-	srv.evaluateBackhaulResults("node-1", "JP-Tokyo", []diag.BackhaulResult{
+	srv.evaluateBackhaulResults("node-1", "JP-Tokyo", 1700003600, []diag.BackhaulResult{
 		{Code: "ct", Carrier: "电信", City: "上海", Route: "电信 163 骨干网 (AS4134)", Grade: "standard", Hops: 14},
 		{Code: "cu", Carrier: "联通", City: "上海", Route: "联通 9929 精品网 (AS9929)", Grade: "premium", Hops: 10},
 	})

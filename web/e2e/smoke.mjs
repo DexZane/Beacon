@@ -74,6 +74,11 @@ for (const f of assetFiles) {
 
 for (const [label, pattern] of [
   ["data-design=apple", /data-design=["']?apple["']?/],
+  ["data-palette=jewel", /data-palette=["']?jewel["']?/],
+  ["data-palette=cyber", /data-palette=["']?cyber["']?/],
+  ["data-palette=aurora", /data-palette=["']?aurora["']?/],
+  ["--metric-cpu", /--metric-cpu/],
+  ["Times New Roman", /Times New Roman/],
   [".font-mono-num", /\.font-mono-num\b/],
   [".beacon-scroll", /\.beacon-scroll\b/],
   ["JetBrains Mono", /JetBrains Mono/],
@@ -89,5 +94,5 @@ if (lazyChunks.length < 4) {
 }
 
 console.log(
-  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${lazyChunks.length} lazy chunks, ${assetFiles.length} total assets, dual-style CSS tokens OK).`,
+  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${lazyChunks.length} lazy chunks, ${assetFiles.length} total assets, 4 palettes & dual-style CSS tokens OK).`,
 );

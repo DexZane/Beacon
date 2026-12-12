@@ -297,7 +297,7 @@ export function AreaChart({
   }, [aligned, fmtVal, height, maxY, series, syncKey, themeTick, threshold]);
 
   return (
-    <div ref={hostRef} className="relative w-full select-none">
+    <div ref={hostRef} className="relative w-full overflow-hidden select-none">
       {/* Touch / mobile sticky top readout bar (prevents finger occlusion) */}
       {hoverData && (
         <div
@@ -321,6 +321,16 @@ export function AreaChart({
                 </span>
               </span>
             ))}
+            {isTouchMode && (
+              <button
+                type="button"
+                onClick={() => setHoverData(null)}
+                aria-label="关闭读数"
+                className="ml-0.5 rounded px-1 text-muted-foreground hover:text-foreground"
+              >
+                ×
+              </button>
+            )}
           </div>
         </div>
       )}

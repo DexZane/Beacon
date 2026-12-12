@@ -5,7 +5,14 @@ All notable changes to **Beacon** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.0] - 2026-12-11
+
+### 4-Palette Visual System, Public Dual-Density & Multi-Sort, Backhaul Fleet Matrix & Batch Ops
+- **4 High-Contrast Multi-Hue Palettes & Visitor Default**: Rebuilt the semantic metric and accent palette tokens (`swiss`, `jewel`, `cyber`, `aurora`) across both Material 3 and Apple Liquid Glass themes with unified `text-metric-*` icons/bars, added `default_palette` to `SiteSettings` (`PATCH /api/v1/settings`) configurable in `BrandStyleCard`, and applied it automatically for visitors without a local override.
+- **Public Dashboard Plan-A Dual-Column Cards, Dual-Density Toggle & Multi-Column Sort**: Redesigned public node cards into a symmetric two-column terminal layout (left: `CPU → RAM → Disk`, right: `Rate → Connections → Quota`, bottom: uptime bar), added a persisted `cards` / `compact` density switcher (`beacon_public_density`) with dense desktop tables and 2-line mobile rows, and upgraded public sorting to 6 modes (`default`, `cpu`, `ram`, `traffic`, `conns`, `uptime`) plus clickable compact table headers.
+- **Three-Network Backhaul Redesign, Cache & Fleet Matrix**: Redesigned `NodeDiagPanel` three-network backhaul output into a stacked carrier-row layout with collapsible raw hop traces and cached summary/downgrade notices; enhanced `backhaulWatcher` with per-node latest result caching, manual `route` result recording, `GET /api/v1/nodes/backhaul` & `POST /api/v1/nodes/backhaul/refresh`, and added `BackhaulMatrixCard` (全机群三网回程总览矩阵) in `ProbesView`.
+- **Fleet Batch Renewal, Reset Day & Exhaustion Sort**: Added batch `renew_cycle` renewal and `traffic_reset_day` updates (with live `hub.SyncTrafficResetDay` propagation) in `PATCH /api/v1/nodes/batch`, extracted `FleetBatchToolbar.tsx` from `FleetView.tsx`, and added「预计耗尽 (`exhaust`)」sorting powered by `computeTrafficForecast`.
+- **Mobile Polish & Smoke Coverage**: Refined narrow-screen diagnostics and touch chart readouts in `NodeDiagPanel` and `AreaChart`, and extended `web/e2e/smoke.mjs` to assert all 4 palette tokens, `--metric-cpu`, and `Times New Roman`.
 
 ### v2.5.0 (Netns Active Connections, Netlink Collector, Conntrack Alerting & Typography)
 - **Netns-Isolated Active TCP/UDP Monitoring**: Switched per-node connection counters to active connections (`TCP ESTABLISHED` & active `UDP` sessions) scoped strictly to the VPS/NAT container's own network namespace, exposed across public status cards, admin overview/fleet rows, node detail drawers, Prometheus metrics, and on-demand `conns` diagnostics.

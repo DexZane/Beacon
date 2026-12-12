@@ -8,6 +8,7 @@ import type {
   AuditLogItem,
   AuditLogPage,
   AuditLogQuery,
+  BackhaulOverviewResponse,
   BackupSnapshotItem,
   BatchOpsResponse,
   BootstrapPayload,
@@ -300,6 +301,16 @@ export function fetchNodesUptime(
   );
 }
 
+export function fetchNodesBackhaul(): Promise<BackhaulOverviewResponse> {
+  return apiFetch<BackhaulOverviewResponse>("/api/v1/nodes/backhaul");
+}
+
+export function refreshNodesBackhaul(): Promise<{ started: boolean; running: boolean }> {
+  return apiFetch<{ started: boolean; running: boolean }>("/api/v1/nodes/backhaul/refresh", {
+    method: "POST",
+  });
+}
+
 export function runNodeDiag(
   nodeId: string,
   req: { kind: string; target: string; timeout_ms?: number },
@@ -511,6 +522,7 @@ export function batchPatchNodes(patch: {
   traffic_limit_type?: TrafficLimitType;
   traffic_reset_day?: number;
   bandwidth_mbps?: number;
+  renew_cycle?: boolean;
 }): Promise<{ updated: number }> {
   return apiFetch("/api/v1/nodes/batch", {
     method: "PATCH",

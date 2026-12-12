@@ -25,6 +25,8 @@ import {
   COLOR_PALETTES,
   COLOR_PALETTE_STORAGE_KEY,
   getColorPaletteMeta,
+  hasSavedColorPalette,
+  isValidColorPalette,
   loadSavedColorPalette,
   type ColorPaletteId,
 } from "./utils/colorPalette";
@@ -172,9 +174,21 @@ export default function App() {
     window.localStorage.setItem("beacon_design_preference", designPref);
   }, [designPref, resolvedDesign]);
 
+  const paletteUserOverrideRef = useRef<boolean>(hasSavedColorPalette());
+
+  useEffect(() => {
+    if (paletteUserOverrideRef.current) return;
+    const siteDefault = cp.site.default_palette;
+    if (isValidColorPalette(siteDefault)) {
+      setColorPalette(siteDefault);
+    }
+  }, [cp.site.default_palette]);
+
   useEffect(() => {
     document.documentElement.dataset.palette = colorPalette;
-    window.localStorage.setItem(COLOR_PALETTE_STORAGE_KEY, colorPalette);
+    if (paletteUserOverrideRef.current) {
+      window.localStorage.setItem(COLOR_PALETTE_STORAGE_KEY, colorPalette);
+    }
   }, [colorPalette]);
 
   useEffect(() => {
@@ -231,6 +245,7 @@ export default function App() {
   };
 
   const handleSelectColorPalette = (next: ColorPaletteId) => {
+    paletteUserOverrideRef.current = true;
     setColorPalette(next);
     toast.success(`已切换配色方案：${getColorPaletteMeta(next).name}`);
   };

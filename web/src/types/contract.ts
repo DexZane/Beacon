@@ -85,6 +85,7 @@ export interface SiteSettings {
   site_name: string;
   description: string;
   public_view_mode: PublicViewMode;
+  default_palette?: "swiss" | "jewel" | "cyber" | "aurora" | "";
   mask_ip_on_public: boolean;
   mask_billing_on_public: boolean;
   mask_conns_on_public?: boolean;
@@ -591,6 +592,24 @@ export interface BackhaulRouteEntry {
 export interface BackhaulRoutePayload {
   checked_at: number;
   routes: BackhaulRouteEntry[];
+}
+
+export interface BackhaulNodeRecord {
+  node_id: string;
+  node_name: string;
+  region: string;
+  group: string;
+  status: NodeStatus;
+  checked_at: number;
+  routes: BackhaulRouteEntry[];
+  last_downgraded_at?: number;
+  last_downgrade_summary?: string;
+}
+
+export interface BackhaulOverviewResponse {
+  running: boolean;
+  last_checked_at: number;
+  items: BackhaulNodeRecord[];
 }
 
 export interface ConnPortStat {

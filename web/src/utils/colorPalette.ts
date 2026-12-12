@@ -61,6 +61,15 @@ export function getColorPaletteMeta(id: ColorPaletteId): ColorPaletteMeta {
   return COLOR_PALETTES.find((p) => p.id === id) ?? COLOR_PALETTES[0];
 }
 
+export function hasSavedColorPalette(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return isValidColorPalette(window.localStorage.getItem(COLOR_PALETTE_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function loadSavedColorPalette(): ColorPaletteId {
   if (typeof window === "undefined") return DEFAULT_COLOR_PALETTE;
   try {

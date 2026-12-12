@@ -4,8 +4,6 @@ import {
   ArrowUp,
   ArrowUpCircle,
   ArrowUpDown,
-  BellOff,
-  CheckCircle2,
   Cpu,
   Eye,
   FilterX,
@@ -17,13 +15,12 @@ import {
   Pencil,
   RefreshCw,
   Server,
-  Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -39,7 +36,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -63,11 +59,13 @@ import {
   upgradeNodeAgent,
 } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { FleetBatchToolbar } from "../components/FleetBatchToolbar";
 import { FleetNodeRow } from "../components/FleetNodeRow";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OsIcon } from "../components/OsIcon";
 import { RegionFlag } from "../components/RegionFlag";
 import type { NodeItem } from "../types/contract";
+import { computeTrafficForecast } from "../utils/forecast";
 import {
   formatBandwidth,
   formatBytes,
@@ -80,7 +78,15 @@ const BatchOpsModal = lazy(() =>
 );
 
 export type FleetStatusFilter = "__all__" | "online" | "grace" | "offline" | "muted";
-export type FleetSortKey = "default" | "cpu" | "ram" | "traffic" | "expiry" | "gpu_free" | "gpu_temp";
+export type FleetSortKey =
+  | "default"
+  | "cpu"
+  | "ram"
+  | "traffic"
+  | "exhaust"
+  | "expiry"
+  | "gpu_free"
+  | "gpu_temp";
 
 export interface FleetPresetFilter {
   status?: FleetStatusFilter;
@@ -106,7 +112,16 @@ interface FleetViewProps {
 const FLEET_PREFS_KEY = "beacon_fleet_prefs";
 
 const VALID_STATUSES = new Set<FleetStatusFilter>(["__all__", "online", "grace", "offline", "muted"]);
-const VALID_SORTS = new Set<FleetSortKey>(["default", "cpu", "ram", "traffic", "expiry", "gpu_free", "gpu_temp"]);
+const VALID_SORTS = new Set<FleetSortKey>([
+  "default",
+  "cpu",
+  "ram",
+  "traffic",
+  "exhaust",
+  "expiry",
+  "gpu_free",
+  "gpu_temp",
+]);
 
 function loadFleetPrefs(): {
   group: string;
@@ -177,7 +192,9 @@ export function FleetView({
   const [batchGroupDraft, setBatchGroupDraft] = useState("");
   const [batchTagsDraft, setBatchTagsDraft] = useState("");
   const [batchQuotaGbDraft, setBatchQuotaGbDraft] = useState("");
+  const [batchResetDayDraft, setBatchResetDayDraft] = useState("");
   const [confirmMuteOpen, setConfirmMuteOpen] = useState(false);
+  const [confirmRenewOpen, setConfirmRenewOpen] = useState(false);
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const [batchOpsOpen, setBatchOpsOpen] = useState(false);
   const [upgradingBatch, setUpgradingBatch] = useState(false);
@@ -302,6 +319,19 @@ export function FleetView({
       if (fleetSort === "traffic") {
         return ((b.period_in ?? 0) + (b.period_out ?? 0)) - ((a.period_in ?? 0) + (a.period_out ?? 0));
       }
+      if (fleetSort === "exhaust") {
+        const score = (n: NodeItem) => {
+          if (n.traffic_limit <= 0) return Number.MAX_SAFE_INTEGER;
+          const fc = computeTrafficForecast(
+            n.quota_used,
+            n.traffic_limit,
+            n.traffic_reset_day || 1,
+            nowUnix * 1000,
+          );
+          return fc.daysUntilExhausted >= 0 ? fc.daysUntilExhausted : Number.MAX_SAFE_INTEGER - 1;
+        };
+        return score(a) - score(b);
+      }
       if (fleetSort === "expiry") {
         const ea = a.expired_at || Number.MAX_SAFE_INTEGER;
         const eb = b.expired_at || Number.MAX_SAFE_INTEGER;
@@ -343,6 +373,21 @@ export function FleetView({
     }
   };
 
+  const handleBatchRenew = async () => {
+    if (checkedIds.length === 0) return;
+    const ids = [...checkedIds];
+    try {
+      await batchPatchNodes({ ids, renew_cycle: true });
+      const fresh = await fetchNodes();
+      onNodesChange(() => fresh ?? []);
+      setCheckedIds([]);
+      setConfirmRenewOpen(false);
+      toast.success(`已为 ${ids.length} 台节点按各自账单周期一键续期`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "批量续期失败");
+    }
+  };
+
   const buildBatchMetaPatch = () => {
     const ids = [...checkedIds];
     const patch: Parameters<typeof batchPatchNodes>[0] = { ids };
@@ -366,14 +411,28 @@ export function FleetView({
         changed = true;
       }
     }
+    if (batchResetDayDraft.trim() !== "") {
+      const rd = Math.trunc(Number(batchResetDayDraft.trim()));
+      if (!Number.isNaN(rd) && rd >= 1 && rd <= 31) {
+        patch.traffic_reset_day = rd;
+        changed = true;
+      }
+    }
     return { ids, patch, changed };
   };
 
   const requestBatchApply = () => {
     if (checkedIds.length === 0) return;
+    if (batchResetDayDraft.trim() !== "") {
+      const rd = Math.trunc(Number(batchResetDayDraft.trim()));
+      if (Number.isNaN(rd) || rd < 1 || rd > 31) {
+        toast.warning("流量重置日请输入 1 至 31 之间的整数");
+        return;
+      }
+    }
     const { changed } = buildBatchMetaPatch();
     if (!changed) {
-      toast.warning("请至少输入分组、标签或月流量配额(GB)其中一项");
+      toast.warning("请至少输入分组、标签、月流量配额(GB)或流量重置日其中一项");
       return;
     }
     setConfirmApplyOpen(true);
@@ -390,6 +449,7 @@ export function FleetView({
       setBatchGroupDraft("");
       setBatchTagsDraft("");
       setBatchQuotaGbDraft("");
+      setBatchResetDayDraft("");
       setConfirmApplyOpen(false);
       toast.success(`已批量更新 ${ids.length} 台节点配置并同步策略`);
     } catch (err) {
@@ -559,6 +619,7 @@ export function FleetView({
               <SelectItem value="gpu_free">空闲显存</SelectItem>
               <SelectItem value="gpu_temp">GPU 温度</SelectItem>
               <SelectItem value="traffic">月度流量</SelectItem>
+              <SelectItem value="exhaust">预计耗尽</SelectItem>
               <SelectItem value="expiry">到期时间</SelectItem>
             </SelectContent>
           </Select>
@@ -588,88 +649,23 @@ export function FleetView({
       </div>
 
       {/* Selected Rows Batch Toolbar */}
-      {checkedIds.length > 0 && (
-        <Card className="border-primary/25 bg-primary/5 py-3 shadow-none">
-          <CardContent className="space-y-2.5 px-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm">
-                <CheckCircle2 className="size-4 text-primary" />
-                <span>
-                  已选 <strong className="font-mono-num text-primary">{checkedIds.length}</strong>{" "}
-                  台节点
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {checkedIds.length >= 2 && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => onOpenCompare(checkedIds.slice(0, 6))}
-                  >
-                    <GitCompareArrows className="size-3.5 text-primary" />
-                    <span>曲线对比</span>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setBatchOpsOpen(true)}
-                >
-                  <Terminal className="size-3.5 text-primary" />
-                  <span>批量巡检</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setConfirmMuteOpen(true)}
-                >
-                  <BellOff className="size-3.5 text-warning" />
-                  <span>批量静默 2h</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setCheckedIds([])}
-                >
-                  取消选择
-                </Button>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-4">
-              <Input
-                value={batchGroupDraft}
-                onChange={(e) => setBatchGroupDraft(e.target.value)}
-                placeholder="覆盖分组 (如: prod)"
-                className="h-8 bg-card text-xs"
-              />
-              <Input
-                value={batchTagsDraft}
-                onChange={(e) => setBatchTagsDraft(e.target.value)}
-                placeholder="覆盖标签 (逗号分隔)"
-                className="h-8 bg-card text-xs"
-              />
-              <Input
-                value={batchQuotaGbDraft}
-                onChange={(e) => setBatchQuotaGbDraft(e.target.value)}
-                placeholder="月流量限额 GB (0=不限)"
-                className="h-8 bg-card font-mono-num text-xs"
-              />
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 bg-primary text-xs text-on-primary hover:bg-primary-hover"
-                onClick={requestBatchApply}
-              >
-                应用批量变更
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      <FleetBatchToolbar
+        checkedCount={checkedIds.length}
+        batchGroupDraft={batchGroupDraft}
+        batchTagsDraft={batchTagsDraft}
+        batchQuotaGbDraft={batchQuotaGbDraft}
+        batchResetDayDraft={batchResetDayDraft}
+        onGroupChange={setBatchGroupDraft}
+        onTagsChange={setBatchTagsDraft}
+        onQuotaGbChange={setBatchQuotaGbDraft}
+        onResetDayChange={setBatchResetDayDraft}
+        onCompare={() => onOpenCompare(checkedIds.slice(0, 6))}
+        onOpenBatchOps={() => setBatchOpsOpen(true)}
+        onRequestRenew={() => setConfirmRenewOpen(true)}
+        onRequestMute={() => setConfirmMuteOpen(true)}
+        onClearSelection={() => setCheckedIds([])}
+        onRequestApply={requestBatchApply}
+      />
 
       {/* Node Fleet Table & Mobile Cards */}
       <Card className="m3-outlined-card overflow-hidden py-0">
@@ -840,7 +836,7 @@ export function FleetView({
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        <Cpu className="size-3 text-primary/80" />
+                        <Cpu className="size-3 text-metric-cpu" />
                         <span>CPU</span>
                       </span>
                       <span>{Math.round(n.live.cpu)}%</span>
@@ -848,7 +844,7 @@ export function FleetView({
                     <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 bg-surface-container" />
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
-                        <MemoryStick className="size-3 text-chart-4" />
+                        <MemoryStick className="size-3 text-metric-ram" />
                         <span>MEM</span>
                       </span>
                       <span>{Math.round(ramPct)}%</span>
@@ -861,11 +857,11 @@ export function FleetView({
                   </div>
                   <div className="flex flex-col justify-between text-right">
                     <div className="space-y-0.5">
-                      <div className="flex items-center justify-end gap-1 text-primary">
+                      <div className="flex items-center justify-end gap-1 text-metric-net-out">
                         <ArrowUp className="size-3 shrink-0" />
                         <span>{formatBytes(n.live.net_out_bps, true)}</span>
                       </div>
-                      <div className="flex items-center justify-end gap-1 text-success">
+                      <div className="flex items-center justify-end gap-1 text-metric-net-in">
                         <ArrowDown className="size-3 shrink-0" />
                         <span>{formatBytes(n.live.net_in_bps, true)}</span>
                       </div>
@@ -943,19 +939,19 @@ export function FleetView({
                 <TableHead className="w-[84px] min-w-[84px] whitespace-nowrap text-xs font-medium text-muted-foreground">状态</TableHead>
                 <TableHead className="w-[156px] min-w-[156px] whitespace-nowrap text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
-                    <Cpu className="size-3.5 text-primary/80" />
+                    <Cpu className="size-3.5 text-metric-cpu" />
                     <span>CPU / 内存</span>
                   </span>
                 </TableHead>
                 <TableHead className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap text-right text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center justify-end gap-1">
-                    <ArrowUpDown className="size-3.5 text-success" />
+                    <ArrowUpDown className="size-3.5 text-metric-net-in" />
                     <span>实时带宽</span>
                   </span>
                 </TableHead>
                 <TableHead className="w-[164px] min-w-[164px] whitespace-nowrap text-xs font-medium text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
-                    <Network className="size-3.5 text-warning" />
+                    <Network className="size-3.5 text-metric-traffic" />
                     <span>月度流量</span>
                   </span>
                 </TableHead>
@@ -1025,10 +1021,19 @@ export function FleetView({
       />
 
       <ConfirmDialog
+        open={confirmRenewOpen}
+        onOpenChange={setConfirmRenewOpen}
+        title="确认批量一键续期"
+        description={`将为已选的 ${checkedIds.length} 台节点按各自账单周期（未设置时默认 30 天）顺延到期时间；已过期节点将从当前时间开始计算。`}
+        confirmLabel="确认批量续期"
+        onConfirm={handleBatchRenew}
+      />
+
+      <ConfirmDialog
         open={confirmApplyOpen}
         onOpenChange={setConfirmApplyOpen}
         title="确认应用批量配置变更"
-        description={`即将覆写已选 ${checkedIds.length} 台节点的分组/标签/月流量限额并立即触发策略下发。`}
+        description={`即将覆写已选 ${checkedIds.length} 台节点的分组/标签/月流量限额/重置日并立即触发策略下发。`}
         confirmLabel="确认覆盖并下发"
         onConfirm={handleBatchApplyMeta}
       />

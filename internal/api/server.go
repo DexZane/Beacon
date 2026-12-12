@@ -479,6 +479,8 @@ func (s *Server) registerRoutes() {
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
 	s.mux.HandleFunc("GET /api/v1/nodes/uptime", s.requireReadScope(scopeMetricsRead, s.handleNodesUptime))
+	s.mux.HandleFunc("GET /api/v1/nodes/backhaul", s.requireAuth(s.handleListNodesBackhaul))
+	s.mux.HandleFunc("POST /api/v1/nodes/backhaul/refresh", s.requireAuth(s.handleRefreshNodesBackhaul))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.requireReadScope(scopeNodesRead, s.handleGetNode))
 	s.mux.HandleFunc("PATCH /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
@@ -1166,6 +1168,9 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusGatewayTimeout, protocol.ErrInternal, fmt.Sprintf("诊断超时或失败: %v", err))
 		return
 	}
+	if res.Kind == "route" && res.OK && strings.TrimSpace(res.Output) != "" {
+		s.recordManualBackhaulOutput(id, node.Name, res.Output)
+	}
 	s.recordAudit(actor, "node.diag", "node", id, fmt.Sprintf("在节点 %s 执行 %s 诊断 (%s)", node.Name, strings.ToUpper(res.Kind), res.Target))
 	writeOK(w, http.StatusOK, res)
 }
@@ -1309,12 +1314,21 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.InvalidateNodesCache()
+	if patch.TrafficResetDay != nil {
+		for _, id := range patch.IDs {
+			_ = s.hub.SyncTrafficResetDay(id, *patch.TrafficResetDay)
+		}
+	}
 	if patch.Group != nil || patch.Tags != nil {
 		for _, id := range patch.IDs {
 			_ = s.hub.PushConfigToNode(id)
 		}
 	}
-	s.recordAudit(actor, "node.batch_update", "node", strings.Join(patch.IDs, ","), fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs)))
+	auditSummary := fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs))
+	if patch.RenewCycle {
+		auditSummary = fmt.Sprintf("批量按周期续期 %d 台节点到期时间", len(patch.IDs))
+	}
+	s.recordAudit(actor, "node.batch_update", "node", strings.Join(patch.IDs, ","), auditSummary)
 	writeOK(w, http.StatusOK, map[string]int{"updated": len(patch.IDs)})
 }
 
@@ -2021,6 +2035,15 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cur.PublicViewMode = v
+	}
+	if v, ok := patch["default_palette"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "", "swiss", "jewel", "cyber", "aurora":
+			cur.DefaultPalette = strings.ToLower(strings.TrimSpace(v))
+		default:
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "default_palette 仅支持 swiss、jewel、cyber 或 aurora", "default_palette")
+			return
+		}
 	}
 	if v, ok := patch["logo_url"].(string); ok {
 		cleaned, valid := validateLogoURL(v)

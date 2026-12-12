@@ -265,6 +265,7 @@ func TestNodesCRUDAndBatchFlush(t *testing.T) {
 	batchLT := "up"
 	batchRD := 5
 	batchMute := int64(0)
+	expBeforeRenew := updated.ExpiredAt
 	if err := st.BatchUpdateNodes(NodeBatchPatch{
 		IDs:              []string{n1.ID},
 		Group:            &batchGrp,
@@ -273,8 +274,16 @@ func TestNodesCRUDAndBatchFlush(t *testing.T) {
 		TrafficLimit:     &batchLimit,
 		TrafficLimitType: &batchLT,
 		TrafficResetDay:  &batchRD,
+		RenewCycle:       true,
 	}); err != nil {
 		t.Fatalf("BatchUpdateNodes: %v", err)
+	}
+	afterBatch, _ := st.GetNode(n1.ID)
+	if afterBatch.TrafficResetDay != 5 {
+		t.Fatalf("expected traffic_reset_day=5 after batch update, got %d", afterBatch.TrafficResetDay)
+	}
+	if afterBatch.ExpiredAt != expBeforeRenew+int64(bc)*86400 {
+		t.Fatalf("expected expired_at=%d after batch renew, got %d", expBeforeRenew+int64(bc)*86400, afterBatch.ExpiredAt)
 	}
 
 	if err := st.BumpAllConfigVersions(); err != nil {

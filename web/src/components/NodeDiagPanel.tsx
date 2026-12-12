@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Cable, ChevronDown, Play, Route, ShieldCheck, Terminal } from "lucide-react";
+import { AlertTriangle, Cable, ChevronDown, Play, Route, ShieldCheck, Terminal } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { BackhaulRoutePayload, ConnDiagPayload } from "../types/contract";
+import { fetchNodesBackhaul } from "../api/client";
+import type { BackhaulNodeRecord, BackhaulRoutePayload, ConnDiagPayload } from "../types/contract";
+import { formatDateTime } from "../utils/format";
 
 export type DiagKind = "dns" | "tcp" | "http" | "traceroute" | "route" | "conns";
 
@@ -46,7 +48,7 @@ const KIND_LABELS: Array<[DiagKind, string]> = [
   ["conns", "连接探测"],
 ];
 
-export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps) {
+export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPanelProps) {
   const [kind, setKind] = useState<DiagKind>(initialKind ?? "http");
   const [target, setTarget] = useState(
     QUICK_TARGETS[initialKind ?? "http"][0],
@@ -55,12 +57,29 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
   const [result, setResult] = useState<DiagResult | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [expandedRoutes, setExpandedRoutes] = useState<Record<string, boolean>>({});
+  const [cachedBackhaul, setCachedBackhaul] = useState<BackhaulNodeRecord | null>(null);
 
   useEffect(() => {
     if (!initialKind) return;
     setKind(initialKind);
     setTarget(QUICK_TARGETS[initialKind][0]);
   }, [initialKind]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNodesBackhaul()
+      .then((res) => {
+        if (cancelled) return;
+        const hit = res.items.find((item) => item.node_id === nodeId) ?? null;
+        setCachedBackhaul(hit && hit.routes.length > 0 ? hit : null);
+      })
+      .catch(() => {
+        if (!cancelled) setCachedBackhaul(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nodeId]);
 
   const parsedRoute = useMemo<BackhaulRoutePayload | null>(() => {
     if (!result || result.kind !== "route" || !result.output) return null;
@@ -136,7 +155,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                 ? "过滤范围: all / tcp / udp"
                 : "输入诊断目标域名、IP 或 URL..."
             }
-            className="h-8 min-w-[200px] flex-1 bg-surface font-mono-num text-xs shadow-none"
+            className="h-8 min-w-0 flex-1 bg-surface font-mono-num text-xs shadow-none"
             disabled={running}
           />
           <Button
@@ -187,6 +206,45 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
           </Alert>
         )}
 
+        {cachedBackhaul && (!result || result.kind !== "route") && (
+          <div className="space-y-2 rounded-lg border border-border-subtle bg-surface/60 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <Route className="size-3.5 text-primary" />
+                <span>最近缓存的三网回程</span>
+              </div>
+              <span className="font-mono-num text-[11px] text-muted-foreground">
+                {cachedBackhaul.checked_at ? formatDateTime(cachedBackhaul.checked_at) : ""}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {cachedBackhaul.routes.map((entry) => {
+                const badgeCls =
+                  entry.grade === "premium"
+                    ? "border-success/35 bg-success/12 text-success"
+                    : entry.grade === "standard"
+                      ? "border-warning/35 bg-warning/12 text-warning"
+                      : "border-border bg-card text-muted-foreground";
+                return (
+                  <Badge
+                    key={`${entry.code}-${entry.target}`}
+                    variant="outline"
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
+                  >
+                    {entry.carrier}: {entry.route} ({entry.hops}跳)
+                  </Badge>
+                );
+              })}
+            </div>
+            {cachedBackhaul.last_downgrade_summary && (
+              <div className="flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span>{cachedBackhaul.last_downgrade_summary}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {result && (
           <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -235,7 +293,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                         : "border-border bg-surface text-muted-foreground";
                   return (
                     <div key={key} className="p-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3">
                         {/* Left: Carrier + Route Quality Badge */}
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="inline-flex w-14 shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold text-foreground">
@@ -244,15 +302,15 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                           </span>
                           <Badge
                             variant="outline"
-                            className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
+                            className={`max-w-full whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
                           >
                             {entry.route}
                           </Badge>
                         </div>
 
                         {/* Right: City · Target IP · Hops + Expand Button */}
-                        <div className="flex flex-wrap items-center gap-2.5 font-mono-num text-xs text-muted-foreground">
-                          <span className="whitespace-nowrap">
+                        <div className="flex w-full flex-wrap items-center justify-between gap-2 font-mono-num text-xs text-muted-foreground sm:w-auto sm:justify-end sm:gap-2.5">
+                          <span className="truncate whitespace-nowrap">
                             {entry.city} · <span className="text-foreground">{entry.target}</span> ·{" "}
                             <strong className="text-foreground">{entry.hops}</strong> 跳
                           </span>
@@ -265,7 +323,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                                   [key]: !prev[key],
                                 }))
                               }
-                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface/80 px-2 py-0.5 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface/80 px-2 py-0.5 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
                             >
                               <span>{isExpanded ? "收起跳数" : "原始跳数"}</span>
                               <ChevronDown
@@ -283,7 +341,7 @@ export function NodeDiagPanel({ online, initialKind, onRun }: NodeDiagPanelProps
                       )}
 
                       {entry.raw && isExpanded && (
-                        <pre className="mt-2.5 max-h-52 overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
+                        <pre className="mt-2.5 max-h-52 max-w-full overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
                           {entry.raw}
                         </pre>
                       )}

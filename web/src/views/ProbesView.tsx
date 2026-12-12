@@ -39,6 +39,7 @@ import {
   toggleProbe,
   updateProbe,
 } from "../api/client";
+import { BackhaulMatrixCard } from "../components/BackhaulMatrixCard";
 import { SelectorEditor } from "../components/SelectorEditor";
 
 const ProbeEditModal = lazy(() =>
@@ -738,6 +739,9 @@ export function ProbesView({
         );
       })()}
       </div>
+
+      {/* Fleet Three-Network Backhaul Matrix */}
+      <BackhaulMatrixCard active={active} onSelectNode={onSelectNode} />
 
       {/* New Probe Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

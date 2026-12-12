@@ -28,6 +28,7 @@ import {
 } from "../api/client";
 import { isSafeLogoUrl, isValidHexColor } from "../hooks/usePublicBranding";
 import type { SiteSettings, ThemeInfo } from "../types/contract";
+import { COLOR_PALETTES, DEFAULT_COLOR_PALETTE } from "../utils/colorPalette";
 import { formatBytes } from "../utils/format";
 
 interface BrandStyleCardProps {
@@ -367,6 +368,55 @@ export function BrandStyleCard({
                 </button>
               );
             })}
+          </div>
+
+          {/* 访客默认配色方案 */}
+          <div className="space-y-2 border-t border-border-subtle pt-4">
+            <div>
+              <div className="text-sm font-medium">访客默认配色方案</div>
+              <div className="text-xs text-muted-foreground">
+                首次访问公开页且未手动切换过配色的访客将默认呈现该配色，访客仍可在顶栏随时切换
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {COLOR_PALETTES.map((p) => {
+                const activeId = site.default_palette || DEFAULT_COLOR_PALETTE;
+                const selected = activeId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      void onPatchSite(
+                        { default_palette: p.id },
+                        `访客默认配色已设为「${p.name}」`,
+                      )
+                    }
+                    className={`flex items-center justify-between gap-2 rounded-md border p-2.5 text-left transition-colors ${
+                      selected
+                        ? "border-primary bg-primary/5"
+                        : "border-border bg-surface/50 hover:border-primary/40"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-foreground">{p.name}</div>
+                      <div className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                        {p.description}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {p.swatches.slice(0, 4).map((hex, i) => (
+                        <span
+                          key={i}
+                          className="size-3 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {isExternalThemeActive && activeTheme && (

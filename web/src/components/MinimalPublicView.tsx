@@ -54,7 +54,11 @@ import { summarizeNodeGPUs } from "./NodeGpuCard";
 import { PaletteSwitcher } from "./PaletteSwitcher";
 import { PublicBackgroundLayer } from "./PublicBackgroundLayer";
 import { RegionFlag } from "./RegionFlag";
-import { PublicFilterBar, type PublicSortMode } from "./PublicFilterBar";
+import {
+  PublicFilterBar,
+  type PublicDensityMode,
+  type PublicSortMode,
+} from "./PublicFilterBar";
 import {
   PublicAnnouncementBanner,
   PublicUptimeBar,
@@ -301,6 +305,349 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   );
 });
 
+const PUBLIC_DENSITY_KEY = "beacon_public_density";
+
+function loadSavedPublicDensity(): PublicDensityMode {
+  if (typeof window === "undefined") return "cards";
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_DENSITY_KEY);
+    return raw === "compact" ? "compact" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+interface MinimalPublicCompactListProps {
+  nodes: NodeItem[];
+  uptimeMap: Record<string, NodeUptimeSummary>;
+  maskConns: boolean;
+  sortBy: PublicSortMode;
+  onSortChange: (sort: PublicSortMode) => void;
+  onSelectNode: (id: string) => void;
+  t: (key: string) => string;
+}
+
+const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
+  nodes,
+  uptimeMap,
+  maskConns,
+  sortBy,
+  onSortChange,
+  onSelectNode,
+  t,
+}: MinimalPublicCompactListProps) {
+  const toggleColSort = (col: PublicSortMode) =>
+    onSortChange(sortBy === col ? "default" : col);
+  return (
+    <Card className="m3-outlined-card overflow-hidden py-0">
+      {/* Mobile Ultra-Compact 2-Line List */}
+      <div className="divide-y divide-border md:hidden">
+        {nodes.map((n) => {
+          const ramPct =
+            n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
+          const diskPct =
+            n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
+          const statusDot =
+            n.status === "online"
+              ? "bg-success"
+              : n.status === "grace"
+                ? "bg-warning"
+                : n.status === "muted"
+                  ? "bg-muted-foreground"
+                  : "bg-error";
+          const up = uptimeMap[n.id];
+          const upPct = up && up.uptime_30d > 0 ? `${up.uptime_30d.toFixed(1)}%` : null;
+          const showConns =
+            !maskConns &&
+            n.status !== "offline" &&
+            (n.live.net_conns != null ||
+              (n.live.tcp_conns ?? 0) > 0 ||
+              (n.live.udp_conns ?? 0) > 0);
+
+          return (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => onSelectNode(n.id)}
+              className="flex w-full flex-col gap-1.5 px-3.5 py-2.5 text-left transition-colors active:bg-surface/80"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+                  <RegionFlag region={n.region} size="sm" />
+                  <span className="truncate text-sm font-semibold text-foreground">
+                    {n.name}
+                  </span>
+                  {n.group && (
+                    <span className="hidden shrink-0 text-[11px] text-muted-foreground min-[400px]:inline">
+                      · {n.group}
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
+                  {upPct ? (
+                    <span className={up!.uptime_30d >= 99 ? "text-success" : up!.uptime_30d >= 95 ? "text-warning" : "text-error"}>
+                      {upPct}
+                    </span>
+                  ) : (
+                    formatUptime(n.live.uptime)
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono-num text-[11px]">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-metric-cpu">
+                    CPU <strong className="text-foreground">{n.live.cpu.toFixed(0)}%</strong>
+                  </span>
+                  <span className="text-metric-ram">
+                    MEM <strong className="text-foreground">{ramPct.toFixed(0)}%</strong>
+                  </span>
+                  <span className="text-metric-disk">
+                    DSK <strong className="text-foreground">{diskPct.toFixed(0)}%</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-foreground">
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowDown className="size-3 text-metric-net-in" />
+                    <span>{formatBytes(n.live.net_in_bps, true)}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-0.5">
+                    <ArrowUp className="size-3 text-metric-net-out" />
+                    <span>{formatBytes(n.live.net_out_bps, true)}</span>
+                  </span>
+                  {showConns && (
+                    <span className="text-metric-conns">
+                      {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}/
+                      {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop High-Density Terminal Table */}
+      <div className="hidden overflow-x-auto beacon-scroll md:block">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground">
+              <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">节点</th>
+              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => toggleColSort("cpu")}
+                  className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${
+                    sortBy === "cpu" ? "font-semibold text-primary" : "text-metric-cpu"
+                  }`}
+                >
+                  <Cpu className="size-3" />
+                  <span>{t("public.cpu")}{sortBy === "cpu" ? " ↓" : ""}</span>
+                </button>
+              </th>
+              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => toggleColSort("ram")}
+                  className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${
+                    sortBy === "ram" ? "font-semibold text-primary" : "text-metric-ram"
+                  }`}
+                >
+                  <MemoryStick className="size-3" />
+                  <span>{t("public.ram")}{sortBy === "ram" ? " ↓" : ""}</span>
+                </button>
+              </th>
+              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 text-metric-disk">
+                  <HardDrive className="size-3" />
+                  <span>{t("public.disk")}</span>
+                </span>
+              </th>
+              <th className="px-2.5 py-2.5 text-right whitespace-nowrap">实时速率</th>
+              {!maskConns && (
+                <th className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleColSort("conns")}
+                    className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
+                      sortBy === "conns" ? "font-semibold text-primary" : "text-metric-conns"
+                    }`}
+                  >
+                    <Cable className="size-3" />
+                    <span>活跃连接{sortBy === "conns" ? " ↓" : ""}</span>
+                  </button>
+                </th>
+              )}
+              <th className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => toggleColSort("traffic")}
+                  className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
+                    sortBy === "traffic" ? "font-semibold text-primary" : "text-metric-traffic"
+                  }`}
+                >
+                  <Network className="size-3" />
+                  <span>月度配额{sortBy === "traffic" ? " ↓" : ""}</span>
+                </button>
+              </th>
+              <th className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => toggleColSort("uptime")}
+                  className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
+                    sortBy === "uptime" ? "font-semibold text-primary" : ""
+                  }`}
+                >
+                  <span>30日可用{sortBy === "uptime" ? " ↓" : ""}</span>
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/80 font-mono-num">
+            {nodes.map((n) => {
+              const ramPct =
+                n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
+              const diskPct =
+                n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
+              const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+              const unlimited = n.traffic_limit <= 0;
+              const statusDot =
+                n.status === "online"
+                  ? "bg-success"
+                  : n.status === "grace"
+                    ? "bg-warning"
+                    : n.status === "muted"
+                      ? "bg-muted-foreground"
+                      : "bg-error";
+              const showConns =
+                !maskConns &&
+                n.status !== "offline" &&
+                (n.live.net_conns != null ||
+                  (n.live.tcp_conns ?? 0) > 0 ||
+                  (n.live.udp_conns ?? 0) > 0);
+              const ctMax = n.live.net_conns?.conntrack_max ?? 0;
+              const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
+              const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+              const up = uptimeMap[n.id];
+
+              return (
+                <tr
+                  key={n.id}
+                  onClick={() => onSelectNode(n.id)}
+                  className="cursor-pointer transition-colors hover:bg-surface/70"
+                >
+                  <td className="py-2 pl-4 pr-3 font-sans">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+                      <RegionFlag region={n.region} size="sm" />
+                      <span className="truncate text-sm font-semibold text-foreground">
+                        {n.name}
+                      </span>
+                      <span className="hidden truncate text-[11px] text-muted-foreground xl:inline">
+                        {n.region || ""}
+                        {n.group ? ` · ${n.group}` : ""}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2.5 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 flex-1" />
+                      <span className="w-8 text-right font-semibold text-foreground">
+                        {n.live.cpu.toFixed(0)}%
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2.5 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <Progress value={ramPct} variant="ram" className="h-1.5 flex-1" />
+                      <span className="w-8 text-right font-semibold text-foreground">
+                        {ramPct.toFixed(0)}%
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2.5 py-2">
+                    <div className="flex items-center gap-1.5">
+                      <Progress value={diskPct} variant="disk" className="h-1.5 flex-1" />
+                      <span className="w-8 text-right font-semibold text-foreground">
+                        {diskPct.toFixed(0)}%
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
+                    <span className="inline-flex items-center justify-end gap-2">
+                      <span className="inline-flex items-center gap-0.5">
+                        <ArrowDown className="size-3 text-metric-net-in" />
+                        <span>{formatBytes(n.live.net_in_bps, true)}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <ArrowUp className="size-3 text-metric-net-out" />
+                        <span>{formatBytes(n.live.net_out_bps, true)}</span>
+                      </span>
+                    </span>
+                  </td>
+                  {!maskConns && (
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
+                      {showConns ? (
+                        <span className="inline-flex items-center justify-end gap-1">
+                          <span>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</span>
+                          <span className="text-muted-foreground">/</span>
+                          <span>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</span>
+                          {ctMax > 0 && ctPct >= 80 && (
+                            <span
+                              className={`ml-0.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
+                                ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                              }`}
+                            >
+                              {ctPct}%
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">--</span>
+                      )}
+                    </td>
+                  )}
+                  <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                    {unlimited ? (
+                      <span className="text-foreground">{formatBytes(periodUsed)}</span>
+                    ) : (
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        <span className="text-foreground">{formatBytes(n.quota_used)}</span>
+                        <span className="text-muted-foreground">/ {formatBytes(n.traffic_limit)}</span>
+                        <span className="text-[11px] font-semibold text-metric-traffic">
+                          ({n.quota_pct.toFixed(0)}%)
+                        </span>
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 pl-2.5 pr-4 text-right whitespace-nowrap">
+                    {up && up.uptime_30d > 0 ? (
+                      <span
+                        className={`font-semibold ${
+                          up.uptime_30d >= 99
+                            ? "text-success"
+                            : up.uptime_30d >= 95
+                              ? "text-warning"
+                              : "text-error"
+                        }`}
+                      >
+                        {up.uptime_30d.toFixed(2)}%
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">--</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+});
+
 export function MinimalPublicView({
   site,
   nodes,
@@ -325,6 +672,16 @@ export function MinimalPublicView({
   const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
   const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [sortBy, setSortBy] = useState<PublicSortMode>("default");
+  const [density, setDensity] = useState<PublicDensityMode>(loadSavedPublicDensity);
+
+  const handleDensityChange = (next: PublicDensityMode) => {
+    setDensity(next);
+    try {
+      window.localStorage.setItem(PUBLIC_DENSITY_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -365,8 +722,25 @@ export function MinimalPublicView({
         n.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-    if (sortBy === "conns" && !site.mask_conns_on_public) {
-      return [...list].sort((a, b) => {
+    if (sortBy === "default") return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === "cpu") {
+        const ca = a.status === "offline" ? -1 : a.live.cpu;
+        const cb = b.status === "offline" ? -1 : b.live.cpu;
+        return cb - ca;
+      }
+      if (sortBy === "ram") {
+        const ra = a.status === "offline" || a.mem_total <= 0 ? -1 : a.live.ram_used / a.mem_total;
+        const rb = b.status === "offline" || b.mem_total <= 0 ? -1 : b.live.ram_used / b.mem_total;
+        return rb - ra;
+      }
+      if (sortBy === "traffic") {
+        const ta = a.traffic_limit > 0 ? a.quota_pct : -1;
+        const tb = b.traffic_limit > 0 ? b.quota_pct : -1;
+        if (tb !== ta) return tb - ta;
+        return ((b.period_in ?? 0) + (b.period_out ?? 0)) - ((a.period_in ?? 0) + (a.period_out ?? 0));
+      }
+      if (sortBy === "conns" && !site.mask_conns_on_public) {
         const ca =
           a.status === "offline"
             ? -1
@@ -378,10 +752,15 @@ export function MinimalPublicView({
             : (b.live.net_conns?.tcp_established ?? b.live.tcp_conns ?? 0) +
               (b.live.net_conns?.udp_active ?? b.live.udp_conns ?? 0);
         return cb - ca;
-      });
-    }
-    return list;
-  }, [nodes, selectedGroup, searchQuery, sortBy, site.mask_conns_on_public]);
+      }
+      if (sortBy === "uptime") {
+        const ua = uptimeMap[a.id]?.uptime_30d ?? -1;
+        const ub = uptimeMap[b.id]?.uptime_30d ?? -1;
+        return ub - ua;
+      }
+      return 0;
+    });
+  }, [nodes, selectedGroup, searchQuery, sortBy, site.mask_conns_on_public, uptimeMap]);
 
   const summary = useMemo(() => {
     let online = 0;
@@ -451,7 +830,7 @@ export function MinimalPublicView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {onSelectColorPalette && (
               <PaletteSwitcher
                 palette={colorPalette}
@@ -603,9 +982,11 @@ export function MinimalPublicView({
           sortBy={sortBy}
           onSortChange={setSortBy}
           showConnSort={!site.mask_conns_on_public}
+          density={density}
+          onDensityChange={handleDensityChange}
         />
 
-        {/* 3-Column Precision Node Cards */}
+        {/* Node List: Symmetric 2-Column Cards (default) or High-Density Compact Table */}
         {filteredNodes.length === 0 ? (
           <Card className="apple-card border-0">
             <CardContent className="p-0">
@@ -619,6 +1000,16 @@ export function MinimalPublicView({
               </Empty>
             </CardContent>
           </Card>
+        ) : density === "compact" ? (
+          <MinimalPublicCompactList
+            nodes={filteredNodes}
+            uptimeMap={uptimeMap}
+            maskConns={Boolean(site.mask_conns_on_public)}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            onSelectNode={onSelectNode}
+            t={t}
+          />
         ) : (
           <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
             {filteredNodes.map((n, idx) => (

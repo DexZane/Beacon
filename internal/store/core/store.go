@@ -1407,6 +1407,7 @@ type NodeBatchPatch struct {
 	TrafficLimitType *string  `json:"traffic_limit_type,omitempty"`
 	TrafficResetDay  *int     `json:"traffic_reset_day,omitempty"`
 	BandwidthMbps    *int     `json:"bandwidth_mbps,omitempty"`
+	RenewCycle       bool     `json:"renew_cycle,omitempty"`
 }
 
 func (s *Store) BatchUpdateNodes(p NodeBatchPatch) error {
@@ -1476,6 +1477,29 @@ func (s *Store) BatchUpdateNodes(p NodeBatchPatch) error {
 				bw = 0
 			}
 			if _, err := tx.Exec(`UPDATE nodes SET bandwidth_mbps = ?, updated_at = ? WHERE id = ?`, bw, now, id); err != nil {
+				return err
+			}
+		}
+		if p.RenewCycle {
+			var billingCycle int
+			var expiredAt int64
+			err := tx.QueryRow(`SELECT billing_cycle, expired_at FROM nodes WHERE id = ?`, id).Scan(&billingCycle, &expiredAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			cycleDays := billingCycle
+			if cycleDays <= 0 {
+				cycleDays = 30
+			}
+			baseSec := expiredAt
+			if baseSec < now {
+				baseSec = now
+			}
+			nextExpired := baseSec + int64(cycleDays)*86400
+			if _, err := tx.Exec(`UPDATE nodes SET expired_at = ?, updated_at = ? WHERE id = ?`, nextExpired, now, id); err != nil {
 				return err
 			}
 		}

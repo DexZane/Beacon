@@ -1,11 +1,19 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowDownWideNarrow, Check, Link2, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, LayoutGrid, Link2, List, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-export type PublicSortMode = "default" | "conns";
+export type PublicSortMode = "default" | "cpu" | "ram" | "traffic" | "conns" | "uptime";
+export type PublicDensityMode = "cards" | "compact";
 
 interface PublicFilterBarProps {
   variant: "minimal" | "spatial";
@@ -19,6 +27,8 @@ interface PublicFilterBarProps {
   sortBy?: PublicSortMode;
   onSortChange?: (sort: PublicSortMode) => void;
   showConnSort?: boolean;
+  density?: PublicDensityMode;
+  onDensityChange?: (density: PublicDensityMode) => void;
 }
 
 export const PublicFilterBar = memo(function PublicFilterBar({
@@ -33,6 +43,8 @@ export const PublicFilterBar = memo(function PublicFilterBar({
   sortBy = "default",
   onSortChange,
   showConnSort = false,
+  density = "cards",
+  onDensityChange,
 }: PublicFilterBarProps) {
   const [copiedScope, setCopiedScope] = useState(false);
   const isSpatial = variant === "spatial";
@@ -177,21 +189,69 @@ export const PublicFilterBar = memo(function PublicFilterBar({
         )}
       </div>
 
-      <div className="flex w-full items-center gap-2 sm:w-auto">
-        {showConnSort && onSortChange && (
-          <Button
-            type="button"
-            size="xs"
-            variant={sortBy === "conns" ? "default" : "outline"}
-            onClick={() => onSortChange(sortBy === "conns" ? "default" : "conns")}
-            title="按单机 TCP+UDP 活跃连接数降序排列"
-            className="h-8 shrink-0 gap-1 rounded-full px-3 text-xs"
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+        {onDensityChange && (
+          <div
+            role="group"
+            aria-label="公开页视图密度"
+            className="inline-flex h-8 shrink-0 items-center rounded-full border border-border bg-surface/75 p-0.5"
           >
-            <ArrowDownWideNarrow className="size-3.5" />
-            <span>{sortBy === "conns" ? "连接数降序" : "按连接数"}</span>
-          </Button>
+            <button
+              type="button"
+              onClick={() => onDensityChange("cards")}
+              title="双栏卡片视图"
+              aria-label="双栏卡片视图"
+              aria-pressed={density === "cards"}
+              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
+                density === "cards"
+                  ? "bg-card text-primary shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <LayoutGrid className="size-3.5" />
+              <span className="hidden sm:inline">卡片</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onDensityChange("compact")}
+              title="高密度紧凑列表（适合 30+ 节点）"
+              aria-label="紧凑列表视图"
+              aria-pressed={density === "compact"}
+              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
+                density === "compact"
+                  ? "bg-card text-primary shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <List className="size-3.5" />
+              <span className="hidden sm:inline">列表</span>
+            </button>
+          </div>
         )}
-        <div className="relative flex-1 sm:w-64 sm:flex-none">
+        {onSortChange && (
+          <Select
+            value={sortBy}
+            onValueChange={(v) => onSortChange(v as PublicSortMode)}
+          >
+            <SelectTrigger
+              size="sm"
+              aria-label="公开页节点排序"
+              className="h-8 w-auto min-w-[116px] shrink-0 gap-1 rounded-full border-border bg-card px-2.5 text-xs"
+            >
+              <ArrowDownWideNarrow className="size-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">默认排序</SelectItem>
+              <SelectItem value="cpu">CPU 降序</SelectItem>
+              <SelectItem value="ram">内存降序</SelectItem>
+              <SelectItem value="traffic">流量占比</SelectItem>
+              {showConnSort && <SelectItem value="conns">连接数降序</SelectItem>}
+              <SelectItem value="uptime">30日可用率</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
+        <div className="relative min-w-[140px] flex-1 sm:w-60 sm:flex-none">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
           <Input
             type="text"

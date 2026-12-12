@@ -5,6 +5,12 @@ All notable changes to **Beacon** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.1] - 2026-12-12
+
+### Neon Aurora Rainbow Release & Idempotent GoReleaser Publishing
+- **High-Saturation Neon Aurora Rainbow Theme (`霓虹极光彩虹`)**: Ships the upgraded full-spectrum neon aurora backdrop, flowing rainbow card borders, rainbow header/modal/CTA/switch accents, and glowing metric progress bars across both Material 3 and LiquidGlass (Light & Dark).
+- **Release Pipeline Hardening**: Enabled `mode: replace` and `replace_existing_artifacts: true` in `.goreleaser.yaml` so re-running or re-tagging a GitHub Release replaces existing binaries cleanly instead of failing on duplicate assets.
+
 ## [4.4.0] - 2026-12-12
 
 ### Rainbow Prism Theme Studio, LiquidGlass Rename, Rainbow Branding & Video Launch Splash

@@ -63,3 +63,5 @@ release:
   github:
     owner: DexZane
     name: Beacon
+  mode: replace
+  replace_existing_artifacts: true

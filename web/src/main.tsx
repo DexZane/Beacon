@@ -6,8 +6,13 @@ import "./index.css";
 import App from "./App";
 
 import { COLOR_PALETTE_STORAGE_KEY, DEFAULT_COLOR_PALETTE, isValidColorPalette } from "./utils/colorPalette";
+import {
+  applyTypographyToDocument,
+  loadSavedFontFamily,
+  loadSavedFontRoundness,
+} from "./utils/typography";
 
-// 首次渲染前同步恢复持久化暗色主题与配色方案，避免刷新闪白
+// 首次渲染前同步恢复持久化暗色主题、配色方案与字体偏好，避免刷新闪烁
 try {
   const savedTheme = window.localStorage.getItem("beacon_theme");
   const preferDark =
@@ -19,6 +24,8 @@ try {
   document.documentElement.dataset.palette = isValidColorPalette(savedPalette)
     ? savedPalette
     : DEFAULT_COLOR_PALETTE;
+
+  applyTypographyToDocument(loadSavedFontFamily(), loadSavedFontRoundness());
 } catch {
   // ignore storage access errors
 }

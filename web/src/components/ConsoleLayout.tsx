@@ -22,6 +22,7 @@ import {
   Server,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
 } from "lucide-react";
@@ -86,6 +87,7 @@ interface ConsoleLayoutProps {
   onCycleDesignPref?: () => void;
   colorPalette?: ColorPaletteId;
   onSelectColorPalette?: (next: ColorPaletteId) => void;
+  onOpenThemeStudio?: () => void;
   dark: boolean;
   onToggleDark: () => void;
   wsConnected: boolean;
@@ -140,6 +142,7 @@ export function ConsoleLayout({
   onCycleDesignPref,
   colorPalette = "swiss",
   onSelectColorPalette,
+  onOpenThemeStudio,
   dark,
   onToggleDark,
   wsConnected,
@@ -655,11 +658,12 @@ export function ConsoleLayout({
               </span>
             </div>
 
-            {/* One-Click Color Palette Switcher */}
+            {/* One-Click Color Palette Switcher & Theme Studio */}
             {onSelectColorPalette && (
               <PaletteSwitcher
                 palette={colorPalette}
                 onSelectPalette={onSelectColorPalette}
+                onOpenThemeStudio={onOpenThemeStudio}
               />
             )}
 
@@ -681,6 +685,12 @@ export function ConsoleLayout({
                 <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
                   显示与偏好
                 </DropdownMenuLabel>
+                {onOpenThemeStudio && (
+                  <DropdownMenuItem onClick={onOpenThemeStudio}>
+                    <Sparkles className="size-3.5 text-primary" />
+                    <span>主题工作台（彩虹 / Allo 字体）</span>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={onToggleDark}>
                   {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
                   <span>{dark ? "切换为浅色模式" : "切换为暗色模式"}</span>
@@ -694,9 +704,9 @@ export function ConsoleLayout({
                     <span>
                       风格：
                       {designPref === "auto"
-                        ? `自动 (${resolvedDesign === "apple" ? "Apple" : "M3"})`
+                        ? `自动 (${resolvedDesign === "apple" ? "LiquidGlass" : "M3"})`
                         : designPref === "apple"
-                          ? "Apple 空间玻璃"
+                          ? "LiquidGlass"
                           : "Material 3"}
                     </span>
                   </DropdownMenuItem>

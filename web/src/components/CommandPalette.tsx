@@ -15,6 +15,7 @@ import {
   Search,
   Server,
   Settings2,
+  Sparkles,
   Sun,
   Terminal,
 } from "lucide-react";
@@ -47,6 +48,7 @@ interface CommandPaletteProps {
   onNavigateSurface: (s: SurfaceMode) => void;
   onCycleDesignPref?: () => void;
   onCycleColorPalette?: () => void;
+  onOpenThemeStudio?: () => void;
   onToggleDark: () => void;
   onOpenCompare: () => void;
   onQuickFilterFleet?: (preset: { status?: "__all__" | "offline"; sort?: "default" | "cpu" }) => void;
@@ -76,6 +78,7 @@ export function CommandPalette({
   onNavigateSurface,
   onCycleDesignPref,
   onCycleColorPalette,
+  onOpenThemeStudio,
   onToggleDark,
   onOpenCompare,
   onQuickFilterFleet,
@@ -168,16 +171,28 @@ export function CommandPalette({
               id: "act-design-engine",
               title: `切换设计风格（当前：${
                 designPref === "auto"
-                  ? `自动 · ${resolvedDesign === "apple" ? "Apple 空间玻璃" : "Material 3"}`
+                  ? `自动 · ${resolvedDesign === "apple" ? "LiquidGlass" : "Material 3"}`
                   : designPref === "apple"
-                    ? "Apple 空间玻璃"
+                    ? "LiquidGlass"
                     : "Material 3"
               }）`,
-              subtitle: "在自动（跟随浏览器内核）/ Material 3 极简 / Apple 空间玻璃间切换",
+              subtitle: "在自动（跟随浏览器内核）/ Material 3 极简 / LiquidGlass 间切换",
               keywords:
-                "design browser engine safari chrome edge material apple spatial minimal 空间风 极简风 内核 风格",
+                "design browser engine safari chrome edge material apple liquidglass spatial minimal 空间风 极简风 内核 风格",
               icon: Layers,
               run: closeAnd(onCycleDesignPref),
+            },
+          ]
+        : []),
+      ...(onOpenThemeStudio
+        ? [
+            {
+              id: "act-theme-studio",
+              title: "打开主题工作台（彩虹配色 / Allo 字体）",
+              subtitle: "实时预览并自定义设计风格、彩虹光谱、字体与圆润度",
+              keywords: "theme studio rainbow allo rond font 主题 工作台 彩虹 字体 圆润度 预览",
+              icon: Sparkles,
+              run: closeAnd(onOpenThemeStudio),
             },
           ]
         : []),
@@ -186,8 +201,8 @@ export function CommandPalette({
             {
               id: "act-color-palette",
               title: `切换配色方案（当前：${getColorPaletteMeta(colorPalette).name}）`,
-              subtitle: "在瑞士金融终端 / 宝石仪表盘 / 赛博信号 / 极光多色阶之间切换",
-              keywords: "palette color theme swiss jewel cyber aurora 配色 色彩 颜色 瑞士 宝石 赛博 极光",
+              subtitle: "在瑞士金融终端 / 通透柔光棱镜（彩虹）之间切换",
+              keywords: "palette color theme swiss rainbow 配色 色彩 颜色 彩虹 瑞士",
               icon: Palette,
               run: closeAnd(onCycleColorPalette),
             },
@@ -271,6 +286,7 @@ export function CommandPalette({
     onCycleColorPalette,
     onCycleDesignPref,
     onNavigateSurface,
+    onOpenThemeStudio,
     onOpenChange,
     onOpenCompare,
     onQuickFilterFleet,

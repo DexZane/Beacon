@@ -58,7 +58,7 @@ type SiteSettings struct {
 	SiteName               string     `json:"site_name"`
 	Description            string     `json:"description"`
 	PublicViewMode         string     `json:"public_view_mode"` // minimal | spatial | <external theme id>
-	DefaultPalette         string     `json:"default_palette,omitempty"` // swiss | jewel | cyber | aurora
+	DefaultPalette         string     `json:"default_palette,omitempty"` // swiss | rainbow
 	MaskIPOnPublic         bool       `json:"mask_ip_on_public"`
 	MaskBillingOnPublic    bool       `json:"mask_billing_on_public"`
 	MaskConnsOnPublic      bool       `json:"mask_conns_on_public"`

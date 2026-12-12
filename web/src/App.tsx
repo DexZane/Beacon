@@ -9,10 +9,12 @@ import {
   loginAdmin,
   logoutAdmin,
   patchNode,
+  patchSettings,
   putNode,
   setupSystem,
 } from "./api/client";
 import type { NodeAssetExportItem } from "./components/BackupExportCard";
+import { PwaLaunchSplash } from "./components/PwaLaunchSplash";
 import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
 import type { NodeItem, NodePatch } from "./types/contract";
@@ -30,6 +32,15 @@ import {
   loadSavedColorPalette,
   type ColorPaletteId,
 } from "./utils/colorPalette";
+import {
+  applyTypographyToDocument,
+  clampFontRoundness,
+  FONT_FAMILY_STORAGE_KEY,
+  FONT_ROUNDNESS_STORAGE_KEY,
+  loadSavedFontFamily,
+  loadSavedFontRoundness,
+  type FontFamilyId,
+} from "./utils/typography";
 import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
@@ -84,6 +95,9 @@ const NodeEditModal = lazy(() =>
 const NodeCompareModal = lazy(() =>
   import("./components/NodeCompareModal").then((m) => ({ default: m.NodeCompareModal })),
 );
+const ThemeStudioModal = lazy(() =>
+  import("./components/ThemeStudioModal").then((m) => ({ default: m.ThemeStudioModal })),
+);
 
 const DOMAIN_ORDER: Domain[] = [
   "overview",
@@ -136,6 +150,8 @@ export default function App() {
   });
   const resolvedDesign = resolveDesignSystem(designPref, browserInfo);
   const [colorPalette, setColorPalette] = useState<ColorPaletteId>(loadSavedColorPalette);
+  const [fontFamily, setFontFamily] = useState<FontFamilyId>(loadSavedFontFamily);
+  const [fontRoundness, setFontRoundness] = useState<number>(loadSavedFontRoundness);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem("beacon_sidebar_collapsed") === "1";
@@ -148,6 +164,7 @@ export default function App() {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [themeStudioOpen, setThemeStudioOpen] = useState(false);
   const [fleetPresetFilter, setFleetPresetFilter] = useState<FleetPresetFilter | null>(null);
   const [compareInitialIds, setCompareInitialIds] = useState<string[] | undefined>(
     undefined,
@@ -190,6 +207,12 @@ export default function App() {
       window.localStorage.setItem(COLOR_PALETTE_STORAGE_KEY, colorPalette);
     }
   }, [colorPalette]);
+
+  useEffect(() => {
+    applyTypographyToDocument(fontFamily, fontRoundness);
+    window.localStorage.setItem(FONT_FAMILY_STORAGE_KEY, fontFamily);
+    window.localStorage.setItem(FONT_ROUNDNESS_STORAGE_KEY, String(fontRoundness));
+  }, [fontFamily, fontRoundness]);
 
   useEffect(() => {
     const paletteMeta = getColorPaletteMeta(colorPalette);
@@ -237,17 +260,47 @@ export default function App() {
         next === "auto"
           ? `自动跟随浏览器 (${browserInfo.label})`
           : next === "apple"
-            ? "Apple Liquid Glass (Safari 风格)"
+            ? "LiquidGlass"
             : "Material Design 3 (Chrome/Edge 风格)";
       toast.success(`已切换设计风格：${label}`);
       return next;
     });
   };
 
+  const handleSelectDesignPref = (next: DesignPreference) => {
+    setDesignPref(next);
+    const label =
+      next === "auto"
+        ? `自动跟随浏览器 (${browserInfo.label})`
+        : next === "apple"
+          ? "LiquidGlass"
+          : "Material Design 3 (Chrome/Edge 风格)";
+    toast.success(`已切换设计风格：${label}`);
+  };
+
   const handleSelectColorPalette = (next: ColorPaletteId) => {
     paletteUserOverrideRef.current = true;
     setColorPalette(next);
     toast.success(`已切换配色方案：${getColorPaletteMeta(next).name}`);
+  };
+
+  const handleSelectFontFamily = (next: FontFamilyId) => {
+    setFontFamily(next);
+    toast.success(`已切换字体：${next === "allo" ? "Allo Variable" : "Times New Roman"}`);
+  };
+
+  const handleChangeFontRoundness = (next: number) => {
+    setFontRoundness(clampFontRoundness(next));
+  };
+
+  const handleSaveSiteDefaultPalette = async (next: ColorPaletteId) => {
+    try {
+      const updated = await patchSettings({ default_palette: next });
+      cp.setSite(updated);
+      toast.success(`访客默认配色已设为「${getColorPaletteMeta(next).name}」`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存全站默认配色失败");
+    }
   };
 
   const cycleColorPalette = () => {
@@ -437,6 +490,7 @@ export default function App() {
     toast.info("已退出登录并清除会话 Cookie");
   };
 
+  const content = (() => {
   if (cp.bootstrapping) {
     return (
       <div className="min-h-screen bg-background px-4 py-6 sm:px-6">
@@ -542,6 +596,7 @@ export default function App() {
             onCycleDesignPref={cycleDesignPref}
             colorPalette={colorPalette}
             onSelectColorPalette={handleSelectColorPalette}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
             selectedGroup={publicGroup}
             onSelectGroup={setPublicGroup}
             searchQuery={publicSearch}
@@ -585,11 +640,36 @@ export default function App() {
               onNavigateSurface={navigateSurface}
               onCycleDesignPref={cycleDesignPref}
               onCycleColorPalette={cycleColorPalette}
+              onOpenThemeStudio={() => setThemeStudioOpen(true)}
               onToggleDark={() => setDark((d) => !d)}
               onOpenCompare={() => {
                 setCompareInitialIds(undefined);
                 setCompareOpen(true);
               }}
+            />
+          </Suspense>
+        )}
+
+        {themeStudioOpen && (
+          <Suspense fallback={null}>
+            <ThemeStudioModal
+              open={themeStudioOpen}
+              onOpenChange={setThemeStudioOpen}
+              dark={dark}
+              onToggleDark={() => setDark((d) => !d)}
+              designPref={designPref}
+              resolvedDesign={resolvedDesign}
+              browserLabel={browserInfo.label}
+              onSelectDesignPref={handleSelectDesignPref}
+              colorPalette={colorPalette}
+              onSelectColorPalette={handleSelectColorPalette}
+              fontFamily={fontFamily}
+              onSelectFontFamily={handleSelectFontFamily}
+              fontRoundness={fontRoundness}
+              onChangeFontRoundness={handleChangeFontRoundness}
+              siteDefaultPalette={cp.site.default_palette}
+              canSaveSiteDefault={cp.authenticated}
+              onSaveSiteDefaultPalette={handleSaveSiteDefaultPalette}
             />
           </Suspense>
         )}
@@ -685,6 +765,7 @@ export default function App() {
         onCycleDesignPref={cycleDesignPref}
         colorPalette={colorPalette}
         onSelectColorPalette={handleSelectColorPalette}
+        onOpenThemeStudio={() => setThemeStudioOpen(true)}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         wsConnected={cp.wsConnected}
@@ -808,6 +889,7 @@ export default function App() {
               nodes={cp.nodes}
               colorPalette={colorPalette}
               onSelectColorPalette={handleSelectColorPalette}
+              onOpenThemeStudio={() => setThemeStudioOpen(true)}
               onSiteChange={cp.setSite}
               onThemesChange={cp.setThemes}
               onImportAssets={handleImportAssets}
@@ -875,6 +957,7 @@ export default function App() {
             onNavigateSurface={navigateSurface}
             onCycleDesignPref={cycleDesignPref}
             onCycleColorPalette={cycleColorPalette}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
             onToggleDark={() => setDark((d) => !d)}
             onOpenCompare={() => {
               setCompareInitialIds(undefined);
@@ -887,8 +970,43 @@ export default function App() {
           />
         </Suspense>
       )}
+      {themeStudioOpen && (
+        <Suspense fallback={null}>
+          <ThemeStudioModal
+            open={themeStudioOpen}
+            onOpenChange={setThemeStudioOpen}
+            dark={dark}
+            onToggleDark={() => setDark((d) => !d)}
+            designPref={designPref}
+            resolvedDesign={resolvedDesign}
+            browserLabel={browserInfo.label}
+            onSelectDesignPref={handleSelectDesignPref}
+            colorPalette={colorPalette}
+            onSelectColorPalette={handleSelectColorPalette}
+            fontFamily={fontFamily}
+            onSelectFontFamily={handleSelectFontFamily}
+            fontRoundness={fontRoundness}
+            onChangeFontRoundness={handleChangeFontRoundness}
+            siteDefaultPalette={cp.site.default_palette}
+            canSaveSiteDefault={cp.authenticated}
+            onSaveSiteDefaultPalette={handleSaveSiteDefaultPalette}
+          />
+        </Suspense>
+      )}
 
       <Toaster position="bottom-right" theme={dark ? "dark" : "light"} />
+    </>
+  );
+  })();
+
+  return (
+    <>
+      {content}
+      <PwaLaunchSplash
+        bootstrapping={cp.bootstrapping}
+        siteName={cp.site.site_name}
+        dark={dark}
+      />
     </>
   );
 }

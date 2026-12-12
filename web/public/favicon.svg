@@ -1,22 +1,33 @@
-<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="32" height="32" rx="8" fill="#09090B"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
   <defs>
-    <mask id="beacon-gap">
-      <rect width="32" height="32" fill="white"/>
-      <path d="M 22.3 11.4 L 9.7 20.6" stroke="black" stroke-width="5.6" stroke-linecap="butt"/>
+    <linearGradient id="beacon-fav-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131829" />
+      <stop offset="100%" stop-color="#0b0e18" />
+    </linearGradient>
+    <linearGradient id="beacon-fav-rainbow" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5E62" />
+      <stop offset="26%" stop-color="#F59E0B" />
+      <stop offset="50%" stop-color="#10B981" />
+      <stop offset="75%" stop-color="#0EA5E9" />
+      <stop offset="100%" stop-color="#6366F1" />
+    </linearGradient>
+    <mask id="beacon-fav-cut">
+      <rect width="32" height="32" fill="white" />
+      <path d="M 22.3 11.4 L 9.7 20.6" stroke="black" stroke-width="5.6" stroke-linecap="butt" />
     </mask>
   </defs>
+  <rect width="32" height="32" rx="8" fill="url(#beacon-fav-bg)" />
   <path
     d="M 18.2 5.5 H 9.5 V 11.4 L 22.3 20.6 A 4.8 4.8 0 0 1 18.2 26.5 H 14.5"
-    stroke="#FAFAFA"
+    stroke="url(#beacon-fav-rainbow)"
     stroke-width="3.2"
     stroke-linecap="butt"
     stroke-linejoin="miter"
-    mask="url(#beacon-gap)"
+    mask="url(#beacon-fav-cut)"
   />
   <path
     d="M 14.5 5.5 H 18.2 A 4.8 4.8 0 0 1 22.3 11.4 L 9.7 20.6 V 26.5 H 18.2"
-    stroke="#FAFAFA"
+    stroke="url(#beacon-fav-rainbow)"
     stroke-width="3.2"
     stroke-linecap="butt"
     stroke-linejoin="miter"

@@ -1,4 +1,4 @@
-import { Check, Palette } from "lucide-react";
+import { Check, Palette, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,12 +17,14 @@ import {
 interface PaletteSwitcherProps {
   palette: ColorPaletteId;
   onSelectPalette: (next: ColorPaletteId) => void;
+  onOpenThemeStudio?: () => void;
   compact?: boolean;
 }
 
 export function PaletteSwitcher({
   palette,
   onSelectPalette,
+  onOpenThemeStudio,
   compact = false,
 }: PaletteSwitcherProps) {
   const current = getColorPaletteMeta(palette);
@@ -39,27 +41,35 @@ export function PaletteSwitcher({
               ? "h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
               : "h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs"
           }
-          title={`配色方案：${current.name}（点击切换）`}
+          title={`配色方案：${current.name}（点击切换或打开主题工作台）`}
           aria-label={`切换配色方案，当前为${current.name}`}
         >
           <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
           {!compact && (
             <>
               <span className="hidden md:inline">{current.shortName}</span>
-              <span className="flex items-center -space-x-1" aria-hidden="true">
-                {current.swatches.slice(0, 4).map((hex, i) => (
-                  <span
-                    key={i}
-                    className="size-2.5 rounded-full ring-1 ring-card"
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
-              </span>
+              {current.prismGradient ? (
+                <span
+                  className="h-2.5 w-7 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                  style={{ background: current.prismGradient }}
+                  aria-hidden="true"
+                />
+              ) : (
+                <span className="flex items-center -space-x-1" aria-hidden="true">
+                  {current.swatches.slice(0, 4).map((hex, i) => (
+                    <span
+                      key={i}
+                      className="size-2.5 rounded-full ring-1 ring-card"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </span>
+              )}
             </>
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64 p-1.5 text-xs">
+      <DropdownMenuContent align="end" className="w-68 p-1.5 text-xs">
         <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
           系统配色方案（含明暗双模）
         </DropdownMenuLabel>
@@ -79,13 +89,20 @@ export function PaletteSwitcher({
                   {item.name}
                 </span>
                 <div className="flex items-center gap-1">
-                  {item.swatches.map((hex, idx) => (
+                  {item.prismGradient ? (
                     <span
-                      key={idx}
-                      className="size-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/20"
-                      style={{ backgroundColor: hex }}
+                      className="h-2.5 w-11 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                      style={{ background: item.prismGradient }}
                     />
-                  ))}
+                  ) : (
+                    item.swatches.map((hex, idx) => (
+                      <span
+                        key={idx}
+                        className="size-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))
+                  )}
                   {active && <Check className="ml-0.5 size-3.5 text-primary" />}
                 </div>
               </div>
@@ -95,6 +112,20 @@ export function PaletteSwitcher({
             </DropdownMenuItem>
           );
         })}
+        {onOpenThemeStudio && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onOpenThemeStudio}
+              className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 font-medium text-primary focus:text-primary"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="size-3.5" />
+                <span>打开主题工作台（字体 / 圆润度 / 预览）</span>
+              </span>
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

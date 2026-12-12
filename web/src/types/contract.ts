@@ -85,7 +85,7 @@ export interface SiteSettings {
   site_name: string;
   description: string;
   public_view_mode: PublicViewMode;
-  default_palette?: "swiss" | "jewel" | "cyber" | "aurora" | "";
+  default_palette?: "swiss" | "rainbow" | "";
   mask_ip_on_public: boolean;
   mask_billing_on_public: boolean;
   mask_conns_on_public?: boolean;

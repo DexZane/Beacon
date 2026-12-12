@@ -1,6 +1,14 @@
 @import "tailwindcss";
 @import "uplot/dist/uPlot.min.css";
 
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/AlloVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme {
@@ -478,337 +486,221 @@ html.dark[data-palette="swiss"] {
   --apple-mesh-3: rgba(16, 185, 129, 0.08);
 }
 
-/* Palette 2: Warm Parchment & Emerald Jewel (Warm Cream / Espresso Dark + Emerald Primary + Amber/Ruby) */
-html[data-palette="jewel"] {
-  --md-sys-color-primary: #047857;
-  --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #d1fae5;
-  --md-sys-color-on-primary-container: #064e3b;
-  --md-sys-color-surface: #f4ede0;
-  --md-sys-color-surface-container-lowest: #fffdf8;
-  --md-sys-color-surface-container-low: #ebe2d1;
-  --md-sys-color-surface-container: #e3d8c3;
-  --md-sys-color-surface-container-high: #d9ccb3;
-  --md-sys-color-surface-container-highest: #cdbea1;
-  --bg: #f4ede0;
-  --fg: #1c150e;
-  --card: #fffdf8;
-  --popover: #fffdf8;
-  --surface: #ebe2d1;
-  --surface-dim: #e3d8c3;
-  --surface-container: #d9ccb3;
-  --muted-fg: #4e4234;
-  --text-secondary: #4e4234;
-  --text-muted: #6e5f4d;
-  --border: rgba(72, 52, 26, 0.22);
-  --border-subtle: rgba(72, 52, 26, 0.12);
-  --border-strong: rgba(72, 52, 26, 0.36);
-  --chrome-glass: rgba(244, 237, 224, 0.92);
-  --primary: #047857;
-  --primary-hover: #065f46;
-  --on-primary: #ffffff;
-  --accent: #d1fae5;
-  --accent-fg: #064e3b;
-  --success: #047857;
-  --warning: #b45309;
-  --error: #be123c;
-  --metric-cpu: #c2630a;
-  --metric-ram: #a21caf;
-  --metric-disk: #0f766e;
-  --metric-traffic: #be123c;
-  --metric-conns: #1d4ed8;
-  --metric-net-in: #047857;
-  --metric-net-out: #c2410c;
-  --chart-1: #c2630a;
-  --chart-2: #047857;
-  --chart-3: #be123c;
-  --chart-4: #a21caf;
-  --chart-5: #1d4ed8;
-  --chart-6: #0f766e;
-  --spatial-bg-a: #f5eee0;
-  --spatial-bg-b: #eadec8;
-  --spatial-mint-grad: linear-gradient(135deg, #fde68a 0%, #a7f3d0 52%, #fecdd3 100%);
-  --spatial-mint-ink: #1c150e;
-  --apple-mesh-1: rgba(245, 158, 11, 0.24);
-  --apple-mesh-2: rgba(16, 185, 129, 0.2);
-  --apple-mesh-3: rgba(244, 63, 94, 0.14);
+/* Palette 2: High-Saturation Neon Aurora Rainbow (霓虹极光彩虹 — Light & Dark) */
+@keyframes rainbow-aurora-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 
-html.dark[data-palette="jewel"] {
-  --md-sys-color-primary: #34d399;
-  --md-sys-color-on-primary: #052e1f;
-  --md-sys-color-primary-container: #064e3b;
-  --md-sys-color-on-primary-container: #d1fae5;
-  --md-sys-color-surface: #15110d;
-  --md-sys-color-surface-container-lowest: #0e0b08;
-  --md-sys-color-surface-container-low: #201a14;
-  --md-sys-color-surface-container: #292119;
-  --md-sys-color-surface-container-high: #342a20;
-  --md-sys-color-surface-container-highest: #413528;
-  --bg: #15110d;
-  --fg: #f7f1e6;
-  --card: #201a14;
-  --popover: #292119;
-  --surface: #292119;
-  --surface-dim: #342a20;
-  --surface-container: #413528;
-  --muted-fg: #c2b4a1;
-  --text-secondary: #c2b4a1;
-  --text-muted: #9e8f7b;
-  --border: rgba(247, 241, 230, 0.18);
-  --border-subtle: rgba(247, 241, 230, 0.1);
-  --border-strong: rgba(247, 241, 230, 0.32);
-  --chrome-glass: rgba(21, 17, 13, 0.92);
-  --primary: #34d399;
-  --primary-hover: #6ee7b7;
-  --on-primary: #052e1f;
-  --accent: rgba(52, 211, 153, 0.2);
-  --accent-fg: #f7f1e6;
-  --success: #34d399;
-  --warning: #fbbf24;
-  --error: #fb7185;
-  --metric-cpu: #fb923c;
-  --metric-ram: #e879f9;
-  --metric-disk: #2dd4bf;
-  --metric-traffic: #fb7185;
-  --metric-conns: #60a5fa;
-  --metric-net-in: #34d399;
-  --metric-net-out: #fbbf24;
-  --chart-1: #fb923c;
-  --chart-2: #34d399;
-  --chart-3: #fb7185;
-  --chart-4: #e879f9;
-  --chart-5: #60a5fa;
-  --chart-6: #2dd4bf;
-  --spatial-bg-a: #15110d;
-  --spatial-bg-b: #241b12;
-  --spatial-mint-grad: linear-gradient(135deg, #b45309 0%, #047857 52%, #be123c 100%);
-  --spatial-mint-ink: #f8fafc;
-  --apple-mesh-1: rgba(245, 158, 11, 0.18);
-  --apple-mesh-2: rgba(16, 185, 129, 0.16);
-  --apple-mesh-3: rgba(244, 63, 94, 0.12);
-}
-
-/* Palette 3: Cyber Neon (Ice Indigo / Midnight Violet + Electric Violet Primary & Neon Magenta/Cyan) */
-html[data-palette="cyber"] {
+html[data-palette="rainbow"] {
+  --rainbow-spectrum: linear-gradient(
+    110deg,
+    #ff2e93 0%,
+    #ff7b00 18%,
+    #ffd000 36%,
+    #00e5a0 54%,
+    #00c2ff 72%,
+    #7c3aed 88%,
+    #ff2e93 100%
+  );
+  --rainbow-cta-grad: linear-gradient(
+    115deg,
+    #ff2e93 0%,
+    #9333ea 48%,
+    #00b8ff 100%
+  );
+  --rainbow-border-rest: linear-gradient(
+    135deg,
+    rgba(255, 46, 147, 0.52) 0%,
+    rgba(255, 168, 0, 0.44) 24%,
+    rgba(0, 214, 150, 0.48) 50%,
+    rgba(0, 184, 255, 0.54) 76%,
+    rgba(124, 58, 237, 0.56) 100%
+  );
+  --rainbow-border-vivid: linear-gradient(
+    120deg,
+    #ff2e93 0%,
+    #ff8c00 22%,
+    #00e5a0 48%,
+    #00c2ff 74%,
+    #8b5cf6 90%,
+    #ff2e93 100%
+  );
   --md-sys-color-primary: #7c3aed;
   --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #ede9fe;
+  --md-sys-color-primary-container: #efe6ff;
   --md-sys-color-on-primary-container: #4c1d95;
-  --md-sys-color-surface: #ebefff;
+  --md-sys-color-surface: #f5f3ff;
   --md-sys-color-surface-container-lowest: #ffffff;
-  --md-sys-color-surface-container-low: #e0e6ff;
-  --md-sys-color-surface-container: #d4dcff;
-  --md-sys-color-surface-container-high: #c5d0ff;
-  --md-sys-color-surface-container-highest: #b4c2ff;
-  --bg: #ebefff;
-  --fg: #0e0e30;
-  --card: #ffffff;
-  --popover: #ffffff;
-  --surface: #e0e6ff;
-  --surface-dim: #d4dcff;
-  --surface-container: #c5d0ff;
-  --muted-fg: #3b3b6d;
-  --text-secondary: #3b3b6d;
-  --text-muted: #58588f;
-  --border: rgba(67, 56, 202, 0.24);
-  --border-subtle: rgba(67, 56, 202, 0.13);
-  --border-strong: rgba(67, 56, 202, 0.4);
-  --chrome-glass: rgba(235, 239, 255, 0.92);
+  --md-sys-color-surface-container-low: #f2efff;
+  --md-sys-color-surface-container: #eae6ff;
+  --md-sys-color-surface-container-high: #dfd9ff;
+  --md-sys-color-surface-container-highest: #d2c8ff;
+  --bg: #f4f2ff;
+  --fg: #111322;
+  --card: rgba(255, 255, 255, 0.84);
+  --popover: rgba(255, 255, 255, 0.92);
+  --surface: rgba(242, 239, 255, 0.86);
+  --surface-dim: #e7e2ff;
+  --surface-container: #dcd5ff;
+  --muted-fg: #444b66;
+  --text-secondary: #444b66;
+  --text-muted: #626b8a;
+  --border: rgba(124, 58, 237, 0.24);
+  --border-subtle: rgba(124, 58, 237, 0.13);
+  --border-strong: rgba(255, 46, 147, 0.42);
+  --chrome-glass: rgba(255, 255, 255, 0.76);
   --primary: #7c3aed;
   --primary-hover: #6d28d9;
   --on-primary: #ffffff;
-  --accent: #ede9fe;
+  --accent: #efe6ff;
   --accent-fg: #4c1d95;
-  --success: #059669;
-  --warning: #ea580c;
-  --error: #e11d48;
-  --metric-cpu: #0284c7;
-  --metric-ram: #db2777;
-  --metric-disk: #ea580c;
-  --metric-traffic: #e11d48;
+  --success: #00b884;
+  --warning: #f59e0b;
+  --error: #ff2e63;
+  --metric-cpu: #ff2e63;
+  --metric-ram: #ff8c00;
+  --metric-disk: #00b884;
+  --metric-traffic: #ff2e93;
   --metric-conns: #7c3aed;
-  --metric-net-in: #059669;
-  --metric-net-out: #7c3aed;
-  --chart-1: #0284c7;
-  --chart-2: #059669;
-  --chart-3: #ea580c;
-  --chart-4: #db2777;
-  --chart-5: #e11d48;
-  --chart-6: #7c3aed;
-  --spatial-bg-a: #ebefff;
-  --spatial-bg-b: #f3e8ff;
-  --spatial-mint-grad: linear-gradient(135deg, #c4b5fd 0%, #f9a8d4 52%, #67e8f9 100%);
-  --spatial-mint-ink: #0e0e30;
-  --apple-mesh-1: rgba(139, 92, 246, 0.28);
-  --apple-mesh-2: rgba(236, 72, 153, 0.22);
-  --apple-mesh-3: rgba(6, 182, 212, 0.2);
+  --metric-net-in: #00a8ff;
+  --metric-net-out: #8b5cf6;
+  --metric-cpu-gradient: linear-gradient(90deg, #ff2e93 0%, #ff6b35 55%, #ffb800 100%);
+  --metric-ram-gradient: linear-gradient(90deg, #ff7b00 0%, #ffd000 55%, #00e5a0 100%);
+  --metric-disk-gradient: linear-gradient(90deg, #00d68f 0%, #00d2ff 60%, #3b82f6 100%);
+  --metric-traffic-gradient: linear-gradient(90deg, #ff2e93 0%, #ff8c00 22%, #ffd000 42%, #00e5a0 62%, #00c2ff 82%, #8b5cf6 100%);
+  --chart-1: #ff2e63;
+  --chart-2: #ff8c00;
+  --chart-3: #00c896;
+  --chart-4: #00b8ff;
+  --chart-5: #7c3aed;
+  --chart-6: #ec4899;
+  --chart-7: #ffd000;
+  --chart-8: #06b6d4;
+  --spatial-bg-a: #f4f2ff;
+  --spatial-bg-b: #ffeef8;
+  --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00e5a0 54%, #00c2ff 78%, #8b5cf6 100%);
+  --spatial-mint-ink: #ffffff;
+  --apple-mesh-1: rgba(255, 46, 147, 0.32);
+  --apple-mesh-2: rgba(0, 194, 255, 0.34);
+  --apple-mesh-3: rgba(0, 229, 160, 0.28);
+  --shadow-card:
+    0 10px 30px -12px rgba(124, 58, 237, 0.22),
+    0 0 18px -6px rgba(0, 194, 255, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
-html.dark[data-palette="cyber"] {
+html.dark[data-palette="rainbow"] {
+  --rainbow-border-rest: linear-gradient(
+    135deg,
+    rgba(255, 46, 147, 0.62) 0%,
+    rgba(255, 168, 0, 0.5) 24%,
+    rgba(0, 229, 160, 0.56) 50%,
+    rgba(0, 210, 255, 0.64) 76%,
+    rgba(168, 85, 247, 0.66) 100%
+  );
   --md-sys-color-primary: #a855f7;
-  --md-sys-color-on-primary: #150529;
-  --md-sys-color-primary-container: #3b0764;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(168, 85, 247, 0.26);
   --md-sys-color-on-primary-container: #f3e8ff;
-  --md-sys-color-surface: #0a071a;
-  --md-sys-color-surface-container-lowest: #060411;
-  --md-sys-color-surface-container-low: #141030;
-  --md-sys-color-surface-container: #1d1742;
-  --md-sys-color-surface-container-high: #282057;
-  --md-sys-color-surface-container-highest: #342a6e;
-  --bg: #0a071a;
-  --fg: #f3f0ff;
-  --card: #141030;
-  --popover: #1d1742;
-  --surface: #1d1742;
-  --surface-dim: #282057;
-  --surface-container: #342a6e;
-  --muted-fg: #b4a9e0;
-  --text-secondary: #b4a9e0;
-  --text-muted: #9084c4;
-  --border: rgba(168, 85, 247, 0.3);
+  --md-sys-color-surface: #060714;
+  --md-sys-color-surface-container-lowest: #04050e;
+  --md-sys-color-surface-container-low: #0d1024;
+  --md-sys-color-surface-container: #131733;
+  --md-sys-color-surface-container-high: #1b2042;
+  --md-sys-color-surface-container-highest: #252c57;
+  --bg: #060714;
+  --fg: #f8faff;
+  --card: rgba(13, 16, 36, 0.78);
+  --popover: rgba(17, 21, 46, 0.92);
+  --surface: rgba(20, 25, 54, 0.82);
+  --surface-dim: #1c2247;
+  --surface-container: #262e5c;
+  --muted-fg: #b4bfe0;
+  --text-secondary: #b4bfe0;
+  --text-muted: #8895bf;
+  --border: rgba(168, 85, 247, 0.28);
   --border-subtle: rgba(168, 85, 247, 0.16);
-  --border-strong: rgba(192, 132, 252, 0.48);
-  --chrome-glass: rgba(10, 7, 26, 0.92);
+  --border-strong: rgba(0, 210, 255, 0.48);
+  --chrome-glass: rgba(8, 10, 24, 0.76);
   --primary: #a855f7;
   --primary-hover: #c084fc;
-  --on-primary: #150529;
-  --accent: rgba(168, 85, 247, 0.24);
-  --accent-fg: #f3f0ff;
-  --success: #2dd4bf;
-  --warning: #fb923c;
-  --error: #fb7185;
-  --metric-cpu: #22d3ee;
-  --metric-ram: #f472b6;
-  --metric-disk: #fb923c;
-  --metric-traffic: #fb7185;
-  --metric-conns: #c084fc;
-  --metric-net-in: #2dd4bf;
-  --metric-net-out: #a855f7;
-  --chart-1: #22d3ee;
-  --chart-2: #2dd4bf;
-  --chart-3: #fb923c;
-  --chart-4: #f472b6;
-  --chart-5: #fb7185;
-  --chart-6: #c084fc;
-  --spatial-bg-a: #0a071a;
-  --spatial-bg-b: #1e0b36;
-  --spatial-mint-grad: linear-gradient(135deg, #7c3aed 0%, #db2777 52%, #06b6d4 100%);
-  --spatial-mint-ink: #f8fafc;
-  --apple-mesh-1: rgba(168, 85, 247, 0.24);
-  --apple-mesh-2: rgba(236, 72, 153, 0.18);
-  --apple-mesh-3: rgba(34, 211, 238, 0.16);
-}
-
-/* Palette 4: Aurora Terracotta (Mint Mist / Deep Pine Teal + Peacock Teal Primary & Coral Orange Contrast) */
-html[data-palette="aurora"] {
-  --md-sys-color-primary: #0f766e;
-  --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #ccfbf1;
-  --md-sys-color-on-primary-container: #115e59;
-  --md-sys-color-surface: #e9f6f3;
-  --md-sys-color-surface-container-lowest: #ffffff;
-  --md-sys-color-surface-container-low: #daf0eb;
-  --md-sys-color-surface-container: #cbe7e1;
-  --md-sys-color-surface-container-high: #b9ddd5;
-  --md-sys-color-surface-container-highest: #a5d2c8;
-  --bg: #e9f6f3;
-  --fg: #072320;
-  --card: #ffffff;
-  --popover: #ffffff;
-  --surface: #daf0eb;
-  --surface-dim: #cbe7e1;
-  --surface-container: #b9ddd5;
-  --muted-fg: #2b5550;
-  --text-secondary: #2b5550;
-  --text-muted: #46736d;
-  --border: rgba(15, 118, 110, 0.24);
-  --border-subtle: rgba(15, 118, 110, 0.13);
-  --border-strong: rgba(15, 118, 110, 0.4);
-  --chrome-glass: rgba(233, 246, 243, 0.92);
-  --primary: #0f766e;
-  --primary-hover: #115e59;
   --on-primary: #ffffff;
-  --accent: #ccfbf1;
-  --accent-fg: #115e59;
-  --success: #059669;
-  --warning: #d97706;
-  --error: #e11d48;
-  --metric-cpu: #0d9488;
-  --metric-ram: #ea580c;
-  --metric-disk: #ca8a04;
-  --metric-traffic: #e11d48;
-  --metric-conns: #4f46e5;
-  --metric-net-in: #059669;
-  --metric-net-out: #ea580c;
-  --chart-1: #0d9488;
-  --chart-2: #ea580c;
-  --chart-3: #ca8a04;
-  --chart-4: #4f46e5;
-  --chart-5: #e11d48;
-  --chart-6: #059669;
-  --spatial-bg-a: #e9f6f3;
-  --spatial-bg-b: #fef3c7;
-  --spatial-mint-grad: linear-gradient(135deg, #5eead4 0%, #fdba74 52%, #fda4af 100%);
-  --spatial-mint-ink: #072320;
-  --apple-mesh-1: rgba(20, 184, 166, 0.28);
-  --apple-mesh-2: rgba(249, 115, 22, 0.2);
-  --apple-mesh-3: rgba(244, 63, 94, 0.15);
+  --accent: rgba(168, 85, 247, 0.28);
+  --accent-fg: #ffffff;
+  --success: #00f5a0;
+  --warning: #ffd000;
+  --error: #ff3b7f;
+  --metric-cpu: #ff4785;
+  --metric-ram: #ffbe0b;
+  --metric-disk: #00f5a0;
+  --metric-traffic: #ff2e93;
+  --metric-conns: #c084fc;
+  --metric-net-in: #00d9ff;
+  --metric-net-out: #a855f7;
+  --metric-cpu-gradient: linear-gradient(90deg, #ff2e93 0%, #ff7b00 55%, #ffd000 100%);
+  --metric-ram-gradient: linear-gradient(90deg, #ff8c00 0%, #ffd000 55%, #00f5a0 100%);
+  --metric-disk-gradient: linear-gradient(90deg, #00f5a0 0%, #00d9ff 60%, #60a5fa 100%);
+  --metric-traffic-gradient: linear-gradient(90deg, #ff2e93 0%, #ff8c00 22%, #ffd000 42%, #00f5a0 62%, #00d9ff 82%, #a855f7 100%);
+  --chart-1: #ff4785;
+  --chart-2: #ffbe0b;
+  --chart-3: #00f5a0;
+  --chart-4: #00d9ff;
+  --chart-5: #a855f7;
+  --chart-6: #ff2e93;
+  --chart-7: #38bdf8;
+  --chart-8: #2dd4bf;
+  --spatial-bg-a: #060714;
+  --spatial-bg-b: #160a2e;
+  --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00f5a0 54%, #00d9ff 78%, #a855f7 100%);
+  --spatial-mint-ink: #ffffff;
+  --apple-mesh-1: rgba(255, 46, 147, 0.28);
+  --apple-mesh-2: rgba(0, 217, 255, 0.26);
+  --apple-mesh-3: rgba(0, 245, 160, 0.2);
+  --shadow-card:
+    0 14px 38px -12px rgba(0, 0, 0, 0.72),
+    0 0 24px -8px rgba(168, 85, 247, 0.3),
+    0 0 14px -6px rgba(0, 217, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-html.dark[data-palette="aurora"] {
-  --md-sys-color-primary: #2dd4bf;
-  --md-sys-color-on-primary: #042420;
-  --md-sys-color-primary-container: #134e4a;
-  --md-sys-color-on-primary-container: #ccfbf1;
-  --md-sys-color-surface: #061517;
-  --md-sys-color-surface-container-lowest: #030d0f;
-  --md-sys-color-surface-container-low: #0e2428;
-  --md-sys-color-surface-container: #153136;
-  --md-sys-color-surface-container-high: #1d3f45;
-  --md-sys-color-surface-container-highest: #274f57;
-  --bg: #061517;
-  --fg: #ecfeff;
-  --card: #0e2428;
-  --popover: #153136;
-  --surface: #153136;
-  --surface-dim: #1d3f45;
-  --surface-container: #274f57;
-  --muted-fg: #94c7c4;
-  --text-secondary: #94c7c4;
-  --text-muted: #6ea8a5;
-  --border: rgba(45, 212, 191, 0.25);
-  --border-subtle: rgba(45, 212, 191, 0.13);
-  --border-strong: rgba(45, 212, 191, 0.42);
-  --chrome-glass: rgba(6, 21, 23, 0.92);
-  --primary: #2dd4bf;
-  --primary-hover: #5eead4;
-  --on-primary: #042420;
-  --accent: rgba(45, 212, 191, 0.22);
-  --accent-fg: #ecfeff;
-  --success: #34d399;
-  --warning: #facc15;
-  --error: #fb7185;
-  --metric-cpu: #2dd4bf;
-  --metric-ram: #fb923c;
-  --metric-disk: #facc15;
-  --metric-traffic: #fb7185;
-  --metric-conns: #818cf8;
-  --metric-net-in: #34d399;
-  --metric-net-out: #fb923c;
-  --chart-1: #2dd4bf;
-  --chart-2: #fb923c;
-  --chart-3: #facc15;
-  --chart-4: #818cf8;
-  --chart-5: #fb7185;
-  --chart-6: #34d399;
-  --spatial-bg-a: #061517;
-  --spatial-bg-b: #1c1b29;
-  --spatial-mint-grad: linear-gradient(135deg, #0d9488 0%, #ea580c 52%, #e11d48 100%);
-  --spatial-mint-ink: #f8fafc;
-  --apple-mesh-1: rgba(45, 212, 191, 0.2);
-  --apple-mesh-2: rgba(251, 146, 60, 0.16);
-  --apple-mesh-3: rgba(244, 63, 94, 0.12);
+
+
+/* Allo Variable Font Mode (tnum tabular numerals + adjustable ROND roundness axis) */
+html[data-font="allo"] {
+  --font-sans:
+    "Allo", -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "MiSans",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --font-mono:
+    "Allo", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
+}
+
+html[data-font="allo"] body {
+  font-variation-settings: "ROND" var(--font-allo-rond, 50);
+  font-feature-settings: "tnum" 1, "cv05" 1;
+}
+
+html[data-font="allo"] .font-mono-num {
+  font-variation-settings: "ROND" var(--font-allo-rond, 50);
+  font-feature-settings: "tnum" 1, "zero" 1;
+  letter-spacing: 0;
+}
+
+html[data-font="allo"] code,
+html[data-font="allo"] pre,
+html[data-font="allo"] kbd,
+html[data-font="allo"] samp {
+  font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-variation-settings: normal;
 }
 
 /* Spatial Ambient Mesh Backdrop (macOS / iOS 26 Liquid Glass light refraction) */
@@ -1545,10 +1437,200 @@ html.dark[data-design="apple"] .beacon-scroll::-webkit-scrollbar-thumb:hover {
   background-color: rgba(235, 235, 245, 0.44);
 }
 
+/* =========================================================================
+   Neon Aurora Rainbow Visual Effects (placed last to win in Material 3 & LiquidGlass)
+   ========================================================================= */
+
+html[data-palette="rainbow"]:root body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(54% 48% at 6% 6%, rgba(255, 46, 147, 0.34), transparent 62%),
+    radial-gradient(50% 48% at 94% 8%, rgba(0, 194, 255, 0.36), transparent 62%),
+    radial-gradient(52% 50% at 50% 98%, rgba(139, 92, 246, 0.34), transparent 64%),
+    radial-gradient(46% 44% at 18% 76%, rgba(0, 229, 160, 0.28), transparent 60%),
+    radial-gradient(40% 38% at 84% 72%, rgba(255, 196, 0, 0.22), transparent 58%);
+  background-attachment: fixed;
+}
+
+html.dark[data-palette="rainbow"]:root body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(52% 48% at 8% 8%, rgba(255, 46, 147, 0.34), transparent 62%),
+    radial-gradient(50% 48% at 92% 10%, rgba(0, 217, 255, 0.32), transparent 62%),
+    radial-gradient(54% 50% at 52% 96%, rgba(168, 85, 247, 0.34), transparent 64%),
+    radial-gradient(44% 42% at 18% 74%, rgba(0, 245, 160, 0.24), transparent 60%),
+    radial-gradient(38% 36% at 82% 72%, rgba(255, 176, 0, 0.18), transparent 58%);
+  background-attachment: fixed;
+}
+
+@media (max-width: 767px) {
+  html[data-palette="rainbow"]:root body {
+    background-attachment: scroll;
+  }
+}
+
+/* Flowing Neon Rainbow Border Ring on Cards (supports translucent glass via mask-composite) */
+html[data-palette="rainbow"]:root .m3-outlined-card,
+html[data-palette="rainbow"]:root .apple-card,
+html[data-palette="rainbow"]:root [data-slot="card"] {
+  position: relative;
+  background: var(--card);
+  border-color: transparent;
+  backdrop-filter: blur(22px) saturate(1.75);
+  -webkit-backdrop-filter: blur(22px) saturate(1.75);
+  box-shadow: var(--shadow-card);
+}
+
+html[data-palette="rainbow"]:root .m3-outlined-card::before,
+html[data-palette="rainbow"]:root .apple-card::before,
+html[data-palette="rainbow"]:root [data-slot="card"]::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: var(--rainbow-border-rest);
+  background-size: 220% 220%;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.88;
+  transition: opacity 220ms ease;
+}
+
+html[data-palette="rainbow"]:root .m3-outlined-card:hover::before,
+html[data-palette="rainbow"]:root .apple-card:hover::before,
+html[data-palette="rainbow"]:root [data-slot="card"]:hover::before {
+  background: var(--rainbow-border-vivid);
+  background-size: 240% 240%;
+  opacity: 1;
+  animation: rainbow-aurora-flow 4.5s linear infinite;
+}
+
+html[data-palette="rainbow"]:root .m3-outlined-card:hover,
+html[data-palette="rainbow"]:root .apple-card:hover,
+html[data-palette="rainbow"]:root [data-slot="card"]:hover {
+  box-shadow:
+    0 14px 36px -10px rgba(255, 46, 147, 0.24),
+    0 8px 26px -8px rgba(0, 194, 255, 0.26),
+    0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+html.dark[data-palette="rainbow"]:root .m3-outlined-card:hover,
+html.dark[data-palette="rainbow"]:root .apple-card:hover,
+html.dark[data-palette="rainbow"]:root [data-slot="card"]:hover {
+  box-shadow:
+    0 18px 44px -12px rgba(0, 0, 0, 0.82),
+    0 0 30px -6px rgba(255, 46, 147, 0.38),
+    0 0 26px -6px rgba(0, 217, 255, 0.36);
+}
+
+/* Flowing Rainbow Header / Chrome Bar Bottom Ribbon */
+html[data-palette="rainbow"]:root .apple-glass {
+  border-bottom: 1.5px solid transparent;
+  border-image: var(--rainbow-spectrum) 1;
+  box-shadow:
+    0 12px 32px -14px rgba(124, 58, 237, 0.26),
+    0 4px 16px -8px rgba(0, 194, 255, 0.2);
+}
+
+html.dark[data-palette="rainbow"]:root .apple-glass {
+  box-shadow:
+    0 14px 38px -12px rgba(0, 0, 0, 0.78),
+    0 4px 20px -8px rgba(255, 46, 147, 0.24),
+    0 2px 16px -8px rgba(0, 217, 255, 0.24);
+}
+
+/* Dialog / Modal Flowing Rainbow Top Aurora Edge */
+html[data-palette="rainbow"]:root [data-slot="dialog-content"] {
+  border-color: rgba(168, 85, 247, 0.38);
+  box-shadow:
+    0 28px 72px -16px rgba(124, 58, 237, 0.34),
+    0 0 36px -10px rgba(0, 194, 255, 0.28),
+    inset 0 2px 0 rgba(255, 46, 147, 0.55);
+}
+
+html.dark[data-palette="rainbow"]:root [data-slot="dialog-content"] {
+  border-color: rgba(168, 85, 247, 0.45);
+  box-shadow:
+    0 32px 84px -14px rgba(0, 0, 0, 0.85),
+    0 0 42px -8px rgba(255, 46, 147, 0.34),
+    0 0 38px -8px rgba(0, 217, 255, 0.3),
+    inset 0 2px 0 rgba(0, 217, 255, 0.5);
+}
+
+/* Vivid Neon Rainbow Primary CTA Buttons */
+html[data-palette="rainbow"]:root [data-slot="button"][data-variant="default"] {
+  background: var(--rainbow-cta-grad);
+  background-size: 200% 200%;
+  color: #ffffff;
+  border: 0;
+  box-shadow:
+    0 6px 20px -6px rgba(255, 46, 147, 0.55),
+    0 4px 16px -6px rgba(0, 184, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  transition:
+    transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 200ms ease,
+    background-position 400ms ease;
+}
+
+html[data-palette="rainbow"]:root [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+  background-position: 100% 50%;
+  box-shadow:
+    0 10px 26px -6px rgba(255, 46, 147, 0.68),
+    0 6px 22px -6px rgba(0, 217, 255, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+/* Neon Rainbow Checked Switch */
+html[data-palette="rainbow"]:root [data-slot="switch"][data-state="checked"] {
+  background: var(--rainbow-cta-grad) !important;
+  box-shadow: 0 0 14px -2px rgba(255, 46, 147, 0.55);
+}
+
+/* Active Tabs Rainbow Ring Glow */
+html[data-palette="rainbow"]:root [data-slot="tabs-list"]:not(.underline-tabs) [data-slot="tabs-trigger"][data-state="active"] {
+  box-shadow:
+    0 0 0 1.5px rgba(168, 85, 247, 0.55),
+    0 4px 14px -4px rgba(0, 194, 255, 0.38);
+}
+
+/* Full-Spectrum Neon Glowing Metric Progress Bars */
+html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="cpu"]:not(.bg-error):not(.bg-warning) {
+  background: var(--metric-cpu-gradient);
+  box-shadow: 0 0 10px rgba(255, 46, 147, 0.55);
+}
+
+html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="ram"]:not(.bg-error):not(.bg-warning) {
+  background: var(--metric-ram-gradient);
+  box-shadow: 0 0 10px rgba(255, 190, 11, 0.5);
+}
+
+html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="disk"]:not(.bg-error):not(.bg-warning) {
+  background: var(--metric-disk-gradient);
+  box-shadow: 0 0 10px rgba(0, 217, 255, 0.5);
+}
+
+html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="traffic"]:not(.bg-error):not(.bg-warning),
+html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="default"]:not(.bg-error):not(.bg-warning) {
+  background: var(--metric-traffic-gradient);
+  background-size: 200% 100%;
+  animation: rainbow-aurora-flow 6s linear infinite;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.55);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-beacon-enter,
   .beacon-live-dot::after,
-  .m3-ripple-wave {
+  .m3-ripple-wave,
+  html[data-palette="rainbow"]:root .m3-outlined-card:hover::before,
+  html[data-palette="rainbow"]:root .apple-card:hover::before,
+  html[data-palette="rainbow"]:root [data-slot="card"]:hover::before,
+  html[data-palette="rainbow"]:root [data-slot="progress-indicator"] {
     animation: none !important;
   }
 

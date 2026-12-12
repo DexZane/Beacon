@@ -2038,10 +2038,10 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := patch["default_palette"].(string); ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "", "swiss", "jewel", "cyber", "aurora":
+		case "", "swiss", "rainbow":
 			cur.DefaultPalette = strings.ToLower(strings.TrimSpace(v))
 		default:
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "default_palette 仅支持 swiss、jewel、cyber 或 aurora", "default_palette")
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "default_palette 仅支持 swiss 或 rainbow", "default_palette")
 			return
 		}
 	}
@@ -2442,7 +2442,7 @@ func setStaticCacheControl(w http.ResponseWriter, rel string) {
 	switch {
 	case strings.HasPrefix(rel, "assets/"):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	case rel == "" || rel == "index.html":
+	case rel == "" || rel == "index.html" || rel == "sw.js" || rel == "manifest.webmanifest":
 		w.Header().Set("Cache-Control", "no-cache")
 	default:
 		w.Header().Set("Cache-Control", "public, max-age=3600")

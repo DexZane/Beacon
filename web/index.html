@@ -6,21 +6,146 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Beacon" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
-    />
+    <link rel="preload" as="image" href="/splash-poster.jpg" />
     <title>Beacon 观测台 · 服务器观测控制面</title>
+    <style>
+      #beacon-pwa-splash {
+        display: none;
+      }
+      @media (display-mode: standalone), (display-mode: fullscreen) {
+        #beacon-pwa-splash {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 20px;
+          padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom);
+          background-color: #f6f8ff;
+          background-image:
+            radial-gradient(56% 46% at 14% 16%, rgba(254, 202, 202, 0.42), transparent 64%),
+            radial-gradient(54% 46% at 86% 18%, rgba(186, 230, 253, 0.44), transparent 64%),
+            radial-gradient(60% 48% at 50% 88%, rgba(233, 213, 255, 0.42), transparent 68%);
+          color: #141926;
+          font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        }
+        #beacon-pwa-splash .bps-icon-wrap {
+          position: relative;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 72px;
+          height: 72px;
+          filter: drop-shadow(0 12px 28px rgba(99, 102, 241, 0.24));
+          animation: bps-pop 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        #beacon-pwa-splash .bps-title {
+          font-size: 20px;
+          font-weight: 600;
+          letter-spacing: -0.02em;
+        }
+        #beacon-pwa-splash .bps-track {
+          width: 128px;
+          height: 4px;
+          border-radius: 9999px;
+          overflow: hidden;
+          background: rgba(99, 102, 241, 0.14);
+        }
+        #beacon-pwa-splash .bps-bar {
+          width: 44%;
+          height: 100%;
+          border-radius: 9999px;
+          background: linear-gradient(90deg, #f87171 0%, #fbbf24 25%, #34d399 50%, #38bdf8 75%, #818cf8 100%);
+          animation: bps-load 1.2s ease-in-out infinite;
+        }
+        @media (prefers-color-scheme: dark) {
+          #beacon-pwa-splash {
+            background-color: #0b0e18;
+            background-image:
+              radial-gradient(56% 46% at 14% 16%, rgba(244, 114, 182, 0.22), transparent 64%),
+              radial-gradient(54% 46% at 86% 18%, rgba(56, 189, 248, 0.22), transparent 64%),
+              radial-gradient(60% 48% at 50% 88%, rgba(129, 140, 248, 0.22), transparent 68%);
+            color: #f4f6ff;
+          }
+          #beacon-pwa-splash .bps-track {
+            background: rgba(255, 255, 255, 0.12);
+          }
+        }
+      }
+      @keyframes bps-pop {
+        from {
+          opacity: 0;
+          transform: scale(0.88);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+      @keyframes bps-load {
+        0% {
+          transform: translateX(-60%);
+        }
+        50% {
+          transform: translateX(120%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #beacon-pwa-splash .bps-icon-wrap,
+        #beacon-pwa-splash .bps-bar {
+          animation: none !important;
+        }
+      }
+    </style>
   </head>
   <body class="bg-background text-foreground selection:bg-primary/15 selection:text-primary">
+    <div id="beacon-pwa-splash" aria-hidden="true">
+      <div class="bps-icon-wrap">
+        <svg viewBox="0 0 32 32" width="44" height="44" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="bps-logo-grad" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FF5E62" />
+              <stop offset="26%" stop-color="#F59E0B" />
+              <stop offset="50%" stop-color="#10B981" />
+              <stop offset="75%" stop-color="#0EA5E9" />
+              <stop offset="100%" stop-color="#6366F1" />
+            </linearGradient>
+            <mask id="bps-logo-cut">
+              <rect width="32" height="32" fill="white" />
+              <path d="M 22.3 11.4 L 9.7 20.6" stroke="black" stroke-width="5.6" stroke-linecap="butt" />
+            </mask>
+          </defs>
+          <path
+            d="M 18.2 5.5 H 9.5 V 11.4 L 22.3 20.6 A 4.8 4.8 0 0 1 18.2 26.5 H 14.5"
+            stroke="url(#bps-logo-grad)"
+            stroke-width="3.2"
+            stroke-linecap="butt"
+            stroke-linejoin="miter"
+            mask="url(#bps-logo-cut)"
+          />
+          <path
+            d="M 14.5 5.5 H 18.2 A 4.8 4.8 0 0 1 22.3 11.4 L 9.7 20.6 V 26.5 H 18.2"
+            stroke="url(#bps-logo-grad)"
+            stroke-width="3.2"
+            stroke-linecap="butt"
+            stroke-linejoin="miter"
+          />
+        </svg>
+      </div>
+      <div class="bps-title">Beacon 观测台</div>
+      <div class="bps-track"><div class="bps-bar"></div></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

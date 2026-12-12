@@ -5,6 +5,15 @@ All notable changes to **Beacon** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.0] - 2026-12-12
+
+### Rainbow Prism Theme Studio, LiquidGlass Rename, Rainbow Branding & Video Launch Splash
+- **Neon Aurora Rainbow Palette & Streamlined 2-Palette System**: Added the high-saturation light/dark `rainbow` (霓虹极光彩虹) palette with 5-point aurora backdrop, flowing rainbow card border rings, rainbow header/modal highlights, neon rainbow CTA buttons/switches, and full-spectrum glowing metric progress bars across both Material 3 and LiquidGlass; removed the 3 legacy palettes (`jewel`, `cyber`, `aurora`) across frontend tokens and `PATCH /api/v1/settings` validation, and unified all user-facing display labels from `Apple 空间玻璃` / `Apple Liquid Glass` to `LiquidGlass` (while preserving internal `data-design="apple"` compatibility).
+- **Split-View Theme Studio & Local Allo Variable Font**: Added a lazy-loaded `ThemeStudioModal` with live Plan-A node card preview, light/dark toggle, design-system & palette selectors, admin site-default palette saver (with legacy value normalization), and locally bundled `AlloVariable.woff2` (`allo-font`) featuring an interactive `ROND` (0–100) roundness slider alongside `Times New Roman`.
+- **Borderless Rainbow Branding & Precision App Icons**: Upgraded `BeaconLogo.tsx`, `favicon.svg`, `apple-touch-icon.png`, `icon-192.png`, and `icon-512.png` to a 5-stop rainbow prism gradient (`#FF5E62 → #F59E0B → #10B981 → #0EA5E9 → #6366F1`) with exact miter-join geometry and zero corner seams.
+- **PWA & Web Video Launch Splash with Concurrent Data Loading**: Added `PwaLaunchSplash.tsx`, borderless rainbow-logo `splash.mp4` / `splash-poster.jpg` (feathered 1:1 stage adapted for iPhone, iPad, and ultrawide desktop), zero-JS pre-mount splash shell in `index.html`, skip/keyboard controls, and automatic CSS fallback for iOS Low Power Mode & `prefers-reduced-motion`.
+- **System Hardening & Service Worker Range Caching**: Implemented HTTP `206 Partial Content` byte-range slicing in `web/public/sw.js` (`beacon-shell-v5`) for reliable iOS Safari repeat video playback, set `Cache-Control: no-cache` for `sw.js` and `manifest.webmanifest` in `internal/api/server.go`, and removed external Google Fonts `<link>` tags from `index.html` to eliminate CSP violations.
+
 ## [4.3.0] - 2026-12-11
 
 ### 4-Palette Visual System, Public Dual-Density & Multi-Sort, Backhaul Fleet Matrix & Batch Ops

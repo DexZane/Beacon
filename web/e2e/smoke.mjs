@@ -74,9 +74,8 @@ for (const f of assetFiles) {
 
 for (const [label, pattern] of [
   ["data-design=apple", /data-design=["']?apple["']?/],
-  ["data-palette=jewel", /data-palette=["']?jewel["']?/],
-  ["data-palette=cyber", /data-palette=["']?cyber["']?/],
-  ["data-palette=aurora", /data-palette=["']?aurora["']?/],
+  ["data-palette=rainbow", /data-palette=["']?rainbow["']?/],
+  ["data-font=allo", /data-font=["']?allo["']?/],
   ["--metric-cpu", /--metric-cpu/],
   ["Times New Roman", /Times New Roman/],
   [".font-mono-num", /\.font-mono-num\b/],
@@ -88,11 +87,27 @@ for (const [label, pattern] of [
   }
 }
 
+if (!html.includes('id="beacon-pwa-splash"')) {
+  fail('dist/index.html does not contain id="beacon-pwa-splash" standalone launch shell');
+}
+
+for (const splashAsset of ["splash.mp4", "splash-poster.jpg"]) {
+  const splashPath = path.join(distDir, splashAsset);
+  if (!fs.existsSync(splashPath) || fs.statSync(splashPath).size === 0) {
+    fail(`Missing or empty launch splash media asset in dist: ${splashAsset}`);
+  }
+}
+
+const hasAlloFont = assetFiles.some((f) => /AlloVariable.*\.woff2$/i.test(f));
+if (!hasAlloFont) {
+  fail("Compiled assets missing bundled AlloVariable.woff2 webfont");
+}
+
 const lazyChunks = assetFiles.filter((f) => f.endsWith(".js") && !f.startsWith("vendor-") && !f.startsWith("index-"));
 if (lazyChunks.length < 4) {
   fail(`Expected lazy-loaded route chunks (>=4), found ${lazyChunks.length}`);
 }
 
 console.log(
-  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${lazyChunks.length} lazy chunks, ${assetFiles.length} total assets, 4 palettes & dual-style CSS tokens OK).`,
+  `[e2e-smoke] PASS: dist/index.html verified (${jsCount} JS entry, ${cssCount} CSS entry, ${lazyChunks.length} lazy chunks, ${assetFiles.length} total assets, 2 palettes + AlloVariable font + video launch splash + LiquidGlass CSS tokens OK).`,
 );

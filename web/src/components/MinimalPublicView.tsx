@@ -76,6 +76,7 @@ interface MinimalPublicViewProps {
   onCycleDesignPref?: () => void;
   colorPalette?: ColorPaletteId;
   onSelectColorPalette?: (next: ColorPaletteId) => void;
+  onOpenThemeStudio?: () => void;
   selectedGroup: string;
   onSelectGroup: (group: string) => void;
   searchQuery: string;
@@ -659,6 +660,7 @@ export function MinimalPublicView({
   onCycleDesignPref,
   colorPalette = "swiss",
   onSelectColorPalette,
+  onOpenThemeStudio,
   selectedGroup,
   onSelectGroup,
   searchQuery,
@@ -835,6 +837,7 @@ export function MinimalPublicView({
               <PaletteSwitcher
                 palette={colorPalette}
                 onSelectPalette={onSelectColorPalette}
+                onOpenThemeStudio={onOpenThemeStudio}
               />
             )}
             {onCycleDesignPref && (
@@ -844,14 +847,14 @@ export function MinimalPublicView({
                 size="sm"
                 onClick={onCycleDesignPref}
                 className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
-                title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / Apple 空间玻璃）`}
+                title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / LiquidGlass）`}
               >
                 <Layers className="h-3.5 w-3.5 text-primary" />
                 <span className="hidden sm:inline">
                   {designPref === "auto"
-                    ? `自动 · ${resolvedDesign === "apple" ? "Apple 空间玻璃" : "Material 3"}`
+                    ? `自动 · ${resolvedDesign === "apple" ? "LiquidGlass" : "Material 3"}`
                     : designPref === "apple"
-                      ? "Apple 空间玻璃"
+                      ? "LiquidGlass"
                       : "Material 3"}
                 </span>
               </Button>

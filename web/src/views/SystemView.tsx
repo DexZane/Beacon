@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { Check, DatabaseBackup, Palette, SlidersHorizontal } from "lucide-react";
+import { Check, DatabaseBackup, Palette, SlidersHorizontal, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ interface SystemViewProps {
   nodes: NodeItem[];
   colorPalette?: ColorPaletteId;
   onSelectColorPalette?: (next: ColorPaletteId) => void;
+  onOpenThemeStudio?: () => void;
   onSiteChange: (next: SiteSettings) => void;
   onThemesChange: (themes: ThemeInfo[]) => void;
   onImportAssets: (
@@ -53,6 +54,7 @@ export function SystemView({
   nodes,
   colorPalette = "swiss",
   onSelectColorPalette,
+  onOpenThemeStudio,
   onSiteChange,
   onThemesChange,
   onImportAssets,
@@ -284,12 +286,26 @@ export function SystemView({
           {onSelectColorPalette && (
             <Card className="m3-outlined-card py-5">
               <CardContent className="space-y-4 px-5">
-                <div className="flex items-center justify-between border-b border-border pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                   <div className="flex items-center gap-2">
                     <Palette className="size-4 text-primary" />
                     <h2 className="text-sm font-semibold">系统配色方案（全局生效 · 明暗双模）</h2>
                   </div>
-                  <span className="text-xs text-muted-foreground">即时切换并本地持久化</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">即时切换并本地持久化</span>
+                    {onOpenThemeStudio && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={onOpenThemeStudio}
+                        className="gap-1 rounded-full"
+                      >
+                        <Sparkles className="size-3 text-primary" />
+                        <span>打开主题工作台</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {COLOR_PALETTES.map((item) => {

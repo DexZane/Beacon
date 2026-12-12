@@ -1,4 +1,4 @@
-export type ColorPaletteId = "swiss" | "jewel" | "cyber" | "aurora";
+export type ColorPaletteId = "swiss" | "rainbow";
 
 export interface ColorPaletteMeta {
   id: ColorPaletteId;
@@ -9,6 +9,8 @@ export interface ColorPaletteMeta {
   swatches: readonly [string, string, string, string, string, string];
   themeColorLight: string;
   themeColorDark: string;
+  /** Optional prismatic spectrum gradient for rainbow preview strips */
+  prismGradient?: string;
 }
 
 export const DEFAULT_COLOR_PALETTE: ColorPaletteId = "swiss";
@@ -19,42 +21,26 @@ export const COLOR_PALETTES: readonly ColorPaletteMeta[] = [
     id: "swiss",
     name: "瑞士金融终端",
     shortName: "瑞士金融",
-    description: "纯黑白强反差 + 深钴蓝主色，最配新罗马字体",
+    description: "纯黑白强反差 + 深钴蓝主色，利落冷静",
     swatches: ["#0F3D91", "#6D28D9", "#B45309", "#BE123C", "#047857", "#0E7490"],
     themeColorLight: "#ffffff",
     themeColorDark: "#07080a",
   },
   {
-    id: "jewel",
-    name: "暖纸宝石",
-    shortName: "暖纸宝石",
-    description: "暖羊皮纸 / 深咖啡暗底 + 祖母绿主色与琥珀金、宝石红",
-    swatches: ["#047857", "#C2630A", "#A21CAF", "#BE123C", "#0F766E", "#1D4ED8"],
-    themeColorLight: "#f4ede0",
-    themeColorDark: "#15110d",
-  },
-  {
-    id: "cyber",
-    name: "赛博霓虹",
-    shortName: "赛博霓虹",
-    description: "冷冰靛 / 午夜紫黑基底 + 电光紫罗兰主色与洋红、电光青",
-    swatches: ["#7C3AED", "#0284C7", "#DB2777", "#EA580C", "#E11D48", "#059669"],
-    themeColorLight: "#ebefff",
-    themeColorDark: "#0a071a",
-  },
-  {
-    id: "aurora",
-    name: "极光赤陶",
-    shortName: "极光赤陶",
-    description: "薄荷青雾 / 深松墨基底 + 深海孔雀绿主色与暖珊瑚橙撞色",
-    swatches: ["#0F766E", "#EA580C", "#CA8A04", "#E11D48", "#4F46E5", "#059669"],
-    themeColorLight: "#e9f6f3",
-    themeColorDark: "#061517",
+    id: "rainbow",
+    name: "霓虹极光彩虹",
+    shortName: "霓虹彩虹",
+    description: "高饱和霓虹极光光谱：流光彩虹边框 · 全指标霓虹渐变条 · 炫彩按钮与光晕",
+    swatches: ["#FF2E93", "#FF8C00", "#00E5A0", "#00C2FF", "#8B5CF6", "#FFD000"],
+    themeColorLight: "#f4f2ff",
+    themeColorDark: "#060714",
+    prismGradient:
+      "linear-gradient(90deg, #ff2e93 0%, #ff8c00 20%, #ffd000 40%, #00e5a0 60%, #00c2ff 80%, #8b5cf6 100%)",
   },
 ] as const;
 
 export function isValidColorPalette(value: string | null | undefined): value is ColorPaletteId {
-  return value === "swiss" || value === "jewel" || value === "cyber" || value === "aurora";
+  return value === "swiss" || value === "rainbow";
 }
 
 export function getColorPaletteMeta(id: ColorPaletteId): ColorPaletteMeta {

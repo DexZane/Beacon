@@ -80,6 +80,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 
 	badReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &badBuf)
 	badReq.Header.Set("Origin", httpSrv.URL)
+	badReq.Header.Set("X-Beacon-Request", "1")
 	badReq.Header.Set("Content-Type", badMW.FormDataContentType())
 	badReq.AddCookie(cookies[0])
 	badResp, err := client.Do(badReq)
@@ -100,6 +101,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 
 	spoofReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &spoofBuf)
 	spoofReq.Header.Set("Origin", httpSrv.URL)
+	spoofReq.Header.Set("X-Beacon-Request", "1")
 	spoofReq.Header.Set("Content-Type", spoofMW.FormDataContentType())
 	spoofReq.AddCookie(cookies[0])
 	spoofResp, err := client.Do(spoofReq)
@@ -121,6 +123,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 
 	mp4Req, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &mp4Buf)
 	mp4Req.Header.Set("Origin", httpSrv.URL)
+	mp4Req.Header.Set("X-Beacon-Request", "1")
 	mp4Req.Header.Set("Content-Type", mp4MW.FormDataContentType())
 	mp4Req.AddCookie(cookies[0])
 	mp4Resp, err := client.Do(mp4Req)
@@ -142,6 +145,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 
 	okReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &okBuf)
 	okReq.Header.Set("Origin", httpSrv.URL)
+	okReq.Header.Set("X-Beacon-Request", "1")
 	okReq.Header.Set("Content-Type", okMW.FormDataContentType())
 	okReq.AddCookie(cookies[0])
 	okResp, err := client.Do(okReq)
@@ -190,6 +194,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 		b, _ := json.Marshal(payload)
 		req, _ := http.NewRequest(http.MethodPatch, httpSrv.URL+"/api/v1/settings", bytes.NewReader(b))
 		req.Header.Set("Origin", httpSrv.URL)
+		req.Header.Set("X-Beacon-Request", "1")
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookies[0])
 		resp, err := client.Do(req)
@@ -255,6 +260,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 
 	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/v1/branding/assets/"+upEnv.Data.Filename, nil)
 	delReq.Header.Set("Origin", httpSrv.URL)
+	delReq.Header.Set("X-Beacon-Request", "1")
 	delReq.AddCookie(cookies[0])
 	delResp, err := client.Do(delReq)
 	if err != nil || delResp.StatusCode != http.StatusOK {

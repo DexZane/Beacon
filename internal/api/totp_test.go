@@ -45,6 +45,7 @@ func TestCSPHeaderAndTOTPLifecycle(t *testing.T) {
 		}
 		req, _ := http.NewRequest(method, httpSrv.URL+path, r)
 		req.Header.Set("Origin", httpSrv.URL)
+		req.Header.Set("X-Beacon-Request", "1")
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookies[0])
 		resp, err := client.Do(req)

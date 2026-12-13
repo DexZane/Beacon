@@ -58,6 +58,7 @@ func doAuthedJSON(t *testing.T, method, url string, cookies []*http.Cookie, orig
 	}
 	if origin != "" {
 		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Beacon-Request", "1")
 	}
 	for _, c := range cookies {
 		req.AddCookie(c)

@@ -62,6 +62,7 @@ func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", strings.NewReader(`{"ttl_sec":600,"max_uses":3}`))
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
+	req.Header.Set("X-Beacon-Request", "1")
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -93,6 +94,7 @@ func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	rotReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
 	rotReq.Host = "beacon.local"
 	rotReq.Header.Set("Origin", "http://beacon.local")
+	rotReq.Header.Set("X-Beacon-Request", "1")
 	rotReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rotRec := httptest.NewRecorder()
 	handler.ServeHTTP(rotRec, rotReq)
@@ -121,6 +123,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
+	req.Header.Set("X-Beacon-Request", "1")
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -131,6 +134,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	badStepReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/step-up", strings.NewReader(`{"password":"wrong-password"}`))
 	badStepReq.Host = "beacon.local"
 	badStepReq.Header.Set("Origin", "http://beacon.local")
+	badStepReq.Header.Set("X-Beacon-Request", "1")
 	badStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	badStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(badStepRec, badStepReq)
@@ -141,6 +145,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	okStepReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/step-up", strings.NewReader(`{"password":"test-admin-pass-2026"}`))
 	okStepReq.Host = "beacon.local"
 	okStepReq.Header.Set("Origin", "http://beacon.local")
+	okStepReq.Header.Set("X-Beacon-Request", "1")
 	okStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	okStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(okStepRec, okStepReq)
@@ -151,6 +156,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/token/rotate", nil)
 	req2.Host = "beacon.local"
 	req2.Header.Set("Origin", "http://beacon.local")
+	req2.Header.Set("X-Beacon-Request", "1")
 	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
@@ -335,6 +341,7 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 	mutReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", nil)
 	mutReq.Host = "beacon.local"
 	mutReq.Header.Set("Origin", "http://beacon.local")
+	mutReq.Header.Set("X-Beacon-Request", "1")
 	mutReq.Header.Set("Referer", "http://beacon.local/themes/neon-custom/index.html")
 	mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	mutRec := httptest.NewRecorder()

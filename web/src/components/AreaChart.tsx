@@ -18,6 +18,9 @@ interface AreaChartProps {
   maxY?: number;
   formatValue?: (v: number) => string;
   syncKey?: string;
+  activeIndex?: number | null;
+  onActiveIndexChange?: (idx: number | null) => void;
+  onPinIndex?: (idx: number) => void;
   threshold?: {
     value: number;
     label?: string;
@@ -70,11 +73,20 @@ function AreaChartInner({
   maxY,
   formatValue,
   syncKey,
+  activeIndex,
+  onActiveIndexChange,
+  onPinIndex,
   threshold,
 }: AreaChartProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const plotWrapRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
+  const onActiveIndexChangeRef = useRef(onActiveIndexChange);
+  const onPinIndexRef = useRef(onPinIndex);
+  const isExternalCursorRef = useRef(false);
+  const lastCursorIdxRef = useRef<number | null>(null);
+  onActiveIndexChangeRef.current = onActiveIndexChange;
+  onPinIndexRef.current = onPinIndex;
   const [themeTick, setThemeTick] = useState(0);
   const [isTouchMode, setIsTouchMode] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
@@ -277,9 +289,19 @@ function AreaChartInner({
           (u) => {
             const idx = u.cursor.idx;
             if (idx === null || idx === undefined || idx < 0 || idx >= aligned.xs.length) {
+              lastCursorIdxRef.current = null;
+              setHoverData(null);
+              if (!isExternalCursorRef.current) {
+                onActiveIndexChangeRef.current?.(null);
+              }
+              return;
+            }
+            lastCursorIdxRef.current = idx;
+            if (isExternalCursorRef.current) {
               setHoverData(null);
               return;
             }
+            onActiveIndexChangeRef.current?.(idx);
             const cx = u.cursor.left ?? 0;
             const cy = u.cursor.top ?? 0;
             const left = Math.min(Math.max(8, cx + 12), Math.max(8, u.width - 170));
@@ -305,6 +327,7 @@ function AreaChartInner({
       syncGroup.sub(plot);
     }
     plotRef.current = plot;
+    lastCursorIdxRef.current = null;
 
     const ro = new ResizeObserver(() => {
       if (!plotWrapRef.current || !plotRef.current) return;
@@ -320,8 +343,35 @@ function AreaChartInner({
       }
       plot.destroy();
       plotRef.current = null;
+      lastCursorIdxRef.current = null;
     };
   }, [aligned, fmtVal, height, maxY, series, syncKey, themeTick, threshold]);
+
+  // Sync externally scrubbed index (e.g. timeline range slider) into uPlot's crosshair cursor.
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot || aligned.xs.length === 0 || activeIndex === undefined) return;
+    if (activeIndex === null) {
+      if (lastCursorIdxRef.current !== null) {
+        isExternalCursorRef.current = true;
+        plot.setCursor({ left: -10, top: -10 });
+        isExternalCursorRef.current = false;
+      }
+      return;
+    }
+    if (activeIndex < 0 || activeIndex >= aligned.xs.length) return;
+    if (lastCursorIdxRef.current === activeIndex) return;
+    const left = plot.valToPos(aligned.xs[activeIndex], "x");
+    const yVal = aligned.ys[0]?.[activeIndex];
+    const top =
+      typeof yVal === "number"
+        ? plot.valToPos(yVal, "y")
+        : Math.round(height / 2);
+    if (!Number.isFinite(left)) return;
+    isExternalCursorRef.current = true;
+    plot.setCursor({ left, top: Number.isFinite(top) ? top : 0 });
+    isExternalCursorRef.current = false;
+  }, [activeIndex, aligned, height]);
 
   return (
     <div ref={hostRef} className="relative w-full overflow-hidden select-none">
@@ -378,6 +428,11 @@ function AreaChartInner({
             if (e.pointerType === "touch") setIsTouchMode(true);
             else if (e.pointerType === "mouse") setIsTouchMode(false);
           }}
+          onClick={() => {
+            if (lastCursorIdxRef.current !== null) {
+              onPinIndexRef.current?.(lastCursorIdxRef.current);
+            }
+          }}
           onDoubleClick={() => {
             if (plotRef.current && aligned.xs.length > 0) {
               plotRef.current.setScale("x", {
@@ -387,7 +442,10 @@ function AreaChartInner({
               setIsZoomed(false);
             }
           }}
-          onMouseLeave={() => setHoverData(null)}
+          onMouseLeave={() => {
+            setHoverData(null);
+            onActiveIndexChangeRef.current?.(null);
+          }}
         />
       )}
 

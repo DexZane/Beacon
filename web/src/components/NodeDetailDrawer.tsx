@@ -78,6 +78,7 @@ import {
   formatDateTime,
   formatExpiry,
   formatPrice,
+  formatShortTime,
   formatUptime,
   matchesSelector,
   trafficTypeLabel,
@@ -170,6 +171,8 @@ export function NodeDetailDrawer({
   const [hours, setHours] = useState<1 | 4 | 24>(4);
   const [loadMetric, setLoadMetric] = useState<"cpu" | "ram" | "disk" | "net" | "conns">("cpu");
   const [metricHistory, setMetricHistory] = useState<MetricPoint[]>([]);
+  const [pinnedHistoryIdx, setPinnedHistoryIdx] = useState<number | null>(null);
+  const [hoverHistoryIdx, setHoverHistoryIdx] = useState<number | null>(null);
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
   const [loadingCharts, setLoadingCharts] = useState(false);
@@ -253,6 +256,8 @@ export function NodeDetailDrawer({
   }, [node, nodes.length, onSelectNode, prevNode, nextNode, terminalOpen]);
 
   useEffect(() => {
+    setPinnedHistoryIdx(null);
+    setHoverHistoryIdx(null);
     if (!node) {
       setMetricHistory([]);
       setProbeSeries([]);
@@ -301,6 +306,27 @@ export function NodeDetailDrawer({
       cancelled = true;
     };
   }, [node?.id, hours, readOnly]);
+
+  const sortedHistory = useMemo(() => {
+    if (metricHistory.length === 0) return [];
+    const byTs = new Map<number, MetricPoint>();
+    for (const pt of metricHistory) {
+      const t = pt.ts > 1_000_000_000_000 ? Math.floor(pt.ts / 1000) : Math.floor(pt.ts);
+      byTs.set(t, pt);
+    }
+    return Array.from(byTs.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, pt]) => pt);
+  }, [metricHistory]);
+
+  const maxHistoryIdx = Math.max(0, sortedHistory.length - 1);
+  const clampedPinnedHistoryIdx =
+    pinnedHistoryIdx !== null ? Math.min(pinnedHistoryIdx, maxHistoryIdx) : null;
+  const clampedHoverHistoryIdx =
+    hoverHistoryIdx !== null ? Math.min(hoverHistoryIdx, maxHistoryIdx) : null;
+  const effectiveHistoryIdx =
+    clampedHoverHistoryIdx ?? clampedPinnedHistoryIdx ?? maxHistoryIdx;
+  const activeHistoryPoint = sortedHistory[effectiveHistoryIdx] ?? null;
 
   const matchedProbes = useMemo(
     () => (node ? probes.filter((p) => matchesSelector(node, p.selector)) : []),
@@ -1109,6 +1135,9 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={260}
                         syncKey={`node-detail-${node.id}`}
+                        activeIndex={clampedHoverHistoryIdx ?? clampedPinnedHistoryIdx}
+                        onActiveIndexChange={setHoverHistoryIdx}
+                        onPinIndex={(idx) => setPinnedHistoryIdx(idx)}
                         maxY={loadMetric === "net" || loadMetric === "conns" ? undefined : 100}
                         formatValue={
                           loadMetric === "net"
@@ -1124,7 +1153,7 @@ export function NodeDetailDrawer({
                                   id: "in",
                                   label: "下行",
                                   color: "var(--metric-net-in)",
-                                  points: metricHistory.map((p) => ({
+                                  points: sortedHistory.map((p) => ({
                                     ts: p.ts,
                                     value: p.net_in_bps,
                                   })),
@@ -1134,7 +1163,7 @@ export function NodeDetailDrawer({
                                   label: "上行",
                                   color: "var(--metric-net-out)",
                                   dashed: true,
-                                  points: metricHistory.map((p) => ({
+                                  points: sortedHistory.map((p) => ({
                                     ts: p.ts,
                                     value: p.net_out_bps,
                                   })),
@@ -1146,7 +1175,7 @@ export function NodeDetailDrawer({
                                     id: "tcp",
                                     label: "TCP 连接",
                                     color: "var(--metric-conns)",
-                                    points: metricHistory.map((p) => ({
+                                    points: sortedHistory.map((p) => ({
                                       ts: p.ts,
                                       value: p.tcp_conns ?? 0,
                                     })),
@@ -1156,7 +1185,7 @@ export function NodeDetailDrawer({
                                     label: "UDP 连接",
                                     color: "var(--metric-ram)",
                                     dashed: true,
-                                    points: metricHistory.map((p) => ({
+                                    points: sortedHistory.map((p) => ({
                                       ts: p.ts,
                                       value: p.udp_conns ?? 0,
                                     })),
@@ -1177,7 +1206,7 @@ export function NodeDetailDrawer({
                                         : loadMetric === "disk"
                                           ? "var(--metric-disk)"
                                           : "var(--metric-cpu)",
-                                    points: metricHistory.map((p) => ({
+                                    points: sortedHistory.map((p) => ({
                                       ts: p.ts,
                                       value:
                                         loadMetric === "cpu"
@@ -1190,6 +1219,277 @@ export function NodeDetailDrawer({
                                 ]
                         }
                       />
+
+                      {activeHistoryPoint && sortedHistory.length > 0 && (() => {
+                        const isHovering = clampedHoverHistoryIdx !== null;
+                        const isPinned = !isHovering && clampedPinnedHistoryIdx !== null;
+                        const cpuPct = Math.min(100, Math.max(0, activeHistoryPoint.cpu));
+                        const ramPctAt = Math.min(100, Math.max(0, activeHistoryPoint.ram_pct));
+                        const diskPctAt = Math.min(100, Math.max(0, activeHistoryPoint.disk_pct));
+                        const inBps = Math.max(0, activeHistoryPoint.net_in_bps);
+                        const outBps = Math.max(0, activeHistoryPoint.net_out_bps);
+                        const totalBps = inBps + outBps;
+                        const inShare = totalBps > 0 ? (inBps / totalBps) * 100 : 0;
+                        const outShare = totalBps > 0 ? 100 - inShare : 0;
+                        const bwPctAt = computeBandwidthPct(inBps, outBps, node.bandwidth_mbps);
+                        const tcpAt = Math.max(0, activeHistoryPoint.tcp_conns ?? 0);
+                        const udpAt = Math.max(0, activeHistoryPoint.udp_conns ?? 0);
+                        const totalConns = tcpAt + udpAt;
+                        const tcpShare = totalConns > 0 ? (tcpAt / totalConns) * 100 : 0;
+                        const udpShare = totalConns > 0 ? 100 - tcpShare : 0;
+
+                        const primaryPct =
+                          loadMetric === "cpu"
+                            ? cpuPct
+                            : loadMetric === "ram"
+                              ? ramPctAt
+                              : diskPctAt;
+                        const primaryFreePct = Math.max(0, 100 - primaryPct);
+                        const primaryColor =
+                          loadMetric === "ram"
+                            ? "var(--metric-ram)"
+                            : loadMetric === "disk"
+                              ? "var(--metric-disk)"
+                              : "var(--metric-cpu)";
+                        const primaryLabel =
+                          loadMetric === "cpu"
+                            ? "CPU 占用"
+                            : loadMetric === "ram"
+                              ? "内存占用"
+                              : "磁盘占用";
+
+                        return (
+                          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface/65 p-3.5">
+                            {/* 时刻标题与重置 */}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge
+                                  variant="secondary"
+                                  className={`rounded-full px-2 py-0 text-[11px] font-medium ${
+                                    isHovering
+                                      ? "bg-primary/15 text-primary"
+                                      : isPinned
+                                        ? "bg-warning/15 text-warning"
+                                        : "bg-surface-dim text-text-secondary"
+                                  }`}
+                                >
+                                  {isHovering ? "悬停预览" : isPinned ? "已锁定时刻" : "最新采样"}
+                                </Badge>
+                                <span className="font-mono-num text-xs font-semibold text-foreground">
+                                  {formatDateTime(activeHistoryPoint.ts)}
+                                </span>
+                                <span className="font-mono-num text-[11px] text-text-muted">
+                                  {effectiveHistoryIdx + 1} / {sortedHistory.length}
+                                </span>
+                              </div>
+                              {clampedPinnedHistoryIdx !== null && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setPinnedHistoryIdx(null);
+                                    setHoverHistoryIdx(null);
+                                  }}
+                                  className="h-6 px-2 text-[11px] text-primary hover:bg-primary/10"
+                                >
+                                  回到最新
+                                </Button>
+                              )}
+                            </div>
+
+                            {/* 时间轴滑块 */}
+                            {sortedHistory.length > 1 && (
+                              <div className="space-y-1">
+                                <input
+                                  type="range"
+                                  aria-label="滑动查看历史时刻占比"
+                                  min={0}
+                                  max={maxHistoryIdx}
+                                  value={effectiveHistoryIdx}
+                                  onChange={(e) => {
+                                    const nextIdx = Number(e.target.value);
+                                    setHoverHistoryIdx(null);
+                                    setPinnedHistoryIdx(nextIdx);
+                                  }}
+                                  className="h-2 w-full cursor-pointer appearance-none rounded-full bg-surface-container accent-primary"
+                                />
+                                <div className="flex items-center justify-between font-mono-num text-[11px] text-text-muted">
+                                  <span>{formatShortTime(sortedHistory[0].ts)}</span>
+                                  <span className="text-[10px]">滑动或悬停图表查看任意时刻占比 · 点击图表可锁定</span>
+                                  <span>{formatShortTime(sortedHistory[maxHistoryIdx].ts)}</span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* 当前指标占比可视化 */}
+                            {loadMetric === "net" ? (
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <div className="flex items-center gap-3 text-xs">
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                      <span
+                                        className="size-2 rounded-full"
+                                        style={{ background: "var(--metric-net-in)" }}
+                                      />
+                                      下行 {formatBytes(inBps, true)}
+                                      <span className="font-mono-num font-bold text-metric-net-in">
+                                        ({inShare.toFixed(1)}%)
+                                      </span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                      <span
+                                        className="size-2 rounded-full"
+                                        style={{ background: "var(--metric-net-out)" }}
+                                      />
+                                      上行 {formatBytes(outBps, true)}
+                                      <span className="font-mono-num font-bold text-metric-net-out">
+                                        ({outShare.toFixed(1)}%)
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <span className="font-mono-num text-xs text-text-secondary">
+                                    总吞吐 {formatBytes(totalBps, true)}
+                                    {bwPctAt !== null ? ` · 带宽占比 ${bwPctAt}%` : ""}
+                                  </span>
+                                </div>
+                                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                                  <div
+                                    className="h-full transition-[width] duration-150"
+                                    style={{
+                                      width: `${inShare}%`,
+                                      background: "var(--metric-net-in)",
+                                    }}
+                                  />
+                                  <div
+                                    className="h-full transition-[width] duration-150"
+                                    style={{
+                                      width: `${outShare}%`,
+                                      background: "var(--metric-net-out)",
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            ) : loadMetric === "conns" ? (
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <div className="flex items-center gap-3 text-xs">
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                      <span
+                                        className="size-2 rounded-full"
+                                        style={{ background: "var(--metric-conns)" }}
+                                      />
+                                      TCP {tcpAt}
+                                      <span className="font-mono-num font-bold">
+                                        ({tcpShare.toFixed(1)}%)
+                                      </span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                      <span
+                                        className="size-2 rounded-full"
+                                        style={{ background: "var(--metric-ram)" }}
+                                      />
+                                      UDP {udpAt}
+                                      <span className="font-mono-num font-bold">
+                                        ({udpShare.toFixed(1)}%)
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <span className="font-mono-num text-xs text-text-secondary">
+                                    总连接 {totalConns}
+                                  </span>
+                                </div>
+                                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                                  <div
+                                    className="h-full transition-[width] duration-150"
+                                    style={{
+                                      width: `${tcpShare}%`,
+                                      background: "var(--metric-conns)",
+                                    }}
+                                  />
+                                  <div
+                                    className="h-full transition-[width] duration-150"
+                                    style={{
+                                      width: `${udpShare}%`,
+                                      background: "var(--metric-ram)",
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <div className="flex items-baseline gap-2">
+                                    <span className="text-xs font-medium text-text-secondary">
+                                      {primaryLabel}
+                                    </span>
+                                    <span
+                                      className="font-mono-num text-lg font-bold"
+                                      style={{ color: primaryColor }}
+                                    >
+                                      {primaryPct.toFixed(1)}%
+                                    </span>
+                                    <span className="font-mono-num text-xs text-text-muted">
+                                      空闲 {primaryFreePct.toFixed(1)}%
+                                    </span>
+                                  </div>
+                                  <span className="font-mono-num text-xs text-text-secondary">
+                                    {loadMetric === "cpu"
+                                      ? `Load1 ${activeHistoryPoint.load1.toFixed(2)}`
+                                      : loadMetric === "ram" && node.mem_total > 0
+                                        ? `${formatBytes((node.mem_total * ramPctAt) / 100)} / ${formatBytes(node.mem_total)}`
+                                        : loadMetric === "disk" && node.disk_total > 0
+                                          ? `${formatBytes((node.disk_total * diskPctAt) / 100)} / ${formatBytes(node.disk_total)}`
+                                          : ""}
+                                  </span>
+                                </div>
+                                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                                  <div
+                                    className="h-full rounded-full transition-[width] duration-150"
+                                    style={{
+                                      width: `${primaryPct}%`,
+                                      background: primaryColor,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {/* 该时刻三大资源占比速览 */}
+                            <div className="grid grid-cols-3 gap-2 pt-0.5">
+                              {(
+                                [
+                                  ["cpu", "CPU", cpuPct, "var(--metric-cpu)"],
+                                  ["ram", "内存", ramPctAt, "var(--metric-ram)"],
+                                  ["disk", "磁盘", diskPctAt, "var(--metric-disk)"],
+                                ] as const
+                              ).map(([k, lbl, pctVal, color]) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  onClick={() => setLoadMetric(k)}
+                                  className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                    loadMetric === k
+                                      ? "border-primary/40 bg-card text-foreground shadow-2xs"
+                                      : "border-border-subtle bg-card/50 text-text-secondary hover:bg-card"
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span
+                                      className="size-2 rounded-full"
+                                      style={{ background: color }}
+                                    />
+                                    <span>{lbl}</span>
+                                  </span>
+                                  <span className="font-mono-num font-semibold text-foreground">
+                                    {pctVal.toFixed(1)}%
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </CardContent>
                   </Card>
                 </TabsContent>

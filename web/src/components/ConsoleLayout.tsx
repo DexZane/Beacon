@@ -61,7 +61,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
 import { useI18n } from "../i18n";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
@@ -96,12 +95,13 @@ interface ConsoleLayoutProps {
   nodeCount: number;
   probeCount: number;
   firingCount: number;
-  searchQuery: string;
-  onSearchChange: (q: string) => void;
-  searchInputRef: RefObject<HTMLInputElement | null>;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
   onOpenCommandPalette?: () => void;
   onNavigateSurface: (next: SurfaceMode) => void;
   onLogout: () => void;
+  rightPanel?: ReactNode;
   children: ReactNode;
 }
 
@@ -151,12 +151,10 @@ export function ConsoleLayout({
   nodeCount,
   probeCount,
   firingCount,
-  searchQuery,
-  onSearchChange,
-  searchInputRef,
   onOpenCommandPalette,
   onNavigateSurface,
   onLogout,
+  rightPanel,
   children,
 }: ConsoleLayoutProps) {
   const { locale, toggleLocale, t } = useI18n();
@@ -628,24 +626,22 @@ export function ConsoleLayout({
               </Button>
             )}
 
-            <div className="relative hidden w-48 sm:block md:w-64">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={t("topbar.search")}
-                className="h-8 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/75 pl-8 pr-11 text-xs focus:border-primary/40 focus:bg-card"
-              />
+            {onOpenCommandPalette && (
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
-                title="打开全局命令面板 (⌘K)"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full border border-border bg-card px-1.5 py-0.5 font-mono-num text-[11px] text-muted-foreground transition-colors hover:bg-surface-dim hover:text-foreground"
+                title="打开全局命令与快速跳转 (⌘K)"
+                className="hidden h-8 w-52 items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground sm:inline-flex md:w-64"
               >
-                ⌘K
+                <span className="flex min-w-0 items-center gap-2">
+                  <Search className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">搜索节点、探测或跳转...</span>
+                </span>
+                <kbd className="shrink-0 rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px] text-muted-foreground">
+                  ⌘K
+                </kbd>
               </button>
-            </div>
+            )}
 
             {/* Single WS Status Pill */}
             <div
@@ -960,6 +956,7 @@ export function ConsoleLayout({
           </DrawerContent>
         </Drawer>
       </div>
+      {rightPanel}
 
       <Dialog
         open={updateDialogOpen}

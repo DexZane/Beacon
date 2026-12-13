@@ -12,8 +12,10 @@ import {
   GitCompareArrows,
   Loader2,
   MapPin,
+  Maximize2,
   MemoryStick,
   Microchip,
+  Minimize2,
   Network,
   RefreshCw,
   Server,
@@ -122,6 +124,7 @@ export function OverviewView({
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [flyToNodeId, setFlyToNodeId] = useState<string | null>(null);
   const [mapHoveredNodeIds, setMapHoveredNodeIds] = useState<string[]>([]);
+  const [mapExpanded, setMapExpanded] = useState(false);
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
   const mapHoveredSet = useMemo(() => new Set(mapHoveredNodeIds), [mapHoveredNodeIds]);
 
@@ -500,72 +503,78 @@ export function OverviewView({
         </Card>
       </div>
 
-      {/* Compact single-line renewal / traffic warning strip */}
-      {(billingSummary.expiringSoon.length > 0 || billingSummary.trafficWarnings.length > 0) && (
-        <button
-          type="button"
-          onClick={() => setBillingDialogOpen(true)}
-          className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/8 px-4 py-2.5 text-left text-xs transition-colors hover:bg-warning/12"
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            {billingSummary.expiringSoon.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 font-medium text-warning">
-                <CalendarClock className="size-3.5 shrink-0" />
+      {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}
+      {(billingSummary.expiringSoon.length > 0 ||
+        billingSummary.trafficWarnings.length > 0 ||
+        gpuSummary) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {billingSummary.expiringSoon.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setBillingDialogOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/10 px-3 py-1 font-medium text-warning transition-colors hover:bg-warning/15"
+            >
+              <CalendarClock className="size-3.5 shrink-0" />
+              <span>
+                {billingSummary.expiringSoon.length} 台临期：
+                {billingSummary.expiringSoon
+                  .slice(0, 2)
+                  .map((x) => x.node.name)
+                  .join("、")}
+                {billingSummary.expiringSoon.length > 2 ? " 等" : ""}
+              </span>
+            </button>
+          )}
+          {billingSummary.trafficWarnings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setBillingDialogOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-error/35 bg-error/10 px-3 py-1 font-medium text-error transition-colors hover:bg-error/15"
+            >
+              <Flame className="size-3.5 shrink-0" />
+              <span>{billingSummary.trafficWarnings.length} 台流量预警</span>
+            </button>
+          )}
+          {gpuSummary && (
+            <button
+              type="button"
+              onClick={() => onNavigateDomain("fleet")}
+              className="inline-flex flex-wrap items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 font-mono-num text-foreground transition-colors hover:bg-primary/12"
+            >
+              <span className="inline-flex items-center gap-1 font-medium text-primary">
+                <Microchip className="size-3.5 shrink-0" />
                 <span>
-                  {billingSummary.expiringSoon.length} 台节点即将到期：{" "}
-                  {billingSummary.expiringSoon
-                    .slice(0, 3)
-                    .map((x) => x.node.name)
-                    .join("、")}
-                  {billingSummary.expiringSoon.length > 3 ? " 等" : ""}
+                  GPU {gpuSummary.gpuNodes}台/{gpuSummary.totalCards}卡
                 </span>
               </span>
-            )}
-            {billingSummary.trafficWarnings.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 font-medium text-error">
-                <Flame className="size-3.5 shrink-0" />
-                <span>{billingSummary.trafficWarnings.length} 台节点流量配额预警</span>
+              <span className="text-muted-foreground">
+                显存 {(gpuSummary.usedMB / 1024).toFixed(1)}/{(gpuSummary.totalMB / 1024).toFixed(1)}G ({gpuSummary.pct}%)
               </span>
-            )}
-          </div>
-          <span className="shrink-0 font-medium text-primary">
-            {t("overview.kpi.viewDetail")}
-          </span>
-        </button>
+              <span className="text-success">空闲 {gpuSummary.idleCards}</span>
+              <span
+                className={
+                  gpuSummary.maxTemp >= 80
+                    ? "text-error"
+                    : gpuSummary.maxTemp >= 65
+                      ? "text-warning"
+                      : "text-muted-foreground"
+                }
+              >
+                {gpuSummary.maxTemp.toFixed(0)}°C
+              </span>
+            </button>
+          )}
+        </div>
       )}
 
-      {/* GPU Cluster Summary Strip (shown only when GPU nodes exist) */}
-      {gpuSummary && (
-        <Card className="m3-outlined-card py-0">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary" className="inline-flex items-center gap-1 rounded-full bg-primary/10 font-mono-num text-primary">
-                <Microchip className="size-3.5" />
-                <span>GPU 算力集群 · {gpuSummary.gpuNodes} 台 / {gpuSummary.totalCards} 卡</span>
-              </Badge>
-              <span className="font-mono-num text-muted-foreground">
-                显存已用 <strong className="text-foreground">{(gpuSummary.usedMB / 1024).toFixed(1)}</strong> /{" "}
-                {(gpuSummary.totalMB / 1024).toFixed(1)} GB ({gpuSummary.pct}%)
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 font-mono-num">
-              <span className="text-success">空闲卡 (&lt;10% 显存): {gpuSummary.idleCards} 张</span>
-              <span className={gpuSummary.maxTemp >= 80 ? "text-error" : gpuSummary.maxTemp >= 65 ? "text-warning" : "text-muted-foreground"}>
-                集群最高温度: {gpuSummary.maxTemp.toFixed(0)}°C
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Global World Map Topology */}
-      {nodes.length > 0 && (
+      {/* Full-Width Expanded World Map (when user toggles expand) */}
+      {nodes.length > 0 && mapExpanded && (
         <div ref={mapSectionRef}>
           <Suspense
             fallback={
               <Card className="m3-outlined-card overflow-hidden py-0">
                 <CardContent className="p-4">
-                  <Skeleton className="h-[240px] w-full rounded-lg sm:h-[300px]" />
+                  <Skeleton className="h-[280px] w-full rounded-lg sm:h-[320px]" />
                 </CardContent>
               </Card>
             }
@@ -576,14 +585,26 @@ export function OverviewView({
               highlightedNodeId={hoveredNodeId}
               flyToNodeId={flyToNodeId}
               onHoverClusterNodes={handleHoverClusterNodes}
+              headerAction={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setMapExpanded(false)}
+                  className="h-6 gap-1 rounded-full px-2 text-[11px]"
+                >
+                  <Minimize2 className="size-3" />
+                  <span>收起至侧栏</span>
+                </Button>
+              }
             />
           </Suspense>
         </div>
       )}
 
-      {/* Main Content Split: Snapshot Table + Recent Events */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <Card className="m3-outlined-card py-0 xl:col-span-8">
+      {/* Asymmetric Bento Grid: Left Snapshot Table (natural scroll) + Right Compact Map & Recent Events */}
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+        <Card className={`m3-outlined-card py-0 ${mapExpanded ? "xl:col-span-8" : "xl:col-span-7"}`}>
           <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
             <div>
               <CardTitle className="text-sm font-semibold">{t("overview.snapshot")}</CardTitle>
@@ -621,8 +642,8 @@ export function OverviewView({
               </div>
             ) : (
               <>
-                {/* Mobile Compact Node Snapshot Cards */}
-                <div className="max-h-[460px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
+                {/* Mobile Compact Node Snapshot Cards (natural scroll) */}
+                <div className="divide-y divide-border md:hidden">
                   {searchFilteredNodes.map((n) => {
                     const sp = statusPill(n.status);
                     const ramPct =
@@ -725,9 +746,9 @@ export function OverviewView({
                   })}
                 </div>
 
-                {/* Desktop Snapshot Table */}
+                {/* Desktop Snapshot Table (natural canvas scroll + sticky header) */}
                 <div className="hidden md:block">
-                <Table containerClassName="max-h-[460px] overflow-auto beacon-scroll">
+                <Table containerClassName="overflow-x-auto beacon-scroll">
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
                       <TableHead className="min-w-[168px] whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
@@ -778,31 +799,68 @@ export function OverviewView({
           </CardContent>
         </Card>
 
-        {/* Recent Events Card */}
-        <Card className="m3-outlined-card py-0 xl:col-span-4">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">{t("overview.recentEvents")}</CardTitle>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onNavigateDomain("alerting")}
-              className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
-            >
-              {t("overview.allEvents")}
-            </Button>
-          </CardHeader>
-          <CardContent className="p-4">
-            {recentEvents.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-                <CheckCircle2 className="h-7 w-7 text-success" />
-                <p className="text-sm font-medium text-foreground">{t("overview.noEvents")}</p>
-                <p className="text-xs text-muted-foreground">
-                  所有监控规则与探针指标均处于正常阈值内
-                </p>
-              </div>
-            ) : (
-              <div className="max-h-[420px] space-y-2.5 overflow-y-auto beacon-scroll pr-1">
+        {/* Right Bento Column: Compact World Map + Recent Events */}
+        <div className={`space-y-5 ${mapExpanded ? "xl:col-span-4" : "xl:col-span-5"}`}>
+          {nodes.length > 0 && !mapExpanded && (
+            <div ref={mapSectionRef}>
+              <Suspense
+                fallback={
+                  <Card className="m3-outlined-card overflow-hidden py-0">
+                    <CardContent className="p-4">
+                      <Skeleton className="h-[220px] w-full rounded-lg" />
+                    </CardContent>
+                  </Card>
+                }
+              >
+                <WorldMapCard
+                  nodes={nodes}
+                  compact
+                  onSelectNode={onSelectNode}
+                  highlightedNodeId={hoveredNodeId}
+                  flyToNodeId={flyToNodeId}
+                  onHoverClusterNodes={handleHoverClusterNodes}
+                  headerAction={
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setMapExpanded(true)}
+                      className="h-6 gap-1 rounded-full px-2 text-[11px]"
+                      title="展开全宽地图"
+                    >
+                      <Maximize2 className="size-3" />
+                      <span>全宽</span>
+                    </Button>
+                  }
+                />
+              </Suspense>
+            </div>
+          )}
+
+          <Card className="m3-outlined-card py-0">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-3">
+              <CardTitle className="text-sm font-semibold">{t("overview.recentEvents")}</CardTitle>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onNavigateDomain("alerting")}
+                className="h-7 whitespace-nowrap rounded-full text-xs text-primary"
+              >
+                {t("overview.allEvents")}
+              </Button>
+            </CardHeader>
+            <CardContent className="p-4">
+              {recentEvents.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                  <CheckCircle2 className="h-7 w-7 text-success" />
+                  <p className="text-sm font-medium text-foreground">{t("overview.noEvents")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    所有监控规则与探针指标均处于正常阈值内
+                  </p>
+                </div>
+              ) : (
+                <div className="max-h-[340px] space-y-2.5 overflow-y-auto beacon-scroll pr-1">
                 <AnimatePresence initial={false}>
                   {recentEvents.map((ev) => {
                     const isFiring = ev.status === "firing";
@@ -846,10 +904,11 @@ export function OverviewView({
                     );
                   })}
                 </AnimatePresence>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       {/* Billing & Renewal Detail Modal */}

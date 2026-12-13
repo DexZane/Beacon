@@ -14,7 +14,9 @@ import {
   Network,
   Pencil,
   RefreshCw,
+  Search,
   Server,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -36,6 +38,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -168,6 +171,7 @@ export function FleetView({
   const [fleetTag, setFleetTag] = useState<string>(initialPrefs.tag);
   const [fleetStatus, setFleetStatus] = useState<FleetStatusFilter>(initialPrefs.status);
   const [fleetSort, setFleetSort] = useState<FleetSortKey>(initialPrefs.sort);
+  const [fleetSearch, setFleetSearch] = useState("");
 
   useEffect(() => {
     if (!presetFilter) return;
@@ -298,6 +302,7 @@ export function FleetView({
   };
 
   const filteredFleetNodes = useMemo(() => {
+    const localQ = fleetSearch.trim().toLowerCase();
     const list = searchFilteredNodes.filter((n) => {
       if (fleetGroup !== "__all__" && n.group !== fleetGroup) return false;
       if (fleetTag !== "__all__" && !n.tags.includes(fleetTag)) return false;
@@ -306,6 +311,16 @@ export function FleetView({
       if (fleetStatus === "grace" && n.status !== "grace") return false;
       if (fleetStatus === "offline" && n.status !== "offline") return false;
       if (fleetStatus === "muted" && !isMuted) return false;
+      if (localQ) {
+        const hit =
+          n.name.toLowerCase().includes(localQ) ||
+          n.group.toLowerCase().includes(localQ) ||
+          n.region.toLowerCase().includes(localQ) ||
+          (n.ipv4 ?? "").toLowerCase().includes(localQ) ||
+          (n.provider ?? "").toLowerCase().includes(localQ) ||
+          n.tags.some((t) => t.toLowerCase().includes(localQ));
+        if (!hit) return false;
+      }
       return true;
     });
     if (fleetSort === "default") return list;
@@ -353,7 +368,7 @@ export function FleetView({
       }
       return 0;
     });
-  }, [searchFilteredNodes, fleetGroup, fleetTag, fleetStatus, fleetSort, nowUnix]);
+  }, [searchFilteredNodes, fleetGroup, fleetTag, fleetStatus, fleetSort, fleetSearch, nowUnix]);
 
   const handleBatchMute = async () => {
     if (checkedIds.length === 0) return;
@@ -552,11 +567,31 @@ export function FleetView({
         </div>
       </div>
 
-      {/* Single-Row Dropdown Filter Bar */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="grid w-full grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      {/* Single-Row Sticky Filter Bar (Local Search + Group/Tag/Sort, no duplicate status select) */}
+      <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 backdrop-blur-sm">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[160px] flex-1 sm:w-56 sm:flex-none">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={fleetSearch}
+              onChange={(e) => setFleetSearch(e.target.value)}
+              placeholder="筛选主机名、IP、地域或标签..."
+              className="h-8 rounded-full bg-surface/60 pl-8 pr-7 text-xs"
+            />
+            {fleetSearch && (
+              <button
+                type="button"
+                onClick={() => setFleetSearch("")}
+                aria-label="清空筛选"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+
           <Select value={fleetGroup} onValueChange={setFleetGroup}>
-            <SelectTrigger size="sm" className="h-8 w-full min-w-0 rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
+            <SelectTrigger size="sm" className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs">
               <span className="text-muted-foreground">分组:</span>
               <SelectValue />
             </SelectTrigger>
@@ -572,7 +607,7 @@ export function FleetView({
 
           {allTags.length > 0 && (
             <Select value={fleetTag} onValueChange={setFleetTag}>
-              <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
+              <SelectTrigger size="sm" className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs">
                 <span className="text-muted-foreground">标签:</span>
                 <SelectValue />
               </SelectTrigger>
@@ -588,27 +623,10 @@ export function FleetView({
           )}
 
           <Select
-            value={fleetStatus}
-            onValueChange={(v) => setFleetStatus(v as typeof fleetStatus)}
-          >
-            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[110px]">
-              <span className="text-muted-foreground">状态:</span>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">全部</SelectItem>
-              <SelectItem value="online">在线</SelectItem>
-              <SelectItem value="grace">宽限</SelectItem>
-              <SelectItem value="offline">离线</SelectItem>
-              <SelectItem value="muted">已静默</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Select
             value={fleetSort}
             onValueChange={(v) => setFleetSort(v as typeof fleetSort)}
           >
-            <SelectTrigger size="sm" className="h-8 w-full rounded-full bg-card px-3 text-xs sm:w-auto sm:min-w-[125px]">
+            <SelectTrigger size="sm" className="h-8 w-auto min-w-[118px] rounded-full bg-surface/60 px-3 text-xs">
               <span className="text-muted-foreground">排序:</span>
               <SelectValue />
             </SelectTrigger>
@@ -624,18 +642,19 @@ export function FleetView({
             </SelectContent>
           </Select>
 
-          {(fleetGroup !== "__all__" || fleetTag !== "__all__" || fleetStatus !== "__all__" || fleetSort !== "default") && (
+          {(fleetSearch.trim() !== "" || fleetGroup !== "__all__" || fleetTag !== "__all__" || fleetStatus !== "__all__" || fleetSort !== "default") && (
             <Button
               type="button"
               size="xs"
               variant="ghost"
               onClick={() => {
+                setFleetSearch("");
                 setFleetGroup("__all__");
                 setFleetTag("__all__");
                 setFleetStatus("__all__");
                 setFleetSort("default");
               }}
-              className="col-span-2 h-8 justify-self-start whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground sm:col-span-1"
+              className="h-8 whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
               <FilterX className="size-3.5" />
               <span>重置</span>
@@ -643,7 +662,7 @@ export function FleetView({
           )}
         </div>
 
-        <span className="self-end font-mono-num text-xs text-muted-foreground sm:self-auto">
+        <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
           共 {filteredFleetNodes.length} 个节点
         </span>
       </div>
@@ -669,8 +688,8 @@ export function FleetView({
 
       {/* Node Fleet Table & Mobile Cards */}
       <Card className="m3-outlined-card overflow-hidden py-0">
-        {/* Mobile Card List */}
-        <div className="max-h-[68vh] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
+        {/* Mobile Card List (natural scroll, no nested scroll trap) */}
+        <div className="divide-y divide-border md:hidden">
           {filteredFleetNodes.length === 0 && (
             <Empty className="py-10">
               <EmptyHeader>
@@ -917,9 +936,9 @@ export function FleetView({
           })}
         </div>
 
-        {/* Desktop Table */}
+        {/* Desktop Table (natural canvas scroll) */}
         <div className="hidden md:block">
-          <Table containerClassName="max-h-[68vh] overflow-auto beacon-scroll">
+          <Table containerClassName="overflow-x-auto beacon-scroll">
             <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
               <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="w-10 pl-4">

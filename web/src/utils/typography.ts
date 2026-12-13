@@ -67,8 +67,29 @@ export function loadSavedFontRoundness(): number {
   return DEFAULT_FONT_ROUNDNESS;
 }
 
+const ALLO_FONT_STYLE_ID = "beacon-allo-font-face";
+
+function ensureAlloFontLoaded(): void {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(ALLO_FONT_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = ALLO_FONT_STYLE_ID;
+  style.textContent = `@font-face {
+  font-family: "Allo";
+  src: url("/fonts/AlloVariable-latin.woff2") format("woff2");
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2000-206F, U+20AC, U+2190-21FF, U+2212, U+2248, U+2260, U+2264, U+2265;
+}`;
+  document.head.appendChild(style);
+}
+
 export function applyTypographyToDocument(font: FontFamilyId, roundness: number): void {
   if (typeof document === "undefined") return;
+  if (font === "allo") {
+    ensureAlloFontLoaded();
+  }
   const clamped = clampFontRoundness(roundness);
   document.documentElement.dataset.font = font;
   document.documentElement.style.setProperty("--font-allo-rond", String(clamped));

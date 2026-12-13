@@ -10,10 +10,13 @@ import {
   patchNode,
   patchSettings,
   putNode,
+  registerStepUpHandler,
   setupSystem,
 } from "./api/client";
 import type { NodeAssetExportItem } from "./components/BackupExportCard";
+import type { DetailTab } from "./components/NodeDetailDrawer";
 import { PwaLaunchSplash } from "./components/PwaLaunchSplash";
+import { StepUpAuthModal } from "./components/StepUpAuthModal";
 import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
 import type { NodeItem, NodePatch } from "./types/contract";
@@ -131,9 +134,66 @@ const PANEL_VARIANTS = {
   exit: { opacity: 0, y: -4, filter: "blur(2px)" },
 };
 
+const VALID_DRAWER_TABS = new Set<DetailTab>([
+  "realtime",
+  "history",
+  "probes",
+  "diag",
+  "policies",
+  "timeline",
+]);
+const VALID_TIME_WINDOWS = new Set<OverviewTimeWindow>(["Live", "15m", "1h", "6h", "24h"]);
+
 function resolveSurfaceFromPath(): SurfaceMode {
   if (typeof window === "undefined") return "public";
   return window.location.pathname.startsWith("/admin") ? "console" : "public";
+}
+
+function parseConsoleRouteFromLocation(): {
+  domain: Domain;
+  nodeId: string | null;
+  tab: DetailTab;
+  win: OverviewTimeWindow;
+} {
+  if (typeof window === "undefined") {
+    return { domain: "overview", nodeId: null, tab: "realtime", win: "Live" };
+  }
+  let domain: Domain = "overview";
+  const match = window.location.pathname.match(/^\/admin(?:\/([^/]+))?\/?$/);
+  if (match && match[1] && DOMAIN_ORDER.includes(match[1] as Domain)) {
+    domain = match[1] as Domain;
+  }
+  const params = new URLSearchParams(window.location.search);
+  const nodeRaw = params.get("node")?.trim();
+  const tabRaw = params.get("tab")?.trim() as DetailTab | undefined;
+  const winRaw = params.get("win")?.trim() as OverviewTimeWindow | undefined;
+  return {
+    domain,
+    nodeId: nodeRaw || null,
+    tab: tabRaw && VALID_DRAWER_TABS.has(tabRaw) ? tabRaw : "realtime",
+    win: winRaw && VALID_TIME_WINDOWS.has(winRaw) ? winRaw : "Live",
+  };
+}
+
+function buildConsoleUrl(
+  domain: Domain,
+  nodeId: string | null,
+  tab: DetailTab,
+  win: OverviewTimeWindow,
+): string {
+  const basePath = domain === "overview" ? "/admin" : `/admin/${domain}`;
+  const params = new URLSearchParams();
+  if (nodeId) {
+    params.set("node", nodeId);
+    if (tab && tab !== "realtime") {
+      params.set("tab", tab);
+    }
+  }
+  if (domain === "overview" && win !== "Live") {
+    params.set("win", win);
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
 }
 
 function resolveInitialPublicGroup(): string {
@@ -172,12 +232,29 @@ export default function App() {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem("beacon_sidebar_collapsed") === "1";
   });
+  const initialRoute = useMemo(() => parseConsoleRouteFromLocation(), []);
   const [surface, setSurface] = useState<SurfaceMode>(resolveSurfaceFromPath);
-  const [domain, setDomain] = useState<Domain>("overview");
-  const [timeWindow, setTimeWindow] = useState<OverviewTimeWindow>("Live");
+  const [domain, setDomain] = useState<Domain>(initialRoute.domain);
+  const [timeWindow, setTimeWindow] = useState<OverviewTimeWindow>(initialRoute.win);
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialRoute.nodeId);
+  const [drawerTab, setDrawerTab] = useState<DetailTab>(initialRoute.tab);
+  const [detailDocked, setDetailDocked] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    const saved = window.localStorage.getItem("beacon_detail_docked");
+    return saved === null ? true : saved === "1";
+  });
+  const [isXlViewport, setIsXlViewport] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.matchMedia("(min-width: 1280px)").matches;
+  });
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [stepUpPrompt, setStepUpPrompt] = useState<{
+    reason?: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  const isPopStateRef = useRef(false);
+  const prevRouteNavRef = useRef(`${initialRoute.domain}|${initialRoute.nodeId ?? ""}`);
   const [compareOpen, setCompareOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [themeStudioOpen, setThemeStudioOpen] = useState(false);
@@ -249,10 +326,69 @@ export default function App() {
   }, [sidebarCollapsed]);
 
   useEffect(() => {
-    const onPopState = () => setSurface(resolveSurfaceFromPath());
+    window.localStorage.setItem("beacon_detail_docked", detailDocked ? "1" : "0");
+  }, [detailDocked]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const onChange = (e: MediaQueryListEvent) => setIsXlViewport(e.matches);
+    setIsXlViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    registerStepUpHandler(
+      (reason) =>
+        new Promise<boolean>((resolve) => {
+          setStepUpPrompt({ reason, resolve });
+        }),
+    );
+    return () => registerStepUpHandler(null);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      isPopStateRef.current = true;
+      const nextSurface = resolveSurfaceFromPath();
+      setSurface(nextSurface);
+      if (nextSurface === "console") {
+        const parsed = parseConsoleRouteFromLocation();
+        setDomain(parsed.domain);
+        setSelectedNodeId(parsed.nodeId);
+        setDrawerTab(parsed.tab);
+        setTimeWindow(parsed.win);
+        prevRouteNavRef.current = `${parsed.domain}|${parsed.nodeId ?? ""}`;
+      } else {
+        setSelectedNodeId(null);
+      }
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || surface !== "console" || !cp.initialized) {
+      return;
+    }
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+    const targetUrl = buildConsoleUrl(domain, selectedNodeId, drawerTab, timeWindow);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    const navKey = `${domain}|${selectedNodeId ?? ""}`;
+    const navChanged = navKey !== prevRouteNavRef.current;
+    prevRouteNavRef.current = navKey;
+    if (currentUrl !== targetUrl) {
+      if (navChanged) {
+        window.history.pushState({}, "", targetUrl);
+      } else {
+        window.history.replaceState({}, "", targetUrl);
+      }
+    }
+  }, [surface, cp.initialized, domain, selectedNodeId, drawerTab, timeWindow]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -334,9 +470,12 @@ export default function App() {
       window.location.assign("/");
       return;
     }
-    const targetPath = next === "console" ? "/admin" : "/";
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, "", targetPath);
+    const targetUrl =
+      next === "console"
+        ? buildConsoleUrl(domain, selectedNodeId, drawerTab, timeWindow)
+        : "/";
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState({}, "", targetUrl);
     }
     setSurface(next);
   };
@@ -765,6 +904,44 @@ export default function App() {
     );
   }
 
+  const useDockedDetail = isXlViewport && detailDocked;
+  const toggleDetailDocked = () => {
+    setDetailDocked((prev) => {
+      const next = !prev;
+      toast.success(next ? "已切换为右侧分栏停靠模式" : "已切换为浮层抽屉模式");
+      return next;
+    });
+  };
+
+  const consoleDetailNode = selectedNode ? (
+    <Suspense fallback={null}>
+      <NodeDetailDrawer
+        node={selectedNode}
+        nodes={cp.nodes}
+        probes={cp.probes}
+        rules={cp.rules}
+        events={cp.events}
+        audits={cp.audits}
+        serverVersion={cp.appVer}
+        docked={useDockedDetail}
+        onToggleDocked={toggleDetailDocked}
+        activeTab={drawerTab}
+        onTabChange={setDrawerTab}
+        onClose={() => {
+          setSelectedNodeId(null);
+          setDrawerTab("realtime");
+        }}
+        onSelectNode={setSelectedNodeId}
+        onToggleMute={handleToggleMute}
+        onEditNode={(id) => {
+          setSelectedNodeId(null);
+          setEditingNodeId(id);
+        }}
+        onDeleteNode={handleDeleteNode}
+      />
+    </Suspense>
+  ) : null;
+
   return (
     <>
       {demoBanner}
@@ -796,6 +973,7 @@ export default function App() {
         onOpenCommandPalette={() => setCommandOpen(true)}
         onNavigateSurface={navigateSurface}
         onLogout={() => void handleLogout()}
+        rightPanel={useDockedDetail ? consoleDetailNode : null}
       >
         <Suspense
           fallback={
@@ -903,6 +1081,7 @@ export default function App() {
               site={cp.site}
               themes={cp.themes}
               nodes={cp.nodes}
+              appVer={cp.appVer}
               colorPalette={colorPalette}
               onSelectColorPalette={handleSelectColorPalette}
               onOpenThemeStudio={() => setThemeStudioOpen(true)}
@@ -916,27 +1095,7 @@ export default function App() {
       </ConsoleLayout>
       </Suspense>
 
-      {selectedNode && (
-        <Suspense fallback={null}>
-          <NodeDetailDrawer
-            node={selectedNode}
-            nodes={cp.nodes}
-            probes={cp.probes}
-            rules={cp.rules}
-            events={cp.events}
-            audits={cp.audits}
-            serverVersion={cp.appVer}
-            onClose={() => setSelectedNodeId(null)}
-            onSelectNode={setSelectedNodeId}
-            onToggleMute={handleToggleMute}
-            onEditNode={(id) => {
-              setSelectedNodeId(null);
-              setEditingNodeId(id);
-            }}
-            onDeleteNode={handleDeleteNode}
-          />
-        </Suspense>
-      )}
+      {!useDockedDetail && consoleDetailNode}
       {editingNode && (
         <Suspense fallback={null}>
           <NodeEditModal
@@ -1022,6 +1181,20 @@ export default function App() {
         bootstrapping={cp.bootstrapping}
         siteName={cp.site.site_name}
         dark={dark}
+      />
+      <StepUpAuthModal
+        open={Boolean(stepUpPrompt)}
+        reason={stepUpPrompt?.reason}
+        onSuccess={() => {
+          const p = stepUpPrompt;
+          setStepUpPrompt(null);
+          p?.resolve(true);
+        }}
+        onCancel={() => {
+          const p = stepUpPrompt;
+          setStepUpPrompt(null);
+          p?.resolve(false);
+        }}
       />
     </>
   );

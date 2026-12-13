@@ -14,12 +14,16 @@ import {
   HardDrive,
   Loader2,
   MemoryStick,
+  MoreHorizontal,
   Network,
+  PanelRight,
+  PanelRightClose,
   Pencil,
   Radar,
   ShieldCheck,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -31,6 +35,13 @@ import {
   DisclosureContent,
   DisclosureTrigger,
 } from "@/components/ui/disclosure";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import {
   Sheet,
@@ -102,6 +113,10 @@ interface NodeDetailDrawerProps {
   readOnly?: boolean;
   maskIp?: boolean;
   spatial?: boolean;
+  docked?: boolean;
+  onToggleDocked?: () => void;
+  activeTab?: DetailTab;
+  onTabChange?: (tab: DetailTab) => void;
   onClose: () => void;
   onSelectNode?: (nodeId: string) => void;
   onToggleMute: (nodeId: string) => void;
@@ -109,7 +124,7 @@ interface NodeDetailDrawerProps {
   onDeleteNode?: (nodeId: string) => void;
 }
 
-type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
+export type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
 
 function operatorSymbol(op: string): string {
   switch (op) {
@@ -135,13 +150,22 @@ export function NodeDetailDrawer({
   readOnly = false,
   maskIp = false,
   spatial = false,
+  docked = false,
+  onToggleDocked,
+  activeTab,
+  onTabChange,
   onClose,
   onSelectNode,
   onToggleMute,
   onEditNode,
   onDeleteNode,
 }: NodeDetailDrawerProps) {
-  const [tab, setTab] = useState<DetailTab>("realtime");
+  const [internalTab, setInternalTab] = useState<DetailTab>(activeTab ?? "realtime");
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: DetailTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [diagInitialKind, setDiagInitialKind] = useState<DiagKind | undefined>(undefined);
   const [hours, setHours] = useState<1 | 4 | 24>(4);
   const [loadMetric, setLoadMetric] = useState<"cpu" | "ram" | "disk" | "net" | "conns">("cpu");
@@ -195,7 +219,9 @@ export function NodeDetailDrawer({
     nodeIndex >= 0 && nodes.length > 1 ? nodes[(nodeIndex + 1) % nodes.length] : null;
 
   useEffect(() => {
-    setTab("realtime");
+    if (activeTab === undefined) {
+      setInternalTab("realtime");
+    }
     setDiagInitialKind(undefined);
     setConfirmDeleteOpen(false);
     setTerminalOpen(false);
@@ -326,187 +352,296 @@ export function NodeDetailDrawer({
       : node.ipv4 || "--"
     : "--";
 
-  return (
-    <>
-    <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
-        side="right"
-        className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
-      >
-        {node && (
-          <>
-            {/* 头部资产概要 */}
-            <SheetHeader
-              className={`shrink-0 border-b border-border px-4 pt-4 pb-3 pr-11 sm:px-6 sm:pt-5 sm:pb-4 sm:pr-12 ${
-                spatial ? "bg-white/[0.03]" : "bg-background"
-              }`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {onSelectNode && nodes.length > 1 && prevNode && nextNode && (
-                      <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          title={`上一节点: ${prevNode.name} (←)`}
-                          aria-label={`上一节点: ${prevNode.name}`}
-                          onClick={() => onSelectNode(prevNode.id)}
-                          className="size-6"
-                        >
-                          <ChevronLeft className="size-3.5" />
-                        </Button>
-                        <span className="px-1 font-mono-num text-[11px] text-muted-foreground">
-                          {nodeIndex + 1}/{nodes.length}
-                        </span>
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          title={`下一节点: ${nextNode.name} (→)`}
-                          aria-label={`下一节点: ${nextNode.name}`}
-                          onClick={() => onSelectNode(nextNode.id)}
-                          className="size-6"
-                        >
-                          <ChevronRight className="size-3.5" />
-                        </Button>
-                      </div>
-                    )}
-                    <Badge variant="outline" className="gap-1.5 rounded bg-surface font-mono-num">
-                      <RegionFlag region={node.region} size="xs" />
-                      <span>{node.region || "默认区"}</span>
-                    </Badge>
-                    <SheetTitle className="truncate text-xl font-bold tracking-tight">
-                      {node.name}
-                    </SheetTitle>
-                    <Badge
-                      variant="secondary"
-                      className={`rounded-full font-medium ${
-                        isMuted
-                          ? "bg-surface-dim text-text-secondary"
-                          : node.status === "online"
-                            ? "bg-success/10 text-success"
-                            : node.status === "grace"
-                              ? "bg-warning/10 text-warning"
-                              : "bg-error/10 text-error"
-                      }`}
-                    >
-                      <span
-                        className={`mr-1.5 size-1.5 rounded-full bg-current ${
-                          !isMuted && node.status === "online" ? "beacon-live-dot" : ""
-                        }`}
-                      />
-                      {isMuted
-                        ? "已静默"
-                        : node.status === "online"
-                          ? "在线"
-                          : node.status === "grace"
-                            ? "宽限期"
-                            : "离线"}
-                    </Badge>
-                    {!readOnly && (
-                      <Badge
-                        variant="outline"
-                        className="rounded-full bg-surface font-mono-num text-text-secondary"
-                      >
-                        <BadgeCheck className="mr-1 size-3.5 text-primary" />
-                        配置 v{node.synced_version}/v{node.config_version}
-                      </Badge>
-                    )}
-                    {!readOnly && (
-                      <AgentVersionBadge
-                        agentVersion={node.agent_version}
-                        serverVersion={serverVersion}
-                      />
-                    )}
-                  </div>
-                  <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono-num text-xs text-text-secondary">
-                    <OsIcon os={node.os} size="xs" />
-                    <span>
-                      {node.os} · {node.arch} · {node.cpu_cores}核
-                      {formatBandwidth(node.bandwidth_mbps) ? ` · ${formatBandwidth(node.bandwidth_mbps)}` : ""}
-                      {" · 分组 "}{node.group}
-                      {node.isp ? ` · ${node.isp}` : ""}
-                      {node.asn ? ` (${node.asn})` : ""} ·{" "}
-                    </span>
-                    {node.tags.map((t) => (
-                      <span key={t} className="mr-1.5 text-primary">
-                        #{t}
-                      </span>
-                    ))}
-                  </SheetDescription>
-                </div>
+  const isDockedMode = docked && !readOnly;
 
-                {!readOnly && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(node.status === "online" || node.status === "muted") && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setTerminalOpen(true)}
-                        title="打开受控 WebSSH 远程终端（需 Agent 启用 -allow-pty）"
-                      >
-                        <Terminal className="size-3.5 text-primary" />
-                        <span>终端</span>
-                      </Button>
-                    )}
-                    {(node.status === "online" || node.status === "muted") && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={upgradingAgent}
-                        onClick={() => void handleQuickUpgrade()}
-                        title="拉取最新 Release 并远程升级此节点 Agent"
-                      >
-                        <ArrowUpCircle className={`size-3.5 text-primary ${upgradingAgent ? "animate-spin" : ""}`} />
-                        <span>{upgradingAgent ? "升级中..." : "升级 Agent"}</span>
-                      </Button>
-                    )}
-                    {onEditNode && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onEditNode(node.id)}
-                      >
-                        <Pencil className="size-3.5 text-primary" />
-                        <span>编辑</span>
-                      </Button>
-                    )}
+  const renderHeaderActions = (currentNode: NodeItem) => (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {!readOnly && (currentNode.status === "online" || currentNode.status === "muted") && (
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          onClick={() => setTerminalOpen(true)}
+          className="h-7 gap-1 rounded-full bg-primary px-2.5 text-xs text-on-primary hover:bg-primary-hover"
+          title="打开受控 WebSSH 远程终端（需 Agent 启用 -allow-pty）"
+        >
+          <Terminal className="size-3.5" />
+          <span>终端</span>
+        </Button>
+      )}
+      {!readOnly && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-7 gap-1 rounded-full px-2 text-xs"
+              title="更多节点操作"
+            >
+              <MoreHorizontal className="size-3.5" />
+              <span className="hidden sm:inline">操作</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44 text-xs">
+            {onEditNode && (
+              <DropdownMenuItem onClick={() => onEditNode(currentNode.id)}>
+                <Pencil className="size-3.5 text-primary" />
+                <span>编辑配置</span>
+              </DropdownMenuItem>
+            )}
+            {(currentNode.status === "online" || currentNode.status === "muted") && (
+              <DropdownMenuItem
+                disabled={upgradingAgent}
+                onClick={() => void handleQuickUpgrade()}
+              >
+                <ArrowUpCircle className={`size-3.5 text-primary ${upgradingAgent ? "animate-spin" : ""}`} />
+                <span>{upgradingAgent ? "升级下发中..." : "升级 Agent"}</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => onToggleMute(currentNode.id)}>
+              <BellOff className="size-3.5 text-warning" />
+              <span>{isMuted ? "取消维护静默" : "维护静默 2h"}</span>
+            </DropdownMenuItem>
+            {onDeleteNode && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="text-error focus:text-error"
+                >
+                  <Trash2 className="size-3.5" />
+                  <span>移除节点</span>
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {!readOnly && onToggleDocked && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          onClick={onToggleDocked}
+          className="hidden size-7 rounded-full text-muted-foreground hover:text-foreground xl:inline-flex"
+          title={isDockedMode ? "切换为浮层抽屉" : "停靠为右侧分栏（可边浏览列表边看详情）"}
+          aria-label={isDockedMode ? "切换为浮层抽屉" : "停靠为右侧分栏"}
+        >
+          {isDockedMode ? <PanelRightClose className="size-3.5" /> : <PanelRight className="size-3.5" />}
+        </Button>
+      )}
+      {isDockedMode && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          onClick={onClose}
+          className="size-7 rounded-full text-muted-foreground hover:text-foreground"
+          title="关闭详情分栏"
+          aria-label="关闭详情分栏"
+        >
+          <X className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
+
+  const body = node ? (() => {
+    const currentNode = node;
+    return (
+    <>
+      {/* 头部资产概要 */}
+      {isDockedMode ? (
+        <div className="shrink-0 border-b border-border bg-background px-4 py-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onSelectNode && nodes.length > 1 && prevNode && nextNode && (
+                  <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
                     <Button
                       type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onToggleMute(node.id)}
-                      className={
-                        isMuted
-                          ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15"
-                          : ""
-                      }
+                      size="icon-xs"
+                      variant="ghost"
+                      title={`上一节点: ${prevNode.name} (←)`}
+                      aria-label={`上一节点: ${prevNode.name}`}
+                      onClick={() => onSelectNode(prevNode.id)}
+                      className="size-5"
                     >
-                      <BellOff className="size-3.5 text-warning" />
-                      <span>{isMuted ? "取消静默" : "维护静默 2h"}</span>
+                      <ChevronLeft className="size-3" />
                     </Button>
-                    {onDeleteNode && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setConfirmDeleteOpen(true)}
-                        className="border-error/30 text-error hover:bg-error/10"
-                        title="移除该节点资产"
-                      >
-                        <Trash2 className="size-3.5" />
-                        <span>移除</span>
-                      </Button>
-                    )}
+                    <span className="px-1 font-mono-num text-[10px] text-muted-foreground">
+                      {nodeIndex + 1}/{nodes.length}
+                    </span>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      title={`下一节点: ${nextNode.name} (→)`}
+                      aria-label={`下一节点: ${nextNode.name}`}
+                      onClick={() => onSelectNode(nextNode.id)}
+                      className="size-5"
+                    >
+                      <ChevronRight className="size-3" />
+                    </Button>
                   </div>
                 )}
+                <Badge variant="outline" className="gap-1 rounded bg-surface px-1.5 py-0 font-mono-num text-[11px]">
+                  <RegionFlag region={currentNode.region} size="xs" />
+                  <span>{currentNode.region || "默认区"}</span>
+                </Badge>
+                <h2 className="truncate text-base font-bold tracking-tight text-foreground">
+                  {currentNode.name}
+                </h2>
+                <Badge
+                  variant="secondary"
+                  className={`rounded-full px-2 py-0 text-[11px] font-medium ${
+                    isMuted
+                      ? "bg-surface-dim text-text-secondary"
+                      : currentNode.status === "online"
+                        ? "bg-success/10 text-success"
+                        : currentNode.status === "grace"
+                          ? "bg-warning/10 text-warning"
+                          : "bg-error/10 text-error"
+                  }`}
+                >
+                  <span
+                    className={`mr-1 size-1.5 rounded-full bg-current ${
+                      !isMuted && currentNode.status === "online" ? "beacon-live-dot" : ""
+                    }`}
+                  />
+                  {isMuted
+                    ? "已静默"
+                    : currentNode.status === "online"
+                      ? "在线"
+                      : currentNode.status === "grace"
+                        ? "宽限期"
+                        : "离线"}
+                </Badge>
               </div>
-            </SheetHeader>
+              <p className="mt-1 flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-text-secondary">
+                <OsIcon os={currentNode.os} size="xs" />
+                <span>
+                  {currentNode.os} · {currentNode.arch} · {currentNode.cpu_cores}核
+                  {formatBandwidth(currentNode.bandwidth_mbps) ? ` · ${formatBandwidth(currentNode.bandwidth_mbps)}` : ""}
+                  {" · "}{currentNode.group}
+                </span>
+                <AgentVersionBadge
+                  agentVersion={currentNode.agent_version}
+                  serverVersion={serverVersion}
+                  compact
+                />
+              </p>
+            </div>
+            {renderHeaderActions(currentNode)}
+          </div>
+        </div>
+      ) : (
+        <SheetHeader
+          className={`shrink-0 border-b border-border px-4 pt-3.5 pb-3 pr-11 sm:px-5 sm:pt-4 sm:pb-3.5 sm:pr-12 ${
+            spatial ? "bg-white/[0.03]" : "bg-background"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onSelectNode && nodes.length > 1 && prevNode && nextNode && (
+                  <div className="inline-flex items-center rounded-md border border-border bg-surface p-0.5">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      title={`上一节点: ${prevNode.name} (←)`}
+                      aria-label={`上一节点: ${prevNode.name}`}
+                      onClick={() => onSelectNode(prevNode.id)}
+                      className="size-6"
+                    >
+                      <ChevronLeft className="size-3.5" />
+                    </Button>
+                    <span className="px-1 font-mono-num text-[11px] text-muted-foreground">
+                      {nodeIndex + 1}/{nodes.length}
+                    </span>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      title={`下一节点: ${nextNode.name} (→)`}
+                      aria-label={`下一节点: ${nextNode.name}`}
+                      onClick={() => onSelectNode(nextNode.id)}
+                      className="size-6"
+                    >
+                      <ChevronRight className="size-3.5" />
+                    </Button>
+                  </div>
+                )}
+                <Badge variant="outline" className="gap-1.5 rounded bg-surface font-mono-num">
+                  <RegionFlag region={currentNode.region} size="xs" />
+                  <span>{currentNode.region || "默认区"}</span>
+                </Badge>
+                <SheetTitle className="truncate text-lg font-bold tracking-tight">
+                  {currentNode.name}
+                </SheetTitle>
+                <Badge
+                  variant="secondary"
+                  className={`rounded-full font-medium ${
+                    isMuted
+                      ? "bg-surface-dim text-text-secondary"
+                      : currentNode.status === "online"
+                        ? "bg-success/10 text-success"
+                        : currentNode.status === "grace"
+                          ? "bg-warning/10 text-warning"
+                          : "bg-error/10 text-error"
+                  }`}
+                >
+                  <span
+                    className={`mr-1.5 size-1.5 rounded-full bg-current ${
+                      !isMuted && currentNode.status === "online" ? "beacon-live-dot" : ""
+                    }`}
+                  />
+                  {isMuted
+                    ? "已静默"
+                    : currentNode.status === "online"
+                      ? "在线"
+                      : currentNode.status === "grace"
+                        ? "宽限期"
+                        : "离线"}
+                </Badge>
+                {!readOnly && (
+                  <Badge
+                    variant="outline"
+                    className="rounded-full bg-surface font-mono-num text-text-secondary"
+                  >
+                    <BadgeCheck className="mr-1 size-3.5 text-primary" />
+                    配置 v{currentNode.synced_version}/v{currentNode.config_version}
+                  </Badge>
+                )}
+                {!readOnly && (
+                  <AgentVersionBadge
+                    agentVersion={currentNode.agent_version}
+                    serverVersion={serverVersion}
+                  />
+                )}
+              </div>
+              <SheetDescription className="mt-1 flex flex-wrap items-center gap-1.5 font-mono-num text-xs text-text-secondary">
+                <OsIcon os={currentNode.os} size="xs" />
+                <span>
+                  {currentNode.os} · {currentNode.arch} · {currentNode.cpu_cores}核
+                  {formatBandwidth(currentNode.bandwidth_mbps) ? ` · ${formatBandwidth(currentNode.bandwidth_mbps)}` : ""}
+                  {" · 分组 "}{currentNode.group}
+                  {currentNode.isp ? ` · ${currentNode.isp}` : ""}
+                  {currentNode.asn ? ` (${currentNode.asn})` : ""} ·{" "}
+                </span>
+                {currentNode.tags.map((t) => (
+                  <span key={t} className="mr-1.5 text-primary">
+                    #{t}
+                  </span>
+                ))}
+              </SheetDescription>
+            </div>
+            {renderHeaderActions(currentNode)}
+          </div>
+        </SheetHeader>
+      )}
 
             {/* 对象中心聚合 Tabs */}
             <Tabs
@@ -1275,10 +1410,31 @@ export function NodeDetailDrawer({
                 )}
               </div>
             </Tabs>
-          </>
-        )}
-      </SheetContent>
-    </Sheet>
+    </>
+    );
+  })() : null;
+
+  return (
+    <>
+      {isDockedMode ? (
+        node ? (
+          <aside
+            aria-label={`节点详情：${node.name}`}
+            className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm 2xl:w-[560px]"
+          >
+            {body}
+          </aside>
+        ) : null
+      ) : (
+        <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
+          <SheetContent
+            side="right"
+            className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
+          >
+            {body}
+          </SheetContent>
+        </Sheet>
+      )}
 
     {node && !readOnly && terminalOpen && (
       <Suspense fallback={null}>

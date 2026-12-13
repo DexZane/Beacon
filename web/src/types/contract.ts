@@ -10,6 +10,7 @@ export interface ApiError {
     | "CONFLICT"
     | "TOO_MANY_REQUESTS"
     | "NOT_INITIALIZED"
+    | "STEP_UP_REQUIRED"
     | "INTERNAL_ERROR";
   message: string;
   field?: string;

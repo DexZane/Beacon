@@ -49,8 +49,10 @@ var agentWSUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-var streamWSUpgrader = websocket.Upgrader{
-	CheckOrigin: isSameOriginRequest,
+func (s *Server) streamWSUpgrader() websocket.Upgrader {
+	return websocket.Upgrader{
+		CheckOrigin: s.isSameOriginRequest,
+	}
 }
 
 type loginAttempt struct {
@@ -166,7 +168,9 @@ type Server struct {
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
 	stepUp               *stepUpStore
+	terminalTickets      *terminalTicketStore
 	requireStepUpEnabled bool
+	allowDevCORS         bool
 	ptyIdleTimeout       time.Duration
 	passkeyChallenges    *passkeyChallengeStore
 	geoCache             *ipGeoCache
@@ -201,6 +205,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
 		stepUp:            newStepUpStore(),
+		terminalTickets:   newTerminalTicketStore(),
 		ptyIdleTimeout:    defaultPTYIdleTimeout,
 		passkeyChallenges: newPasskeyChallengeStore(),
 		geoCache:          newIPGeoCache(),
@@ -228,6 +233,11 @@ func (s *Server) SetDemoMode(enabled bool) {
 	s.demoMode = enabled
 }
 
+// SetAllowDevCORS enables localhost/127.0.0.1 cross-port origin matching for local Vite dev proxy.
+func (s *Server) SetAllowDevCORS(enabled bool) {
+	s.allowDevCORS = enabled
+}
+
 func (s *Server) startMaintenance() {
 	s.wg.Add(1)
 	go func() {
@@ -245,6 +255,7 @@ func (s *Server) startMaintenance() {
 				s.loginLimiter.evictExpired(now)
 				s.publicLimiter.evictExpired(now)
 				s.stepUp.evictExpired(now)
+				s.terminalTickets.evictExpired(now)
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
@@ -319,15 +330,24 @@ func (s *Server) Handler() http.Handler {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
 				return
 			}
-			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			secFetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+			if strings.EqualFold(secFetchSite, "cross-site") {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "跨站写请求被拒绝（Sec-Fetch-Site 校验未通过）")
 				return
 			}
-			if !isSameOriginRequest(r) {
+			if !s.isSameOriginRequest(r) {
 				writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "跨站写请求被拒绝（Origin 校验未通过）")
 				return
 			}
-			if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+			originHdr := strings.TrimSpace(r.Header.Get("Origin"))
+			ref := strings.TrimSpace(r.Header.Get("Referer"))
+			if _, ckErr := r.Cookie(sessionCookieName); ckErr == nil && (originHdr != "" || ref != "" || secFetchSite != "") {
+				if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
+					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
+					return
+				}
+			}
+			if ref != "" {
 				if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/themes/") {
 					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "外部主题页面禁止调用控制面写接口")
 					return
@@ -369,7 +389,7 @@ func isMutatingMethod(m string) bool {
 	return m == http.MethodPost || m == http.MethodPatch || m == http.MethodPut || m == http.MethodDelete
 }
 
-func isSameOriginRequest(r *http.Request) bool {
+func (s *Server) isSameOriginRequest(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		ref := strings.TrimSpace(r.Header.Get("Referer"))
@@ -381,20 +401,23 @@ func isSameOriginRequest(r *http.Request) bool {
 		if err != nil {
 			return false
 		}
-		return equalHost(u.Host, r.Host)
+		return equalHost(u.Host, r.Host, s.allowDevCORS)
 	}
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
-	return equalHost(u.Host, r.Host)
+	return equalHost(u.Host, r.Host, s.allowDevCORS)
 }
 
-func equalHost(a, b string) bool {
+func equalHost(a, b string, allowDevCORS bool) bool {
 	if strings.EqualFold(a, b) {
 		return true
 	}
-	// 本地开发 Vite 代理场景兼容 localhost <-> 127.0.0.1
+	if !allowDevCORS {
+		return false
+	}
+	// 仅在显式开启 -allow-dev-cors 时兼容本地开发 Vite 代理场景 localhost <-> 127.0.0.1
 	ah := a
 	if h, _, err := net.SplitHostPort(a); err == nil {
 		ah = h
@@ -522,6 +545,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/nodes/{id}", s.requireAuth(s.handlePatchNode))
 	s.mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.requireAuth(s.handleDeleteNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/token/rotate", s.requireStepUp(s.handleRotateNodeToken))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/terminal/ticket", s.requireStepUp(s.handleCreateTerminalTicket))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/geo/refresh", s.requireAuth(s.handleRefreshNodeGeo))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
@@ -816,6 +840,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.core.DeleteSession(ck.Value)
 		hash := core.HashToken(ck.Value)
 		s.stepUp.revoke(hash)
+		s.terminalTickets.revokeSession(hash)
 		s.hub.DisconnectStreamBySession(hash)
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -2451,7 +2476,8 @@ func (s *Server) handleStreamWS(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.wsTracker.release(ip)
 	}
-	conn, err := streamWSUpgrader.Upgrade(w, r, nil)
+	upgrader := s.streamWSUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}

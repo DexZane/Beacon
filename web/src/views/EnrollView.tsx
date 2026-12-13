@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, RotateCw, Terminal } from "lucide-react";
+import { Check, Copy, Radar, RotateCw, SlidersHorizontal, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -142,12 +142,12 @@ export function EnrollView({
   };
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <div className="max-w-6xl space-y-5">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">接入节点</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            生成 Agent 一键安装命令、配置节点分组标签与轮换注册密钥
+            配置节点分组、标签与扩展采集能力，右侧实时生成一键安装命令并预览自动继承的探测策略
           </p>
         </div>
         <Badge
@@ -158,129 +158,191 @@ export function EnrollView({
         </Badge>
       </div>
 
-      <Card className="m3-outlined-card py-5">
-        <CardContent className="space-y-4 px-5">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <div className="flex items-center gap-2">
-              <Terminal className="size-4 text-primary" />
-              <h2 className="text-sm font-semibold">一键 Agent 安装命令生成器</h2>
-            </div>
-            <span className="font-mono-num text-xs text-muted-foreground">
-              已选 {installPreviewProbes.length} 项自动探测任务
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1 text-xs">
-              <span className="block text-muted-foreground">目标分组 (--group)</span>
-              <Select value={installGroup} onValueChange={setInstallGroup}>
-                <SelectTrigger className="w-full bg-surface/60">
-                  <SelectValue placeholder="选择分组" />
-                </SelectTrigger>
-                <SelectContent>
-                  {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
-                    <SelectItem key={g} value={g}>
-                      {g}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1 text-xs">
-              <span className="block text-muted-foreground">节点标签 (--tags，可多选)</span>
-              <TagMultiSelect
-                options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
-                value={installTags
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean)}
-                onChange={(next) => setInstallTags(next.join(","))}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 rounded-md border border-border-subtle bg-surface/40 p-3 sm:grid-cols-3">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div>
-                <div className="font-medium text-foreground">Docker 容器观测</div>
-                <div className="text-muted-foreground">附加 --docker</div>
+      {/* 7:5 Split Layout: Left Config Parameters + Right Sticky Terminal Preview & Inherited Rules */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        {/* Left Column (7 cols): Parameters */}
+        <Card className="m3-outlined-card py-5 lg:col-span-7">
+          <CardContent className="space-y-5 px-5">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="size-4 text-primary" />
+                <h2 className="text-sm font-semibold">节点接入参数配置</h2>
               </div>
-              <Switch checked={installDocker} onCheckedChange={setInstallDocker} />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div>
-                <div className="font-medium text-foreground">硬件温度观测</div>
-                <div className="text-muted-foreground">附加 --thermal</div>
-              </div>
-              <Switch checked={installThermal} onCheckedChange={setInstallThermal} />
-            </div>
-            <div className="space-y-1 text-xs">
-              <span className="block text-muted-foreground">系统服务 (--services)</span>
-              <Input
-                value={installServices}
-                onChange={(e) => setInstallServices(e.target.value)}
-                placeholder="如 nginx,docker"
-                className="h-7 bg-card font-mono-num text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="rounded-md border border-border bg-surface/60 p-3.5">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono-num text-xs text-muted-foreground">
-                接入令牌：
-                {activeEnrollToken ? `${activeEnrollToken.slice(0, 14)}...` : "动态令牌"}
+                令牌前缀：{activeEnrollToken ? `${activeEnrollToken.slice(0, 12)}...` : "动态生成"}
               </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setConfirmRotateOpen(true)}
-                  title="吊销当前注册密钥并生成新密钥"
-                >
-                  <RotateCw className="size-3.5" />
-                  <span>轮换注册密钥</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    void copyToClipboard(installCommand).then((ok) => {
-                      if (!ok) {
-                        toast.error("复制失败，请手动选中命令复制");
-                        return;
-                      }
-                      setCopiedCmd(true);
-                      toast.success("Agent 安装命令已复制到剪贴板");
-                      setTimeout(() => setCopiedCmd(false), 1800);
-                    });
-                  }}
-                >
-                  {copiedCmd ? (
-                    <Check className="size-3.5 text-success" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                  <span>{copiedCmd ? "已复制" : "一键复制"}</span>
-                </Button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5 text-xs">
+                <span className="block font-medium text-foreground">目标分组 (--group)</span>
+                <Select value={installGroup} onValueChange={setInstallGroup}>
+                  <SelectTrigger className="w-full bg-surface/60">
+                    <SelectValue placeholder="选择分组" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
+                      <SelectItem key={g} value={g}>
+                        {g}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  用于公开状态页分组展示与声明式策略匹配
+                </p>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <span className="block font-medium text-foreground">节点标签 (--tags，可多选)</span>
+                <TagMultiSelect
+                  options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
+                  value={installTags
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean)}
+                  onChange={(next) => setInstallTags(next.join(","))}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  匹配对应标签的探测与告警规则将自动下发
+                </p>
               </div>
             </div>
-            <pre className="overflow-x-auto font-mono-num text-xs leading-relaxed">
-              <code>{installCommand}</code>
-            </pre>
-          </div>
 
-          <div className="text-xs text-muted-foreground">
-            接入后将自动继承{" "}
-            <strong className="font-mono-num text-primary">
-              {installPreviewProbes.length}
-            </strong>{" "}
-            条探测任务：{installPreviewProbes.map((p) => p.name).join("、") || "无"}
-          </div>
-        </CardContent>
-      </Card>
+            <div className="space-y-3 rounded-xl border border-border-subtle bg-surface/40 p-4">
+              <div className="text-xs font-semibold text-foreground">扩展采集器选项</div>
+              <div className="divide-y divide-border-subtle">
+                <div className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                  <div className="text-xs">
+                    <div className="font-medium text-foreground">Docker 容器观测</div>
+                    <div className="text-muted-foreground">
+                      附加 <code className="font-mono-num">--docker</code>，上报运行中容器数量与状态
+                    </div>
+                  </div>
+                  <Switch checked={installDocker} onCheckedChange={setInstallDocker} />
+                </div>
+                <div className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="text-xs">
+                    <div className="font-medium text-foreground">硬件温度观测</div>
+                    <div className="text-muted-foreground">
+                      附加 <code className="font-mono-num">--thermal</code>，采集 CPU / NVMe 传感器温度
+                    </div>
+                  </div>
+                  <Switch checked={installThermal} onCheckedChange={setInstallThermal} />
+                </div>
+                <div className="space-y-1.5 pt-2.5 text-xs">
+                  <span className="block font-medium text-foreground">关键 systemd 服务 (--services)</span>
+                  <Input
+                    value={installServices}
+                    onChange={(e) => setInstallServices(e.target.value)}
+                    placeholder="逗号分隔，例如：nginx,docker,postgresql"
+                    className="h-8 bg-card font-mono-num text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/50 px-4 py-3 text-xs">
+              <div>
+                <div className="font-medium text-foreground">Agent 注册密钥管理</div>
+                <div className="mt-0.5 text-muted-foreground">
+                  怀疑令牌泄露时可随时轮换，已接入的在线节点不受影响
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setConfirmRotateOpen(true)}
+                title="吊销当前注册密钥并生成新密钥"
+              >
+                <RotateCw className="size-3.5" />
+                <span>轮换注册密钥</span>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Right Column (5 cols): Sticky Live Command Preview & Inherited Rules */}
+        <div className="space-y-4 lg:sticky lg:top-20 lg:col-span-5">
+          <Card className="m3-outlined-card overflow-hidden py-0">
+            <div className="flex items-center justify-between gap-2 border-b border-border bg-surface/60 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Terminal className="size-4 text-primary" />
+                <h2 className="text-sm font-semibold">实时安装命令预览</h2>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                className="h-7 gap-1 rounded-full bg-primary px-3 text-xs text-on-primary hover:bg-primary-hover"
+                onClick={() => {
+                  void copyToClipboard(installCommand).then((ok) => {
+                    if (!ok) {
+                      toast.error("复制失败，请手动选中命令复制");
+                      return;
+                    }
+                    setCopiedCmd(true);
+                    toast.success("Agent 安装命令已复制到剪贴板");
+                    setTimeout(() => setCopiedCmd(false), 1800);
+                  });
+                }}
+              >
+                {copiedCmd ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                <span>{copiedCmd ? "已复制" : "一键复制"}</span>
+              </Button>
+            </div>
+            <CardContent className="bg-slate-950 p-4 text-slate-100">
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono-num text-xs leading-relaxed">
+                <code>{installCommand}</code>
+              </pre>
+            </CardContent>
+          </Card>
+
+          <Card className="m3-outlined-card py-4">
+            <CardContent className="space-y-3 px-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Radar className="size-4 text-primary" />
+                  <h3 className="text-sm font-semibold">自动继承的探测规则清单</h3>
+                </div>
+                <Badge
+                  variant="secondary"
+                  className="rounded-full bg-primary/10 font-mono-num text-xs text-primary"
+                >
+                  {installPreviewProbes.length} 项
+                </Badge>
+              </div>
+              {installPreviewProbes.length === 0 ? (
+                <div className="rounded-lg border border-border-subtle bg-surface/50 px-3 py-4 text-center text-xs text-muted-foreground">
+                  当前分组与标签暂未命中任何声明式探测任务
+                </div>
+              ) : (
+                <div className="max-h-[260px] space-y-2 overflow-y-auto beacon-scroll pr-0.5">
+                  {installPreviewProbes.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface/50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-foreground">{p.name}</div>
+                        <div className="truncate font-mono-num text-[11px] text-muted-foreground">
+                          {p.target} · 每 {p.interval_sec}s
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 rounded-sm font-mono-num text-[10px] uppercase"
+                      >
+                        {p.kind}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={confirmRotateOpen}

@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { createTerminalTicket } from "../api/client";
 import { copyToClipboard } from "../utils/clipboard";
 
 interface NodeTerminalModalProps {
@@ -84,60 +85,76 @@ export function NodeTerminalModal({
       return;
     }
 
+    let cancelled = false;
     setOutput("");
     setErrorMsg(null);
     setStatus("connecting");
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/terminal/${encodeURIComponent(nodeId)}`);
-    wsRef.current = ws;
+    void createTerminalTicket(nodeId)
+      .then(({ ticket }) => {
+        if (cancelled) return;
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(
+          `${proto}//${window.location.host}/ws/terminal/${encodeURIComponent(nodeId)}?ticket=${encodeURIComponent(ticket)}`,
+        );
+        wsRef.current = ws;
 
-    ws.onopen = () => {
-      setStatus("connected");
-    };
-
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as {
-          type?: string;
-          data?: string;
-          error?: string;
+        ws.onopen = () => {
+          setStatus("connected");
         };
-        if (msg.type === "pty.out" && msg.data) {
-          setOutput((prev) => {
-            const next = prev + stripAnsi(msg.data ?? "");
-            return next.length > 120_000 ? next.slice(-100_000) : next;
-          });
-        } else if (msg.type === "pty.close") {
-          if (msg.error) {
-            setErrorMsg(msg.error);
+
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data) as {
+              type?: string;
+              data?: string;
+              error?: string;
+            };
+            if (msg.type === "pty.out" && msg.data) {
+              setOutput((prev) => {
+                const next = prev + stripAnsi(msg.data ?? "");
+                return next.length > 120_000 ? next.slice(-100_000) : next;
+              });
+            } else if (msg.type === "pty.close") {
+              if (msg.error) {
+                setErrorMsg(msg.error);
+              }
+              setStatus("closed");
+            }
+          } catch {
+            // ignore malformed frames
           }
+        };
+
+        ws.onerror = () => {
+          setErrorMsg("WebSocket 终端连接异常");
           setStatus("closed");
-        }
-      } catch {
-        // ignore malformed frames
-      }
-    };
+        };
 
-    ws.onerror = () => {
-      setErrorMsg("WebSocket 终端连接异常");
-      setStatus("closed");
-    };
-
-    ws.onclose = () => {
-      setStatus("closed");
-    };
+        ws.onclose = () => {
+          setStatus("closed");
+        };
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setErrorMsg(err instanceof Error ? err.message : "获取终端连接票据失败");
+        setStatus("closed");
+      });
 
     return () => {
-      if (ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(JSON.stringify({ type: "pty.close" }));
-        } catch {
-          // ignore
+      cancelled = true;
+      const ws = wsRef.current;
+      if (ws) {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "pty.close" }));
+          } catch {
+            // ignore
+          }
         }
+        ws.close();
+        wsRef.current = null;
       }
-      ws.close();
-      wsRef.current = null;
     };
   }, [open, nodeId, reconnectTick]);
 

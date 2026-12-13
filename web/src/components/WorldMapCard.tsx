@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import { ChevronRight, Globe2, MapPin, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { feature } from "topojson-client";
@@ -14,6 +14,8 @@ interface WorldMapCardProps {
   highlightedNodeId?: string | null;
   flyToNodeId?: string | null;
   onHoverClusterNodes?: (nodeIds: string[] | null) => void;
+  compact?: boolean;
+  headerAction?: ReactNode;
 }
 
 interface GeoPoint {
@@ -301,6 +303,8 @@ export const WorldMapCard = memo(function WorldMapCard({
   highlightedNodeId = null,
   flyToNodeId = null,
   onHoverClusterNodes,
+  compact = false,
+  headerAction,
 }: WorldMapCardProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
@@ -622,16 +626,16 @@ export const WorldMapCard = memo(function WorldMapCard({
       <CardContent className="p-0">
         {/* Compact Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <Globe2 className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">全球节点地理分布</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <Globe2 className="size-4 shrink-0 text-primary" />
+            <h2 className="truncate text-sm font-semibold text-foreground">全球节点地理分布</h2>
             <Badge
               variant="outline"
-              className="rounded-full font-mono-num text-[11px] text-muted-foreground"
+              className="shrink-0 rounded-full font-mono-num text-[11px] text-muted-foreground"
             >
               {clusters.length} 区域 · {nodes.length} 节点
             </Badge>
-            {preciseCount > 0 && (
+            {!compact && preciseCount > 0 && (
               <Badge
                 variant="secondary"
                 className="hidden rounded-full bg-primary/10 px-2 py-0 text-[10px] font-medium text-primary sm:inline-flex"
@@ -642,19 +646,24 @@ export const WorldMapCard = memo(function WorldMapCard({
               </Badge>
             )}
           </div>
-          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]" />
-              全在线
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
-              部分离线
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.75)]" />
-              全离线
-            </span>
+          <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground">
+            {!compact && (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]" />
+                  全在线
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
+                  部分离线
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.75)]" />
+                  全离线
+                </span>
+              </>
+            )}
+            {headerAction}
           </div>
         </div>
 
@@ -723,7 +732,11 @@ export const WorldMapCard = memo(function WorldMapCard({
           <svg
             ref={svgRef}
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            className={`relative z-10 block h-[240px] w-full select-none sm:h-[300px] lg:h-[340px] ${
+            className={`relative z-10 block w-full select-none ${
+              compact
+                ? "h-[210px] sm:h-[235px] lg:h-[250px]"
+                : "h-[240px] sm:h-[300px] lg:h-[340px]"
+            } ${
               isZoomed ? "touch-none" : "touch-pan-y"
             } ${
               dragging

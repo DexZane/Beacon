@@ -38,19 +38,24 @@ function isStandalonePwa(): boolean {
   );
 }
 
+const WEB_LAUNCH_SPLASH_OPT_IN_KEY = "beacon_web_launch_splash";
+
 function shouldShowLaunchSplash(): boolean {
   if (typeof window === "undefined") return false;
-  // iPhone 主屏幕独立 PWA：每次冷启动都展示
+  // iPhone / 桌面独立安装态 PWA：每次冷启动展示开屏动画
   if (isStandalonePwa()) return true;
-  // 桌面端 / 移动网页端：每个标签页会话首次进入展示一次
+  // 普通浏览器标签页默认直出界面（缩短首屏 TTI 700–1500ms），仅在用户手动开启开关时展示一次
   try {
+    if (window.localStorage.getItem(WEB_LAUNCH_SPLASH_OPT_IN_KEY) !== "1") {
+      return false;
+    }
     if (window.sessionStorage.getItem(SPLASH_VIDEO_CONFIG.sessionKey) === "1") {
       return false;
     }
     window.sessionStorage.setItem(SPLASH_VIDEO_CONFIG.sessionKey, "1");
     return true;
   } catch {
-    return true;
+    return false;
   }
 }
 

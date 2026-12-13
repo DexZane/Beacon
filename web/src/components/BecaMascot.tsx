@@ -26,7 +26,26 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
   const [bubbleOpen, setBubbleOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [idleReady, setIdleReady] = useState(false);
   const lastAlertSigRef = useRef<string>("");
+
+  // 延后至浏览器空闲时再挂载吉祥物媒体，避免抢占首屏关键路径带宽与主线程
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      setIdleReady(true);
+      return;
+    }
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(() => setIdleReady(true), { timeout: 1200 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setIdleReady(true), 300);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -90,8 +109,11 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     else if (mood === "warning") chosen = (site.mascot_warning_url ?? "").trim() || fallback;
     else if (mood === "night") chosen = (site.mascot_night_url ?? "").trim() || fallback;
 
-    if (reducedMotion && /^\/branding\/beca-(normal|warning|offline|night)\.gif$/i.test(chosen)) {
-      chosen = chosen.replace(/\.gif$/i, "-static.png");
+    if (/^\/branding\/beca-(normal|warning|offline|night)\.gif$/i.test(chosen)) {
+      chosen = chosen.replace(/\.gif$/i, ".webp");
+    }
+    if (reducedMotion && /^\/branding\/beca-(normal|warning|offline|night)\.webp$/i.test(chosen)) {
+      chosen = chosen.replace(/\.webp$/i, "-static.webp");
     }
     return chosen;
   }, [mood, reducedMotion, site]);
@@ -100,7 +122,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     setImgError(false);
   }, [rawUrl]);
 
-  if (!site.mascot_enabled || !isSafeLogoUrl(rawUrl) || imgError) {
+  if (!idleReady || !site.mascot_enabled || !isSafeLogoUrl(rawUrl) || imgError) {
     return null;
   }
 
@@ -241,6 +263,8 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           <img
             src={rawUrl}
             alt={mascotName}
+            loading="lazy"
+            decoding="async"
             onError={() => setImgError(true)}
             className="h-full w-full object-contain drop-shadow-md"
           />

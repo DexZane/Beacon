@@ -611,10 +611,10 @@ export function BrandStyleCard({
                   onClick={() => {
                     setMascotEnabled(true);
                     setMascotName("Beca");
-                    setMascotNormalUrl("/branding/beca-normal.gif");
-                    setMascotWarningUrl("/branding/beca-warning.gif");
-                    setMascotOfflineUrl("/branding/beca-offline.gif");
-                    setMascotNightUrl("/branding/beca-night.gif");
+                    setMascotNormalUrl("/branding/beca-normal.webp");
+                    setMascotWarningUrl("/branding/beca-warning.webp");
+                    setMascotOfflineUrl("/branding/beca-offline.webp");
+                    setMascotNightUrl("/branding/beca-night.webp");
                   }}
                 >
                   Beca 默认套装

@@ -129,10 +129,12 @@ func (s *Server) handleServeBrandingAsset(w http.ResponseWriter, r *http.Request
 	}
 
 	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	// 1. 优先从 <dataDir>/branding/ 提供管理员上传资源
+	// 1. 优先从 <dataDir>/branding/ 提供管理员上传资源（强制 sandbox CSP 防止静态媒体路径脚本执行）
 	uploadedPath := filepath.Join(s.core.DataDir(), "branding", name)
 	if info, err := os.Stat(uploadedPath); err == nil && !info.IsDir() {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		http.ServeFile(w, r, uploadedPath)
 		return
 	}

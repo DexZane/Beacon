@@ -48,7 +48,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	if site.BgBlur != 2 || site.BgOverlayOpacity != 25 {
 		t.Fatalf("unexpected default bg blur/opacity: blur=%d opacity=%d", site.BgBlur, site.BgOverlayOpacity)
 	}
-	if !site.MascotEnabled || site.MascotName != "Beca" || site.MascotNormalURL != "/branding/beca-normal.gif" {
+	if !site.MascotEnabled || site.MascotName != "Beca" || site.MascotNormalURL != "/branding/beca-normal.webp" {
 		t.Fatalf("unexpected default mascot settings: %+v", site)
 	}
 

@@ -36,10 +36,10 @@ Beacon 是一个轻量级服务器监控与多点拨测平台，**项目灵感�
 <div align="center">
   <table>
     <tr>
-      <td align="center"><img src="./web/public/branding/beca-normal.gif" alt="Beca 常规巡检" width="128" /><br /><sub><b>常规巡检 (Normal)</b><br />全网节点在线运行</sub></td>
-      <td align="center"><img src="./web/public/branding/beca-warning.gif" alt="Beca 状态关注" width="128" /><br /><sub><b>状态关注 (Warning)</b><br />存在告警或心跳波动</sub></td>
-      <td align="center"><img src="./web/public/branding/beca-offline.gif" alt="Beca 节点离线" width="128" /><br /><sub><b>节点离线 (Offline)</b><br />检测到节点离线</sub></td>
-      <td align="center"><img src="./web/public/branding/beca-night.gif" alt="Beca 夜间值守" width="128" /><br /><sub><b>夜间值守 (Night)</b><br />暗色模式平稳运行</sub></td>
+      <td align="center"><img src="./web/public/branding/beca-normal.webp" alt="Beca 常规巡检" width="128" /><br /><sub><b>常规巡检 (Normal)</b><br />全网节点在线运行</sub></td>
+      <td align="center"><img src="./web/public/branding/beca-warning.webp" alt="Beca 状态关注" width="128" /><br /><sub><b>状态关注 (Warning)</b><br />存在告警或心跳波动</sub></td>
+      <td align="center"><img src="./web/public/branding/beca-offline.webp" alt="Beca 节点离线" width="128" /><br /><sub><b>节点离线 (Offline)</b><br />检测到节点离线</sub></td>
+      <td align="center"><img src="./web/public/branding/beca-night.webp" alt="Beca 夜间值守" width="128" /><br /><sub><b>夜间值守 (Night)</b><br />暗色模式平稳运行</sub></td>
     </tr>
   </table>
 </div>

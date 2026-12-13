@@ -1072,10 +1072,25 @@ func defaultSiteSettings() protocol.SiteSettings {
 		BgOverlayOpacity:    25,
 		MascotEnabled:       true,
 		MascotName:          "Beca",
-		MascotNormalURL:     "/branding/beca-normal.gif",
-		MascotWarningURL:    "/branding/beca-warning.gif",
-		MascotOfflineURL:    "/branding/beca-offline.gif",
-		MascotNightURL:      "/branding/beca-night.gif",
+		MascotNormalURL:     "/branding/beca-normal.webp",
+		MascotWarningURL:    "/branding/beca-warning.webp",
+		MascotOfflineURL:    "/branding/beca-offline.webp",
+		MascotNightURL:      "/branding/beca-night.webp",
+	}
+}
+
+func migrateLegacyBecaMascotURL(u string) string {
+	switch u {
+	case "/branding/beca-normal.gif":
+		return "/branding/beca-normal.webp"
+	case "/branding/beca-warning.gif":
+		return "/branding/beca-warning.webp"
+	case "/branding/beca-offline.gif":
+		return "/branding/beca-offline.webp"
+	case "/branding/beca-night.gif":
+		return "/branding/beca-night.webp"
+	default:
+		return u
 	}
 }
 
@@ -1103,12 +1118,16 @@ func applyPersonalizationDefaults(cfg *protocol.SiteSettings) {
 		if !cfg.MascotEnabled && cfg.MascotName == "" && cfg.MascotNormalURL == "" {
 			cfg.MascotEnabled = true
 			cfg.MascotName = "Beca"
-			cfg.MascotNormalURL = "/branding/beca-normal.gif"
-			cfg.MascotWarningURL = "/branding/beca-warning.gif"
-			cfg.MascotOfflineURL = "/branding/beca-offline.gif"
-			cfg.MascotNightURL = "/branding/beca-night.gif"
+			cfg.MascotNormalURL = "/branding/beca-normal.webp"
+			cfg.MascotWarningURL = "/branding/beca-warning.webp"
+			cfg.MascotOfflineURL = "/branding/beca-offline.webp"
+			cfg.MascotNightURL = "/branding/beca-night.webp"
 		}
 	}
+	cfg.MascotNormalURL = migrateLegacyBecaMascotURL(cfg.MascotNormalURL)
+	cfg.MascotWarningURL = migrateLegacyBecaMascotURL(cfg.MascotWarningURL)
+	cfg.MascotOfflineURL = migrateLegacyBecaMascotURL(cfg.MascotOfflineURL)
+	cfg.MascotNightURL = migrateLegacyBecaMascotURL(cfg.MascotNightURL)
 }
 
 func cloneSiteSettings(cfg protocol.SiteSettings) protocol.SiteSettings {

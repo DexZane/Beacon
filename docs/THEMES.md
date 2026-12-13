@@ -97,10 +97,10 @@ data/
       "bg_overlay_opacity": 35,
       "mascot_enabled": true,
       "mascot_name": "Beca",
-      "mascot_normal_url": "/branding/beca-normal.gif",
-      "mascot_warning_url": "/branding/beca-warning.gif",
-      "mascot_offline_url": "/branding/beca-offline.gif",
-      "mascot_night_url": "/branding/beca-night.gif",
+      "mascot_normal_url": "/branding/beca-normal.webp",
+      "mascot_warning_url": "/branding/beca-warning.webp",
+      "mascot_offline_url": "/branding/beca-offline.webp",
+      "mascot_night_url": "/branding/beca-night.webp",
       "mascot_greeting": ""
     },
     "version": "v2.0.0"

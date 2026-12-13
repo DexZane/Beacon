@@ -41,7 +41,30 @@ import type {
   WsStreamMessage,
 } from "../types/contract";
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+type StepUpHandler = (reason?: string) => Promise<boolean>;
+
+let registeredStepUpHandler: StepUpHandler | null = null;
+let inflightStepUpPromise: Promise<boolean> | null = null;
+
+export function registerStepUpHandler(handler: StepUpHandler | null): void {
+  registeredStepUpHandler = handler;
+}
+
+async function requestStepUpVerification(reason?: string): Promise<boolean> {
+  if (!registeredStepUpHandler) return false;
+  if (!inflightStepUpPromise) {
+    inflightStepUpPromise = registeredStepUpHandler(reason).finally(() => {
+      inflightStepUpPromise = null;
+    });
+  }
+  return inflightStepUpPromise;
+}
+
+async function apiFetch<T>(
+  path: string,
+  init?: RequestInit,
+  allowStepUpRetry = true,
+): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
     headers: {
@@ -59,11 +82,59 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     // non-json response
   }
 
+  if (
+    allowStepUpRetry &&
+    res.status === 403 &&
+    payload?.error?.code === "STEP_UP_REQUIRED" &&
+    path !== "/api/v1/auth/step-up"
+  ) {
+    const verified = await requestStepUpVerification(payload.error.message);
+    if (verified) {
+      return apiFetch<T>(path, init, false);
+    }
+  }
+
   if (!res.ok || !payload || !payload.ok) {
     const msg = payload?.error?.message || `请求失败 (${res.status})`;
     throw new Error(msg);
   }
   return payload.data as T;
+}
+
+export function fetchStepUpStatus(): Promise<{
+  required: boolean;
+  verified: boolean;
+  expires_at?: number;
+}> {
+  return apiFetch("/api/v1/auth/step-up");
+}
+
+export function verifyStepUp(
+  password: string,
+  totpCode?: string,
+): Promise<{ verified: boolean; expires_at: number }> {
+  return apiFetch(
+    "/api/v1/auth/step-up",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        password,
+        ...(totpCode ? { totp_code: totpCode } : {}),
+      }),
+    },
+    false,
+  );
+}
+
+export function createTerminalTicket(nodeId: string): Promise<{
+  ticket: string;
+  node_id: string;
+  expires_at: number;
+  expires_in_sec: number;
+}> {
+  return apiFetch(`/api/v1/nodes/${encodeURIComponent(nodeId)}/terminal/ticket`, {
+    method: "POST",
+  });
 }
 
 export function fetchBootstrap(): Promise<BootstrapPayload> {
@@ -368,7 +439,10 @@ export function restoreSystemBackup(name: string): Promise<{
   });
 }
 
-export async function uploadRestoreSystemBackup(file: File): Promise<{
+export async function uploadRestoreSystemBackup(
+  file: File,
+  allowStepUpRetry = true,
+): Promise<{
   status: string;
   restored_from: string;
   safety_backup?: string;
@@ -390,6 +464,16 @@ export async function uploadRestoreSystemBackup(file: File): Promise<{
     payload = await res.json();
   } catch {
     // ignore
+  }
+  if (
+    allowStepUpRetry &&
+    res.status === 403 &&
+    payload?.error?.code === "STEP_UP_REQUIRED"
+  ) {
+    const verified = await requestStepUpVerification(payload.error.message);
+    if (verified) {
+      return uploadRestoreSystemBackup(file, false);
+    }
   }
   if (!res.ok || !payload || !payload.ok || !payload.data) {
     throw new Error(payload?.error?.message || `快照恢复失败 (${res.status})`);

@@ -59,6 +59,7 @@ func main() {
 	webDir := flag.String("web", "", "Optional external SPA directory override (defaults to embedded web/dist)")
 	trustedProxies := flag.String("trusted-proxies", "", "Comma-separated trusted reverse proxy CIDRs or IPs (e.g. 127.0.0.1/32,10.0.0.0/8)")
 	allowPrivateWebhooks := flag.Bool("allow-private-webhooks", false, "Allow outbound alert webhooks and event hooks to target private/loopback IPs")
+	allowDevCORS := flag.Bool("allow-dev-cors", false, "Allow cross-port localhost/127.0.0.1 Origin/WebSocket requests for local Vite dev server")
 	requireStepUp := flag.Bool("require-step-up", false, "Require Step-Up re-authentication (password/TOTP) before high-risk operations")
 	geoipMMDB := flag.String("geoip-mmdb", "", "Optional path to local MaxMind GeoLite2-City.mmdb (or env BEACON_GEOIP_MMDB)")
 	demoFlag := flag.Bool("demo", false, "Start in read-only Demo sandbox mode with simulated global fleet")
@@ -132,6 +133,9 @@ func main() {
 	defer srv.Close()
 	if isDemo {
 		srv.SetDemoMode(true)
+	}
+	if *allowDevCORS || strings.TrimSpace(os.Getenv("BEACON_ALLOW_DEV_CORS")) == "1" {
+		srv.SetAllowDevCORS(true)
 	}
 	if *requireStepUp || strings.TrimSpace(os.Getenv("BEACON_REQUIRE_STEP_UP")) == "1" {
 		srv.SetRequireStepUp(true)

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Download, History } from "lucide-react";
+import { Download, History, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,6 +57,7 @@ export function AuditLogPanel({
 }: AuditLogPanelProps) {
   const [auditActorFilter, setAuditActorFilter] = useState("");
   const [auditActionFilter, setAuditActionFilter] = useState<string>("__all__");
+  const [auditKeyword, setAuditKeyword] = useState("");
   const [auditFromDate, setAuditFromDate] = useState("");
   const [auditToDate, setAuditToDate] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
@@ -78,14 +79,15 @@ export function AuditLogPanel({
   );
 
   const displayedAudits = useMemo(() => {
-    if (!normalizedQuery) return audits;
+    const effective = (auditKeyword.trim() || normalizedQuery).toLowerCase();
+    if (!effective) return audits;
     return audits.filter(
       (a) =>
-        a.summary.toLowerCase().includes(normalizedQuery) ||
-        a.action.toLowerCase().includes(normalizedQuery) ||
-        a.actor.toLowerCase().includes(normalizedQuery),
+        a.summary.toLowerCase().includes(effective) ||
+        a.action.toLowerCase().includes(effective) ||
+        a.actor.toLowerCase().includes(effective),
     );
-  }, [audits, normalizedQuery]);
+  }, [audits, auditKeyword, normalizedQuery]);
 
   const handleQueryAudits = async (override?: AuditLogQuery) => {
     setAuditLoading(true);
@@ -145,7 +147,26 @@ export function AuditLogPanel({
       </CardHeader>
 
       <div className="space-y-2 border-b border-border bg-surface/60 px-4 py-3 text-xs">
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={auditKeyword}
+              onChange={(e) => setAuditKeyword(e.target.value)}
+              placeholder="搜索摘要、动作或操作者..."
+              className="h-8 bg-card pl-8 pr-7 text-xs shadow-none"
+            />
+            {auditKeyword && (
+              <button
+                type="button"
+                onClick={() => setAuditKeyword("")}
+                aria-label="清空关键词"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
           <Input
             value={auditActorFilter}
             onChange={(e) => setAuditActorFilter(e.target.value)}
@@ -192,6 +213,7 @@ export function AuditLogPanel({
               size="xs"
               variant="ghost"
               onClick={() => {
+                setAuditKeyword("");
                 setAuditActorFilter("");
                 setAuditActionFilter("__all__");
                 setAuditFromDate("");

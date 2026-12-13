@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowDownWideNarrow, Check, LayoutGrid, Link2, List, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, Grid3x3, LayoutGrid, Link2, List, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 export type PublicSortMode = "default" | "cpu" | "ram" | "traffic" | "conns" | "uptime";
-export type PublicDensityMode = "cards" | "compact";
+export type PublicDensityMode = "cards" | "compact-cards" | "table";
 
 interface PublicFilterBarProps {
   variant: "minimal" | "spatial";
@@ -199,8 +199,8 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             <button
               type="button"
               onClick={() => onDensityChange("cards")}
-              title="双栏卡片视图"
-              aria-label="双栏卡片视图"
+              title="舒适双列卡片视图"
+              aria-label="舒适双列卡片视图"
               aria-pressed={density === "cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "cards"
@@ -209,22 +209,37 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               }`}
             >
               <LayoutGrid className="size-3.5" />
-              <span className="hidden sm:inline">卡片</span>
+              <span className="hidden sm:inline">双列</span>
             </button>
             <button
               type="button"
-              onClick={() => onDensityChange("compact")}
-              title="高密度紧凑列表（适合 30+ 节点）"
-              aria-label="紧凑列表视图"
-              aria-pressed={density === "compact"}
+              onClick={() => onDensityChange("compact-cards")}
+              title="宽屏三列紧凑卡片视图"
+              aria-label="宽屏三列紧凑卡片视图"
+              aria-pressed={density === "compact-cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
-                density === "compact"
+                density === "compact-cards"
+                  ? "bg-card text-primary shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Grid3x3 className="size-3.5" />
+              <span className="hidden sm:inline">三列</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onDensityChange("table")}
+              title="可按分组折叠的高密度表格（适合 20–100+ 节点）"
+              aria-label="高密度分组表格视图"
+              aria-pressed={density === "table"}
+              className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
+                density === "table"
                   ? "bg-card text-primary shadow-2xs"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
               <List className="size-3.5" />
-              <span className="hidden sm:inline">列表</span>
+              <span className="hidden sm:inline">表格</span>
             </button>
           </div>
         )}

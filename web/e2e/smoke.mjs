@@ -98,9 +98,13 @@ for (const splashAsset of ["splash.mp4", "splash-poster.jpg"]) {
   }
 }
 
-const hasAlloFont = assetFiles.some((f) => /AlloVariable.*\.woff2$/i.test(f));
+const fontsDir = path.join(distDir, "fonts");
+const fontFiles = fs.existsSync(fontsDir) ? fs.readdirSync(fontsDir) : [];
+const hasAlloFont =
+  assetFiles.some((f) => /AlloVariable.*\.woff2$/i.test(f)) ||
+  fontFiles.some((f) => /AlloVariable.*\.woff2$/i.test(f) && fs.statSync(path.join(fontsDir, f)).size > 0);
 if (!hasAlloFont) {
-  fail("Compiled assets missing bundled AlloVariable.woff2 webfont");
+  fail("Compiled assets missing bundled AlloVariable*.woff2 webfont in dist/assets or dist/fonts");
 }
 
 const lazyChunks = assetFiles.filter((f) => f.endsWith(".js") && !f.startsWith("vendor-") && !f.startsWith("index-"));

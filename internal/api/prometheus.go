@@ -126,6 +126,24 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	b.WriteString("# TYPE beacon_alerts_firing_total gauge\n")
 	fmt.Fprintf(&b, "beacon_alerts_firing_total %d\n", firingCount)
 
+	agentsOnline, wsStreams := s.hub.Stats()
+	b.WriteString("# HELP beacon_server_agents_online Number of currently connected online agents\n")
+	b.WriteString("# TYPE beacon_server_agents_online gauge\n")
+	fmt.Fprintf(&b, "beacon_server_agents_online %d\n", agentsOnline)
+
+	b.WriteString("# HELP beacon_server_ws_streams Number of active browser WebSocket stream subscribers\n")
+	b.WriteString("# TYPE beacon_server_ws_streams gauge\n")
+	fmt.Fprintf(&b, "beacon_server_ws_streams %d\n", wsStreams)
+
+	b.WriteString("# HELP beacon_server_ts_buffer_len Pending time-series metric and probe points in memory buffer\n")
+	b.WriteString("# TYPE beacon_server_ts_buffer_len gauge\n")
+	fmt.Fprintf(&b, "beacon_server_ts_buffer_len %d\n", s.ts.BufferLen())
+
+	b.WriteString("# HELP beacon_server_db_bytes On-disk size of SQLite databases (including WAL/SHM)\n")
+	b.WriteString("# TYPE beacon_server_db_bytes gauge\n")
+	fmt.Fprintf(&b, "beacon_server_db_bytes{db=\"core\"} %d\n", s.core.DBSizeBytes())
+	fmt.Fprintf(&b, "beacon_server_db_bytes{db=\"ts\"} %d\n", s.ts.DBSizeBytes())
+
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(b.String()))

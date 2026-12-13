@@ -12,6 +12,9 @@ StateDirectory=beacon
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/beacon
 ExecStart=/usr/local/bin/beacon-server -addr 127.0.0.1:8080 -data /var/lib/beacon -trusted-proxies 127.0.0.1/32,::1/128
+# Low-memory VPS tuning (e.g. 256MB-512MB RAM): uncomment below or pass -low-memory -mem-limit 192MiB
+# Environment=GOMEMLIMIT=192MiB
+# Environment=BEACON_LOW_MEMORY=1
 Restart=always
 RestartSec=5
 LimitNOFILE=65535

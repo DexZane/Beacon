@@ -105,6 +105,7 @@ export function fetchStepUpStatus(): Promise<{
   required: boolean;
   verified: boolean;
   expires_at?: number;
+  passkey_enabled?: boolean;
 }> {
   return apiFetch("/api/v1/auth/step-up");
 }
@@ -121,6 +122,27 @@ export function verifyStepUp(
         password,
         ...(totpCode ? { totp_code: totpCode } : {}),
       }),
+    },
+    false,
+  );
+}
+
+export function beginStepUpPasskey(): Promise<Record<string, unknown>> {
+  return apiFetch("/api/v1/auth/step-up/passkey/begin", { method: "POST" }, false);
+}
+
+export function finishStepUpPasskey(payload: {
+  challenge: string;
+  credential_id: string;
+  client_data_json: string;
+  authenticator_data: string;
+  signature: string;
+}): Promise<{ verified: boolean; expires_at: number }> {
+  return apiFetch(
+    "/api/v1/auth/step-up/passkey/finish",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
     },
     false,
   );

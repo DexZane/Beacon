@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { formatShortTime } from "../utils/format";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export interface ChartSeries {
   id: string;
@@ -54,7 +55,15 @@ function normalizeTs(ts: number): number {
   return ts > 1_000_000_000_000 ? Math.floor(ts / 1000) : Math.floor(ts);
 }
 
-export function AreaChart({
+export function AreaChart(props: AreaChartProps) {
+  return (
+    <ErrorBoundary label="趋势图表" compact>
+      <AreaChartInner {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function AreaChartInner({
   series,
   height = 172,
   unit = "",
@@ -68,6 +77,7 @@ export function AreaChart({
   const plotRef = useRef<uPlot | null>(null);
   const [themeTick, setThemeTick] = useState(0);
   const [isTouchMode, setIsTouchMode] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(false);
   const [hoverData, setHoverData] = useState<{
     ts: number;
     left: number;
@@ -153,7 +163,7 @@ export function AreaChart({
       padding: [10, 12, 0, 4],
       legend: { show: false },
       cursor: {
-        drag: { x: false, y: false },
+        drag: { x: true, y: false, uni: 50 },
         ...(syncGroup ? { sync: { key: syncGroup.key } } : {}),
         points: {
           size: 7,
@@ -244,6 +254,23 @@ export function AreaChart({
               ctx.fillText(threshold.label, left + bw - 4, Math.max(top + 10, yPos - 4));
             }
             ctx.restore();
+          },
+        ],
+        setScale: [
+          (u, key) => {
+            if (key !== "x") return;
+            const xMin = u.scales.x.min;
+            const xMax = u.scales.x.max;
+            const fullMin = aligned.xs[0];
+            const fullMax = aligned.xs[aligned.xs.length - 1];
+            if (
+              typeof xMin === "number" &&
+              typeof xMax === "number" &&
+              typeof fullMin === "number" &&
+              typeof fullMax === "number"
+            ) {
+              setIsZoomed(xMin > fullMin + 1 || xMax < fullMax - 1);
+            }
           },
         ],
         setCursor: [
@@ -351,8 +378,35 @@ export function AreaChart({
             if (e.pointerType === "touch") setIsTouchMode(true);
             else if (e.pointerType === "mouse") setIsTouchMode(false);
           }}
+          onDoubleClick={() => {
+            if (plotRef.current && aligned.xs.length > 0) {
+              plotRef.current.setScale("x", {
+                min: aligned.xs[0],
+                max: aligned.xs[aligned.xs.length - 1],
+              });
+              setIsZoomed(false);
+            }
+          }}
           onMouseLeave={() => setHoverData(null)}
         />
+      )}
+
+      {isZoomed && (
+        <button
+          type="button"
+          onClick={() => {
+            if (plotRef.current && aligned.xs.length > 0) {
+              plotRef.current.setScale("x", {
+                min: aligned.xs[0],
+                max: aligned.xs[aligned.xs.length - 1],
+              });
+              setIsZoomed(false);
+            }
+          }}
+          className="absolute top-1.5 right-2 z-10 rounded-full border border-border bg-card/90 px-2 py-0.5 text-[11px] font-medium text-primary shadow-xs backdrop-blur-sm transition-colors hover:bg-surface"
+        >
+          重置缩放
+        </button>
       )}
 
       {/* Desktop floating tooltip */}

@@ -34,18 +34,80 @@ func (a *agentConn) sendJSON(v any) error {
 	return a.conn.WriteJSON(v)
 }
 
+const streamClientQueueCap = 4
+
 type StreamClient struct {
 	conn        *websocket.Conn
 	authed      bool
 	sessionHash string
-	mu          sync.Mutex
+	send        chan []byte
+	done        chan struct{}
+	closeOnce   sync.Once
+	writeMu     sync.Mutex
 }
 
-func (c *StreamClient) sendRaw(data []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(4 * time.Second))
-	return c.conn.WriteMessage(websocket.TextMessage, data)
+func (c *StreamClient) closeDone() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+	})
+}
+
+// enqueue delivers a payload asynchronously without blocking the hub scheduler loop.
+// When dropOldest is true (used for periodic snapshots), a stale queued frame is evicted to make room.
+func (c *StreamClient) enqueue(data []byte, dropOldest bool) bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	select {
+	case c.send <- data:
+		return true
+	default:
+	}
+	if dropOldest {
+		select {
+		case <-c.send:
+		default:
+		}
+		select {
+		case c.send <- data:
+			return true
+		case <-c.done:
+			return false
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (c *StreamClient) writePump(onClose func(*StreamClient)) {
+	defer func() {
+		if onClose != nil {
+			onClose(c)
+		}
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
+	}()
+	for {
+		select {
+		case <-c.done:
+			return
+		case data := <-c.send:
+			if c.conn == nil {
+				continue
+			}
+			c.writeMu.Lock()
+			_ = c.conn.SetWriteDeadline(time.Now().Add(4 * time.Second))
+			err := c.conn.WriteMessage(websocket.TextMessage, data)
+			c.writeMu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}
 }
 
 type hotNode struct {
@@ -919,22 +981,44 @@ func maskIPv4(ip string) string {
 
 // ---------- /ws/stream 前端实时订阅（区分公开访客与已认证管理员） ----------
 
+// Stats returns the current count of connected online agents and active browser WS streams.
+func (h *Hub) Stats() (agentsOnline int, wsStreams int) {
+	h.mu.RLock()
+	agentsOnline = len(h.agents)
+	wsStreams = len(h.streams)
+	h.mu.RUnlock()
+	return agentsOnline, wsStreams
+}
+
 func (h *Hub) RegisterStream(conn *websocket.Conn, authed bool, sessionHash ...string) *StreamClient {
 	var sh string
 	if len(sessionHash) > 0 {
 		sh = sessionHash[0]
 	}
-	sc := &StreamClient{conn: conn, authed: authed, sessionHash: sh}
+	sc := &StreamClient{
+		conn:        conn,
+		authed:      authed,
+		sessionHash: sh,
+		send:        make(chan []byte, streamClientQueueCap),
+		done:        make(chan struct{}),
+	}
 	h.mu.Lock()
 	h.streams[sc] = struct{}{}
 	h.mu.Unlock()
+	if conn != nil {
+		go sc.writePump(h.UnregisterStream)
+	}
 	return sc
 }
 
 func (h *Hub) UnregisterStream(sc *StreamClient) {
+	if sc == nil {
+		return
+	}
 	h.mu.Lock()
 	delete(h.streams, sc)
 	h.mu.Unlock()
+	sc.closeDone()
 }
 
 // DisconnectStreamBySession closes all /ws/stream connections associated with sessionHash.
@@ -952,7 +1036,10 @@ func (h *Hub) DisconnectStreamBySession(sessionHash string) {
 	}
 	h.mu.Unlock()
 	for _, c := range toClose {
-		_ = c.conn.Close()
+		c.closeDone()
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	}
 }
 
@@ -968,7 +1055,10 @@ func (h *Hub) DisconnectOtherStreams(keepSessionHash string) {
 	}
 	h.mu.Unlock()
 	for _, c := range toClose {
-		_ = c.conn.Close()
+		c.closeDone()
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	}
 }
 
@@ -989,7 +1079,8 @@ func (h *Hub) hasStreams(requireAuthed bool) bool {
 	return false
 }
 
-func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {
+func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool, dropOldest ...bool) {
+	drop := len(dropOldest) > 0 && dropOldest[0]
 	h.mu.RLock()
 	if len(h.streams) == 0 {
 		h.mu.RUnlock()
@@ -1005,9 +1096,11 @@ func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool) {
 	h.mu.RUnlock()
 
 	for _, c := range clients {
-		if err := c.sendRaw(payload); err != nil {
+		if !c.enqueue(payload, drop) {
 			h.UnregisterStream(c)
-			_ = c.conn.Close()
+			if c.conn != nil {
+				_ = c.conn.Close()
+			}
 		}
 	}
 }
@@ -1049,7 +1142,7 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 
 	if !site.MaskConnsOnPublic {
 		if raw, err := buildPayload(false); err == nil {
-			h.broadcastFiltered(raw, false)
+			h.broadcastFiltered(raw, false, true)
 		}
 		return
 	}
@@ -1073,9 +1166,11 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 		if len(payload) == 0 {
 			continue
 		}
-		if err := c.sendRaw(payload); err != nil {
+		if !c.enqueue(payload, true) {
 			h.UnregisterStream(c)
-			_ = c.conn.Close()
+			if c.conn != nil {
+				_ = c.conn.Close()
+			}
 		}
 	}
 }

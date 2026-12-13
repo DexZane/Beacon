@@ -61,8 +61,13 @@ type ProbeTaskNodeSeries struct {
 	Points      []protocol.ProbeSeriesPoint
 }
 
+type Options struct {
+	LowMemory bool
+}
+
 type Store struct {
 	db      *sql.DB
+	dbPath  string
 	writeMu sync.Mutex
 	mu      sync.Mutex
 	mBuf    []MetricRow
@@ -71,24 +76,37 @@ type Store struct {
 	wg      sync.WaitGroup
 }
 
-func sqliteDSN(dbPath string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-8000)", filepath.ToSlash(dbPath))
+func sqliteDSN(dbPath string, lowMemory bool) string {
+	cacheKB := -8000
+	if lowMemory {
+		cacheKB = -2000
+	}
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(%d)&_pragma=auto_vacuum(INCREMENTAL)", filepath.ToSlash(dbPath), cacheKB)
 }
 
 func Open(dbPath string) (*Store, error) {
+	return OpenWithOptions(dbPath, Options{})
+}
+
+func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
+	db, err := sql.Open("sqlite", sqliteDSN(dbPath, opts.LowMemory))
 	if err != nil {
 		return nil, err
 	}
 	// WAL 模式下允许多个并发读连接，写事务由 writeMu 串行化，避免读写互相阻塞。
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
+	maxConns := 4
+	if opts.LowMemory {
+		maxConns = 2
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 
 	s := &Store{
 		db:     db,
+		dbPath: dbPath,
 		stopCh: make(chan struct{}),
 	}
 	if err := s.migrate(); err != nil {
@@ -97,6 +115,30 @@ func Open(dbPath string) (*Store, error) {
 	}
 	s.startBackground()
 	return s, nil
+}
+
+// Ping checks database connectivity for readiness probes.
+func (s *Store) Ping() error {
+	return s.db.Ping()
+}
+
+// BufferLen returns the current total number of buffered metric and probe points awaiting flush.
+func (s *Store) BufferLen() int {
+	s.mu.Lock()
+	n := len(s.mBuf) + len(s.pBuf)
+	s.mu.Unlock()
+	return n
+}
+
+// DBSizeBytes returns the total on-disk size of ts.db plus its WAL/SHM sidecar files.
+func (s *Store) DBSizeBytes() int64 {
+	var total int64
+	for _, p := range []string{s.dbPath, s.dbPath + "-wal", s.dbPath + "-shm"} {
+		if st, err := os.Stat(p); err == nil {
+			total += st.Size()
+		}
+	}
+	return total
 }
 
 func (s *Store) migrate() error {
@@ -438,6 +480,7 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	if _, err := s.db.Exec(`DELETE FROM probe_points WHERE ts < ?`, now-int64(probeTTL.Seconds())); err != nil {
 		return err
 	}
+	_, _ = s.db.Exec(`PRAGMA incremental_vacuum(200)`)
 	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	_, _ = s.db.Exec(`PRAGMA optimize`)
 	return nil

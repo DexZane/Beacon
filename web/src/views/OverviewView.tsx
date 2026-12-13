@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
 import { AgentVersionBadge } from "../components/AgentVersionBadge";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { RegionFlag } from "../components/RegionFlag";
@@ -570,35 +571,37 @@ export function OverviewView({
       {/* Full-Width Expanded World Map (when user toggles expand) */}
       {nodes.length > 0 && mapExpanded && (
         <div ref={mapSectionRef}>
-          <Suspense
-            fallback={
-              <Card className="m3-outlined-card overflow-hidden py-0">
-                <CardContent className="p-4">
-                  <Skeleton className="h-[280px] w-full rounded-lg sm:h-[320px]" />
-                </CardContent>
-              </Card>
-            }
-          >
-            <WorldMapCard
-              nodes={nodes}
-              onSelectNode={onSelectNode}
-              highlightedNodeId={hoveredNodeId}
-              flyToNodeId={flyToNodeId}
-              onHoverClusterNodes={handleHoverClusterNodes}
-              headerAction={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setMapExpanded(false)}
-                  className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                >
-                  <Minimize2 className="size-3" />
-                  <span>收起至侧栏</span>
-                </Button>
+          <ErrorBoundary label="全球拓扑地图" compact>
+            <Suspense
+              fallback={
+                <Card className="m3-outlined-card overflow-hidden py-0">
+                  <CardContent className="p-4">
+                    <Skeleton className="h-[280px] w-full rounded-lg sm:h-[320px]" />
+                  </CardContent>
+                </Card>
               }
-            />
-          </Suspense>
+            >
+              <WorldMapCard
+                nodes={nodes}
+                onSelectNode={onSelectNode}
+                highlightedNodeId={hoveredNodeId}
+                flyToNodeId={flyToNodeId}
+                onHoverClusterNodes={handleHoverClusterNodes}
+                headerAction={
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setMapExpanded(false)}
+                    className="h-6 gap-1 rounded-full px-2 text-[11px]"
+                  >
+                    <Minimize2 className="size-3" />
+                    <span>收起至侧栏</span>
+                  </Button>
+                }
+              />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       )}
 
@@ -803,37 +806,39 @@ export function OverviewView({
         <div className={`space-y-5 ${mapExpanded ? "xl:col-span-4" : "xl:col-span-5"}`}>
           {nodes.length > 0 && !mapExpanded && (
             <div ref={mapSectionRef}>
-              <Suspense
-                fallback={
-                  <Card className="m3-outlined-card overflow-hidden py-0">
-                    <CardContent className="p-4">
-                      <Skeleton className="h-[220px] w-full rounded-lg" />
-                    </CardContent>
-                  </Card>
-                }
-              >
-                <WorldMapCard
-                  nodes={nodes}
-                  compact
-                  onSelectNode={onSelectNode}
-                  highlightedNodeId={hoveredNodeId}
-                  flyToNodeId={flyToNodeId}
-                  onHoverClusterNodes={handleHoverClusterNodes}
-                  headerAction={
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setMapExpanded(true)}
-                      className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                      title="展开全宽地图"
-                    >
-                      <Maximize2 className="size-3" />
-                      <span>全宽</span>
-                    </Button>
+              <ErrorBoundary label="全球拓扑地图" compact>
+                <Suspense
+                  fallback={
+                    <Card className="m3-outlined-card overflow-hidden py-0">
+                      <CardContent className="p-4">
+                        <Skeleton className="h-[220px] w-full rounded-lg" />
+                      </CardContent>
+                    </Card>
                   }
-                />
-              </Suspense>
+                >
+                  <WorldMapCard
+                    nodes={nodes}
+                    compact
+                    onSelectNode={onSelectNode}
+                    highlightedNodeId={hoveredNodeId}
+                    flyToNodeId={flyToNodeId}
+                    onHoverClusterNodes={handleHoverClusterNodes}
+                    headerAction={
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setMapExpanded(true)}
+                        className="h-6 gap-1 rounded-full px-2 text-[11px]"
+                        title="展开全宽地图"
+                      >
+                        <Maximize2 className="size-3" />
+                        <span>全宽</span>
+                      </Button>
+                    }
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
 

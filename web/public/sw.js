@@ -1,4 +1,4 @@
-const CACHE_NAME = "beacon-shell-v6";
+const CACHE_NAME = "beacon-shell-v7";
 const SHELL_ASSETS = [
   "/",
   "/favicon.svg",
@@ -12,6 +12,11 @@ const IMMUTABLE_STATIC_PATHS = new Set([
   "/icon-192.png",
   "/icon-512.png",
   "/apple-touch-icon.png",
+  "/branding/rainbow-bg.jpg",
+  "/branding/beca-normal.webp",
+  "/branding/beca-warning.webp",
+  "/branding/beca-offline.webp",
+  "/branding/beca-night.webp",
 ]);
 
 self.addEventListener("install", (event) => {
@@ -130,8 +135,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 带内容哈希的 Vite /assets/* 产物与静态图标采用 Cache-First，双端二次打开 0ms 秒读本地缓存
-  if (url.pathname.startsWith("/assets/") || IMMUTABLE_STATIC_PATHS.has(url.pathname)) {
+  // 带内容哈希的 Vite /assets/*、自托管字体 /fonts/* 与静态品牌图采用 Cache-First，双端二次打开 0ms 秒读本地缓存
+  if (
+    url.pathname.startsWith("/assets/") ||
+    url.pathname.startsWith("/fonts/") ||
+    IMMUTABLE_STATIC_PATHS.has(url.pathname)
+  ) {
     const cacheKey = url.pathname.startsWith("/assets/") ? req : url.pathname;
     event.respondWith(
       caches.match(cacheKey).then(

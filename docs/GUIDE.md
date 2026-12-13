@@ -94,8 +94,15 @@ BEACON_DEMO=1 ./beacon-server -addr :8080
 | `-web` | 空（内置 `web/dist`） | 可选外部前端静态目录覆盖，适合前端本地开发调试 |
 | `-trusted-proxies` | 空 | 逗号分隔的可信反向代理 CIDR 或 IP（如 `127.0.0.1/32,10.0.0.0/8`），配置后才信任 `X-Forwarded-For` / `X-Real-IP` |
 | `-allow-private-webhooks` | `false` | 允许告警 Webhook 与事件 Hook 请求内网/回环地址（默认开启 SSRF 防护禁止访问私网） |
+| `-require-step-up` | `false` | 高危操作要求二次验证（密码/TOTP 或 Passkey，等同环境变量 `BEACON_REQUIRE_STEP_UP=1`） |
+| `-low-memory` | `false` | 启用低内存 SQLite 缓存与连接池预设，适合 256MB–512MB VPS（等同环境变量 `BEACON_LOW_MEMORY=1`） |
+| `-mem-limit` | 空 | 设置 Go 运行时软内存上限，如 `192MiB`、`512MiB`（等同环境变量 `BEACON_MEM_LIMIT`） |
+| `-log-level` | `info` | 结构化日志级别：`debug` / `info` / `warn` / `error`（等同环境变量 `BEACON_LOG_LEVEL`） |
+| `-log-format` | `text` | 结构化日志输出格式：`text` 或 `json`（等同环境变量 `BEACON_LOG_FORMAT`） |
 | `-demo` | `false` | 启动只读演示沙盒模式（等同环境变量 `BEACON_DEMO=1`） |
 | `-version` | `false` | 打印构建版本信息并退出 |
+
+> 服务端同时内置免鉴权健康探针端点 `GET /healthz`（进程存活）与 `GET /readyz`（探活 `core.db` 与 `ts.db`），以及 `/metrics` 中的控制面自监控指标（`beacon_server_agents_online`、`beacon_server_ws_streams`、`beacon_server_ts_buffer_len`、`beacon_server_db_bytes`）。
 
 ### 3.2 在线热备份子命令
 

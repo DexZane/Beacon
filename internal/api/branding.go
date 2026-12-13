@@ -152,7 +152,7 @@ func (s *Server) handleServeBrandingAsset(w http.ResponseWriter, r *http.Request
 	if s.embeddedWeb != nil {
 		embPath := "branding/" + name
 		if stat, err := fs.Stat(s.embeddedWeb, embPath); err == nil && !stat.IsDir() {
-			serveEmbeddedFile(w, r, s.embeddedWeb, embPath)
+			s.serveEmbeddedFile(w, r, s.embeddedWeb, embPath)
 			return
 		}
 	}

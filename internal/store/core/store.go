@@ -33,8 +33,13 @@ type ChannelRecord struct {
 	Config protocol.ChannelConfig
 }
 
+type Options struct {
+	LowMemory bool
+}
+
 type Store struct {
 	db             *sql.DB
+	dbPath         string
 	dataDir        string
 	writeMu        sync.Mutex
 	secretKey      []byte
@@ -46,11 +51,19 @@ type Store struct {
 	wg             sync.WaitGroup
 }
 
-func sqliteDSN(dbPath string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-4000)", filepath.ToSlash(dbPath))
+func sqliteDSN(dbPath string, lowMemory bool) string {
+	cacheKB := -4000
+	if lowMemory {
+		cacheKB = -1500
+	}
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_pragma=cache_size(%d)", filepath.ToSlash(dbPath), cacheKB)
 }
 
 func Open(dbPath string) (*Store, error) {
+	return OpenWithOptions(dbPath, Options{})
+}
+
+func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, err
 	}
@@ -59,15 +72,20 @@ func Open(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load secret key: %w", err)
 	}
-	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
+	db, err := sql.Open("sqlite", sqliteDSN(dbPath, opts.LowMemory))
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
+	maxConns := 4
+	if opts.LowMemory {
+		maxConns = 2
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 
 	s := &Store{
 		db:        db,
+		dbPath:    dbPath,
 		dataDir:   filepath.Dir(dbPath),
 		secretKey: secretKey,
 		stopCh:    make(chan struct{}),
@@ -82,6 +100,22 @@ func Open(dbPath string) (*Store, error) {
 	}
 	s.startMaintenance()
 	return s, nil
+}
+
+// Ping checks database connectivity for readiness probes.
+func (s *Store) Ping() error {
+	return s.db.Ping()
+}
+
+// DBSizeBytes returns the total on-disk size of core.db plus its WAL/SHM sidecar files.
+func (s *Store) DBSizeBytes() int64 {
+	var total int64
+	for _, p := range []string{s.dbPath, s.dbPath + "-wal", s.dbPath + "-shm"} {
+		if st, err := os.Stat(p); err == nil {
+			total += st.Size()
+		}
+	}
+	return total
 }
 
 func (s *Store) startMaintenance() {

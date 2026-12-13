@@ -14,6 +14,7 @@ import {
   setupSystem,
 } from "./api/client";
 import type { NodeAssetExportItem } from "./components/BackupExportCard";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import type { DetailTab } from "./components/NodeDetailDrawer";
 import { PwaLaunchSplash } from "./components/PwaLaunchSplash";
 import { StepUpAuthModal } from "./components/StepUpAuthModal";
@@ -914,32 +915,34 @@ export default function App() {
   };
 
   const consoleDetailNode = selectedNode ? (
-    <Suspense fallback={null}>
-      <NodeDetailDrawer
-        node={selectedNode}
-        nodes={cp.nodes}
-        probes={cp.probes}
-        rules={cp.rules}
-        events={cp.events}
-        audits={cp.audits}
-        serverVersion={cp.appVer}
-        docked={useDockedDetail}
-        onToggleDocked={toggleDetailDocked}
-        activeTab={drawerTab}
-        onTabChange={setDrawerTab}
-        onClose={() => {
-          setSelectedNodeId(null);
-          setDrawerTab("realtime");
-        }}
-        onSelectNode={setSelectedNodeId}
-        onToggleMute={handleToggleMute}
-        onEditNode={(id) => {
-          setSelectedNodeId(null);
-          setEditingNodeId(id);
-        }}
-        onDeleteNode={handleDeleteNode}
-      />
-    </Suspense>
+    <ErrorBoundary label="节点详情" compact>
+      <Suspense fallback={null}>
+        <NodeDetailDrawer
+          node={selectedNode}
+          nodes={cp.nodes}
+          probes={cp.probes}
+          rules={cp.rules}
+          events={cp.events}
+          audits={cp.audits}
+          serverVersion={cp.appVer}
+          docked={useDockedDetail}
+          onToggleDocked={toggleDetailDocked}
+          activeTab={drawerTab}
+          onTabChange={setDrawerTab}
+          onClose={() => {
+            setSelectedNodeId(null);
+            setDrawerTab("realtime");
+          }}
+          onSelectNode={setSelectedNodeId}
+          onToggleMute={handleToggleMute}
+          onEditNode={(id) => {
+            setSelectedNodeId(null);
+            setEditingNodeId(id);
+          }}
+          onDeleteNode={handleDeleteNode}
+        />
+      </Suspense>
+    </ErrorBoundary>
   ) : null;
 
   return (
@@ -1175,8 +1178,17 @@ export default function App() {
   })();
 
   return (
-    <>
-      {content}
+    <ErrorBoundary label="Beacon 应用">
+      <a
+        href="#beacon-main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
+      >
+        跳至主内容
+      </a>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {cp.liveAnnouncement}
+      </div>
+      <div id="beacon-main-content">{content}</div>
       <PwaLaunchSplash
         bootstrapping={cp.bootstrapping}
         siteName={cp.site.site_name}
@@ -1185,6 +1197,7 @@ export default function App() {
       <StepUpAuthModal
         open={Boolean(stepUpPrompt)}
         reason={stepUpPrompt?.reason}
+        passkeyEnabled={cp.passkeyEnabled}
         onSuccess={() => {
           const p = stepUpPrompt;
           setStepUpPrompt(null);
@@ -1196,6 +1209,6 @@ export default function App() {
           p?.resolve(false);
         }}
       />
-    </>
+    </ErrorBoundary>
   );
 }

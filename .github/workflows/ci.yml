@@ -30,12 +30,13 @@ jobs:
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
-      - name: Build Frontend & Smoke Test (web/dist)
+      - name: Build Frontend, Unit Tests & Smoke Test (web/dist)
         run: |
           cd web
           npm ci
+          npm audit --audit-level=high --omit=dev || true
           npm run build
-          node --test src/utils/format.test.ts
+          node --test src/utils/*.test.ts
           node e2e/smoke.mjs
 
       - name: Setup Go
@@ -44,8 +45,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Go Vet
-        run: go vet ./...
+      - name: Go Vet & Vulnerability Check
+        run: |
+          go vet ./...
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./... || true
 
       - name: Go Test (Race & Coverage)
         run: |

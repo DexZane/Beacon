@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -214,6 +215,7 @@ func main() {
 		},
 	}
 
+	ringBuf := newTelemetryRingBuffer(150)
 	backoff := 2 * time.Second
 	for {
 		if ctx.Err() != nil {
@@ -221,7 +223,7 @@ func main() {
 			return
 		}
 		connectedAt := time.Now()
-		err := runSession(ctx, col, sessCfg)
+		err := runSession(ctx, col, sessCfg, ringBuf)
 		if errors.Is(err, errUpgradeRestart) {
 			if execPath != "" {
 				log.Printf("beacon-agent upgraded cleanly, restarting via %s", execPath)
@@ -240,16 +242,86 @@ func main() {
 		if time.Since(connectedAt) > 30*time.Second {
 			backoff = 2 * time.Second
 		}
+		wait := jitteredBackoff(backoff)
 		if err != nil {
-			log.Printf("agent disconnected: %v (reconnecting in %s)", err, backoff)
+			log.Printf("agent disconnected: %v (reconnecting in %s)", err, wait.Round(100*time.Millisecond))
 		}
-		select {
-		case <-ctx.Done():
+		// 断线等待期间按 2s 间隔采样写入进程内极轻量环形缓冲，重连后自动回补曲线空白
+		sampleDuringDisconnect(ctx, col, ringBuf, wait)
+		if ctx.Err() != nil {
 			return
-		case <-time.After(backoff):
 		}
 		if backoff < 30*time.Second {
 			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
+}
+
+// jitteredBackoff applies ±25% random jitter to prevent thundering-herd reconnect storms.
+func jitteredBackoff(base time.Duration) time.Duration {
+	if base <= 0 {
+		return time.Second
+	}
+	factor := 0.75 + rand.Float64()*0.5
+	return time.Duration(float64(base) * factor)
+}
+
+type telemetryRingBuffer struct {
+	mu    sync.Mutex
+	items []protocol.LiveSnapshot
+	max   int
+}
+
+func newTelemetryRingBuffer(max int) *telemetryRingBuffer {
+	if max <= 0 {
+		max = 150
+	}
+	return &telemetryRingBuffer{max: max}
+}
+
+func (b *telemetryRingBuffer) Push(snap protocol.LiveSnapshot) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.items) >= b.max {
+		b.items = b.items[1:]
+	}
+	b.items = append(b.items, snap)
+}
+
+func (b *telemetryRingBuffer) Drain() []protocol.LiveSnapshot {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.items) == 0 {
+		return nil
+	}
+	out := b.items
+	b.items = nil
+	return out
+}
+
+func sampleDuringDisconnect(ctx context.Context, col *collector.Collector, buf *telemetryRingBuffer, wait time.Duration) {
+	if buf == nil || wait <= 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		return
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	sampleTicker := time.NewTicker(2 * time.Second)
+	defer sampleTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-sampleTicker.C:
+			buf.Push(col.SnapshotContext(ctx))
 		}
 	}
 }
@@ -307,7 +379,11 @@ func toAgentWSURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig) error {
+func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig, ringBufs ...*telemetryRingBuffer) error {
+	var ringBuf *telemetryRingBuffer
+	if len(ringBufs) > 0 {
+		ringBuf = ringBufs[0]
+	}
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = 10 * time.Second
 	if cfg.ProxyFn != nil {
@@ -623,6 +699,32 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		err := conn.WriteJSON(rep)
 		writeMu.Unlock()
 		return err
+	}
+
+	// 若断线期间有缓存的历史摘要点，先按时间顺序批量回补，再上报最新实时快照
+	if ringBuf != nil {
+		if buffered := ringBuf.Drain(); len(buffered) > 0 {
+			cfgMu.RLock()
+			curVer := cfgVer
+			cfgMu.RUnlock()
+			for i, snap := range buffered {
+				rep := protocol.TelemetryReport{
+					Type:          "telemetry.report",
+					SyncedVersion: curVer,
+					Live:          snap,
+				}
+				writeMu.Lock()
+				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				err := conn.WriteJSON(rep)
+				writeMu.Unlock()
+				if err != nil {
+					for _, rem := range buffered[i:] {
+						ringBuf.Push(rem)
+					}
+					return err
+				}
+			}
+		}
 	}
 
 	// 连接建立后先上报一次初始快照，实现控制台秒级亮灯

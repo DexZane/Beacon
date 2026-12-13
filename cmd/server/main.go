@@ -5,10 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -63,6 +66,10 @@ func main() {
 	requireStepUp := flag.Bool("require-step-up", false, "Require Step-Up re-authentication (password/TOTP) before high-risk operations")
 	geoipMMDB := flag.String("geoip-mmdb", "", "Optional path to local MaxMind GeoLite2-City.mmdb (or env BEACON_GEOIP_MMDB)")
 	demoFlag := flag.Bool("demo", false, "Start in read-only Demo sandbox mode with simulated global fleet")
+	lowMemory := flag.Bool("low-memory", false, "Enable low-memory SQLite cache/connection preset (or env BEACON_LOW_MEMORY=1)")
+	memLimit := flag.String("mem-limit", "", "Optional soft Go memory limit e.g. 192MiB, 512MiB (or env BEACON_MEM_LIMIT)")
+	logLevel := flag.String("log-level", "info", "Log level: debug, info, warn, error (or env BEACON_LOG_LEVEL)")
+	logFormat := flag.String("log-format", "text", "Log format: text or json (or env BEACON_LOG_FORMAT)")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
 
@@ -70,11 +77,25 @@ func main() {
 		fmt.Println(version.String("beacon-server"))
 		return
 	}
+	configureLogger(*logLevel, *logFormat)
 	if *allowPrivateWebhooks {
 		netutil.SetAllowPrivateWebhooks(true)
 	}
+	limitSpec := strings.TrimSpace(*memLimit)
+	if limitSpec == "" {
+		limitSpec = strings.TrimSpace(os.Getenv("BEACON_MEM_LIMIT"))
+	}
+	if limitSpec != "" {
+		if bytesLimit, err := parseMemLimit(limitSpec); err != nil {
+			slog.Warn("invalid mem-limit ignored", "value", limitSpec, "err", err)
+		} else {
+			debug.SetMemoryLimit(bytesLimit)
+			slog.Info("configured Go soft memory limit", "limit", limitSpec, "bytes", bytesLimit)
+		}
+	}
 
 	isDemo := *demoFlag || strings.TrimSpace(os.Getenv("BEACON_DEMO")) == "1"
+	isLowMemory := *lowMemory || strings.TrimSpace(os.Getenv("BEACON_LOW_MEMORY")) == "1"
 	effectiveDataDir := *dataDir
 	if isDemo {
 		tmpDir, err := os.MkdirTemp("", "beacon-demo-*")
@@ -103,13 +124,13 @@ func main() {
 		}
 	}
 
-	coreStore, err := core.Open(filepath.Join(effectiveDataDir, "core.db"))
+	coreStore, err := core.OpenWithOptions(filepath.Join(effectiveDataDir, "core.db"), core.Options{LowMemory: isLowMemory})
 	if err != nil {
 		log.Fatalf("open core.db: %v", err)
 	}
 	defer coreStore.Close()
 
-	tsStore, err := ts.Open(filepath.Join(effectiveDataDir, "ts.db"))
+	tsStore, err := ts.OpenWithOptions(filepath.Join(effectiveDataDir, "ts.db"), ts.Options{LowMemory: isLowMemory})
 	if err != nil {
 		log.Fatalf("open ts.db: %v", err)
 	}
@@ -197,3 +218,75 @@ func main() {
 		}
 	}
 }
+
+func configureLogger(levelFlag, formatFlag string) {
+	lvlRaw := strings.TrimSpace(levelFlag)
+	if env := strings.TrimSpace(os.Getenv("BEACON_LOG_LEVEL")); env != "" && lvlRaw == "info" {
+		lvlRaw = env
+	}
+	var level slog.Level
+	switch strings.ToLower(lvlRaw) {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn", "warning":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	default:
+		level = slog.LevelInfo
+	}
+	fmtRaw := strings.TrimSpace(formatFlag)
+	if env := strings.TrimSpace(os.Getenv("BEACON_LOG_FORMAT")); env != "" && fmtRaw == "text" {
+		fmtRaw = env
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	var h slog.Handler
+	if strings.EqualFold(fmtRaw, "json") {
+		h = slog.NewJSONHandler(os.Stderr, opts)
+	} else {
+		h = slog.NewTextHandler(os.Stderr, opts)
+	}
+	slog.SetDefault(slog.New(h))
+}
+
+func parseMemLimit(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("empty memory limit")
+	}
+	upper := strings.ToUpper(s)
+	var mult int64 = 1
+	switch {
+	case strings.HasSuffix(upper, "GIB"):
+		mult = 1 << 30
+		s = s[:len(s)-3]
+	case strings.HasSuffix(upper, "GB") || strings.HasSuffix(upper, "G"):
+		mult = 1_000_000_000
+		if strings.HasSuffix(upper, "GB") {
+			s = s[:len(s)-2]
+		} else {
+			s = s[:len(s)-1]
+		}
+	case strings.HasSuffix(upper, "MIB"):
+		mult = 1 << 20
+		s = s[:len(s)-3]
+	case strings.HasSuffix(upper, "MB") || strings.HasSuffix(upper, "M"):
+		mult = 1_000_000
+		if strings.HasSuffix(upper, "MB") {
+			s = s[:len(s)-2]
+		} else {
+			s = s[:len(s)-1]
+		}
+	case strings.HasSuffix(upper, "KIB"):
+		mult = 1 << 10
+		s = s[:len(s)-3]
+	case strings.HasSuffix(upper, "B"):
+		s = s[:len(s)-1]
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("invalid memory limit %q", raw)
+	}
+	return n * mult, nil
+}
+

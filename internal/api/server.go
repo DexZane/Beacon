@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,6 +166,7 @@ type Server struct {
 	themes               *themes.Manager
 	webDir               string
 	embeddedWeb          fs.FS
+	etagCache            sync.Map
 	loginLimiter         *loginRateLimiter
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
@@ -308,9 +311,11 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		if s.isHTTPSRequest(r) {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		} else {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		}
 
 		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB，备份恢复 64 MiB）
@@ -522,6 +527,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
 	s.mux.HandleFunc("GET /api/v1/auth/step-up", s.requireAuth(s.handleGetStepUpStatus))
 	s.mux.HandleFunc("POST /api/v1/auth/step-up", s.requireAuth(s.handleStepUp))
+	s.mux.HandleFunc("POST /api/v1/auth/step-up/passkey/begin", s.requireAuth(s.handleStepUpPasskeyBegin))
+	s.mux.HandleFunc("POST /api/v1/auth/step-up/passkey/finish", s.requireAuth(s.handleStepUpPasskeyFinish))
 	s.mux.HandleFunc("GET /api/v1/auth/totp", s.requireAuth(s.handleGetTOTPStatus))
 	s.mux.HandleFunc("POST /api/v1/auth/totp/setup", s.requireAuth(s.handleBeginTOTPSetup))
 	s.mux.HandleFunc("POST /api/v1/auth/totp/confirm", s.requireAuth(s.handleConfirmTOTPSetup))
@@ -633,6 +640,10 @@ func (s *Server) registerRoutes() {
 
 	// Agent 一键安装脚本
 	s.mux.HandleFunc("GET /install.sh", s.handleServeInstallScript)
+
+	// 健康检查与就绪探针（无需认证，供 Docker/K8s/反向代理探活）
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
 
 	// Prometheus 指标导出与 SSE 实时事件流
 	s.mux.HandleFunc("GET /metrics", s.requireAuthOrReadScope(scopeMetricsRead, s.handlePrometheusMetrics))
@@ -2567,20 +2578,46 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 				_ = f.Close()
 				if statErr == nil && !stat.IsDir() {
 					setStaticCacheControl(w, rel)
-					serveEmbeddedFile(w, r, s.embeddedWeb, rel)
+					s.serveEmbeddedFile(w, r, s.embeddedWeb, rel)
 					return
 				}
 			}
 		}
 		if _, err := fs.Stat(s.embeddedWeb, "index.html"); err == nil {
 			setStaticCacheControl(w, "index.html")
-			serveEmbeddedFile(w, r, s.embeddedWeb, "index.html")
+			s.serveEmbeddedFile(w, r, s.embeddedWeb, "index.html")
 			return
 		}
 	}
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("Beacon Control Plane API running."))
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeOK(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"version": version.Version,
+	})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.core.Ping(); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, protocol.ErrInternal, "core.db not ready")
+		return
+	}
+	if err := s.ts.Ping(); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, protocol.ErrInternal, "ts.db not ready")
+		return
+	}
+	initOK, _ := s.core.IsInitialized()
+	writeOK(w, http.StatusOK, map[string]any{
+		"status":      "ready",
+		"initialized": initOK,
+		"version":     version.Version,
+	})
 }
 
 func setStaticCacheControl(w http.ResponseWriter, rel string) {
@@ -2594,7 +2631,57 @@ func setStaticCacheControl(w http.ResponseWriter, rel string) {
 	}
 }
 
-func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	norm := func(v string) string {
+		v = strings.TrimSpace(v)
+		v = strings.TrimPrefix(v, "W/")
+		return v
+	}
+	target := norm(etag)
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || norm(p) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) embeddedETag(fsys fs.FS, name string) (string, []byte, error) {
+	if cached, ok := s.etagCache.Load(name); ok {
+		return cached.(string), nil, nil
+	}
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256.Sum256(data)
+	etag := fmt.Sprintf(`W/"%s"`, hex.EncodeToString(sum[:8]))
+	s.etagCache.Store(name, etag)
+	return etag, data, nil
+}
+
+func (s *Server) serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
+	etag, preloaded, err := s.embeddedETag(fsys, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if ctype := mime.TypeByExtension(path.Ext(name)); ctype != "" {
+		w.Header().Set("Content-Type", ctype)
+	}
+	w.Header().Set("ETag", etag)
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if preloaded != nil {
+		http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(preloaded))
+		return
+	}
 	f, err := fsys.Open(name)
 	if err != nil {
 		http.NotFound(w, r)
@@ -2605,9 +2692,6 @@ func serveEmbeddedFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name 
 	if err != nil {
 		http.NotFound(w, r)
 		return
-	}
-	if ctype := mime.TypeByExtension(path.Ext(name)); ctype != "" {
-		w.Header().Set("Content-Type", ctype)
 	}
 	if rs, ok := f.(io.ReadSeeker); ok {
 		http.ServeContent(w, r, stat.Name(), stat.ModTime(), rs)

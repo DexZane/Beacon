@@ -1,8 +1,10 @@
 import {
   beginPasskeyLogin,
   beginPasskeyRegister,
+  beginStepUpPasskey,
   finishPasskeyLogin,
   finishPasskeyRegister,
+  finishStepUpPasskey,
 } from "../api/client";
 import type { PasskeyItem } from "../types/contract";
 
@@ -121,6 +123,46 @@ export async function loginWithPasskey(): Promise<{
   }
   const resp = cred.response as AuthenticatorAssertionResponse;
   return finishPasskeyLogin({
+    challenge,
+    credential_id: bufferToBase64url(cred.rawId),
+    client_data_json: bufferToBase64url(resp.clientDataJSON),
+    authenticator_data: bufferToBase64url(resp.authenticatorData),
+    signature: bufferToBase64url(resp.signature),
+  });
+}
+
+export async function verifyStepUpWithPasskey(): Promise<{
+  verified: boolean;
+  expires_at: number;
+}> {
+  if (!isWebAuthnSupported()) {
+    throw new Error("当前浏览器或非 HTTPS 环境不支持 WebAuthn / Passkey");
+  }
+  const opts = await beginStepUpPasskey();
+  const challenge = String(opts.challenge ?? "");
+  const allowCredentials = Array.isArray(opts.allowCredentials)
+    ? (opts.allowCredentials as Array<{ type: "public-key"; id: string }>).map((c) => ({
+        type: "public-key" as const,
+        id: base64urlToBuffer(c.id),
+      }))
+    : [];
+
+  const publicKey: PublicKeyCredentialRequestOptions = {
+    challenge: base64urlToBuffer(challenge),
+    rpId: String(opts.rpId ?? window.location.hostname),
+    allowCredentials,
+    userVerification: "required",
+    timeout: Number(opts.timeout ?? 60000),
+  };
+
+  const cred = (await navigator.credentials.get({
+    publicKey,
+  })) as PublicKeyCredential | null;
+  if (!cred) {
+    throw new Error("已取消 Passkey 验证");
+  }
+  const resp = cred.response as AuthenticatorAssertionResponse;
+  return finishStepUpPasskey({
     challenge,
     credential_id: bufferToBase64url(cred.rawId),
     client_data_json: bufferToBase64url(resp.clientDataJSON),

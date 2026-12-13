@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"beacon/internal/api"
+	"beacon/internal/collector"
 	"beacon/internal/demo"
 	"beacon/internal/hub"
 	"beacon/internal/netutil"
@@ -59,6 +60,7 @@ func main() {
 	trustedProxies := flag.String("trusted-proxies", "", "Comma-separated trusted reverse proxy CIDRs or IPs (e.g. 127.0.0.1/32,10.0.0.0/8)")
 	allowPrivateWebhooks := flag.Bool("allow-private-webhooks", false, "Allow outbound alert webhooks and event hooks to target private/loopback IPs")
 	requireStepUp := flag.Bool("require-step-up", false, "Require Step-Up re-authentication (password/TOTP) before high-risk operations")
+	geoipMMDB := flag.String("geoip-mmdb", "", "Optional path to local MaxMind GeoLite2-City.mmdb (or env BEACON_GEOIP_MMDB)")
 	demoFlag := flag.Bool("demo", false, "Start in read-only Demo sandbox mode with simulated global fleet")
 	showVersion := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
@@ -80,6 +82,24 @@ func main() {
 		}
 		defer os.RemoveAll(tmpDir)
 		effectiveDataDir = tmpDir
+	}
+
+	mmdbPath := strings.TrimSpace(*geoipMMDB)
+	if mmdbPath == "" {
+		mmdbPath = strings.TrimSpace(os.Getenv("BEACON_GEOIP_MMDB"))
+	}
+	if mmdbPath == "" && !isDemo {
+		defaultPath := filepath.Join(effectiveDataDir, "GeoLite2-City.mmdb")
+		if _, statErr := os.Stat(defaultPath); statErr == nil {
+			mmdbPath = defaultPath
+		}
+	}
+	if mmdbPath != "" {
+		if err := collector.ConfigureGeoIPMMDB(mmdbPath); err != nil {
+			log.Printf("warning: failed to load GeoIP MMDB %s: %v (falling back to IP.SB)", mmdbPath, err)
+		} else {
+			log.Printf("Loaded local MaxMind GeoIP MMDB: %s", mmdbPath)
+		}
 	}
 
 	coreStore, err := core.Open(filepath.Join(effectiveDataDir, "core.db"))

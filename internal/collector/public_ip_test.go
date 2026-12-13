@@ -114,9 +114,10 @@ func TestIsPublicIP(t *testing.T) {
 	}
 }
 
-func TestParseIPInfoPayload(t *testing.T) {
-	raw := []byte(`{"ip":"108.165.12.26","city":"Los Angeles","region":"California","country":"US","loc":"34.0522,-118.2437","org":"AS3257 GTT Communications Inc."}`)
-	got := parseIPInfoPayload(raw)
+func TestParseCloudflareMetaPayload(t *testing.T) {
+	// String lat/lon (as returned by speed.cloudflare.com/meta)
+	raw := []byte(`{"clientIp":"108.165.12.26","asn":3257,"asOrganization":"GTT Communications Inc.","country":"US","city":"Los Angeles","latitude":"34.0522","longitude":"-118.2437"}`)
+	got := parseCloudflareMetaPayload(raw)
 	if got.CountryCode != "US" {
 		t.Fatalf("CountryCode = %q, want US", got.CountryCode)
 	}
@@ -133,13 +134,36 @@ func TestParseIPInfoPayload(t *testing.T) {
 		t.Fatalf("coords = (%v, %v), want (34.0522, -118.2437)", got.Lat, got.Lon)
 	}
 
-	bogon := parseIPInfoPayload([]byte(`{"ip":"10.0.0.1","bogon":true}`))
-	if bogon.CountryCode != "" || bogon.HasCoords() {
-		t.Fatalf("expected empty GeoInfo for bogon, got %+v", bogon)
+	// Numeric lat/lon
+	rawNum := []byte(`{"country":"hk","city":"Hong Kong","latitude":22.3193,"longitude":114.1694,"asn":13335,"asOrganization":"Cloudflare, Inc."}`)
+	gotNum := parseCloudflareMetaPayload(rawNum)
+	if gotNum.CountryCode != "HK" || gotNum.City != "Hong Kong" || gotNum.ASN != "AS13335" {
+		t.Fatalf("unexpected numeric payload result: %+v", gotNum)
+	}
+	if !gotNum.HasCoords() || gotNum.Lat != 22.3193 || gotNum.Lon != 114.1694 {
+		t.Fatalf("numeric coords = (%v, %v)", gotNum.Lat, gotNum.Lon)
 	}
 }
 
-func TestGeoCooldownBreakerAndToken(t *testing.T) {
+func TestParseIPSBPayload(t *testing.T) {
+	raw := []byte(`{"country_code":"JP","city":"Tokyo","latitude":35.6895,"longitude":139.6917,"asn":24940,"asn_organization":"Hetzner Online GmbH","isp":"Hetzner"}`)
+	got := parseIPSBPayload(raw)
+	if got.CountryCode != "JP" || got.City != "Tokyo" || got.ASN != "AS24940" || got.ISP != "Hetzner" {
+		t.Fatalf("unexpected IP.SB result: %+v", got)
+	}
+	if !got.HasCoords() || got.Lat != 35.6895 || got.Lon != 139.6917 {
+		t.Fatalf("coords = (%v, %v), want (35.6895, 139.6917)", got.Lat, got.Lon)
+	}
+
+	// Fallback to asn_organization when isp is empty
+	rawFallback := []byte(`{"country_code":"SG","city":"Singapore","latitude":1.3521,"longitude":103.8198,"asn":132203,"asn_organization":"Tencent Building"}`)
+	gotFB := parseIPSBPayload(rawFallback)
+	if gotFB.ISP != "Tencent Building" {
+		t.Fatalf("ISP fallback = %q, want Tencent Building", gotFB.ISP)
+	}
+}
+
+func TestGeoCooldownBreaker(t *testing.T) {
 	b := &geoCooldownBreaker{}
 	now := time.Now()
 	if !b.allow(now) {

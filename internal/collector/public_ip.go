@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,13 +37,32 @@ func (g GeoInfo) HasCoords() bool {
 	return g.Lat >= -90 && g.Lat <= 90 && g.Lon >= -180 && g.Lon <= 180
 }
 
-// DetectGeoInfo queries a lightweight public IP metadata endpoint within timeout.
+// DetectGeoInfo resolves the current host's geolocation using Cloudflare's
+// speed.cloudflare.com/meta endpoint first, then falls back to IP.SB.
 // Returns an empty GeoInfo gracefully if offline, rate-limited, or timed out.
 func DetectGeoInfo(ctx context.Context, timeout time.Duration) GeoInfo {
-	return lookupGeoFromEndpoints(ctx, "", timeout)
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	client := &http.Client{Timeout: timeout}
+	if cfGeoBreaker.allow(time.Now()) {
+		if info := queryCloudflareMeta(ctx, client); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+			return info
+		}
+	}
+	if ipsbGeoBreaker.allow(time.Now()) {
+		if info := queryIPSB(ctx, client, ""); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+			return info
+		}
+	}
+	return GeoInfo{}
 }
 
 // LookupIPGeo resolves ASN, ISP, city, country code, and coordinates for a specific public IP address.
+// Order: local MaxMind GeoLite2-City (.mmdb) if configured, then IP.SB online API.
 // Returns an empty GeoInfo if the IP is private/invalid or lookups fail.
 func LookupIPGeo(ctx context.Context, ipStr string, timeout time.Duration) GeoInfo {
 	raw := strings.TrimSpace(ipStr)
@@ -56,7 +74,22 @@ func LookupIPGeo(ctx context.Context, ipStr string, timeout time.Duration) GeoIn
 	if !isPublicIP(ip, wantV4) {
 		return GeoInfo{}
 	}
-	return lookupGeoFromEndpoints(ctx, ip.String(), timeout)
+	if info := lookupIPFromMMDB(ip); info.HasCoords() || info.CountryCode != "" || info.City != "" {
+		return info
+	}
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	client := &http.Client{Timeout: timeout}
+	if ipsbGeoBreaker.allow(time.Now()) {
+		if info := queryIPSB(ctx, client, ip.String()); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+			return info
+		}
+	}
+	return GeoInfo{}
 }
 
 type geoCooldownBreaker struct {
@@ -85,52 +118,26 @@ func (b *geoCooldownBreaker) reset() {
 	b.mu.Unlock()
 }
 
-var ipinfoBreaker = &geoCooldownBreaker{}
+var (
+	cfGeoBreaker   = &geoCooldownBreaker{}
+	ipsbGeoBreaker = &geoCooldownBreaker{}
+)
 
-const ipinfoCooldownDuration = 15 * time.Minute
+const geoCooldownDuration = 15 * time.Minute
 
-func lookupGeoFromEndpoints(ctx context.Context, ip string, timeout time.Duration) GeoInfo {
-	if timeout <= 0 {
-		timeout = 4 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	client := &http.Client{Timeout: timeout}
-	if ipinfoBreaker.allow(time.Now()) {
-		if info := queryIPInfo(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
-			return info
-		}
-	}
-	if info := queryIPWhoIs(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
-		return info
-	}
-	if info := queryIPAPICo(ctx, client, ip); info.HasCoords() || info.ASN != "" || info.ISP != "" {
-		return info
-	}
-	return GeoInfo{}
-}
-
-func queryIPInfo(ctx context.Context, client *http.Client, ip string) GeoInfo {
-	endpoint := "https://ipinfo.io/json"
-	if ip != "" {
-		endpoint = "https://ipinfo.io/" + ip + "/json"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+func queryCloudflareMeta(ctx context.Context, client *http.Client) GeoInfo {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://speed.cloudflare.com/meta", nil)
 	if err != nil {
 		return GeoInfo{}
 	}
 	req.Header.Set("User-Agent", "beacon-agent")
-	if token := strings.TrimSpace(os.Getenv("IPINFO_TOKEN")); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return GeoInfo{}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
-		ipinfoBreaker.trip(time.Now(), ipinfoCooldownDuration)
+		cfGeoBreaker.trip(time.Now(), geoCooldownDuration)
 		return GeoInfo{}
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -140,51 +147,52 @@ func queryIPInfo(ctx context.Context, client *http.Client, ip string) GeoInfo {
 	if err != nil {
 		return GeoInfo{}
 	}
-	return parseIPInfoPayload(body)
+	return parseCloudflareMetaPayload(body)
 }
 
-func parseIPInfoPayload(body []byte) GeoInfo {
-	var payload struct {
-		Bogon   bool   `json:"bogon"`
-		Country string `json:"country"`
-		City    string `json:"city"`
-		Loc     string `json:"loc"`
-		Org     string `json:"org"`
+func parseFlexibleFloat(raw json.RawMessage) float64 {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 0
 	}
-	if err := json.Unmarshal(body, &payload); err != nil || payload.Bogon {
+	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
+		trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	}
+	v, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func parseCloudflareMetaPayload(body []byte) GeoInfo {
+	var payload struct {
+		Country        string          `json:"country"`
+		City           string          `json:"city"`
+		Latitude       json.RawMessage `json:"latitude"`
+		Longitude      json.RawMessage `json:"longitude"`
+		ASN            int             `json:"asn"`
+		ASOrganization string          `json:"asOrganization"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return GeoInfo{}
 	}
 	var res GeoInfo
 	res.CountryCode = strings.ToUpper(strings.TrimSpace(payload.Country))
 	res.City = truncateRunes(strings.TrimSpace(payload.City), 64)
-	if parts := strings.SplitN(strings.TrimSpace(payload.Loc), ",", 2); len(parts) == 2 {
-		lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-		lon, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if err1 == nil && err2 == nil {
-			res.Lat = lat
-			res.Lon = lon
-		}
+	res.Lat = parseFlexibleFloat(payload.Latitude)
+	res.Lon = parseFlexibleFloat(payload.Longitude)
+	if payload.ASN > 0 {
+		res.ASN = fmt.Sprintf("AS%d", payload.ASN)
 	}
-	if org := strings.TrimSpace(payload.Org); org != "" {
-		fields := strings.Fields(org)
-		if len(fields) > 0 && strings.HasPrefix(strings.ToUpper(fields[0]), "AS") && len(fields[0]) > 2 {
-			if _, err := strconv.Atoi(fields[0][2:]); err == nil {
-				res.ASN = strings.ToUpper(fields[0])
-				if len(fields) > 1 {
-					res.ISP = truncateRunes(strings.Join(fields[1:], " "), 64)
-				}
-				return res
-			}
-		}
-		res.ISP = truncateRunes(org, 64)
-	}
+	res.ISP = truncateRunes(strings.TrimSpace(payload.ASOrganization), 64)
 	return res
 }
 
-func queryIPWhoIs(ctx context.Context, client *http.Client, ip string) GeoInfo {
-	endpoint := "https://ipwho.is/"
+func queryIPSB(ctx context.Context, client *http.Client, ip string) GeoInfo {
+	endpoint := "https://api.ip.sb/geoip"
 	if ip != "" {
-		endpoint = "https://ipwho.is/" + ip
+		endpoint = "https://api.ip.sb/geoip/" + ip
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -196,6 +204,10 @@ func queryIPWhoIs(ctx context.Context, client *http.Client, ip string) GeoInfo {
 		return GeoInfo{}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+		ipsbGeoBreaker.trip(time.Now(), geoCooldownDuration)
+		return GeoInfo{}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return GeoInfo{}
 	}
@@ -203,84 +215,39 @@ func queryIPWhoIs(ctx context.Context, client *http.Client, ip string) GeoInfo {
 	if err != nil {
 		return GeoInfo{}
 	}
+	return parseIPSBPayload(body)
+}
+
+func parseIPSBPayload(body []byte) GeoInfo {
 	var payload struct {
-		Success     bool    `json:"success"`
-		CountryCode string  `json:"country_code"`
-		City        string  `json:"city"`
-		Latitude    float64 `json:"latitude"`
-		Longitude   float64 `json:"longitude"`
-		Connection  struct {
-			ASN int    `json:"asn"`
-			Org string `json:"org"`
-			ISP string `json:"isp"`
-		} `json:"connection"`
+		CountryCode     string  `json:"country_code"`
+		City            string  `json:"city"`
+		Latitude        float64 `json:"latitude"`
+		Longitude       float64 `json:"longitude"`
+		ASN             int     `json:"asn"`
+		ASNOrganization string  `json:"asn_organization"`
+		ISP             string  `json:"isp"`
+		Organization    string  `json:"organization"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil || !payload.Success {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return GeoInfo{}
 	}
 	var res GeoInfo
-	if payload.Connection.ASN > 0 {
-		res.ASN = fmt.Sprintf("AS%d", payload.Connection.ASN)
+	res.CountryCode = strings.ToUpper(strings.TrimSpace(payload.CountryCode))
+	res.City = truncateRunes(strings.TrimSpace(payload.City), 64)
+	res.Lat = payload.Latitude
+	res.Lon = payload.Longitude
+	if payload.ASN > 0 {
+		res.ASN = fmt.Sprintf("AS%d", payload.ASN)
 	}
-	isp := strings.TrimSpace(payload.Connection.ISP)
+	isp := strings.TrimSpace(payload.ISP)
 	if isp == "" {
-		isp = strings.TrimSpace(payload.Connection.Org)
+		isp = strings.TrimSpace(payload.ASNOrganization)
+	}
+	if isp == "" {
+		isp = strings.TrimSpace(payload.Organization)
 	}
 	res.ISP = truncateRunes(isp, 64)
-	res.CountryCode = strings.ToUpper(strings.TrimSpace(payload.CountryCode))
-	res.City = truncateRunes(strings.TrimSpace(payload.City), 64)
-	res.Lat = payload.Latitude
-	res.Lon = payload.Longitude
-	return res
-}
-
-func queryIPAPICo(ctx context.Context, client *http.Client, ip string) GeoInfo {
-	endpoint := "https://ipapi.co/json/"
-	if ip != "" {
-		endpoint = "https://ipapi.co/" + ip + "/json/"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return GeoInfo{}
-	}
-	req.Header.Set("User-Agent", "beacon-agent")
-	resp, err := client.Do(req)
-	if err != nil {
-		return GeoInfo{}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return GeoInfo{}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-	if err != nil {
-		return GeoInfo{}
-	}
-	var payload struct {
-		Error       bool    `json:"error"`
-		CountryCode string  `json:"country_code"`
-		City        string  `json:"city"`
-		Latitude    float64 `json:"latitude"`
-		Longitude   float64 `json:"longitude"`
-		ASN         string  `json:"asn"`
-		Org         string  `json:"org"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil || payload.Error {
-		return GeoInfo{}
-	}
-	var res GeoInfo
-	asn := strings.TrimSpace(payload.ASN)
-	if asn != "" {
-		if !strings.HasPrefix(strings.ToUpper(asn), "AS") {
-			asn = "AS" + asn
-		}
-		res.ASN = strings.ToUpper(asn)
-	}
-	res.ISP = truncateRunes(strings.TrimSpace(payload.Org), 64)
-	res.CountryCode = strings.ToUpper(strings.TrimSpace(payload.CountryCode))
-	res.City = truncateRunes(strings.TrimSpace(payload.City), 64)
-	res.Lat = payload.Latitude
-	res.Lon = payload.Longitude
 	return res
 }
 

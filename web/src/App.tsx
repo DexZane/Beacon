@@ -730,7 +730,7 @@ export default function App() {
   }
 
   const demoBanner = cp.demoMode ? (
-    <div className="sticky top-0 z-50 border-b border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-center text-xs font-medium text-amber-700 backdrop-blur dark:text-amber-300">
+    <div className="relative z-40 border-b border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-center text-xs font-medium text-amber-700 backdrop-blur dark:text-amber-300">
       只读演示沙盒模式（6 台全球模拟节点每 3 秒实时遥测 · 所有写操作与配置变更均已拦截）
     </div>
   ) : null;
@@ -947,9 +947,9 @@ export default function App() {
 
   return (
     <>
-      {demoBanner}
       <Suspense fallback={null}>
-      <ConsoleLayout
+        <ConsoleLayout
+          topBanner={demoBanner}
         site={cp.site}
         domain={domain}
         onDomainChange={setDomain}

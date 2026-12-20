@@ -54,17 +54,24 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         isMapHighlighted ? "bg-primary/8" : "hover:bg-surface/70"
       }`}
     >
-      <TableCell className="min-w-[168px] py-2.5 pl-4">
-        <div className="flex items-center gap-2">
+      <TableCell className="max-w-[210px] py-2.5 pl-4">
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`size-2 shrink-0 rounded-full ${sp.dot}`}
+            title={sp.label}
+            aria-label={sp.label}
+          />
           <RegionFlag region={n.region} size="sm" />
-          <span className="whitespace-nowrap font-medium text-foreground">
+          <span className="truncate font-medium text-foreground">
             {n.name}
           </span>
-          <AgentVersionBadge
-            agentVersion={n.agent_version}
-            serverVersion={serverVersion}
-            compact
-          />
+          <span className="hidden shrink-0 2xl:inline-flex">
+            <AgentVersionBadge
+              agentVersion={n.agent_version}
+              serverVersion={serverVersion}
+              compact
+            />
+          </span>
           <button
             type="button"
             title="在地图上定位"
@@ -73,47 +80,39 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               e.stopPropagation();
               onLocate(n.id);
             }}
-            className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
           >
-            <MapPin className="size-3.5" />
+            <MapPin className="size-3" />
           </button>
         </div>
-        <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
+        <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap pl-3.5 text-[11px] text-muted-foreground">
           <span>{n.region || "默认区"}</span>
           {n.group && <span>· {n.group}</span>}
+          <span className={`font-medium ${sp.tone}`}>· {sp.label}</span>
         </div>
       </TableCell>
 
-      <TableCell className="w-[84px] min-w-[84px] py-2.5">
-        <span
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium ${sp.tone}`}
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
-          {sp.label}
-        </span>
-      </TableCell>
-
-      <TableCell className="w-[96px] min-w-[96px] py-2.5 font-mono-num text-xs tabular-nums">
-        <div className="w-20 space-y-1">
+      <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
+        <div className="w-14 space-y-1">
           <div>{n.live.cpu.toFixed(1)}%</div>
           <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
         </div>
       </TableCell>
 
-      <TableCell className="w-[96px] min-w-[96px] py-2.5 font-mono-num text-xs tabular-nums">
-        <div className="w-20 space-y-1">
+      <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
+        <div className="w-14 space-y-1">
           <div>{ramPct.toFixed(1)}%</div>
           <Progress value={ramPct} variant="ram" className="h-1" />
         </div>
       </TableCell>
 
-      <TableCell className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
-        <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
-          <div className="flex items-center justify-between gap-1.5 text-foreground">
+      <TableCell className="w-[108px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
+        <div className="ml-auto flex w-[92px] flex-col gap-0.5 tabular-nums">
+          <div className="flex items-center justify-between gap-1 text-foreground">
             <ArrowDown className="size-3 shrink-0 text-metric-net-in" />
             <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
-          <div className="flex items-center justify-between gap-1.5 text-muted-foreground">
+          <div className="flex items-center justify-between gap-1 text-muted-foreground">
             <ArrowUp className="size-3 shrink-0 text-metric-net-out" />
             <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
           </div>
@@ -130,7 +129,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
                   title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
                 >
                   <span>
-                    TCP {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · UDP{" "}
+                    T {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · U{" "}
                     {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
                   </span>
                   {ctMax > 0 && ctPct >= 80 && (
@@ -147,20 +146,18 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         </div>
       </TableCell>
 
-      <TableCell className="w-[196px] min-w-[196px] py-2.5 pr-4 font-mono-num text-xs tabular-nums">
+      <TableCell className="w-[138px] py-2.5 pr-4 font-mono-num text-xs tabular-nums">
         {unlimited ? (
           <div className="whitespace-nowrap">
             <div className="text-foreground">{formatBytes(periodUsed)}</div>
-            <div className="text-muted-foreground">不限配额</div>
+            <div className="text-[11px] text-muted-foreground">不限配额</div>
           </div>
         ) : (
-          <div className="w-44 space-y-1 whitespace-nowrap">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate">
-                <span className="text-foreground">{formatBytes(n.quota_used)}</span>
-                <span className="text-muted-foreground">
-                  {" "}/ {formatBytes(n.traffic_limit)} ({trafficTypeLabel(n.traffic_limit_type)})
-                </span>
+          <div className="w-[122px] space-y-1 whitespace-nowrap">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <span className="truncate text-foreground" title={`${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${trafficTypeLabel(n.traffic_limit_type)})`}>
+                {formatBytes(n.quota_used)}
+                <span className="text-muted-foreground">/{formatBytes(n.traffic_limit)}</span>
               </span>
               <span className="shrink-0 text-muted-foreground">
                 {n.quota_pct.toFixed(0)}%

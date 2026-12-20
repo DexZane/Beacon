@@ -18,7 +18,10 @@ const COLLAPSE_KEY = "beacon.mascot.collapsed";
 export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMascotProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(COLLAPSE_KEY) === "1";
+      const saved = localStorage.getItem(COLLAPSE_KEY);
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+      return typeof window !== "undefined" ? window.innerWidth < 640 : false;
     } catch {
       return false;
     }
@@ -83,17 +86,11 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     return { online, offline, grace, firing, total: nodes.length, attentionNodes };
   }, [nodes, events]);
 
-  // Auto-open bubble once when a new offline node or firing alert appears
+  // Record alert signature without auto-opening a bubble that obscures node cards
   useEffect(() => {
-    if (collapsed) return;
     const sig = stats.attentionNodes.map((n) => `${n.id}:${n.status}`).join(",");
-    if (sig && sig !== lastAlertSigRef.current) {
-      lastAlertSigRef.current = sig;
-      setBubbleOpen(true);
-    } else if (!sig) {
-      lastAlertSigRef.current = "";
-    }
-  }, [collapsed, stats.attentionNodes]);
+    lastAlertSigRef.current = sig;
+  }, [stats.attentionNodes]);
 
   const mood: MascotMood = useMemo(() => {
     if (stats.offline > 0) return "offline";

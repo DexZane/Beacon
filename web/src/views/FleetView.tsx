@@ -575,7 +575,7 @@ export function FleetView({
             <Input
               value={fleetSearch}
               onChange={(e) => setFleetSearch(e.target.value)}
-              placeholder="筛选主机名、IP、地域或标签..."
+              placeholder="搜索名称、IP或标签"
               className="h-8 rounded-full bg-surface/60 pl-8 pr-7 text-xs"
             />
             {fleetSearch && (

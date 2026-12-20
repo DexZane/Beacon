@@ -89,8 +89,11 @@ export const FleetNodeRow = memo(function FleetNodeRow({
       <TableCell>
         <div className="group text-left">
           <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
-            <RegionFlag region={n.region} size="sm" />
-            <span>{n.name}</span>
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <RegionFlag region={n.region} size="sm" />
+              <span className="truncate">{n.name}</span>
+              <ExternalLink className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-primary" />
+            </span>
             <AgentVersionBadge
               agentVersion={n.agent_version}
               serverVersion={serverVersion}
@@ -111,7 +114,6 @@ export const FleetNodeRow = memo(function FleetNodeRow({
                 {gpu.count}×GPU · 显存 {gpu.vramPct}% · {gpu.maxTemp.toFixed(0)}°C
               </Badge>
             )}
-            <ExternalLink className="size-3 text-muted-foreground group-hover:text-primary" />
           </div>
           <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-xs text-muted-foreground">
             <OsIcon os={n.os} size="xs" />

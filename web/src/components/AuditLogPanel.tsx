@@ -129,10 +129,10 @@ export function AuditLogPanel({
 
   return (
     <Card className="apple-card gap-0 overflow-hidden border-0 py-0 lg:col-span-5">
-      <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5">
-        <div className="flex items-center gap-2">
-          <History className="size-4 text-primary" />
-          <CardTitle className="text-base font-bold">操作审计日志</CardTitle>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <History className="size-4 shrink-0 text-primary" />
+          <CardTitle className="truncate text-base font-bold">操作审计日志</CardTitle>
         </div>
         <Button
           type="button"
@@ -140,6 +140,7 @@ export function AuditLogPanel({
           variant="outline"
           onClick={handleExportCsv}
           title="按当前筛选条件导出 CSV"
+          className="shrink-0 whitespace-nowrap"
         >
           <Download className="size-3.5" />
           <span>导出 CSV</span>
@@ -187,27 +188,28 @@ export function AuditLogPanel({
             </SelectContent>
           </Select>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <Input
-            type="date"
-            value={auditFromDate}
-            onChange={(e) => setAuditFromDate(e.target.value)}
-            aria-label="开始日期"
-            className="h-8 bg-card font-mono-num text-xs shadow-none"
-          />
-          <Input
-            type="date"
-            value={auditToDate}
-            onChange={(e) => setAuditToDate(e.target.value)}
-            aria-label="结束日期"
-            className="h-8 bg-card font-mono-num text-xs shadow-none"
-          />
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono-num text-xs text-muted-foreground">
-            已加载 {displayedAudits.length} 条
-          </span>
-          <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              type="date"
+              value={auditFromDate}
+              onChange={(e) => setAuditFromDate(e.target.value)}
+              aria-label="开始日期"
+              className="h-8 w-36 bg-card font-mono-num text-xs shadow-none sm:w-40"
+            />
+            <span className="text-muted-foreground">至</span>
+            <Input
+              type="date"
+              value={auditToDate}
+              onChange={(e) => setAuditToDate(e.target.value)}
+              aria-label="结束日期"
+              className="h-8 w-36 bg-card font-mono-num text-xs shadow-none sm:w-40"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
+              已加载 {displayedAudits.length} 条
+            </span>
             <Button
               type="button"
               size="xs"

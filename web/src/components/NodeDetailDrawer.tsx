@@ -676,36 +676,44 @@ export function NodeDetailDrawer({
               className="flex min-h-0 flex-1 flex-col gap-0"
             >
               <div
-                className={`shrink-0 overflow-x-auto no-scrollbar border-b border-border px-4 sm:px-6 ${
-                  spatial ? "bg-white/[0.02]" : "bg-surface/60"
-                }`}
+                className={`relative shrink-0 overflow-x-auto no-scrollbar border-b border-border ${
+                  docked ? "px-4" : "px-2 sm:px-6"
+                } ${spatial ? "bg-white/[0.02]" : "bg-surface/60"}`}
               >
                 <TabsList
                   variant="line"
-                  className="h-auto w-max min-w-full justify-start gap-4 bg-transparent p-0 sm:gap-5"
+                  className={`h-auto w-full min-w-0 justify-between bg-transparent p-0 sm:w-max sm:min-w-full sm:justify-start ${
+                    docked ? "gap-3" : "gap-1 sm:gap-5"
+                  }`}
                 >
-                  <TabsTrigger value="realtime" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                    实时与账本
+                  <TabsTrigger value="realtime" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                    <span className={docked ? "inline" : "sm:hidden"}>实时</span>
+                    {!docked && <span className="hidden sm:inline">实时与账本</span>}
                   </TabsTrigger>
-                  <TabsTrigger value="history" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                    历史负载
+                  <TabsTrigger value="history" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                    <span className={docked ? "inline" : "sm:hidden"}>负载</span>
+                    {!docked && <span className="hidden sm:inline">历史负载</span>}
                   </TabsTrigger>
-                  <TabsTrigger value="probes" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                    延迟探测 ({matchedProbes.length})
+                  <TabsTrigger value="probes" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                    <span className={docked ? "inline" : "sm:hidden"}>{`探测(${matchedProbes.length})`}</span>
+                    {!docked && <span className="hidden sm:inline">{`延迟探测 (${matchedProbes.length})`}</span>}
                   </TabsTrigger>
                   {!readOnly && (
-                    <TabsTrigger value="diag" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                      诊断与运维
+                    <TabsTrigger value="diag" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                      <span className={docked ? "inline" : "sm:hidden"}>诊断</span>
+                      {!docked && <span className="hidden sm:inline">诊断与运维</span>}
                     </TabsTrigger>
                   )}
                   {!readOnly && (
-                    <TabsTrigger value="policies" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                      命中策略 ({matchedRules.length})
+                    <TabsTrigger value="policies" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                      <span className={docked ? "inline" : "sm:hidden"}>{`策略(${matchedRules.length})`}</span>
+                      {!docked && <span className="hidden sm:inline">{`命中策略 (${matchedRules.length})`}</span>}
                     </TabsTrigger>
                   )}
                   {!readOnly && (
-                    <TabsTrigger value="timeline" className="shrink-0 whitespace-nowrap py-3 text-sm">
-                      事件时间线 ({timeline.length})
+                    <TabsTrigger value="timeline" className={`shrink-0 whitespace-nowrap py-2.5 sm:py-3 ${docked ? "text-xs" : "px-1 text-[11px] sm:px-2 sm:text-sm"}`}>
+                      <span className={docked ? "inline" : "sm:hidden"}>{`事件(${timeline.length})`}</span>
+                      {!docked && <span className="hidden sm:inline">{`事件时间线 (${timeline.length})`}</span>}
                     </TabsTrigger>
                   )}
                 </TabsList>
@@ -717,7 +725,7 @@ export function NodeDetailDrawer({
                 }`}
               >
                 <TabsContent value="realtime" className="animate-beacon-enter mt-0 space-y-4">
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className={docked ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
                     <Card className="py-3.5 shadow-none">
                       <CardContent className="px-3.5">
                         <div className="flex items-center justify-between text-xs text-text-secondary">

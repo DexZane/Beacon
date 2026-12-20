@@ -25,14 +25,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
   createProbe,
   deleteProbe,
   fetchProbeMatrix,
@@ -285,13 +277,13 @@ export function ProbesView({
             onValueChange={(v) => {
               if (v) setProbeKindFilter(v as "all" | ProbeKind);
             }}
-            className="inline-flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5"
+            className="inline-flex w-full max-w-full items-center justify-between overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5 sm:w-auto sm:justify-start"
           >
             {(["all", "icmp", "tcp", "http", "tls", "dns", "ws"] as const).map((k) => (
               <ToggleGroupItem
                 key={k}
                 value={k}
-                className="h-7 shrink-0 whitespace-nowrap rounded-full px-3 font-mono-num text-xs uppercase text-muted-foreground hover:text-foreground data-[state=on]:bg-primary-container data-[state=on]:font-semibold data-[state=on]:text-on-primary-container"
+                className="h-7 shrink-0 whitespace-nowrap rounded-full px-2 font-mono-num text-[11px] uppercase text-muted-foreground hover:text-foreground data-[state=on]:bg-primary-container data-[state=on]:font-semibold data-[state=on]:text-on-primary-container sm:px-3 sm:text-xs"
               >
                 {k === "all" ? "全部" : k}
               </ToggleGroupItem>
@@ -337,8 +329,8 @@ export function ProbesView({
           </span>
         </CardHeader>
 
-        {/* Mobile Card List */}
-        <div className="max-h-[520px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
+        {/* Unified Compact Two-Row Task List (zero horizontal overflow in split view) */}
+        <div className="max-h-[560px] divide-y divide-border overflow-y-auto beacon-scroll">
           {filteredProbes.length === 0 && (
             <div className="py-10 text-center text-xs text-muted-foreground">
               未找到匹配的探测任务
@@ -361,24 +353,48 @@ export function ProbesView({
               <div
                 key={p.id}
                 onClick={() => setSelectedProbeId(p.id)}
-                className={`cursor-pointer space-y-2 p-3.5 text-xs ${isSelected ? "bg-primary/5" : ""}`}
+                className={`cursor-pointer space-y-2 px-4 py-3 text-xs transition-colors ${
+                  isSelected
+                    ? "border-l-2 border-l-primary bg-primary/6"
+                    : "border-l-2 border-l-transparent hover:bg-surface/65"
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      className={`size-1.5 shrink-0 rounded-full ${p.enabled ? "bg-success" : "bg-muted-foreground"}`}
-                    />
-                    <span className={`truncate text-sm font-semibold ${isSelected ? "text-primary" : ""}`}>
-                      {p.name}
-                    </span>
-                    <Badge
-                      variant="secondary"
-                      className={`shrink-0 rounded-sm font-mono-num text-[11px] uppercase ${probeKindBadgeClass(p.kind)}`}
-                    >
-                      {p.kind}
-                    </Badge>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`size-1.5 shrink-0 rounded-full ${p.enabled ? "bg-success" : "bg-muted-foreground"}`}
+                      />
+                      <span className={`truncate text-sm font-semibold ${isSelected ? "text-primary" : "text-foreground"}`}>
+                        {p.name}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pl-3">
+                      <Badge
+                        variant="secondary"
+                        className={`shrink-0 rounded-sm font-mono-num text-[11px] uppercase ${probeKindBadgeClass(p.kind)}`}
+                      >
+                        {p.kind}
+                      </Badge>
+                      {p.ip_family && p.ip_family !== "auto" && (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 rounded-sm font-mono-num text-[10px] uppercase text-muted-foreground"
+                        >
+                          {p.ip_family}
+                        </Badge>
+                      )}
+                      <Badge
+                        variant="secondary"
+                        className={`shrink-0 rounded-full font-mono-num text-[11px] ${
+                          allSynced ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
+                        }`}
+                      >
+                        {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
+                      </Badge>
+                    </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex shrink-0 items-center gap-1 pt-0.5" onClick={(e) => e.stopPropagation()}>
                     <Switch
                       checked={p.enabled}
                       onCheckedChange={async (checked) => {
@@ -414,173 +430,18 @@ export function ProbesView({
                     </Button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-muted-foreground">
-                  <span className="truncate">{p.target}</span>
-                  <span className="shrink-0">{p.interval_sec}s / {p.timeout_ms}ms</span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono-num">
+                    <span className="truncate text-foreground/85">{p.target}</span>
+                    <span className="shrink-0 text-[11px]">{p.interval_sec}s / {p.timeout_ms}ms</span>
+                  </div>
+                  <code className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px]">
                     {selectorText}
                   </code>
-                  <Badge
-                    variant="secondary"
-                    className={`rounded-full font-mono-num text-[11px] ${
-                      allSynced ? "bg-success/10 text-success" : "bg-warning/10 text-warning"
-                    }`}
-                  >
-                    {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
-                  </Badge>
                 </div>
               </div>
             );
           })}
-        </div>
-
-        {/* Desktop Table */}
-        <div className="hidden md:block">
-          <Table containerClassName="max-h-[540px] overflow-auto beacon-scroll">
-            <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
-              <TableRow className="bg-surface/80 hover:bg-surface/80">
-                <TableHead className="whitespace-nowrap pl-4 text-xs font-medium text-muted-foreground">任务名称</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">协议</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">探测目标地址</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">周期 / 超时</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">声明式选择器</TableHead>
-                <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">下发同步</TableHead>
-                <TableHead className="whitespace-nowrap pr-4 text-right text-xs font-medium text-muted-foreground">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="text-sm">
-              {filteredProbes.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
-                    未找到匹配的探测任务
-                  </TableCell>
-                </TableRow>
-              )}
-              {filteredProbes.map((p) => {
-                const stats = probeMatchStats.get(p.id) ?? { matchedCount: 0, syncedCount: 0 };
-                const { matchedCount, syncedCount } = stats;
-                const allSynced = matchedCount === 0 || syncedCount === matchedCount;
-                const isSelected = activeProbe?.id === p.id;
-                const selectorText =
-                  [
-                    p.selector.groups.length
-                      ? `分组: ${p.selector.groups.join(",")}`
-                      : "",
-                    p.selector.tags.length ? `标签: ${p.selector.tags.join(",")}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "全部节点";
-
-                return (
-                  <TableRow
-                    key={p.id}
-                    onClick={() => setSelectedProbeId(p.id)}
-                    className={`cursor-pointer ${
-                      isSelected ? "bg-primary/5" : "hover:bg-surface/70"
-                    }`}
-                  >
-                    <TableCell className="pl-4 font-semibold">
-                      <span
-                        className={`inline-flex items-center gap-2 ${
-                          isSelected ? "text-primary" : ""
-                        }`}
-                      >
-                        <span
-                          className={`size-1.5 rounded-full ${
-                            p.enabled ? "bg-success" : "bg-muted-foreground"
-                          }`}
-                        />
-                        {p.name}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <div className="inline-flex items-center gap-1">
-                        <Badge
-                          variant="secondary"
-                          className={`rounded-sm font-mono-num text-xs uppercase ${probeKindBadgeClass(p.kind)}`}
-                        >
-                          {p.kind}
-                        </Badge>
-                        {p.ip_family && p.ip_family !== "auto" && (
-                          <Badge
-                            variant="outline"
-                            className="rounded-sm font-mono-num text-[10px] uppercase text-muted-foreground"
-                          >
-                            {p.ip_family}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-mono-num text-xs">{p.target}</TableCell>
-                    <TableCell className="font-mono-num text-xs text-muted-foreground">
-                      {p.interval_sec}s / {p.timeout_ms}ms
-                    </TableCell>
-                    <TableCell>
-                      <code className="rounded border border-border bg-surface px-2 py-0.5 font-mono-num text-xs">
-                        {selectorText}
-                      </code>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="secondary"
-                        className={`rounded-full font-mono-num text-xs ${
-                          allSynced
-                            ? "bg-success/10 text-success"
-                            : "bg-warning/10 text-warning"
-                        }`}
-                      >
-                        {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell
-                      className="pr-4 text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        <Switch
-                          checked={p.enabled}
-                          onCheckedChange={async (checked) => {
-                            try {
-                              await toggleProbe(p.id, checked);
-                              onProbesChange((prev) =>
-                                prev.map((x) =>
-                                  x.id === p.id ? { ...x, enabled: checked } : x,
-                                ),
-                              );
-                            } catch (err) {
-                              toast.error(err instanceof Error ? err.message : "切换失败");
-                            }
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          title="编辑探测任务"
-                          onClick={() => setEditingProbe(p)}
-                          className="text-muted-foreground hover:text-primary"
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          title="删除探测任务"
-                          onClick={() => setDeletingProbe(p)}
-                          className="text-muted-foreground hover:text-error"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
         </div>
       </Card>
 

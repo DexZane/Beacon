@@ -61,6 +61,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { fetchBootstrap, fetchLatestRelease, upgradeServer } from "../api/client";
 import { useI18n } from "../i18n";
 import type { LatestReleaseInfo, SiteSettings } from "../types/contract";
@@ -101,6 +107,7 @@ interface ConsoleLayoutProps {
   onOpenCommandPalette?: () => void;
   onNavigateSurface: (next: SurfaceMode) => void;
   onLogout: () => void;
+  topBanner?: ReactNode;
   rightPanel?: ReactNode;
   children: ReactNode;
 }
@@ -109,26 +116,432 @@ interface NavItem {
   id: Domain;
   labelKey: string;
   shortLabelKey: string;
-  groupKey: "nav.group.observe" | "nav.group.respond" | "nav.group.config";
+  groupKey: "nav.group.monitor" | "nav.group.manage";
   icon: typeof LayoutDashboard;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "overview", labelKey: "nav.overview", shortLabelKey: "nav.overview.short", groupKey: "nav.group.observe", icon: LayoutDashboard },
-  { id: "fleet", labelKey: "nav.fleet", shortLabelKey: "nav.fleet.short", groupKey: "nav.group.observe", icon: Server },
-  { id: "probes", labelKey: "nav.probes", shortLabelKey: "nav.probes.short", groupKey: "nav.group.observe", icon: Activity },
-  { id: "alerting", labelKey: "nav.alerting", shortLabelKey: "nav.alerting.short", groupKey: "nav.group.respond", icon: BellRing },
-  { id: "enroll", labelKey: "nav.enroll", shortLabelKey: "nav.enroll.short", groupKey: "nav.group.config", icon: Terminal },
-  { id: "security", labelKey: "nav.security", shortLabelKey: "nav.security.short", groupKey: "nav.group.config", icon: KeyRound },
-  { id: "audit", labelKey: "nav.audit", shortLabelKey: "nav.audit.short", groupKey: "nav.group.config", icon: History },
-  { id: "system", labelKey: "nav.system", shortLabelKey: "nav.system.short", groupKey: "nav.group.config", icon: Settings2 },
+  { id: "overview", labelKey: "nav.overview", shortLabelKey: "nav.overview.short", groupKey: "nav.group.monitor", icon: LayoutDashboard },
+  { id: "fleet", labelKey: "nav.fleet", shortLabelKey: "nav.fleet.short", groupKey: "nav.group.monitor", icon: Server },
+  { id: "probes", labelKey: "nav.probes", shortLabelKey: "nav.probes.short", groupKey: "nav.group.monitor", icon: Activity },
+  { id: "alerting", labelKey: "nav.alerting", shortLabelKey: "nav.alerting.short", groupKey: "nav.group.monitor", icon: BellRing },
+  { id: "enroll", labelKey: "nav.enroll", shortLabelKey: "nav.enroll.short", groupKey: "nav.group.manage", icon: Terminal },
+  { id: "security", labelKey: "nav.security", shortLabelKey: "nav.security.short", groupKey: "nav.group.manage", icon: KeyRound },
+  { id: "audit", labelKey: "nav.audit", shortLabelKey: "nav.audit.short", groupKey: "nav.group.manage", icon: History },
+  { id: "system", labelKey: "nav.system", shortLabelKey: "nav.system.short", groupKey: "nav.group.manage", icon: Settings2 },
 ];
 
-const NAV_GROUPS: Array<"nav.group.observe" | "nav.group.respond" | "nav.group.config"> = [
-  "nav.group.observe",
-  "nav.group.respond",
-  "nav.group.config",
+const NAV_GROUPS: Array<"nav.group.monitor" | "nav.group.manage"> = [
+  "nav.group.monitor",
+  "nav.group.manage",
 ];
+
+function formatAppVersion(appVer: string): string {
+  if (!appVer) return "dev";
+  return appVer.startsWith("v") || appVer === "dev" ? appVer : `v${appVer}`;
+}
+
+interface SidebarContentProps {
+  compact: boolean;
+  pillLayoutId: string;
+  showCollapseToggle: boolean;
+  isApple: boolean;
+  siteName: string;
+  domain: Domain;
+  firingCount: number;
+  adminUsername: string;
+  appVer: string;
+  hasUpdate: boolean;
+  latestVersion?: string;
+  checkingUpdate: boolean;
+  autoCollapsedByDock?: boolean;
+  getNavBadge: (id: Domain) => number | null;
+  onDomainChange: (d: Domain) => void;
+  onToggleCollapse?: () => void;
+  onCheckUpdate: () => void;
+  onOpenPublic: () => void;
+  onLogout: () => void;
+  t: (key: string) => string;
+}
+
+function SidebarContent({
+  compact,
+  pillLayoutId,
+  showCollapseToggle,
+  isApple,
+  siteName,
+  domain,
+  firingCount,
+  adminUsername,
+  appVer,
+  hasUpdate,
+  latestVersion,
+  checkingUpdate,
+  autoCollapsedByDock = false,
+  getNavBadge,
+  onDomainChange,
+  onToggleCollapse,
+  onCheckUpdate,
+  onOpenPublic,
+  onLogout,
+  t,
+}: SidebarContentProps) {
+  const dividerClass = isApple
+    ? "border-white/40 dark:border-white/10"
+    : "border-border";
+  const versionLabel = formatAppVersion(appVer);
+  const updateTooltip = hasUpdate && latestVersion
+    ? `发现新版本 ${latestVersion}，点击更新`
+    : `${t("sidebar.checkUpdate")} (${versionLabel})`;
+
+  return (
+    <>
+      {/* Fixed h-14 header in both expanded & collapsed modes to prevent nav jump */}
+      <div
+        className={`flex h-14 shrink-0 items-center border-b ${dividerClass} ${
+          compact ? "justify-center px-2" : "justify-between px-3"
+        }`}
+      >
+        {!compact ? (
+          <button
+            type="button"
+            onClick={() => onDomainChange("overview")}
+            className="flex min-w-0 items-center gap-2.5 text-left"
+          >
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border">
+              <BeaconLogo className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-foreground">
+                {siteName || "Beacon"}
+              </div>
+            </div>
+          </button>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => onDomainChange("overview")}
+                aria-label={siteName || "Beacon"}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-card shadow-xs ring-1 ring-border transition-transform hover:scale-105"
+              >
+                <BeaconLogo className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">{siteName || "Beacon"}</TooltipContent>
+          </Tooltip>
+        )}
+
+        {!compact && showCollapseToggle && onToggleCollapse && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={onToggleCollapse}
+                aria-label={t("sidebar.collapse")}
+                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">{t("sidebar.collapse")}</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+
+      {/* Unified Navigation Groups (4 / 4 balanced) */}
+      <nav
+        className={`flex flex-1 flex-col overflow-y-auto py-3 ${
+          compact ? "items-center gap-2 px-2" : "gap-4 px-2.5"
+        }`}
+        aria-label={t("sidebar.navAria")}
+      >
+        {NAV_GROUPS.map((groupKey, groupIdx) => {
+          const items = NAV_ITEMS.filter((i) => i.groupKey === groupKey);
+          return (
+            <div
+              key={groupKey}
+              className={`flex flex-col ${compact ? "w-full items-center gap-1.5" : "gap-1"}`}
+            >
+              {!compact ? (
+                <div
+                  className={`px-2.5 pb-1 ${
+                    isApple
+                      ? "text-[11px] font-semibold text-muted-foreground/80"
+                      : "text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                  }`}
+                >
+                  {t(groupKey)}
+                </div>
+              ) : (
+                groupIdx > 0 && (
+                  <div className={`my-1 w-6 border-t ${dividerClass}`} aria-hidden="true" />
+                )
+              )}
+
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active = domain === item.id;
+                const badgeVal = getNavBadge(item.id);
+                const isFiringAlert = item.id === "alerting" && firingCount > 0;
+                const itemLabel = t(item.labelKey);
+
+                const buttonEl = (
+                  <button
+                    key={compact ? undefined : item.id}
+                    type="button"
+                    aria-label={itemLabel}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => onDomainChange(item.id)}
+                    className={`group relative flex items-center whitespace-nowrap text-sm transition-colors duration-150 ${
+                      compact
+                        ? "h-9 w-11 justify-center px-0"
+                        : "w-full justify-between px-3 py-2"
+                    } ${
+                      compact
+                        ? "rounded-full"
+                        : isApple
+                          ? "rounded-xl"
+                          : "rounded-full"
+                    } ${
+                      active
+                        ? isApple
+                          ? "font-semibold text-primary"
+                          : "font-semibold text-on-primary-container"
+                        : isApple
+                          ? "text-muted-foreground hover:bg-white/45 hover:text-foreground dark:hover:bg-white/10"
+                          : "text-muted-foreground hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-foreground"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId={pillLayoutId}
+                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                        className={`pointer-events-none absolute inset-0 ${
+                          compact
+                            ? isApple
+                              ? "rounded-full bg-white/90 shadow-sm ring-1 ring-black/5 dark:bg-white/15 dark:ring-white/10"
+                              : "rounded-full bg-primary-container"
+                            : isApple
+                              ? "rounded-xl bg-white/90 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/5 dark:bg-white/14 dark:ring-white/10"
+                              : "rounded-full bg-primary-container"
+                        }`}
+                      />
+                    )}
+                    <span className="relative z-10 flex min-w-0 items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active
+                            ? isApple
+                              ? "text-primary"
+                              : "text-on-primary-container"
+                            : "text-muted-foreground group-hover:text-foreground"
+                        }`}
+                      />
+                      {!compact && <span className="truncate">{itemLabel}</span>}
+                    </span>
+
+                    {compact && isFiringAlert && (
+                      <span
+                        className="absolute right-1.5 top-1.5 z-20 flex h-2 w-2 rounded-full bg-error ring-2 ring-background/80"
+                        aria-hidden="true"
+                      />
+                    )}
+
+                    {!compact && badgeVal !== null && (
+                      isFiringAlert ? (
+                        <Badge
+                          variant="destructive"
+                          className="relative z-10 h-5 shrink-0 rounded-full px-1.5 font-mono-num text-[11px] font-semibold"
+                        >
+                          {badgeVal > 99 ? "99+" : badgeVal}
+                        </Badge>
+                      ) : (
+                        <span
+                          className={`relative z-10 shrink-0 font-mono-num text-[11px] font-medium tabular-nums ${
+                            active
+                              ? isApple
+                                ? "text-primary/80"
+                                : "text-on-primary-container/80"
+                              : "text-muted-foreground/80"
+                          }`}
+                        >
+                          {badgeVal}
+                        </span>
+                      )
+                    )}
+                  </button>
+                );
+
+                if (!compact) return buttonEl;
+
+                return (
+                  <Tooltip key={item.id}>
+                    <TooltipTrigger asChild>{buttonEl}</TooltipTrigger>
+                    <TooltipContent side="right" className="flex items-center gap-1.5 font-medium">
+                      <span>{itemLabel}</span>
+                      {badgeVal !== null && (
+                        <span
+                          className={`font-mono-num text-[11px] ${
+                            isFiringAlert ? "font-semibold text-error" : "text-muted-foreground"
+                          }`}
+                        >
+                          {badgeVal > 99 ? "99+" : badgeVal}
+                        </span>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Footer: Public Status + Version/Update + (Expand on desktop rail) + Logout */}
+      <div
+        className={`flex shrink-0 flex-col border-t ${dividerClass} ${
+          compact ? "w-full items-center gap-1.5 py-2.5" : "gap-1.5 p-2.5"
+        }`}
+      >
+        {!compact ? (
+          <>
+            <button
+              type="button"
+              onClick={onOpenPublic}
+              className={`flex h-8 w-full items-center justify-between whitespace-nowrap px-2.5 text-xs font-medium text-foreground transition-colors ${
+                isApple
+                  ? "rounded-xl hover:bg-white/45 dark:hover:bg-white/10"
+                  : "rounded-full border border-border bg-card hover:bg-surface"
+              }`}
+            >
+              <span className="truncate">{t("sidebar.publicStatus")}</span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            </button>
+
+            <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs text-muted-foreground">
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {adminUsername || "admin"}
+                </div>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={onCheckUpdate}
+                      className="mt-0.5 inline-flex items-center gap-1.5 rounded-full font-mono-num text-[11px] text-text-muted transition-colors hover:text-foreground disabled:opacity-60"
+                    >
+                      <span>{versionLabel}</span>
+                      {checkingUpdate ? (
+                        <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                      ) : hasUpdate ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-1.5 py-0 text-[10px] font-semibold text-primary">
+                          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                          {t("sidebar.updateAvailable")}
+                        </span>
+                      ) : null}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="right">{updateTooltip}</TooltipContent>
+                </Tooltip>
+              </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={onLogout}
+                    aria-label={t("sidebar.logout")}
+                    className="h-7 w-7 shrink-0 text-muted-foreground hover:text-error"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right">{t("sidebar.logout")}</TooltipContent>
+              </Tooltip>
+            </div>
+          </>
+        ) : (
+          <>
+            {showCollapseToggle && onToggleCollapse && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={onToggleCollapse}
+                    aria-label={t("sidebar.expand")}
+                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right">
+                  {autoCollapsedByDock ? t("sidebar.autoCollapsedHint") : t("sidebar.expand")}
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={checkingUpdate}
+                  onClick={onCheckUpdate}
+                  aria-label={updateTooltip}
+                  className="relative h-8 w-8 text-muted-foreground hover:text-foreground"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                  {hasUpdate && (
+                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{updateTooltip}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onOpenPublic}
+                  aria-label={t("sidebar.publicStatus")}
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{t("sidebar.publicStatus")}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={onLogout}
+                  aria-label={t("sidebar.logout")}
+                  className="h-8 w-8 text-muted-foreground hover:text-error"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{t("sidebar.logout")}</TooltipContent>
+            </Tooltip>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
 
 export function ConsoleLayout({
   site,
@@ -154,6 +567,7 @@ export function ConsoleLayout({
   onOpenCommandPalette,
   onNavigateSurface,
   onLogout,
+  topBanner,
   rightPanel,
   children,
 }: ConsoleLayoutProps) {
@@ -166,7 +580,42 @@ export function ConsoleLayout({
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showWsOfflineBanner, setShowWsOfflineBanner] = useState(false);
+  const [isNarrowDesktop, setIsNarrowDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 1599px)").matches : false,
+  );
+  const [manualExpandDuringDock, setManualExpandDuringDock] = useState(false);
   const currentNav = NAV_ITEMS.find((n) => n.id === domain) ?? NAV_ITEMS[0];
+  const hasRightPanel = Boolean(rightPanel);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1599px)");
+    const onChange = (e: MediaQueryListEvent) => setIsNarrowDesktop(e.matches);
+    setIsNarrowDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!hasRightPanel) {
+      setManualExpandDuringDock(false);
+    }
+  }, [hasRightPanel]);
+
+  const autoCollapsedByDock = hasRightPanel && isNarrowDesktop && !sidebarCollapsed && !manualExpandDuringDock;
+  const effectiveDesktopCollapsed = sidebarCollapsed || autoCollapsedByDock;
+
+  const handleDesktopSidebarToggle = () => {
+    if (autoCollapsedByDock) {
+      setManualExpandDuringDock(true);
+      return;
+    }
+    if (hasRightPanel && isNarrowDesktop && manualExpandDuringDock) {
+      setManualExpandDuringDock(false);
+      return;
+    }
+    onToggleSidebar();
+  };
 
   useEffect(() => {
     if (wsConnected) {
@@ -230,11 +679,13 @@ export function ConsoleLayout({
   };
 
   const getNavBadge = (id: Domain): number | null => {
-    if (id === "overview" && nodeCount > 0) return nodeCount;
+    if (id === "fleet" && nodeCount > 0) return nodeCount;
     if (id === "probes" && probeCount > 0) return probeCount;
     if (id === "alerting" && firingCount > 0) return firingCount;
     return null;
   };
+
+  const hasUpdate = Boolean(latestRelease && isAgentOutdated(appVer, latestRelease.version));
 
   // Unified Console Layout (Material Design 3 or Apple visionOS Spatial Liquid Glass)
   const isApple = resolvedDesign === "apple";
@@ -244,366 +695,108 @@ export function ConsoleLayout({
       reducedMotion="user"
       transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
     >
+    <TooltipProvider delayDuration={120}>
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
       {/* Desktop Navigation Drawer (M3 Tonal Docked vs Apple Floating 24px Liquid Glass) */}
       <aside
+        aria-label={t("sidebar.aria.desktop")}
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
           isApple
-            ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100vh-2rem)] rounded-[24px] border border-white/75 dark:border-white/15"
+            ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100dvh-2rem)] rounded-[24px] border border-white/75 dark:border-white/15"
             : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
-        } ${sidebarCollapsed ? "w-16" : "w-60"}`}
+        } ${effectiveDesktopCollapsed ? "w-16" : "w-56"}`}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-3">
-          {!sidebarCollapsed ? (
-            <button
-              type="button"
-              onClick={() => onDomainChange("overview")}
-              className="flex min-w-0 items-center gap-2.5 text-left"
-            >
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border">
-                <BeaconLogo className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-foreground">
-                  {site.site_name || "Beacon"}
-                </div>
-              </div>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onDomainChange("overview")}
-              className="mx-auto flex h-7 w-7 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-border"
-              title={site.site_name || "Beacon 观测台"}
-            >
-              <BeaconLogo className="h-4 w-4" />
-            </button>
-          )}
-          {!sidebarCollapsed && (
-            <div className="flex items-center gap-0.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={checkingUpdate}
-                onClick={() => void handleCheckUpdate()}
-                className="relative h-7 w-7 text-muted-foreground hover:text-foreground"
-                title={latestRelease && isAgentOutdated(appVer, latestRelease.version) ? `发现新版本 ${latestRelease.version}，点击查看` : "检查更新"}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-                {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
-                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={onToggleSidebar}
-                className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                title="收起侧边栏"
-              >
-                <PanelLeftClose className="h-4 w-4" />
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {sidebarCollapsed && (
-          <div className="flex flex-col items-center gap-1 border-b border-border py-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleSidebar}
-              className="h-7 w-7 text-muted-foreground hover:text-foreground"
-              title="展开侧边栏"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled={checkingUpdate}
-              onClick={() => void handleCheckUpdate()}
-              className="relative h-7 w-7 text-muted-foreground hover:text-foreground"
-              title="检查更新"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-              {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
-                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
-              )}
-            </Button>
-          </div>
-        )}
-
-        <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3" aria-label="控制台导航">
-          {NAV_GROUPS.map((groupKey) => {
-            const items = NAV_ITEMS.filter((i) => i.groupKey === groupKey);
-            return (
-              <div key={groupKey} className="space-y-1">
-                {!sidebarCollapsed && (
-                  <div
-                    className={`px-2.5 pb-1 ${
-                      isApple
-                        ? "text-[11px] font-semibold text-muted-foreground/80"
-                        : "text-[11px] font-semibold uppercase tracking-wider text-text-muted"
-                    }`}
-                  >
-                    {t(groupKey)}
-                  </div>
-                )}
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  const active = domain === item.id;
-                  const badgeVal = getNavBadge(item.id);
-                  const itemLabel = t(item.labelKey);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      title={sidebarCollapsed ? itemLabel : undefined}
-                      onClick={() => onDomainChange(item.id)}
-                      className={`group relative flex w-full items-center justify-between whitespace-nowrap px-3 py-2 text-sm transition-colors duration-150 ${
-                        isApple ? "rounded-xl" : "rounded-full"
-                      } ${
-                        active
-                          ? isApple
-                            ? "font-semibold text-primary"
-                            : "font-semibold text-on-primary-container"
-                          : "text-muted-foreground hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-foreground"
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="beacon-desktop-nav-pill"
-                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                          className={`pointer-events-none absolute inset-0 ${
-                            isApple
-                              ? "rounded-xl bg-white/90 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.12)] ring-1 ring-black/5 dark:bg-white/14 dark:ring-white/10"
-                              : "rounded-full bg-primary-container"
-                          }`}
-                        />
-                      )}
-                      <span className="relative z-10 flex min-w-0 items-center gap-2.5">
-                        <Icon
-                          className={`h-4 w-4 shrink-0 ${
-                            active
-                              ? isApple
-                                ? "text-primary"
-                                : "text-on-primary-container"
-                              : "text-muted-foreground group-hover:text-foreground"
-                          }`}
-                        />
-                        {!sidebarCollapsed && (
-                          <span className="truncate">{itemLabel}</span>
-                        )}
-                      </span>
-                      {!sidebarCollapsed && badgeVal !== null && (
-                        <Badge
-                          variant={
-                            item.id === "alerting" && firingCount > 0
-                              ? "destructive"
-                              : "secondary"
-                          }
-                          className={`h-5 shrink-0 rounded-full px-2 font-mono-num text-xs font-medium ${
-                            active && !(item.id === "alerting" && firingCount > 0)
-                              ? "bg-card/80 text-on-primary-container"
-                              : ""
-                          }`}
-                        >
-                          {badgeVal}
-                        </Badge>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
-
-        {/* Sidebar Footer: Public Status Link + Admin & Version */}
-        <div className="space-y-2 border-t border-border p-2.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigateSurface("public")}
-            className={`w-full justify-between whitespace-nowrap rounded-full border-border bg-card text-xs text-foreground hover:bg-surface ${
-              sidebarCollapsed ? "px-0 justify-center" : "px-3"
-            }`}
-            title="查看公开状态页"
-          >
-            {!sidebarCollapsed && <span>查看公开状态页</span>}
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          </Button>
-
-          {!sidebarCollapsed ? (
-            <div className="flex items-center justify-between rounded-md px-2 py-1 text-xs text-muted-foreground">
-              <div className="min-w-0">
-                <div className="truncate font-medium text-foreground">
-                  {adminUsername || "admin"}
-                </div>
-                <div className="font-mono-num text-xs text-text-muted">
-                  {appVer
-                    ? appVer.startsWith("v") || appVer === "dev"
-                      ? appVer
-                      : `v${appVer}`
-                    : "dev"}
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={onLogout}
-                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-error"
-                title="退出登录"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onLogout}
-              className="mx-auto flex h-8 w-8 text-muted-foreground hover:text-error"
-              title="退出登录"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          )}
-        </div>
+        <SidebarContent
+          compact={effectiveDesktopCollapsed}
+          pillLayoutId="beacon-desktop-nav-pill"
+          showCollapseToggle
+          isApple={isApple}
+          siteName={site.site_name || "Beacon"}
+          domain={domain}
+          firingCount={firingCount}
+          adminUsername={adminUsername}
+          appVer={appVer}
+          hasUpdate={hasUpdate}
+          latestVersion={latestRelease?.version}
+          checkingUpdate={checkingUpdate}
+          autoCollapsedByDock={autoCollapsedByDock}
+          getNavBadge={getNavBadge}
+          onDomainChange={onDomainChange}
+          onToggleCollapse={handleDesktopSidebarToggle}
+          onCheckUpdate={() => void handleCheckUpdate()}
+          onOpenPublic={() => onNavigateSurface("public")}
+          onLogout={onLogout}
+          t={t}
+        />
       </aside>
 
       {/* Tablet Medium Breakpoint Navigation Rail (768px - 1023px) */}
       <aside
+        aria-label={t("sidebar.aria.tablet")}
         className={`hidden w-16 shrink-0 flex-col items-center md:flex lg:hidden ${
           isApple
             ? "apple-glass sticky top-3 my-3 ml-3 h-[calc(100dvh-1.5rem)] rounded-2xl border border-white/65 dark:border-white/15"
             : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
         }`}
       >
-        <div className="flex h-14 w-full items-center justify-center border-b border-border">
-          <button
-            type="button"
-            onClick={() => onDomainChange("overview")}
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-card shadow-xs ring-1 ring-border"
-            title={site.site_name || "Beacon 观测台"}
-          >
-            <BeaconLogo className="h-4 w-4" />
-          </button>
-        </div>
-
-        <nav
-          className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto px-2 py-3"
-          aria-label="平板端侧边导航"
-        >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = domain === item.id;
-            const showFiringDot = item.id === "alerting" && firingCount > 0;
-            const itemLabel = t(item.labelKey);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={itemLabel}
-                aria-label={itemLabel}
-                onClick={() => onDomainChange(item.id)}
-                className={`relative flex h-9 w-11 items-center justify-center rounded-full transition-colors ${
-                  active
-                    ? isApple
-                      ? "text-primary"
-                      : "text-on-primary-container"
-                    : "text-muted-foreground hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-foreground"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="beacon-rail-nav-pill"
-                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                    className={`pointer-events-none absolute inset-0 rounded-full ${
-                      isApple
-                        ? "bg-white/90 shadow-sm dark:bg-white/15"
-                        : "bg-primary-container"
-                    }`}
-                  />
-                )}
-                <Icon className="relative z-10 h-4 w-4" />
-                {showFiringDot && (
-                  <span className="absolute right-1.5 top-1 flex h-2 w-2 rounded-full bg-error" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="flex w-full flex-col items-center gap-1.5 border-t border-border py-2.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={checkingUpdate}
-            onClick={() => void handleCheckUpdate()}
-            className="relative h-8 w-8 text-muted-foreground hover:text-foreground"
-            title="检查更新"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-            {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
-              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-primary" />
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => onNavigateSurface("public")}
-            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            title="查看公开状态页"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onLogout}
-            className="h-8 w-8 text-muted-foreground hover:text-error"
-            title="退出登录"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </Button>
-        </div>
+        <SidebarContent
+          compact
+          pillLayoutId="beacon-rail-nav-pill"
+          showCollapseToggle={false}
+          isApple={isApple}
+          siteName={site.site_name || "Beacon"}
+          domain={domain}
+          firingCount={firingCount}
+          adminUsername={adminUsername}
+          appVer={appVer}
+          hasUpdate={hasUpdate}
+          latestVersion={latestRelease?.version}
+          checkingUpdate={checkingUpdate}
+          getNavBadge={getNavBadge}
+          onDomainChange={onDomainChange}
+          onCheckUpdate={() => void handleCheckUpdate()}
+          onOpenPublic={() => onNavigateSurface("public")}
+          onLogout={onLogout}
+          t={t}
+        />
       </aside>
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
+        {topBanner}
         {/* Top App Bar (M3 Solid Tonal Bar vs Apple Floating Liquid Glass Pill) */}
         <header
-          className={`sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 ${
+          className={`sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 ${
+            hasRightPanel ? "sm:px-4" : "sm:px-6"
+          } ${
             isApple
-              ? "apple-glass top-3 mx-3 mt-3 rounded-full border border-white/75 dark:border-white/15 sm:top-4 sm:mx-6 sm:mt-4"
+              ? `apple-glass top-3 mx-3 mt-3 rounded-full border border-white/75 dark:border-white/15 sm:top-4 sm:mt-4 ${
+                  hasRightPanel ? "sm:mx-4" : "sm:mx-6"
+                }`
               : "top-0 border-b border-border bg-[var(--md-sys-color-surface-container-low)]"
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border md:hidden">
               <BeaconLogo className="h-4 w-4" />
             </div>
             <Breadcrumb className="min-w-0">
               <BreadcrumbList className="flex-nowrap gap-1.5 text-sm">
-                <BreadcrumbItem className="hidden sm:inline-flex">
+                <BreadcrumbItem
+                  className={`hidden shrink-0 whitespace-nowrap ${
+                    hasRightPanel ? "2xl:inline-flex" : "xl:inline-flex"
+                  }`}
+                >
                   <span className="text-muted-foreground">{t("topbar.console")}</span>
                 </BreadcrumbItem>
-                <BreadcrumbSeparator className="hidden sm:list-item" />
+                <BreadcrumbSeparator
+                  className={`hidden shrink-0 ${
+                    hasRightPanel ? "2xl:list-item" : "xl:list-item"
+                  }`}
+                />
                 <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage className="truncate font-semibold text-foreground">
+                  <BreadcrumbPage className="whitespace-nowrap font-semibold text-foreground">
                     {t(currentNav.labelKey)}
                   </BreadcrumbPage>
                 </BreadcrumbItem>
@@ -611,18 +804,20 @@ export function ConsoleLayout({
             </Breadcrumb>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {onOpenCommandPalette && (
               <Button
                 type="button"
                 variant="outline"
                 size="icon"
                 onClick={onOpenCommandPalette}
-                className="h-9 w-9 rounded-full border-border bg-card sm:hidden"
-                title="搜索节点或命令"
+                className={`h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8 ${
+                  hasRightPanel ? "2xl:hidden" : "lg:hidden"
+                }`}
+                title="搜索节点或命令 (⌘K)"
                 aria-label="搜索节点或命令"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </Button>
             )}
 
@@ -631,7 +826,9 @@ export function ConsoleLayout({
                 type="button"
                 onClick={onOpenCommandPalette}
                 title="打开全局命令与快速跳转 (⌘K)"
-                className="hidden h-8 w-52 items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground sm:inline-flex md:w-64"
+                className={`hidden h-8 shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
+                  hasRightPanel ? "w-44 2xl:inline-flex" : "w-44 lg:inline-flex xl:w-60"
+                }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0" />
@@ -645,7 +842,7 @@ export function ConsoleLayout({
 
             {/* Single WS Status Pill */}
             <div
-              className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 text-xs sm:h-8 sm:px-3"
+              className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 text-xs sm:h-8 sm:px-2.5 lg:px-3"
               title={wsConnected ? "WebSocket 实时推送正常" : "实时通道重连中"}
             >
               <span
@@ -653,18 +850,25 @@ export function ConsoleLayout({
                   wsConnected ? "beacon-live-dot bg-success text-success" : "bg-error"
                 }`}
               />
-              <span className="hidden text-muted-foreground sm:inline">
+              <span
+                className={`hidden text-muted-foreground ${
+                  hasRightPanel ? "2xl:inline" : "lg:inline"
+                }`}
+              >
                 {wsConnected ? "实时连接" : "重连中"}
               </span>
             </div>
 
-            {/* One-Click Color Palette Switcher & Theme Studio */}
+            {/* One-Click Color Palette Switcher & Theme Studio (hidden on <sm; compact icon when docked) */}
             {onSelectColorPalette && (
-              <PaletteSwitcher
-                palette={colorPalette}
-                onSelectPalette={onSelectColorPalette}
-                onOpenThemeStudio={onOpenThemeStudio}
-              />
+              <div className="hidden shrink-0 sm:block">
+                <PaletteSwitcher
+                  palette={colorPalette}
+                  onSelectPalette={onSelectColorPalette}
+                  onOpenThemeStudio={onOpenThemeStudio}
+                  compact={hasRightPanel}
+                />
+              </div>
             )}
 
             {/* Consolidated Display & Preferences Menu */}
@@ -674,7 +878,7 @@ export function ConsoleLayout({
                   type="button"
                   variant="outline"
                   size="icon"
-                  className="h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
+                  className="h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8"
                   title="显示与偏好设置"
                   aria-label="显示与偏好设置"
                 >
@@ -727,11 +931,14 @@ export function ConsoleLayout({
               type="button"
               size="sm"
               onClick={() => onDomainChange("enroll")}
-              className="h-9 gap-1 whitespace-nowrap rounded-full bg-primary px-3 text-xs font-medium text-on-primary hover:bg-primary-hover sm:h-8 sm:px-3.5"
+              className={`h-9 shrink-0 gap-1 whitespace-nowrap rounded-full bg-primary p-0 text-xs font-medium text-on-primary hover:bg-primary-hover sm:h-8 ${
+                hasRightPanel ? "w-9 sm:w-8 2xl:w-auto 2xl:px-3.5" : "w-9 sm:w-auto sm:px-3.5"
+              }`}
               title="接入节点"
+              aria-label="接入节点"
             >
               <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span className="hidden sm:inline">接入节点</span>
+              <span className={`hidden ${hasRightPanel ? "2xl:inline" : "sm:inline"}`}>接入节点</span>
             </Button>
           </div>
         </header>
@@ -775,6 +982,7 @@ export function ConsoleLayout({
               <button
                 key={id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => onDomainChange(id)}
                 className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] transition-colors"
               >
@@ -821,7 +1029,7 @@ export function ConsoleLayout({
               }`}
             >
               <Menu className="h-4 w-4" />
-              {latestRelease && isAgentOutdated(appVer, latestRelease.version) && (
+              {hasUpdate && (
                 <span className="absolute right-2.5 top-1 h-2 w-2 rounded-full bg-primary" />
               )}
             </span>
@@ -832,7 +1040,7 @@ export function ConsoleLayout({
                   : "text-muted-foreground"
               }
             >
-              更多
+              {t("nav.more")}
             </span>
           </button>
         </nav>
@@ -850,12 +1058,7 @@ export function ConsoleLayout({
                     {site.site_name || "Beacon 观测台"}
                   </DrawerTitle>
                   <DrawerDescription className="font-mono-num text-xs">
-                    {adminUsername || "admin"} ·{" "}
-                    {appVer
-                      ? appVer.startsWith("v") || appVer === "dev"
-                        ? appVer
-                        : `v${appVer}`
-                      : "dev"}
+                    {adminUsername || "admin"} · {formatAppVersion(appVer)}
                   </DrawerDescription>
                 </div>
               </div>
@@ -876,6 +1079,7 @@ export function ConsoleLayout({
                           <button
                             key={item.id}
                             type="button"
+                            aria-current={active ? "page" : undefined}
                             onClick={() => {
                               onDomainChange(item.id);
                               setMobileNavOpen(false);
@@ -891,16 +1095,18 @@ export function ConsoleLayout({
                               <span className="truncate">{t(item.labelKey)}</span>
                             </span>
                             {badgeVal !== null && (
-                              <Badge
-                                variant={
-                                  item.id === "alerting" && firingCount > 0
-                                    ? "destructive"
-                                    : "secondary"
-                                }
-                                className="h-5 rounded-full px-1.5 font-mono-num text-[11px]"
-                              >
-                                {badgeVal}
-                              </Badge>
+                              item.id === "alerting" && firingCount > 0 ? (
+                                <Badge
+                                  variant="destructive"
+                                  className="h-5 rounded-full px-1.5 font-mono-num text-[11px]"
+                                >
+                                  {badgeVal > 99 ? "99+" : badgeVal}
+                                </Badge>
+                              ) : (
+                                <span className="font-mono-num text-[11px] font-medium text-muted-foreground">
+                                  {badgeVal}
+                                </span>
+                              )
                             )}
                           </button>
                         );
@@ -922,7 +1128,7 @@ export function ConsoleLayout({
                   className="h-9 gap-1.5 rounded-xl text-xs"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span>公开页</span>
+                  <span>{t("sidebar.publicStatus.short")}</span>
                 </Button>
                 <Button
                   type="button"
@@ -936,7 +1142,7 @@ export function ConsoleLayout({
                   className="relative h-9 gap-1.5 rounded-xl text-xs"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
-                  <span>检查更新</span>
+                  <span>{t("sidebar.checkUpdate.short")}</span>
                 </Button>
                 <Button
                   type="button"
@@ -949,7 +1155,7 @@ export function ConsoleLayout({
                   className="h-9 gap-1.5 rounded-xl border-error/30 text-xs text-error hover:bg-error/10"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span>退出</span>
+                  <span>{t("sidebar.logout.short")}</span>
                 </Button>
               </div>
             </div>
@@ -1083,6 +1289,7 @@ export function ConsoleLayout({
       </Dialog>
       </div>
     </div>
+    </TooltipProvider>
     </MotionConfig>
   );
 }

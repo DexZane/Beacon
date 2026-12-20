@@ -38,8 +38,8 @@ export function PaletteSwitcher({
           size={compact ? "icon" : "sm"}
           className={
             compact
-              ? "h-9 w-9 rounded-full border-border bg-card sm:h-8 sm:w-8"
-              : "h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs"
+              ? "h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8"
+              : "h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs"
           }
           title={`配色方案：${current.name}（点击切换或打开主题工作台）`}
           aria-label={`切换配色方案，当前为${current.name}`}
@@ -47,15 +47,15 @@ export function PaletteSwitcher({
           <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
           {!compact && (
             <>
-              <span className="hidden md:inline">{current.shortName}</span>
+              <span className="hidden xl:inline">{current.shortName}</span>
               {current.prismGradient ? (
                 <span
-                  className="h-2.5 w-7 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                  className="hidden h-2.5 w-7 rounded-full ring-1 ring-black/10 dark:ring-white/20 sm:inline-block"
                   style={{ background: current.prismGradient }}
                   aria-hidden="true"
                 />
               ) : (
-                <span className="flex items-center -space-x-1" aria-hidden="true">
+                <span className="hidden items-center -space-x-1 sm:flex" aria-hidden="true">
                   {current.swatches.slice(0, 4).map((hex, i) => (
                     <span
                       key={i}

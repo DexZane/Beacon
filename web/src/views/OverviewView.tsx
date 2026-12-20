@@ -46,7 +46,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchNodeMetrics } from "../api/client";
-import { AgentVersionBadge } from "../components/AgentVersionBadge";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
@@ -493,7 +492,7 @@ export function OverviewView({
             <div className="mt-2 flex items-center justify-between gap-1 text-[11px] sm:mt-2.5 sm:gap-2 sm:text-xs">
               <span className="truncate font-mono-num text-muted-foreground">
                 {billingSummary.pricedNodeCount > 0
-                  ? `年 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
+                  ? `年 ¥${billingSummary.yearlyCnyTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`
                   : `${billingSummary.trafficWarnings.length} 预警`}
               </span>
               <span className="shrink-0 whitespace-nowrap font-medium text-primary">
@@ -673,11 +672,6 @@ export function OverviewView({
                             <span className="truncate text-sm font-medium text-foreground">
                               {n.name}
                             </span>
-                            <AgentVersionBadge
-                              agentVersion={n.agent_version}
-                              serverVersion={serverVersion}
-                              compact
-                            />
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
@@ -754,27 +748,26 @@ export function OverviewView({
                 <Table containerClassName="overflow-x-auto beacon-scroll">
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
-                      <TableHead className="min-w-[168px] whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
-                      <TableHead className="w-[84px] min-w-[84px] whitespace-nowrap text-xs font-medium">状态</TableHead>
-                      <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
+                      <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
+                      <TableHead className="w-[74px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Cpu className="size-3.5 text-metric-cpu" />
                           <span>CPU</span>
                         </span>
                       </TableHead>
-                      <TableHead className="w-[96px] min-w-[96px] whitespace-nowrap text-xs font-medium">
+                      <TableHead className="w-[74px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <MemoryStick className="size-3.5 text-metric-ram" />
                           <span>内存</span>
                         </span>
                       </TableHead>
-                      <TableHead className="w-[128px] min-w-[128px] max-w-[128px] whitespace-nowrap text-right text-xs font-medium">
+                      <TableHead className="w-[108px] whitespace-nowrap text-right text-xs font-medium">
                         <span className="inline-flex items-center justify-end gap-1">
                           <ArrowUpDown className="size-3.5 text-metric-net-in" />
                           <span>实时速率</span>
                         </span>
                       </TableHead>
-                      <TableHead className="w-[196px] min-w-[196px] whitespace-nowrap pr-4 text-xs font-medium">
+                      <TableHead className="w-[138px] whitespace-nowrap pr-4 text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Network className="size-3.5 text-metric-traffic" />
                           <span>月度流量</span>
@@ -961,7 +954,7 @@ export function OverviewView({
                     return (
                       <div
                         key={node.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
                       >
                         <button
                           type="button"
@@ -969,16 +962,16 @@ export function OverviewView({
                             setBillingDialogOpen(false);
                             onSelectNode(node.id);
                           }}
-                          className="min-w-0 flex-1 truncate text-left hover:text-primary"
+                          className="min-w-0 flex-1 text-left hover:text-primary"
                         >
-                          <span className="font-medium text-foreground">{node.name}</span>
-                          <span
-                            className={`ml-2 font-mono-num ${
+                          <div className="truncate font-medium text-foreground">{node.name}</div>
+                          <div
+                            className={`mt-0.5 font-mono-num text-[11px] ${
                               expired ? "text-error" : "text-warning"
                             }`}
                           >
                             {exp.dateStr} · {exp.label}
-                          </span>
+                          </div>
                         </button>
                         {canRenew && (
                           <Button
@@ -1055,8 +1048,50 @@ export function OverviewView({
                   暂无已录入价格或到期时间的节点
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-border">
-                  <Table>
+                <>
+                  {/* Mobile stacked asset rows (zero horizontal overflow) */}
+                  <div className="divide-y divide-border overflow-hidden rounded-xl border border-border sm:hidden">
+                    {pricedOrExpiringNodes.map((n) => {
+                      const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
+                      const exp = formatExpiry(n.expired_at);
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            setBillingDialogOpen(false);
+                            onSelectNode(n.id);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 bg-card px-3 py-2.5 text-left transition-colors hover:bg-surface/60"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-foreground">
+                              {n.name}
+                              {n.region ? (
+                                <span className="ml-1 text-muted-foreground">({n.region})</span>
+                              ) : null}
+                            </div>
+                            <div
+                              className={`mt-0.5 font-mono-num text-[11px] ${
+                                exp.urgent ? "text-warning" : "text-muted-foreground"
+                              }`}
+                            >
+                              {exp.dateStr ? `${exp.dateStr} · ${exp.label}` : "未设到期"}
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right font-mono-num">
+                            <div className="font-medium text-foreground">{priceText || "--"}</div>
+                            {n.auto_renew ? (
+                              <div className="text-[10px] text-muted-foreground">自动续费</div>
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {/* Desktop asset table */}
+                  <div className="hidden overflow-x-auto rounded-xl border border-border sm:block">
+                    <Table>
                     <TableHeader>
                       <TableRow className="bg-surface/60 hover:bg-surface/60">
                         <TableHead className="whitespace-nowrap pl-3 text-xs">节点</TableHead>
@@ -1102,8 +1137,9 @@ export function OverviewView({
                         );
                       })}
                     </TableBody>
-                  </Table>
-                </div>
+                    </Table>
+                  </div>
+                </>
               )}
             </div>
           </div>

@@ -15,3 +15,8 @@ data/
 *.log
 *.exe
 assets/
+
+# Generated from web/public/favicon.svg by web/scripts/generate-icons.mjs
+web/public/apple-touch-icon.png
+web/public/icon-192.png
+web/public/icon-512.png

@@ -178,6 +178,8 @@ type Server struct {
 	passkeyChallenges    *passkeyChallengeStore
 	geoCache             *ipGeoCache
 	backhaul             *backhaulWatcher
+	uptimeCache          *uptimeCache
+	queryNodesUptime     func(days int) (map[string]protocol.NodeUptimeSummary, error)
 	trustedProxies       []netip.Prefix
 	relCache             releaseCache
 	upgradeMu            sync.Mutex
@@ -214,6 +216,8 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		passkeyChallenges: newPasskeyChallengeStore(),
 		geoCache:          newIPGeoCache(),
 		backhaul:          newBackhaulWatcher(),
+		uptimeCache:       newUptimeCache(defaultUptimeCacheTTL),
+		queryNodesUptime:  t.QueryNodesUptime,
 		mux:               http.NewServeMux(),
 		stopCh:            make(chan struct{}),
 	}
@@ -260,6 +264,7 @@ func (s *Server) startMaintenance() {
 				s.publicLimiter.evictExpired(now)
 				s.stepUp.evictExpired(now)
 				s.terminalTickets.evictExpired(now)
+				s.uptimeCache.evictExpired(now)
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
@@ -1022,6 +1027,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "迁移时序历史失败: "+tsErr.Error())
 		return
 	}
+	s.uptimeCache.Invalidate()
 	if body.DeleteSource {
 		s.hub.EvictNode(body.SourceID)
 	}
@@ -1252,13 +1258,19 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNodesUptime(w http.ResponseWriter, r *http.Request) {
-	days := int(queryInt64(r, "days", 30))
-	res, err := s.ts.QueryNodesUptime(days)
+	days := normalizeUptimeDays(int(queryInt64(r, "days", 30)))
+	loader := s.queryNodesUptime
+	if loader == nil {
+		loader = s.ts.QueryNodesUptime
+	}
+	payload, err := s.uptimeCache.getOrLoad(days, loader)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, res)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeOps(w http.ResponseWriter, r *http.Request) {

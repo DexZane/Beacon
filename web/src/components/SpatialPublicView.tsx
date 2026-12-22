@@ -206,7 +206,12 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
                   {Math.round(val)}%
                 </span>
               </div>
-              <Progress value={Math.min(100, val)} variant={barVariant} className="h-1.5" />
+              <Progress
+                value={Math.min(100, val)}
+                variant={barVariant}
+                aria-label={`${node.name} ${lbl}`}
+                className="h-1.5"
+              />
             </div>
           ))}
         </div>
@@ -295,7 +300,12 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
                   {formatBytes(node.quota_used)} / {formatBytes(node.traffic_limit)} ({node.quota_pct.toFixed(0)}%)
                 </span>
               </div>
-              <Progress value={Math.min(100, node.quota_pct)} variant="traffic" className="h-1.5" />
+              <Progress
+                value={Math.min(100, node.quota_pct)}
+                variant="traffic"
+                aria-label={`${node.name} 配额`}
+                className="h-1.5"
+              />
             </div>
           )}
           <PublicUptimeBar uptime={uptime} />

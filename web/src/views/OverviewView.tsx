@@ -418,7 +418,12 @@ export function OverviewView({
               <span className="ml-0.5 whitespace-nowrap text-[11px] text-muted-foreground sm:ml-1 sm:text-xs">CPU</span>
             </div>
             <div className="mt-2 space-y-1 sm:mt-2.5">
-              <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
+              <Progress
+                value={Math.min(100, metrics.avgCpu)}
+                variant="cpu"
+                aria-label={`${t("overview.kpi.load")} CPU`}
+                className="h-1.5"
+              />
               <div className="flex justify-between font-mono-num text-[11px] text-muted-foreground sm:text-xs">
                 <span className="truncate">{t("overview.kpi.ramAvg")}</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
@@ -701,14 +706,24 @@ export function OverviewView({
                               <Cpu className="size-3 text-metric-cpu" />
                               <span>{n.live.cpu.toFixed(0)}%</span>
                             </div>
-                            <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="mt-1 h-1" />
+                            <Progress
+                              value={Math.min(100, n.live.cpu)}
+                              variant="cpu"
+                              aria-label={`${n.name} CPU`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div>
                             <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                               <MemoryStick className="size-3 text-metric-ram" />
                               <span>{ramPct.toFixed(0)}%</span>
                             </div>
-                            <Progress value={ramPct} variant="ram" className="mt-1 h-1" />
+                            <Progress
+                              value={ramPct}
+                              variant="ram"
+                              aria-label={`${n.name} 内存`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div className="space-y-0.5 text-right text-[11px]">
                             <div className="flex items-center justify-end gap-1 text-foreground">

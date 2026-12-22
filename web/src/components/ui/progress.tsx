@@ -24,9 +24,18 @@ function resolveIndicatorClass(variant: ProgressVariant, value: number): string 
   }
 }
 
-interface ProgressProps extends React.ComponentProps<typeof ProgressPrimitive.Root> {
+type BaseProgressProps = Omit<
+  React.ComponentProps<typeof ProgressPrimitive.Root>,
+  "aria-label" | "aria-labelledby"
+> & {
   variant?: ProgressVariant
 }
+
+export type ProgressProps = BaseProgressProps &
+  (
+    | { "aria-label": string; "aria-labelledby"?: string }
+    | { "aria-label"?: string; "aria-labelledby": string }
+  )
 
 function Progress({
   className,
@@ -34,12 +43,15 @@ function Progress({
   variant = "default",
   ...props
 }: ProgressProps) {
-  const safeVal = Math.max(0, Math.min(100, value || 0))
+  const numericVal = typeof value === "number" && Number.isFinite(value) ? value : 0
+  const safeVal = Math.max(0, Math.min(100, numericVal))
   const indicatorClass = resolveIndicatorClass(variant, safeVal)
 
   return (
     <ProgressPrimitive.Root
       data-slot="progress"
+      value={safeVal}
+      max={100}
       className={cn(
         "relative h-2 w-full overflow-hidden rounded-full bg-surface-container",
         className

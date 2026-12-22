@@ -492,7 +492,6 @@ export function NodeDetailDrawer({
                       title={`上一节点: ${prevNode.name} (←)`}
                       aria-label={`上一节点: ${prevNode.name}`}
                       onClick={() => onSelectNode(prevNode.id)}
-                      className="size-5"
                     >
                       <ChevronLeft className="size-3" />
                     </Button>
@@ -506,7 +505,6 @@ export function NodeDetailDrawer({
                       title={`下一节点: ${nextNode.name} (→)`}
                       aria-label={`下一节点: ${nextNode.name}`}
                       onClick={() => onSelectNode(nextNode.id)}
-                      className="size-5"
                     >
                       <ChevronRight className="size-3" />
                     </Button>

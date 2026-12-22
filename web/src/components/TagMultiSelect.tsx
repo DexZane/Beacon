@@ -10,7 +10,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface TagMultiSelectProps {
   options: readonly string[];
@@ -54,51 +54,70 @@ export function TagMultiSelect({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors outline-none hover:border-ring/60 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {value.length === 0 ? (
-              <span className="text-muted-foreground">{placeholder}</span>
-            ) : (
-              value.map((t) => (
-                <Badge
-                  key={t}
-                  variant="secondary"
-                  className="gap-1 rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
-                >
-                  <span>{t}</span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggle(t);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
+      <PopoverAnchor asChild>
+        <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 py-1 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
+          {value.length === 0 ? (
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="flex min-h-6 w-full items-center justify-between gap-2 px-0.5 text-left text-xs outline-none"
+              >
+                <span className="text-muted-foreground">{placeholder}</span>
+                <ChevronDown
+                  className={`size-4 shrink-0 text-muted-foreground transition-transform ${
+                    open ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            </PopoverTrigger>
+          ) : (
+            <>
+              <div
+                className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1"
+                onClick={() => setOpen((v) => !v)}
+              >
+                {value.map((t) => (
+                  <Badge
+                    key={t}
+                    variant="secondary"
+                    className="gap-0.5 rounded-sm bg-card py-0 pl-2 pr-0.5 text-xs font-normal text-foreground"
+                  >
+                    <span>{t}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`移除标签 ${t}`}
+                      onClick={(e) => {
                         e.stopPropagation();
                         toggle(t);
-                      }
-                    }}
-                    className="rounded-xs text-text-muted hover:text-foreground"
-                  >
-                    <X className="size-3" />
-                  </span>
-                </Badge>
-              ))
-            )}
-          </div>
-          <ChevronDown
-            className={`size-4 shrink-0 text-muted-foreground transition-transform ${
-              open ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-      </PopoverTrigger>
+                      }}
+                      className="rounded-sm text-text-muted hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  </Badge>
+                ))}
+              </div>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={placeholder}
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown
+                    className={`size-4 transition-transform ${
+                      open ? "rotate-180" : ""
+                    }`}
+                  />
+                </Button>
+              </PopoverTrigger>
+            </>
+          )}
+        </div>
+      </PopoverAnchor>
 
       <PopoverContent
         align="start"

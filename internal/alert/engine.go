@@ -94,6 +94,7 @@ type Engine struct {
 	states          map[key]*state
 	rulesCache      []protocol.AlertRule
 	rulesLoaded     bool
+	needsProbeStats bool
 	inFlightPersist int
 	manualResolved  map[string]struct{}
 }
@@ -128,7 +129,34 @@ func (e *Engine) InvalidateRulesCache() {
 	e.mu.Lock()
 	e.rulesLoaded = false
 	e.rulesCache = nil
+	e.needsProbeStats = false
 	e.mu.Unlock()
+}
+
+func hasEnabledProbeRule(rules []protocol.AlertRule) bool {
+	for _, r := range rules {
+		if r.Enabled && (r.Metric == "ping_loss" || r.Metric == "ping_ms") {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsProbeStats reports whether any enabled alert rule requires recent probe statistics (ping_loss or ping_ms).
+func (e *Engine) NeedsProbeStats() bool {
+	e.mu.Lock()
+	if e.rulesLoaded {
+		needs := e.needsProbeStats
+		e.mu.Unlock()
+		return needs
+	}
+	e.mu.Unlock()
+
+	rules, err := e.loadRules()
+	if err != nil {
+		return false
+	}
+	return hasEnabledProbeRule(rules)
 }
 
 func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
@@ -144,9 +172,11 @@ func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
 	if err != nil {
 		return nil, err
 	}
+	needsProbe := hasEnabledProbeRule(rules)
 	e.mu.Lock()
 	e.rulesCache = rules
 	e.rulesLoaded = true
+	e.needsProbeStats = needsProbe
 	e.mu.Unlock()
 	return rules, nil
 }

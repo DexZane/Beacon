@@ -387,3 +387,79 @@ func TestAlertGroupOfflineStormSuppression(t *testing.T) {
 		t.Fatalf("expected aggregated group summary in notification body, got %s", sentBodies[0])
 	}
 }
+
+func TestNeedsProbeStatsAndCacheInvalidation(t *testing.T) {
+	cs, err := core.Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+
+	existing, _ := cs.ListAlertRules()
+	for _, r := range existing {
+		_ = cs.DeleteAlertRule(r.ID)
+	}
+
+	eng := NewEngine(cs, nil)
+
+	// No rules -> false
+	if eng.NeedsProbeStats() {
+		t.Fatalf("expected NeedsProbeStats=false with no rules")
+	}
+
+	// Non-ping enabled rule + disabled ping_loss rule -> false
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID: "r-cpu", Name: "High CPU", Metric: "cpu", Operator: "gte", Threshold: 90, Enabled: true,
+	}); err != nil {
+		t.Fatalf("create cpu rule: %v", err)
+	}
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID: "r-loss-disabled", Name: "Disabled Loss", Metric: "ping_loss", Operator: "gte", Threshold: 50, Enabled: false,
+	}); err != nil {
+		t.Fatalf("create disabled ping_loss rule: %v", err)
+	}
+	eng.InvalidateRulesCache()
+	if eng.NeedsProbeStats() {
+		t.Fatalf("expected NeedsProbeStats=false with only non-ping and disabled ping rules")
+	}
+
+	// Add enabled ping_loss rule: cached value stays false until InvalidateRulesCache
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID: "r-loss", Name: "Ping Loss", Metric: "ping_loss", Operator: "gte", Threshold: 20, Enabled: true,
+	}); err != nil {
+		t.Fatalf("create ping_loss rule: %v", err)
+	}
+	if eng.NeedsProbeStats() {
+		t.Fatalf("expected cached NeedsProbeStats=false before InvalidateRulesCache")
+	}
+	eng.InvalidateRulesCache()
+	if !eng.NeedsProbeStats() {
+		t.Fatalf("expected NeedsProbeStats=true after InvalidateRulesCache with enabled ping_loss rule")
+	}
+
+	// Switch to enabled ping_ms rule
+	if err := cs.DeleteAlertRule("r-loss"); err != nil {
+		t.Fatalf("delete ping_loss rule: %v", err)
+	}
+	if err := cs.CreateAlertRule(protocol.AlertRule{
+		ID: "r-ms", Name: "Ping Latency", Metric: "ping_ms", Operator: "gte", Threshold: 200, Enabled: true,
+	}); err != nil {
+		t.Fatalf("create ping_ms rule: %v", err)
+	}
+	eng.InvalidateRulesCache()
+	if !eng.NeedsProbeStats() {
+		t.Fatalf("expected NeedsProbeStats=true with enabled ping_ms rule")
+	}
+
+	// Remove ping_ms rule -> back to false after invalidation
+	if err := cs.DeleteAlertRule("r-ms"); err != nil {
+		t.Fatalf("delete ping_ms rule: %v", err)
+	}
+	if !eng.NeedsProbeStats() {
+		t.Fatalf("expected cached NeedsProbeStats=true before InvalidateRulesCache")
+	}
+	eng.InvalidateRulesCache()
+	if eng.NeedsProbeStats() {
+		t.Fatalf("expected NeedsProbeStats=false after removing ping_ms rule and invalidating cache")
+	}
+}

@@ -204,7 +204,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               aria-pressed={density === "cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "cards"
-                  ? "bg-card text-primary shadow-2xs"
+                  ? "bg-card text-primary shadow-2xs dark:text-primary-hover"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -219,7 +219,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               aria-pressed={density === "compact-cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "compact-cards"
-                  ? "bg-card text-primary shadow-2xs"
+                  ? "bg-card text-primary shadow-2xs dark:text-primary-hover"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -234,7 +234,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               aria-pressed={density === "table"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "table"
-                  ? "bg-card text-primary shadow-2xs"
+                  ? "bg-card text-primary shadow-2xs dark:text-primary-hover"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >

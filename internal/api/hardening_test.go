@@ -259,7 +259,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 }
 
 func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
-	srv, _, sessTok := newTestHardeningServer(t)
+	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.publicLimiter = newPublicRateLimiter(60, 2, 100)
 	handler := srv.Handler()
 
@@ -288,6 +288,73 @@ func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
 	handler.ServeHTTP(adminRec, adminReq)
 	if adminRec.Code != http.StatusOK {
 		t.Fatalf("expected admin request to bypass public rate limiter, got %d", adminRec.Code)
+	}
+
+	// Invalid Bearer tokens must not bypass publicLimiter on /api/v1/incidents or /api/v1/stream.
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+		req.RemoteAddr = "198.51.100.8:12345"
+		req.Header.Set("Authorization", "Bearer invalid")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i <= 2 && rec.Code != http.StatusOK {
+			t.Fatalf("invalid bearer incidents req %d expected 200, got %d", i, rec.Code)
+		}
+		if i == 3 {
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("invalid bearer incidents req 3 expected 429, got %d", rec.Code)
+			}
+			if rec.Header().Get("Retry-After") == "" {
+				t.Fatalf("expected Retry-After header on 429 for invalid bearer incidents")
+			}
+		}
+	}
+
+	emptyBearerReq := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+	emptyBearerReq.RemoteAddr = "198.51.100.8:12345"
+	emptyBearerReq.Header.Set("Authorization", "Bearer   ")
+	emptyBearerRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyBearerRec, emptyBearerReq)
+	if emptyBearerRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("empty bearer incidents req expected 429, got %d", emptyBearerRec.Code)
+	}
+
+	invalidStreamReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream", nil)
+	invalidStreamReq.RemoteAddr = "198.51.100.8:12345"
+	invalidStreamReq.Header.Set("Authorization", "Bearer invalid")
+	invalidStreamRec := httptest.NewRecorder()
+	handler.ServeHTTP(invalidStreamRec, invalidStreamReq)
+	if invalidStreamRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("invalid bearer stream req expected 429, got %d", invalidStreamRec.Code)
+	}
+	if invalidStreamRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 for invalid bearer stream")
+	}
+
+	// Valid API token remains exempt from publicLimiter on both endpoints.
+	_, validTok, err := coreStore.CreateAPIToken("rate-limit-reader", []string{scopeNodesRead}, 0)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+
+	validIncidentsReq := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+	validIncidentsReq.RemoteAddr = "198.51.100.8:12345"
+	validIncidentsReq.Header.Set("Authorization", "Bearer "+validTok)
+	validIncidentsRec := httptest.NewRecorder()
+	handler.ServeHTTP(validIncidentsRec, validIncidentsReq)
+	if validIncidentsRec.Code != http.StatusOK {
+		t.Fatalf("expected valid bearer token to bypass public rate limiter on incidents, got %d", validIncidentsRec.Code)
+	}
+
+	streamCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	validStreamReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream", nil).WithContext(streamCtx)
+	validStreamReq.RemoteAddr = "198.51.100.8:12345"
+	validStreamReq.Header.Set("Authorization", "Bearer "+validTok)
+	validStreamRec := httptest.NewRecorder()
+	handler.ServeHTTP(validStreamRec, validStreamReq)
+	if validStreamRec.Code != http.StatusOK {
+		t.Fatalf("expected valid bearer token to bypass public rate limiter on stream, got %d", validStreamRec.Code)
 	}
 
 	tracker := newWSConnTracker(2, 3)

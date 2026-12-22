@@ -382,8 +382,8 @@ func (s *Server) Handler() http.Handler {
 		// 公开只读接口按 IP 令牌桶限流（防 CC 刷量，管理员会话与有效只读 API Token 豁免）
 		if r.Method == http.MethodGet && isPublicRateLimitedPath(r.URL.Path) {
 			_, isAdmin := s.currentActor(r)
-			_, hasBearer := extractBearerToken(r)
-			if !isAdmin && !hasBearer {
+			hasValidBearer := s.hasValidBearerToken(r)
+			if !isAdmin && !hasValidBearer {
 				if allowed, retrySec := s.publicLimiter.allow(s.clientIP(r), time.Now()); !allowed {
 					w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 					writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("公开接口请求过于频繁，请 %d 秒后再试", retrySec))

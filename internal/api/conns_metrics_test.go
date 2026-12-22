@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -102,5 +103,129 @@ func TestPrometheusConnMetricsAndPublicConnsMasking(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("prometheus output missing %q\nbody:\n%s", want, body)
 		}
+	}
+}
+
+func TestPublicHistoricalMetricsConnsMasking(t *testing.T) {
+	dir := t.TempDir()
+	cs, err := core.Open(dir + "/core.db")
+	if err != nil {
+		t.Fatalf("open core store: %v", err)
+	}
+	defer cs.Close()
+
+	tsStore, err := ts.Open(dir + "/ts.db")
+	if err != nil {
+		t.Fatalf("open ts store: %v", err)
+	}
+	defer tsStore.Close()
+
+	sessionTok, _, site, err := cs.SetupInitialSystem(protocol.SetupRequest{
+		Username:       "admin",
+		Password:       "password123",
+		SiteName:       "Beacon Test",
+		PublicViewMode: "minimal",
+	}, time.Hour)
+	if err != nil {
+		t.Fatalf("setup initial system: %v", err)
+	}
+
+	site.MaskConnsOnPublic = true
+	if err := cs.SaveSettings(site); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	_, metricsToken, err := cs.CreateAPIToken("metrics-reader", []string{scopeMetricsRead}, 0)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+
+	h := hub.New(cs, tsStore)
+	defer h.Close()
+
+	node, _, err := cs.EnrollNode(protocol.AgentHello{
+		Type:  "agent.hello",
+		Name:  "nat-jp-02",
+		Group: "nat",
+		OS:    "linux",
+		Arch:  "amd64",
+	}, "203.0.113.11")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	now := time.Now().Unix()
+	h.HandleTelemetry(node.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{
+			TS:       now,
+			CPU:      12.5,
+			TCPConns: 42,
+			UDPConns: 9,
+		},
+	})
+	if err := tsStore.Flush(); err != nil {
+		t.Fatalf("flush ts store: %v", err)
+	}
+
+	srv := NewServer(cs, tsStore, h, "")
+	defer srv.Close()
+
+	queryMetrics := func(t *testing.T, modify func(*http.Request)) []protocol.MetricPoint {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/"+node.ID+"/metrics", nil)
+		if modify != nil {
+			modify(req)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 from metrics endpoint, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Data []protocol.MetricPoint `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if len(resp.Data) == 0 {
+			t.Fatalf("expected at least 1 metric point, got 0")
+		}
+		return resp.Data
+	}
+
+	// 1. Unauthenticated request with MaskConnsOnPublic=true must zero TCPConns and UDPConns.
+	publicPts := queryMetrics(t, nil)
+	for i, pt := range publicPts {
+		if pt.TCPConns != 0 || pt.UDPConns != 0 {
+			t.Fatalf("point[%d]: expected masked conns (0,0) for unauthenticated request, got tcp=%d udp=%d", i, pt.TCPConns, pt.UDPConns)
+		}
+	}
+
+	// 2. Authenticated admin session must receive unmasked TCPConns and UDPConns.
+	adminPts := queryMetrics(t, func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionTok})
+	})
+	if adminPts[0].TCPConns != 42 || adminPts[0].UDPConns != 9 {
+		t.Fatalf("expected unmasked conns (42,9) for admin session, got tcp=%d udp=%d", adminPts[0].TCPConns, adminPts[0].UDPConns)
+	}
+
+	// 3. Valid metrics:read API token must receive unmasked TCPConns and UDPConns.
+	tokenPts := queryMetrics(t, func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+metricsToken)
+	})
+	if tokenPts[0].TCPConns != 42 || tokenPts[0].UDPConns != 9 {
+		t.Fatalf("expected unmasked conns (42,9) for metrics:read token, got tcp=%d udp=%d", tokenPts[0].TCPConns, tokenPts[0].UDPConns)
+	}
+
+	// 4. Unauthenticated request with MaskConnsOnPublic=false keeps existing unmasked behavior.
+	site.MaskConnsOnPublic = false
+	if err := cs.SaveSettings(site); err != nil {
+		t.Fatalf("disable mask setting: %v", err)
+	}
+	unmaskedPublicPts := queryMetrics(t, nil)
+	if unmaskedPublicPts[0].TCPConns != 42 || unmaskedPublicPts[0].UDPConns != 9 {
+		t.Fatalf("expected unmasked conns (42,9) when MaskConnsOnPublic=false, got tcp=%d udp=%d", unmaskedPublicPts[0].TCPConns, unmaskedPublicPts[0].UDPConns)
 	}
 }

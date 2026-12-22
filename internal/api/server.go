@@ -1082,6 +1082,17 @@ func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	_, authed := s.currentActor(r)
+	applyMask := !authed && !s.hasValidBearerScope(r, scopeMetricsRead)
+	if applyMask {
+		site, _ := s.core.GetSettings()
+		if site.MaskConnsOnPublic {
+			for i := range pts {
+				pts[i].TCPConns = 0
+				pts[i].UDPConns = 0
+			}
+		}
+	}
 	writeOK(w, http.StatusOK, pts)
 }
 

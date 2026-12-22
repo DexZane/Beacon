@@ -171,6 +171,7 @@ type Server struct {
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
 	stepUp               *stepUpStore
+	csrf                 *csrfStore
 	terminalTickets      *terminalTicketStore
 	requireStepUpEnabled bool
 	allowDevCORS         bool
@@ -211,6 +212,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
 		stepUp:            newStepUpStore(),
+		csrf:              newCSRFStore(),
 		terminalTickets:   newTerminalTicketStore(),
 		ptyIdleTimeout:    defaultPTYIdleTimeout,
 		passkeyChallenges: newPasskeyChallengeStore(),
@@ -263,6 +265,7 @@ func (s *Server) startMaintenance() {
 				s.loginLimiter.evictExpired(now)
 				s.publicLimiter.evictExpired(now)
 				s.stepUp.evictExpired(now)
+				s.csrf.evictExpired(now)
 				s.terminalTickets.evictExpired(now)
 				s.uptimeCache.evictExpired(now)
 			case <-backupTicker.C:
@@ -324,6 +327,11 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		}
 
+		// 公开只读状态接口允许非凭据跨源 GET 读取，供沙箱化外部主题使用（绝不附加 Access-Control-Allow-Credentials）
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isPublicReadCORSPath(r.URL.Path) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+
 		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB，备份恢复 64 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
 			if s.demoMode {
@@ -352,16 +360,21 @@ func (s *Server) Handler() http.Handler {
 			}
 			originHdr := strings.TrimSpace(r.Header.Get("Origin"))
 			ref := strings.TrimSpace(r.Header.Get("Referer"))
-			if _, ckErr := r.Cookie(sessionCookieName); ckErr == nil && (originHdr != "" || ref != "" || secFetchSite != "") {
-				if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
-					return
+			if ck, ckErr := r.Cookie(sessionCookieName); ckErr == nil && strings.TrimSpace(ck.Value) != "" {
+				if originHdr != "" || ref != "" || secFetchSite != "" {
+					if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
+						writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
+						return
+					}
 				}
-			}
-			if ref != "" {
-				if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/themes/") {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "外部主题页面禁止调用控制面写接口")
-					return
+				if !isCSRFExemptPath(r.URL.Path) {
+					if _, sessionHash, ok := s.currentActorSession(r); ok {
+						csrfTok := strings.TrimSpace(r.Header.Get(csrfHeaderName))
+						if !s.csrf.validate(sessionHash, csrfTok, time.Now()) {
+							writeErr(w, http.StatusForbidden, errCodeCSRFRequired, "缺少或无效的控制面 CSRF 校验令牌")
+							return
+						}
+					}
 				}
 			}
 		}
@@ -530,6 +543,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /api/v1/auth/csrf", s.requireAuth(s.handleGetCSRFToken))
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
 	s.mux.HandleFunc("GET /api/v1/auth/step-up", s.requireAuth(s.handleGetStepUpStatus))
 	s.mux.HandleFunc("POST /api/v1/auth/step-up", s.requireAuth(s.handleStepUp))
@@ -764,7 +778,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.core.TouchSessionMeta(core.HashToken(sessionToken), s.clientIP(r), r.UserAgent())
+	sessionHash := core.HashToken(sessionToken)
+	s.core.TouchSessionMeta(sessionHash, s.clientIP(r), r.UserAgent())
+	csrfToken, _ := s.csrf.getOrCreate(sessionHash, sessionTTL)
 	s.hub.InvalidateSettingsCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
@@ -774,6 +790,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		"username":      req.Username,
 		"enroll_token":  enrollToken,
 		"site":          site,
+		"csrf_token":    csrfToken,
 	})
 }
 
@@ -840,6 +857,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	csrfToken, _ := s.csrf.getOrCreate(core.HashToken(token), sessionTTL)
 	s.setSessionCookie(w, r, token)
 	loginSummary := fmt.Sprintf("管理员 %s 登录控制面", username)
 	if usedRecovery {
@@ -848,7 +866,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		loginSummary = fmt.Sprintf("管理员 %s 通过 TOTP 两步验证登录控制面", username)
 	}
 	s.recordAudit(username, "auth.login", "auth", username, loginSummary)
-	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true})
+	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true, "csrf_token": csrfToken})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -857,6 +875,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.core.DeleteSession(ck.Value)
 		hash := core.HashToken(ck.Value)
 		s.stepUp.revoke(hash)
+		s.csrf.revoke(hash)
 		s.terminalTickets.revokeSession(hash)
 		s.hub.DisconnectStreamBySession(hash)
 	}
@@ -902,8 +921,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if curSession != "" {
-		s.hub.DisconnectOtherStreams(core.HashToken(curSession))
+		curHash := core.HashToken(curSession)
+		s.csrf.revokeOthers(curHash)
+		s.hub.DisconnectOtherStreams(curHash)
 	} else {
+		s.csrf.revokeOthers("")
 		s.hub.DisconnectOtherStreams("")
 	}
 	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")

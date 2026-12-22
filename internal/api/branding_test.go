@@ -29,6 +29,11 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	if err != nil || setupResp.StatusCode != http.StatusCreated {
 		t.Fatalf("setup failed: resp=%v err=%v", setupResp, err)
 	}
+	var setupEnv protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	_ = json.NewDecoder(setupResp.Body).Decode(&setupEnv)
+	csrfToken := setupEnv.Data.CSRFToken
 	cookies := setupResp.Cookies()
 	_ = setupResp.Body.Close()
 
@@ -81,6 +86,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	badReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &badBuf)
 	badReq.Header.Set("Origin", httpSrv.URL)
 	badReq.Header.Set("X-Beacon-Request", "1")
+	badReq.Header.Set(csrfHeaderName, csrfToken)
 	badReq.Header.Set("Content-Type", badMW.FormDataContentType())
 	badReq.AddCookie(cookies[0])
 	badResp, err := client.Do(badReq)
@@ -102,6 +108,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	spoofReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &spoofBuf)
 	spoofReq.Header.Set("Origin", httpSrv.URL)
 	spoofReq.Header.Set("X-Beacon-Request", "1")
+	spoofReq.Header.Set(csrfHeaderName, csrfToken)
 	spoofReq.Header.Set("Content-Type", spoofMW.FormDataContentType())
 	spoofReq.AddCookie(cookies[0])
 	spoofResp, err := client.Do(spoofReq)
@@ -124,6 +131,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	mp4Req, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &mp4Buf)
 	mp4Req.Header.Set("Origin", httpSrv.URL)
 	mp4Req.Header.Set("X-Beacon-Request", "1")
+	mp4Req.Header.Set(csrfHeaderName, csrfToken)
 	mp4Req.Header.Set("Content-Type", mp4MW.FormDataContentType())
 	mp4Req.AddCookie(cookies[0])
 	mp4Resp, err := client.Do(mp4Req)
@@ -146,6 +154,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	okReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/branding/assets", &okBuf)
 	okReq.Header.Set("Origin", httpSrv.URL)
 	okReq.Header.Set("X-Beacon-Request", "1")
+	okReq.Header.Set(csrfHeaderName, csrfToken)
 	okReq.Header.Set("Content-Type", okMW.FormDataContentType())
 	okReq.AddCookie(cookies[0])
 	okResp, err := client.Do(okReq)
@@ -195,6 +204,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPatch, httpSrv.URL+"/api/v1/settings", bytes.NewReader(b))
 		req.Header.Set("Origin", httpSrv.URL)
 		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfToken)
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookies[0])
 		resp, err := client.Do(req)
@@ -261,6 +271,7 @@ func TestBrandingUploadServeAndSettingsPatch(t *testing.T) {
 	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/v1/branding/assets/"+upEnv.Data.Filename, nil)
 	delReq.Header.Set("Origin", httpSrv.URL)
 	delReq.Header.Set("X-Beacon-Request", "1")
+	delReq.Header.Set(csrfHeaderName, csrfToken)
 	delReq.AddCookie(cookies[0])
 	delResp, err := client.Do(delReq)
 	if err != nil || delResp.StatusCode != http.StatusOK {

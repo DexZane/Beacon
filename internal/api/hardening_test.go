@@ -55,14 +55,34 @@ func newTestHardeningServer(t *testing.T) (*Server, *core.Store, string) {
 	return srv, coreStore, sessTok
 }
 
+func fetchTestCSRFToken(t *testing.T, handler http.Handler, sessTok string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/csrf", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/auth/csrf status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var env protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || !env.OK || env.Data.CSRFToken == "" {
+		t.Fatalf("unexpected csrf token response: %s", rec.Body.String())
+	}
+	return env.Data.CSRFToken
+}
+
 func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", strings.NewReader(`{"ttl_sec":600,"max_uses":3}`))
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
 	req.Header.Set("X-Beacon-Request", "1")
+	req.Header.Set(csrfHeaderName, csrfTok)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -95,6 +115,7 @@ func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	rotReq.Host = "beacon.local"
 	rotReq.Header.Set("Origin", "http://beacon.local")
 	rotReq.Header.Set("X-Beacon-Request", "1")
+	rotReq.Header.Set(csrfHeaderName, csrfTok)
 	rotReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rotRec := httptest.NewRecorder()
 	handler.ServeHTTP(rotRec, rotReq)
@@ -110,6 +131,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.SetRequireStepUp(true)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
 		Type:  "agent.hello",
@@ -124,6 +146,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
 	req.Header.Set("X-Beacon-Request", "1")
+	req.Header.Set(csrfHeaderName, csrfTok)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -135,6 +158,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	badStepReq.Host = "beacon.local"
 	badStepReq.Header.Set("Origin", "http://beacon.local")
 	badStepReq.Header.Set("X-Beacon-Request", "1")
+	badStepReq.Header.Set(csrfHeaderName, csrfTok)
 	badStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	badStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(badStepRec, badStepReq)
@@ -146,6 +170,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	okStepReq.Host = "beacon.local"
 	okStepReq.Header.Set("Origin", "http://beacon.local")
 	okStepReq.Header.Set("X-Beacon-Request", "1")
+	okStepReq.Header.Set(csrfHeaderName, csrfTok)
 	okStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	okStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(okStepRec, okStepReq)
@@ -157,6 +182,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req2.Host = "beacon.local"
 	req2.Header.Set("Origin", "http://beacon.local")
 	req2.Header.Set("X-Beacon-Request", "1")
+	req2.Header.Set(csrfHeaderName, csrfTok)
 	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
@@ -377,6 +403,27 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 		t.Fatalf("expected no HSTS header on plain HTTP request, got %q", got)
 	}
 
+	assertExternalThemeSandboxCSP := func(label, csp string) {
+		t.Helper()
+		if !strings.Contains(csp, "sandbox allow-scripts") {
+			t.Fatalf("%s: expected sandbox allow-scripts in CSP, got %q", label, csp)
+		}
+		if strings.Contains(csp, "allow-same-origin") {
+			t.Fatalf("%s: CSP must NOT include allow-same-origin, got %q", label, csp)
+		}
+		if !strings.Contains(csp, "form-action 'none'") || !strings.Contains(csp, "base-uri 'none'") {
+			t.Fatalf("%s: expected strict external theme CSP, got %q", label, csp)
+		}
+	}
+
+	themeIndexReq := httptest.NewRequest(http.MethodGet, "/themes/neon-custom/", nil)
+	themeIndexRec := httptest.NewRecorder()
+	handler.ServeHTTP(themeIndexRec, themeIndexReq)
+	if themeIndexRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for theme index, got %d", themeIndexRec.Code)
+	}
+	assertExternalThemeSandboxCSP("GET /themes/neon-custom/", themeIndexRec.Header().Get("Content-Security-Policy"))
+
 	themeReq := httptest.NewRequest(http.MethodGet, "/themes/neon-custom/app.js", nil)
 	themeRec := httptest.NewRecorder()
 	handler.ServeHTTP(themeRec, themeReq)
@@ -386,9 +433,7 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 	if themeRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
 		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 on external theme asset")
 	}
-	if csp := themeRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'none'") || !strings.Contains(csp, "base-uri 'none'") {
-		t.Fatalf("expected strict external theme CSP, got %q", csp)
-	}
+	assertExternalThemeSandboxCSP("GET /themes/neon-custom/app.js", themeRec.Header().Get("Content-Security-Policy"))
 
 	site, err := coreStore.GetSettings()
 	if err != nil {
@@ -404,16 +449,97 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 	if rootRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
 		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 when serving external theme at /")
 	}
+	assertExternalThemeSandboxCSP("GET /", rootRec.Header().Get("Content-Security-Policy"))
 
-	mutReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", nil)
-	mutReq.Host = "beacon.local"
-	mutReq.Header.Set("Origin", "http://beacon.local")
-	mutReq.Header.Set("X-Beacon-Request", "1")
-	mutReq.Header.Set("Referer", "http://beacon.local/themes/neon-custom/index.html")
-	mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
-	mutRec := httptest.NewRecorder()
-	handler.ServeHTTP(mutRec, mutReq)
-	if mutRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for mutating /api/* request from /themes/ Referer, got %d body=%s", mutRec.Code, mutRec.Body.String())
+	// Public read-only status endpoints allow non-credentialed cross-origin reads for sandboxed themes
+	for _, pubPath := range []string{"/api/v1/bootstrap", "/api/v1/nodes", "/api/v1/themes", "/api/v1/incidents"} {
+		pubReq := httptest.NewRequest(http.MethodGet, pubPath, nil)
+		pubRec := httptest.NewRecorder()
+		handler.ServeHTTP(pubRec, pubReq)
+		if pubRec.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("expected Access-Control-Allow-Origin: * on public GET %s, got %q", pubPath, pubRec.Header().Get("Access-Control-Allow-Origin"))
+		}
+		if pubRec.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Fatalf("must not set Access-Control-Allow-Credentials on public GET %s", pubPath)
+		}
+		if pubPath == "/api/v1/bootstrap" && strings.Contains(pubRec.Body.String(), "csrf_token") {
+			t.Fatalf("GET /api/v1/bootstrap must not expose csrf_token")
+		}
+	}
+
+	// Admin-only GET endpoints must NOT send permissive CORS headers
+	for _, adminPath := range []string{"/api/v1/auth/csrf", "/api/v1/nodes/enroll-token", "/api/v1/nodes/backhaul", "/api/v1/audit-logs"} {
+		admReq := httptest.NewRequest(http.MethodGet, adminPath, nil)
+		admReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		admRec := httptest.NewRecorder()
+		handler.ServeHTTP(admRec, admReq)
+		if got := admRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("admin GET %s must not send Access-Control-Allow-Origin, got %q", adminPath, got)
+		}
+	}
+
+	// Cookie-authenticated mutating requests without CSRF token must be rejected regardless of Referer
+	for _, tc := range []struct {
+		name    string
+		referer string
+	}{
+		{name: "themes_referer", referer: "http://beacon.local/themes/neon-custom/index.html"},
+		{name: "empty_referer", referer: ""},
+		{name: "root_referer", referer: "http://beacon.local/"},
+	} {
+		mutReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"Blocked"}`))
+		mutReq.Host = "beacon.local"
+		mutReq.Header.Set("Origin", "http://beacon.local")
+		mutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		mutReq.Header.Set("X-Beacon-Request", "1")
+		mutReq.Header.Set("Content-Type", "application/json")
+		if tc.referer != "" {
+			mutReq.Header.Set("Referer", tc.referer)
+		}
+		mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		mutRec := httptest.NewRecorder()
+		handler.ServeHTTP(mutRec, mutReq)
+		if mutRec.Code != http.StatusForbidden {
+			t.Fatalf("case %s: expected 403 without CSRF token, got %d body=%s", tc.name, mutRec.Code, mutRec.Body.String())
+		}
+		if got := mutRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("case %s: mutating endpoint must not send Access-Control-Allow-Origin, got %q", tc.name, got)
+		}
+	}
+
+	// CSRF token bound to another session must be rejected
+	otherSessTok, err := coreStore.CreateSession("admin", time.Hour)
+	if err != nil {
+		t.Fatalf("create second session: %v", err)
+	}
+	otherCSRF := fetchTestCSRFToken(t, handler, otherSessTok)
+	wrongCSRFReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"CrossSession"}`))
+	wrongCSRFReq.Host = "beacon.local"
+	wrongCSRFReq.Header.Set("Origin", "http://beacon.local")
+	wrongCSRFReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	wrongCSRFReq.Header.Set("X-Beacon-Request", "1")
+	wrongCSRFReq.Header.Set(csrfHeaderName, otherCSRF)
+	wrongCSRFReq.Header.Set("Content-Type", "application/json")
+	wrongCSRFReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	wrongCSRFRec := httptest.NewRecorder()
+	handler.ServeHTTP(wrongCSRFRec, wrongCSRFReq)
+	if wrongCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 with another session's CSRF token, got %d body=%s", wrongCSRFRec.Code, wrongCSRFRec.Body.String())
+	}
+
+	// Valid session-bound CSRF token from GET /api/v1/auth/csrf succeeds
+	validCSRF := fetchTestCSRFToken(t, handler, sessTok)
+	okMutReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"Beacon Valid"}`))
+	okMutReq.Host = "beacon.local"
+	okMutReq.Header.Set("Origin", "http://beacon.local")
+	okMutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	okMutReq.Header.Set("X-Beacon-Request", "1")
+	okMutReq.Header.Set(csrfHeaderName, validCSRF)
+	okMutReq.Header.Set("Content-Type", "application/json")
+	okMutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	okMutRec := httptest.NewRecorder()
+	handler.ServeHTTP(okMutRec, okMutReq)
+	if okMutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid CSRF token, got %d body=%s", okMutRec.Code, okMutRec.Body.String())
 	}
 }

@@ -63,6 +63,11 @@ func TestNodeGeoManualUpdateAndRefreshValidation(t *testing.T) {
 	if len(cookies) == 0 {
 		t.Fatalf("expected session cookie after setup")
 	}
+	var setupEnv protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	_ = json.Unmarshal(setupRec.Body.Bytes(), &setupEnv)
+	csrfToken := setupEnv.Data.CSRFToken
 
 	// Create a node directly in core store without public IP
 	node, _, err := srv.core.EnrollNode(protocol.AgentHello{
@@ -79,6 +84,7 @@ func TestNodeGeoManualUpdateAndRefreshValidation(t *testing.T) {
 	patchBody := []byte(`{"geo_city":"Los Angeles","geo_lat":34.0522,"geo_lon":-118.2437,"bandwidth_mbps":2500}`)
 	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/nodes/"+node.ID, bytes.NewReader(patchBody))
 	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set(csrfHeaderName, csrfToken)
 	putReq.AddCookie(cookies[0])
 	putRec := httptest.NewRecorder()
 	handler.ServeHTTP(putRec, putReq)
@@ -99,6 +105,7 @@ func TestNodeGeoManualUpdateAndRefreshValidation(t *testing.T) {
 
 	// 2. geo/refresh on node without public IP returns 400
 	refreshReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+node.ID+"/geo/refresh", nil)
+	refreshReq.Header.Set(csrfHeaderName, csrfToken)
 	refreshReq.AddCookie(cookies[0])
 	refreshRec := httptest.NewRecorder()
 	handler.ServeHTTP(refreshRec, refreshReq)
@@ -108,6 +115,7 @@ func TestNodeGeoManualUpdateAndRefreshValidation(t *testing.T) {
 
 	// 3. geo/refresh on missing node returns 404
 	missingReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/missing-id/geo/refresh", nil)
+	missingReq.Header.Set(csrfHeaderName, csrfToken)
 	missingReq.AddCookie(cookies[0])
 	missingRec := httptest.NewRecorder()
 	handler.ServeHTTP(missingRec, missingReq)

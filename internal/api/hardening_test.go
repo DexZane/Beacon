@@ -165,6 +165,73 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	}
 }
 
+func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	srv.SetRequireStepUp(true)
+	handler := srv.Handler()
+
+	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
+		Type:  "agent.hello",
+		Name:  "node-stepup-ops",
+		Group: "prod",
+	}, "192.0.2.3")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+
+	doPost := func(path, payload string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
+		req.Host = "beacon.local"
+		req.Header.Set("Origin", "http://beacon.local")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Beacon-Request", "1")
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	restartPayload := `{"ids":["` + node.ID + `"],"action":"service_restart","target":"nginx"}`
+	restartRec := doPost("/api/v1/nodes/batch-ops", restartPayload)
+	if restartRec.Code != http.StatusForbidden || !strings.Contains(restartRec.Body.String(), errCodeStepUp) {
+		t.Fatalf("expected 403 STEP_UP_REQUIRED for batch-ops service_restart before step-up, got %d body=%s", restartRec.Code, restartRec.Body.String())
+	}
+
+	paddedRestartPayload := `{"ids":["` + node.ID + `"],"action":" SERVICE_RESTART ","target":"nginx"}`
+	paddedRestartRec := doPost("/api/v1/nodes/batch-ops", paddedRestartPayload)
+	if paddedRestartRec.Code != http.StatusForbidden || !strings.Contains(paddedRestartRec.Body.String(), errCodeStepUp) {
+		t.Fatalf("expected 403 STEP_UP_REQUIRED for padded/uppercase batch-ops service_restart before step-up, got %d body=%s", paddedRestartRec.Code, paddedRestartRec.Body.String())
+	}
+
+	uptimePayload := `{"ids":["` + node.ID + `"],"action":"uptime"}`
+	uptimeRec := doPost("/api/v1/nodes/batch-ops", uptimePayload)
+	if uptimeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for read-only batch-ops uptime without step-up, got %d body=%s", uptimeRec.Code, uptimeRec.Body.String())
+	}
+
+	upgradePayload := `{"version":"v0.0.1","url":"https://example.invalid/agent","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`
+	upgradeRec := doPost("/api/v1/nodes/"+node.ID+"/upgrade", upgradePayload)
+	if upgradeRec.Code != http.StatusForbidden || !strings.Contains(upgradeRec.Body.String(), errCodeStepUp) {
+		t.Fatalf("expected 403 STEP_UP_REQUIRED for node upgrade before step-up, got %d body=%s", upgradeRec.Code, upgradeRec.Body.String())
+	}
+
+	stepRec := doPost("/api/v1/auth/step-up", `{"password":"test-admin-pass-2026"}`)
+	if stepRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid step-up, got %d body=%s", stepRec.Code, stepRec.Body.String())
+	}
+
+	restartAfterRec := doPost("/api/v1/nodes/batch-ops", restartPayload)
+	if restartAfterRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for batch-ops service_restart after step-up, got %d body=%s", restartAfterRec.Code, restartAfterRec.Body.String())
+	}
+
+	upgradeAfterRec := doPost("/api/v1/nodes/"+node.ID+"/upgrade", upgradePayload)
+	if upgradeAfterRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 (offline node past step-up) for node upgrade after step-up, got %d body=%s", upgradeAfterRec.Code, upgradeAfterRec.Body.String())
+	}
+}
+
 func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
 	srv, _, sessTok := newTestHardeningServer(t)
 	srv.publicLimiter = newPublicRateLimiter(60, 2, 100)

@@ -203,6 +203,8 @@ CREATE TABLE IF NOT EXISTS probe_points (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_metric_points_ts ON metric_points(ts);
+CREATE INDEX IF NOT EXISTS idx_metric_points_5m_ts ON metric_points_5m(ts);
+CREATE INDEX IF NOT EXISTS idx_metric_points_1h_ts ON metric_points_1h(ts);
 CREATE INDEX IF NOT EXISTS idx_probe_points_ts_latency ON probe_points(ts, latency_ms);
 DROP INDEX IF EXISTS idx_probe_points_ts;
 CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts);

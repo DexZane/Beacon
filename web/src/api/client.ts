@@ -45,6 +45,60 @@ type StepUpHandler = (reason?: string) => Promise<boolean>;
 
 let registeredStepUpHandler: StepUpHandler | null = null;
 let inflightStepUpPromise: Promise<boolean> | null = null;
+let cachedCsrfToken: string | null = null;
+let inflightCsrfPromise: Promise<string | null> | null = null;
+
+const CSRF_HEADER_NAME = "X-Beacon-CSRF-Token";
+const CSRF_EXEMPT_PATHS = new Set([
+  "/api/v1/setup",
+  "/api/v1/auth/login",
+  "/api/v1/auth/passkeys/login/begin",
+  "/api/v1/auth/passkeys/login/finish",
+]);
+
+function isMutatingMethod(method?: string): boolean {
+  const m = (method ?? "GET").toUpperCase();
+  return m === "POST" || m === "PATCH" || m === "PUT" || m === "DELETE";
+}
+
+function setCachedCsrfToken(token?: string | null): void {
+  const trimmed = token?.trim() ?? "";
+  cachedCsrfToken = trimmed ? trimmed : null;
+}
+
+export async function fetchCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedCsrfToken) {
+    return cachedCsrfToken;
+  }
+  if (!inflightCsrfPromise) {
+    inflightCsrfPromise = (async () => {
+      try {
+        const res = await fetch("/api/v1/auth/csrf", {
+          credentials: "include",
+          cache: "no-store",
+          headers: {
+            "X-Beacon-Request": "1",
+          },
+        });
+        if (!res.ok) {
+          return null;
+        }
+        const payload = (await res.json()) as ApiResponse<{ csrf_token?: string }>;
+        const tok = payload?.ok ? payload.data?.csrf_token?.trim() ?? "" : "";
+        if (tok) {
+          cachedCsrfToken = tok;
+          return tok;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      inflightCsrfPromise = null;
+    });
+  }
+  return inflightCsrfPromise;
+}
 
 export function registerStepUpHandler(handler: StepUpHandler | null): void {
   registeredStepUpHandler = handler;
@@ -64,15 +118,29 @@ async function apiFetch<T>(
   path: string,
   init?: RequestInit,
   allowStepUpRetry = true,
+  allowCsrfRetry = true,
 ): Promise<T> {
+  const { headers: initHeaders, ...restInit } = init ?? {};
+  const needsCsrf = isMutatingMethod(restInit.method) && !CSRF_EXEMPT_PATHS.has(path);
+  const csrfToken = needsCsrf ? await fetchCsrfToken() : null;
+
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    "X-Beacon-Request": "1",
+  });
+  if (initHeaders) {
+    new Headers(initHeaders).forEach((value, key) => {
+      headers.set(key, value);
+    });
+  }
+  if (csrfToken) {
+    headers.set(CSRF_HEADER_NAME, csrfToken);
+  }
+
   const res = await fetch(path, {
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Beacon-Request": "1",
-      ...(init?.headers ?? {}),
-    },
-    ...init,
+    ...restInit,
+    headers,
   });
 
   let payload: ApiResponse<T> | null = null;
@@ -83,6 +151,19 @@ async function apiFetch<T>(
   }
 
   if (
+    allowCsrfRetry &&
+    needsCsrf &&
+    res.status === 403 &&
+    payload?.error?.code === "CSRF_TOKEN_REQUIRED"
+  ) {
+    setCachedCsrfToken(null);
+    const refreshed = await fetchCsrfToken(true);
+    if (refreshed) {
+      return apiFetch<T>(path, init, allowStepUpRetry, false);
+    }
+  }
+
+  if (
     allowStepUpRetry &&
     res.status === 403 &&
     payload?.error?.code === "STEP_UP_REQUIRED" &&
@@ -90,7 +171,7 @@ async function apiFetch<T>(
   ) {
     const verified = await requestStepUpVerification(payload.error.message);
     if (verified) {
-      return apiFetch<T>(path, init, false);
+      return apiFetch<T>(path, init, false, allowCsrfRetry);
     }
   }
 
@@ -163,19 +244,31 @@ export function fetchBootstrap(): Promise<BootstrapPayload> {
   return apiFetch<BootstrapPayload>("/api/v1/bootstrap");
 }
 
-export function setupSystem(req: SetupRequest): Promise<SetupResult> {
-  return apiFetch<SetupResult>("/api/v1/setup", {
+export async function setupSystem(req: SetupRequest): Promise<SetupResult> {
+  const res = await apiFetch<SetupResult>("/api/v1/setup", {
     method: "POST",
     body: JSON.stringify(req),
   });
+  setCachedCsrfToken(res.csrf_token);
+  return res;
 }
 
-export function loginAdmin(
+export async function loginAdmin(
   username: string,
   password: string,
   totpCode?: string,
-): Promise<{ username: string; authenticated: boolean; requires_totp?: boolean }> {
-  return apiFetch("/api/v1/auth/login", {
+): Promise<{
+  username: string;
+  authenticated: boolean;
+  requires_totp?: boolean;
+  csrf_token?: string;
+}> {
+  const res = await apiFetch<{
+    username: string;
+    authenticated: boolean;
+    requires_totp?: boolean;
+    csrf_token?: string;
+  }>("/api/v1/auth/login", {
     method: "POST",
     body: JSON.stringify({
       username,
@@ -183,6 +276,10 @@ export function loginAdmin(
       ...(totpCode ? { totp_code: totpCode } : {}),
     }),
   });
+  if (res.authenticated && res.csrf_token) {
+    setCachedCsrfToken(res.csrf_token);
+  }
+  return res;
 }
 
 export function fetchTotpStatus(): Promise<{
@@ -274,17 +371,24 @@ export function beginPasskeyLogin(): Promise<Record<string, unknown>> {
   return apiFetch("/api/v1/auth/passkeys/login/begin", { method: "POST" });
 }
 
-export function finishPasskeyLogin(payload: {
+export async function finishPasskeyLogin(payload: {
   challenge: string;
   credential_id: string;
   client_data_json: string;
   authenticator_data: string;
   signature: string;
-}): Promise<{ username: string; authenticated: boolean }> {
-  return apiFetch("/api/v1/auth/passkeys/login/finish", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+}): Promise<{ username: string; authenticated: boolean; csrf_token?: string }> {
+  const res = await apiFetch<{ username: string; authenticated: boolean; csrf_token?: string }>(
+    "/api/v1/auth/passkeys/login/finish",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  if (res.authenticated && res.csrf_token) {
+    setCachedCsrfToken(res.csrf_token);
+  }
+  return res;
 }
 
 export interface BrandingAssetItem {
@@ -304,8 +408,12 @@ export function deleteBrandingAsset(filename: string): Promise<{ deleted: string
   });
 }
 
-export function logoutAdmin(): Promise<{ authenticated: boolean }> {
-  return apiFetch("/api/v1/auth/logout", { method: "POST" });
+export async function logoutAdmin(): Promise<{ authenticated: boolean }> {
+  try {
+    return await apiFetch("/api/v1/auth/logout", { method: "POST" });
+  } finally {
+    setCachedCsrfToken(null);
+  }
 }
 
 export function changeAdminPassword(
@@ -466,17 +574,23 @@ export function restoreSystemBackup(name: string): Promise<{
 export async function uploadRestoreSystemBackup(
   file: File,
   allowStepUpRetry = true,
+  allowCsrfRetry = true,
 ): Promise<{
   status: string;
   restored_from: string;
   safety_backup?: string;
 }> {
+  const csrfToken = await fetchCsrfToken();
   const form = new FormData();
   form.append("file", file);
+  const headers: Record<string, string> = { "X-Beacon-Request": "1" };
+  if (csrfToken) {
+    headers[CSRF_HEADER_NAME] = csrfToken;
+  }
   const res = await fetch("/api/v1/system/backup/restore", {
     method: "POST",
     credentials: "include",
-    headers: { "X-Beacon-Request": "1" },
+    headers,
     body: form,
   });
   let payload: ApiResponse<{
@@ -490,19 +604,41 @@ export async function uploadRestoreSystemBackup(
     // ignore
   }
   if (
+    allowCsrfRetry &&
+    res.status === 403 &&
+    payload?.error?.code === "CSRF_TOKEN_REQUIRED"
+  ) {
+    setCachedCsrfToken(null);
+    const refreshed = await fetchCsrfToken(true);
+    if (refreshed) {
+      return uploadRestoreSystemBackup(file, allowStepUpRetry, false);
+    }
+  }
+  if (
     allowStepUpRetry &&
     res.status === 403 &&
     payload?.error?.code === "STEP_UP_REQUIRED"
   ) {
     const verified = await requestStepUpVerification(payload.error.message);
     if (verified) {
-      return uploadRestoreSystemBackup(file, false);
+      return uploadRestoreSystemBackup(file, false, allowCsrfRetry);
     }
   }
   if (!res.ok || !payload || !payload.ok || !payload.data) {
     throw new Error(payload?.error?.message || `快照恢复失败 (${res.status})`);
   }
   return payload.data;
+}
+
+export function importDeclarativeConfig(payload: unknown): Promise<{
+  site_updated?: boolean;
+  probes_upserted?: number;
+  rules_upserted?: number;
+}> {
+  return apiFetch("/api/v1/system/declarative", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function migrateNodeData(
@@ -898,15 +1034,21 @@ export function patchSettings(patch: Partial<SiteSettings>): Promise<SiteSetting
 
 export async function uploadBrandingAsset(
   file: File,
+  allowCsrfRetry = true,
 ): Promise<{ url: string; filename: string; size: number }> {
+  const csrfToken = await fetchCsrfToken();
   const form = new FormData();
   form.append("file", file);
+  const headers: Record<string, string> = {
+    "X-Beacon-Request": "1",
+  };
+  if (csrfToken) {
+    headers[CSRF_HEADER_NAME] = csrfToken;
+  }
   const res = await fetch("/api/v1/branding/assets", {
     method: "POST",
     credentials: "include",
-    headers: {
-      "X-Beacon-Request": "1",
-    },
+    headers,
     body: form,
   });
 
@@ -915,6 +1057,17 @@ export async function uploadBrandingAsset(
     payload = (await res.json()) as ApiResponse<{ url: string; filename: string; size: number }>;
   } catch {
     // ignore
+  }
+  if (
+    allowCsrfRetry &&
+    res.status === 403 &&
+    payload?.error?.code === "CSRF_TOKEN_REQUIRED"
+  ) {
+    setCachedCsrfToken(null);
+    const refreshed = await fetchCsrfToken(true);
+    if (refreshed) {
+      return uploadBrandingAsset(file, false);
+    }
   }
   if (!res.ok || !payload || !payload.ok || !payload.data) {
     throw new Error(payload?.error?.message || `上传失败 (${res.status})`);

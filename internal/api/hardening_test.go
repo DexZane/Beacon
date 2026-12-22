@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,14 +57,34 @@ func newTestHardeningServer(t *testing.T) (*Server, *core.Store, string) {
 	return srv, coreStore, sessTok
 }
 
+func fetchTestCSRFToken(t *testing.T, handler http.Handler, sessTok string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/csrf", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/auth/csrf status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var env protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || !env.OK || env.Data.CSRFToken == "" {
+		t.Fatalf("unexpected csrf token response: %s", rec.Body.String())
+	}
+	return env.Data.CSRFToken
+}
+
 func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", strings.NewReader(`{"ttl_sec":600,"max_uses":3}`))
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
 	req.Header.Set("X-Beacon-Request", "1")
+	req.Header.Set(csrfHeaderName, csrfTok)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -95,6 +117,7 @@ func TestHardening_EnrollAndNodeTokenRotateAPI(t *testing.T) {
 	rotReq.Host = "beacon.local"
 	rotReq.Header.Set("Origin", "http://beacon.local")
 	rotReq.Header.Set("X-Beacon-Request", "1")
+	rotReq.Header.Set(csrfHeaderName, csrfTok)
 	rotReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rotRec := httptest.NewRecorder()
 	handler.ServeHTTP(rotRec, rotReq)
@@ -110,6 +133,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.SetRequireStepUp(true)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
 		Type:  "agent.hello",
@@ -124,6 +148,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req.Host = "beacon.local"
 	req.Header.Set("Origin", "http://beacon.local")
 	req.Header.Set("X-Beacon-Request", "1")
+	req.Header.Set(csrfHeaderName, csrfTok)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -135,6 +160,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	badStepReq.Host = "beacon.local"
 	badStepReq.Header.Set("Origin", "http://beacon.local")
 	badStepReq.Header.Set("X-Beacon-Request", "1")
+	badStepReq.Header.Set(csrfHeaderName, csrfTok)
 	badStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	badStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(badStepRec, badStepReq)
@@ -146,6 +172,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	okStepReq.Host = "beacon.local"
 	okStepReq.Header.Set("Origin", "http://beacon.local")
 	okStepReq.Header.Set("X-Beacon-Request", "1")
+	okStepReq.Header.Set(csrfHeaderName, csrfTok)
 	okStepReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	okStepRec := httptest.NewRecorder()
 	handler.ServeHTTP(okStepRec, okStepReq)
@@ -157,6 +184,7 @@ func TestHardening_StepUpAuthFlow(t *testing.T) {
 	req2.Host = "beacon.local"
 	req2.Header.Set("Origin", "http://beacon.local")
 	req2.Header.Set("X-Beacon-Request", "1")
+	req2.Header.Set(csrfHeaderName, csrfTok)
 	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
@@ -179,6 +207,8 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 		t.Fatalf("enroll node: %v", err)
 	}
 
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
+
 	doPost := func(path, payload string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
@@ -186,6 +216,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 		req.Header.Set("Origin", "http://beacon.local")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfTok)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -233,7 +264,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 }
 
 func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
-	srv, _, sessTok := newTestHardeningServer(t)
+	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.publicLimiter = newPublicRateLimiter(60, 2, 100)
 	handler := srv.Handler()
 
@@ -262,6 +293,73 @@ func TestHardening_PublicRateLimitAndWSTracker(t *testing.T) {
 	handler.ServeHTTP(adminRec, adminReq)
 	if adminRec.Code != http.StatusOK {
 		t.Fatalf("expected admin request to bypass public rate limiter, got %d", adminRec.Code)
+	}
+
+	// Invalid Bearer tokens must not bypass publicLimiter on /api/v1/incidents or /api/v1/stream.
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+		req.RemoteAddr = "198.51.100.8:12345"
+		req.Header.Set("Authorization", "Bearer invalid")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i <= 2 && rec.Code != http.StatusOK {
+			t.Fatalf("invalid bearer incidents req %d expected 200, got %d", i, rec.Code)
+		}
+		if i == 3 {
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("invalid bearer incidents req 3 expected 429, got %d", rec.Code)
+			}
+			if rec.Header().Get("Retry-After") == "" {
+				t.Fatalf("expected Retry-After header on 429 for invalid bearer incidents")
+			}
+		}
+	}
+
+	emptyBearerReq := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+	emptyBearerReq.RemoteAddr = "198.51.100.8:12345"
+	emptyBearerReq.Header.Set("Authorization", "Bearer   ")
+	emptyBearerRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyBearerRec, emptyBearerReq)
+	if emptyBearerRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("empty bearer incidents req expected 429, got %d", emptyBearerRec.Code)
+	}
+
+	invalidStreamReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream", nil)
+	invalidStreamReq.RemoteAddr = "198.51.100.8:12345"
+	invalidStreamReq.Header.Set("Authorization", "Bearer invalid")
+	invalidStreamRec := httptest.NewRecorder()
+	handler.ServeHTTP(invalidStreamRec, invalidStreamReq)
+	if invalidStreamRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("invalid bearer stream req expected 429, got %d", invalidStreamRec.Code)
+	}
+	if invalidStreamRec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected Retry-After header on 429 for invalid bearer stream")
+	}
+
+	// Valid API token remains exempt from publicLimiter on both endpoints.
+	_, validTok, err := coreStore.CreateAPIToken("rate-limit-reader", []string{scopeNodesRead}, 0)
+	if err != nil {
+		t.Fatalf("create api token: %v", err)
+	}
+
+	validIncidentsReq := httptest.NewRequest(http.MethodGet, "/api/v1/incidents", nil)
+	validIncidentsReq.RemoteAddr = "198.51.100.8:12345"
+	validIncidentsReq.Header.Set("Authorization", "Bearer "+validTok)
+	validIncidentsRec := httptest.NewRecorder()
+	handler.ServeHTTP(validIncidentsRec, validIncidentsReq)
+	if validIncidentsRec.Code != http.StatusOK {
+		t.Fatalf("expected valid bearer token to bypass public rate limiter on incidents, got %d", validIncidentsRec.Code)
+	}
+
+	streamCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	validStreamReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream", nil).WithContext(streamCtx)
+	validStreamReq.RemoteAddr = "198.51.100.8:12345"
+	validStreamReq.Header.Set("Authorization", "Bearer "+validTok)
+	validStreamRec := httptest.NewRecorder()
+	handler.ServeHTTP(validStreamRec, validStreamReq)
+	if validStreamRec.Code != http.StatusOK {
+		t.Fatalf("expected valid bearer token to bypass public rate limiter on stream, got %d", validStreamRec.Code)
 	}
 
 	tracker := newWSConnTracker(2, 3)
@@ -377,6 +475,27 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 		t.Fatalf("expected no HSTS header on plain HTTP request, got %q", got)
 	}
 
+	assertExternalThemeSandboxCSP := func(label, csp string) {
+		t.Helper()
+		if !strings.Contains(csp, "sandbox allow-scripts") {
+			t.Fatalf("%s: expected sandbox allow-scripts in CSP, got %q", label, csp)
+		}
+		if strings.Contains(csp, "allow-same-origin") {
+			t.Fatalf("%s: CSP must NOT include allow-same-origin, got %q", label, csp)
+		}
+		if !strings.Contains(csp, "form-action 'none'") || !strings.Contains(csp, "base-uri 'none'") {
+			t.Fatalf("%s: expected strict external theme CSP, got %q", label, csp)
+		}
+	}
+
+	themeIndexReq := httptest.NewRequest(http.MethodGet, "/themes/neon-custom/", nil)
+	themeIndexRec := httptest.NewRecorder()
+	handler.ServeHTTP(themeIndexRec, themeIndexReq)
+	if themeIndexRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for theme index, got %d", themeIndexRec.Code)
+	}
+	assertExternalThemeSandboxCSP("GET /themes/neon-custom/", themeIndexRec.Header().Get("Content-Security-Policy"))
+
 	themeReq := httptest.NewRequest(http.MethodGet, "/themes/neon-custom/app.js", nil)
 	themeRec := httptest.NewRecorder()
 	handler.ServeHTTP(themeRec, themeReq)
@@ -386,9 +505,7 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 	if themeRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
 		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 on external theme asset")
 	}
-	if csp := themeRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'none'") || !strings.Contains(csp, "base-uri 'none'") {
-		t.Fatalf("expected strict external theme CSP, got %q", csp)
-	}
+	assertExternalThemeSandboxCSP("GET /themes/neon-custom/app.js", themeRec.Header().Get("Content-Security-Policy"))
 
 	site, err := coreStore.GetSettings()
 	if err != nil {
@@ -404,16 +521,364 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 	if rootRec.Header().Get("X-Beacon-Theme-Isolated") != "1" {
 		t.Fatalf("expected X-Beacon-Theme-Isolated: 1 when serving external theme at /")
 	}
+	assertExternalThemeSandboxCSP("GET /", rootRec.Header().Get("Content-Security-Policy"))
 
-	mutReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/enroll-token/rotate", nil)
-	mutReq.Host = "beacon.local"
-	mutReq.Header.Set("Origin", "http://beacon.local")
-	mutReq.Header.Set("X-Beacon-Request", "1")
-	mutReq.Header.Set("Referer", "http://beacon.local/themes/neon-custom/index.html")
-	mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
-	mutRec := httptest.NewRecorder()
-	handler.ServeHTTP(mutRec, mutReq)
-	if mutRec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for mutating /api/* request from /themes/ Referer, got %d body=%s", mutRec.Code, mutRec.Body.String())
+	// Public read-only status endpoints allow non-credentialed cross-origin reads for sandboxed themes
+	for _, pubPath := range []string{"/api/v1/bootstrap", "/api/v1/nodes", "/api/v1/themes", "/api/v1/incidents"} {
+		pubReq := httptest.NewRequest(http.MethodGet, pubPath, nil)
+		pubRec := httptest.NewRecorder()
+		handler.ServeHTTP(pubRec, pubReq)
+		if pubRec.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("expected Access-Control-Allow-Origin: * on public GET %s, got %q", pubPath, pubRec.Header().Get("Access-Control-Allow-Origin"))
+		}
+		if pubRec.Header().Get("Access-Control-Allow-Credentials") != "" {
+			t.Fatalf("must not set Access-Control-Allow-Credentials on public GET %s", pubPath)
+		}
+		if pubPath == "/api/v1/bootstrap" && strings.Contains(pubRec.Body.String(), "csrf_token") {
+			t.Fatalf("GET /api/v1/bootstrap must not expose csrf_token")
+		}
+	}
+
+	// Admin-only GET endpoints must NOT send permissive CORS headers
+	for _, adminPath := range []string{"/api/v1/auth/csrf", "/api/v1/nodes/enroll-token", "/api/v1/nodes/backhaul", "/api/v1/audit-logs"} {
+		admReq := httptest.NewRequest(http.MethodGet, adminPath, nil)
+		admReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		admRec := httptest.NewRecorder()
+		handler.ServeHTTP(admRec, admReq)
+		if got := admRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("admin GET %s must not send Access-Control-Allow-Origin, got %q", adminPath, got)
+		}
+	}
+
+	// Cookie-authenticated mutating requests without CSRF token must be rejected regardless of Referer
+	for _, tc := range []struct {
+		name    string
+		referer string
+	}{
+		{name: "themes_referer", referer: "http://beacon.local/themes/neon-custom/index.html"},
+		{name: "empty_referer", referer: ""},
+		{name: "root_referer", referer: "http://beacon.local/"},
+	} {
+		mutReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"Blocked"}`))
+		mutReq.Host = "beacon.local"
+		mutReq.Header.Set("Origin", "http://beacon.local")
+		mutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+		mutReq.Header.Set("X-Beacon-Request", "1")
+		mutReq.Header.Set("Content-Type", "application/json")
+		if tc.referer != "" {
+			mutReq.Header.Set("Referer", tc.referer)
+		}
+		mutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		mutRec := httptest.NewRecorder()
+		handler.ServeHTTP(mutRec, mutReq)
+		if mutRec.Code != http.StatusForbidden {
+			t.Fatalf("case %s: expected 403 without CSRF token, got %d body=%s", tc.name, mutRec.Code, mutRec.Body.String())
+		}
+		if got := mutRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("case %s: mutating endpoint must not send Access-Control-Allow-Origin, got %q", tc.name, got)
+		}
+	}
+
+	// CSRF token bound to another session must be rejected
+	otherSessTok, err := coreStore.CreateSession("admin", time.Hour)
+	if err != nil {
+		t.Fatalf("create second session: %v", err)
+	}
+	otherCSRF := fetchTestCSRFToken(t, handler, otherSessTok)
+	wrongCSRFReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"CrossSession"}`))
+	wrongCSRFReq.Host = "beacon.local"
+	wrongCSRFReq.Header.Set("Origin", "http://beacon.local")
+	wrongCSRFReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	wrongCSRFReq.Header.Set("X-Beacon-Request", "1")
+	wrongCSRFReq.Header.Set(csrfHeaderName, otherCSRF)
+	wrongCSRFReq.Header.Set("Content-Type", "application/json")
+	wrongCSRFReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	wrongCSRFRec := httptest.NewRecorder()
+	handler.ServeHTTP(wrongCSRFRec, wrongCSRFReq)
+	if wrongCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 with another session's CSRF token, got %d body=%s", wrongCSRFRec.Code, wrongCSRFRec.Body.String())
+	}
+
+	// Valid session-bound CSRF token from GET /api/v1/auth/csrf succeeds
+	validCSRF := fetchTestCSRFToken(t, handler, sessTok)
+	okMutReq := httptest.NewRequest(http.MethodPatch, "/api/v1/settings", strings.NewReader(`{"site_name":"Beacon Valid"}`))
+	okMutReq.Host = "beacon.local"
+	okMutReq.Header.Set("Origin", "http://beacon.local")
+	okMutReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	okMutReq.Header.Set("X-Beacon-Request", "1")
+	okMutReq.Header.Set(csrfHeaderName, validCSRF)
+	okMutReq.Header.Set("Content-Type", "application/json")
+	okMutReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+	okMutRec := httptest.NewRecorder()
+	handler.ServeHTTP(okMutRec, okMutReq)
+	if okMutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid CSRF token, got %d body=%s", okMutRec.Code, okMutRec.Body.String())
 	}
 }
+
+type testSSEStream struct {
+	resp      *http.Response
+	cancel    context.CancelFunc
+	closed    chan error
+	snapCount atomic.Int64
+}
+
+func (st *testSSEStream) close() {
+	st.cancel()
+	_ = st.resp.Body.Close()
+}
+
+func openTestSSE(t *testing.T, tsURL, sessCookie, bearerToken string) *testSSEStream {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tsURL+"/api/v1/stream", nil)
+	if err != nil {
+		cancel()
+		t.Fatalf("new sse request: %v", err)
+	}
+	if sessCookie != "" {
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessCookie})
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("open sse stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		cancel()
+		t.Fatalf("expected 200 for SSE stream, got %d body=%s", resp.StatusCode, string(body))
+	}
+	reader := bufio.NewReader(resp.Body)
+	// Read initial snapshot event ("event: snapshot\ndata: ...\n\n") to ensure handler is active.
+	for i := 0; i < 3; i++ {
+		if _, err := reader.ReadString('\n'); err != nil {
+			_ = resp.Body.Close()
+			cancel()
+			t.Fatalf("read initial sse frame line %d: %v", i, err)
+		}
+	}
+	st := &testSSEStream{
+		resp:   resp,
+		cancel: cancel,
+		closed: make(chan error, 1),
+	}
+	st.snapCount.Store(1)
+	go func() {
+		for {
+			line, err := reader.ReadString('\n')
+			if strings.HasPrefix(line, "data:") {
+				st.snapCount.Add(1)
+			}
+			if err != nil {
+				st.closed <- err
+				return
+			}
+		}
+	}()
+	return st
+}
+
+func expectSSEClosed(t *testing.T, st *testSSEStream, label string) {
+	t.Helper()
+	select {
+	case <-st.closed:
+		// Stream closed promptly as expected.
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s: timed out waiting for SSE stream to close", label)
+	}
+}
+
+func TestHardening_SSERevocation(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	doAdminMutation := func(method, path, cookieVal, body string) *http.Response {
+		t.Helper()
+		var bodyReader io.Reader
+		if body != "" {
+			bodyReader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, ts.URL+path, bodyReader)
+		if err != nil {
+			t.Fatalf("new request %s %s: %v", method, path, err)
+		}
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("X-Beacon-Request", "1")
+		if cookieVal != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieVal})
+			req.Header.Set(csrfHeaderName, fetchTestCSRFToken(t, srv.Handler(), cookieVal))
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do request %s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. Logout terminates the logged-out session's SSE stream immediately.
+	t.Run("logout", func(t *testing.T) {
+		logoutSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-logout", time.Hour)
+		if err != nil {
+			t.Fatalf("create logout session: %v", err)
+		}
+		st := openTestSSE(t, ts.URL, logoutSess, "")
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodPost, "/api/v1/auth/logout", logoutSess, "")
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("logout status=%d", mutResp.StatusCode)
+		}
+		expectSSEClosed(t, st, "logout")
+	})
+
+	// 2. Session revocation terminates the revoked session's SSE stream immediately.
+	t.Run("session_revoke", func(t *testing.T) {
+		victimSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-victim", time.Hour)
+		if err != nil {
+			t.Fatalf("create victim session: %v", err)
+		}
+		prefix := core.HashToken(victimSess)[:16]
+
+		st := openTestSSE(t, ts.URL, victimSess, "")
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodDelete, "/api/v1/auth/sessions/"+prefix, sessTok, "")
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("revoke session status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, st, "session_revoke")
+	})
+
+	// 3. API token revocation terminates the token's SSE stream immediately.
+	t.Run("api_token_revoke", func(t *testing.T) {
+		tok, rawToken, err := coreStore.CreateAPIToken("sse-test-token", []string{scopeNodesRead}, 0)
+		if err != nil {
+			t.Fatalf("create api token: %v", err)
+		}
+
+		st := openTestSSE(t, ts.URL, "", rawToken)
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodDelete, "/api/v1/tokens/"+tok.ID, sessTok, "")
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("revoke api token status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, st, "api_token_revoke")
+	})
+
+	// 4. Password change terminates other sessions' SSE streams while keeping the current session open.
+	t.Run("password_change", func(t *testing.T) {
+		otherSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-other", time.Hour)
+		if err != nil {
+			t.Fatalf("create other session: %v", err)
+		}
+		otherStream := openTestSSE(t, ts.URL, otherSess, "")
+		defer otherStream.close()
+
+		keepStream := openTestSSE(t, ts.URL, sessTok, "")
+		defer keepStream.close()
+
+		mutResp := doAdminMutation(http.MethodPost, "/api/v1/auth/password", sessTok, `{"old_password":"test-admin-pass-2026","new_password":"new-admin-pass-2026"}`)
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("change password status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, otherStream, "password_change_other_session")
+
+		// Verify the current session's SSE stream is NOT closed by password change.
+		select {
+		case err := <-keepStream.closed:
+			t.Fatalf("expected current session SSE stream to stay open after password change, got err=%v", err)
+		case <-time.After(250 * time.Millisecond):
+			// Still open as expected.
+		}
+	})
+
+	// 5. Demo mode SSE streams are not tracked for session revocation.
+	t.Run("demo_mode_not_disconnected", func(t *testing.T) {
+		srv.SetDemoMode(true)
+		defer srv.SetDemoMode(false)
+
+		st := openTestSSE(t, ts.URL, "", "")
+		defer st.close()
+
+		srv.sseStreams.disconnectBySession("demo-session")
+		srv.sseStreams.disconnectOtherSessions("")
+
+		select {
+		case err := <-st.closed:
+			t.Fatalf("expected demo SSE stream to remain open, got err=%v", err)
+		case <-time.After(250 * time.Millisecond):
+			// Still open as expected.
+		}
+	})
+}
+
+func TestHardening_SSEConcurrencyCap(t *testing.T) {
+	srv, _, _ := newTestHardeningServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	streams := make([]*testSSEStream, 0, defaultWSMaxPerIP)
+	defer func() {
+		for _, st := range streams {
+			st.close()
+		}
+	}()
+
+	for i := 0; i < defaultWSMaxPerIP; i++ {
+		streams = append(streams, openTestSSE(t, ts.URL, "", ""))
+	}
+
+	// The (defaultWSMaxPerIP + 1)-th concurrent unauthenticated SSE stream must be rejected with 429.
+	overResp, err := http.Get(ts.URL + "/api/v1/stream")
+	if err != nil {
+		t.Fatalf("over-limit sse request: %v", err)
+	}
+	_ = overResp.Body.Close()
+	if overResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected HTTP 429 when exceeding defaultWSMaxPerIP (%d), got %d", defaultWSMaxPerIP, overResp.StatusCode)
+	}
+
+	// Closing one stream must release its slot so a new unauthenticated stream succeeds.
+	streams[0].close()
+	streams = streams[1:]
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		reqCtx, reqCancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, ts.URL+"/api/v1/stream", nil)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("new retry sse request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("retry sse request: %v", err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			streams = append(streams, &testSSEStream{resp: resp, cancel: reqCancel, closed: make(chan error, 1)})
+			break
+		}
+		_ = resp.Body.Close()
+		reqCancel()
+		if time.Now().After(deadline) {
+			t.Fatalf("expected SSE slot to be released after client disconnect, last status=%d", resp.StatusCode)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+

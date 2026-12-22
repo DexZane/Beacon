@@ -4,12 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/generate-icons.mjs && vite",
     "check:contrast": "node scripts/check-contrast.mjs",
-    "build": "node scripts/check-contrast.mjs && tsc --noEmit && vite build",
+    "build": "node scripts/generate-icons.mjs && node scripts/check-contrast.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint:a11y": "eslint src",
-    "test:a11y": "node e2e/a11y.mjs"
+    "test:a11y": "node e2e/a11y.mjs",
+    "generate:icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "@types/qrcode": "^1.5.6",

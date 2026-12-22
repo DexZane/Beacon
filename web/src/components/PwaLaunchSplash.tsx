@@ -273,21 +273,15 @@ export function PwaLaunchSplash({
         </button>
       )}
 
-      {/* 降级模式（iOS 低电量拦截 / 减弱动态效果）：无白边彩虹标志直接悬浮于柔光光晕之上 */}
+      {/* 降级模式（iOS 低电量拦截 / 减弱动态效果）：花体 B 标志直接呈现，无 blur 光晕 */}
       {videoFailed || reducedMotion ? (
         <div className="relative z-10 flex flex-col items-center gap-5">
-          <div className="relative flex items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-6 rounded-full opacity-55 blur-2xl transition-transform duration-700"
-              style={{
-                background:
-                  "linear-gradient(135deg, rgba(248,113,113,0.45), rgba(251,191,36,0.35), rgba(52,211,153,0.4), rgba(56,189,248,0.45), rgba(129,140,248,0.5))",
-                transform: dataReady ? "scale(1.12)" : "scale(0.96)",
-              }}
-            />
+          <div
+            className="relative flex items-center justify-center"
+            style={{ color: dark ? "#f4f6ff" : "#111827" }}
+          >
             <BeaconLogo
-              className={`relative size-18 drop-shadow-sm transition-transform duration-500 ${
+              className={`relative size-18 transition-transform duration-500 ${
                 dataReady ? "scale-105" : "scale-100"
               }`}
             />

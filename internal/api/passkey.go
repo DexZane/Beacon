@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,38 +17,94 @@ import (
 	"beacon/internal/webauthn"
 )
 
+const (
+	passkeyChallengeTTL        = 5 * time.Minute
+	maxPasskeyChallengeEntries = 1024
+)
+
 type passkeyChallengeEntry struct {
 	Challenge string
 	Username  string
-	Kind      string // register | login
+	Kind      string // register | login | stepup
 	ExpiresAt time.Time
+	seq       uint64
 }
 
 type passkeyChallengeStore struct {
-	mu      sync.Mutex
-	entries map[string]passkeyChallengeEntry
+	mu         sync.Mutex
+	entries    map[string]passkeyChallengeEntry
+	maxEntries int
+	nextSeq    uint64
 }
 
 func newPasskeyChallengeStore() *passkeyChallengeStore {
-	return &passkeyChallengeStore{
-		entries: make(map[string]passkeyChallengeEntry),
+	return newPasskeyChallengeStoreWithMax(maxPasskeyChallengeEntries)
+}
+
+func newPasskeyChallengeStoreWithMax(maxEntries int) *passkeyChallengeStore {
+	if maxEntries <= 0 {
+		maxEntries = maxPasskeyChallengeEntries
 	}
+	return &passkeyChallengeStore{
+		entries:    make(map[string]passkeyChallengeEntry),
+		maxEntries: maxEntries,
+	}
+}
+
+func (c *passkeyChallengeStore) evictExpired(now time.Time) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evictExpiredLocked(now)
+}
+
+func (c *passkeyChallengeStore) evictExpiredLocked(now time.Time) int {
+	removed := 0
+	for k, v := range c.entries {
+		if now.After(v.ExpiresAt) {
+			delete(c.entries, k)
+			removed++
+		}
+	}
+	return removed
+}
+
+func (c *passkeyChallengeStore) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
 }
 
 func (c *passkeyChallengeStore) put(challenge, username, kind string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
-	for k, v := range c.entries {
-		if now.After(v.ExpiresAt) {
-			delete(c.entries, k)
+	maxEntries := c.maxEntries
+	if maxEntries <= 0 {
+		maxEntries = maxPasskeyChallengeEntries
+	}
+	if _, exists := c.entries[challenge]; !exists && len(c.entries) >= maxEntries {
+		c.evictExpiredLocked(now)
+		if len(c.entries) >= maxEntries {
+			var oldestKey string
+			var oldestSeq uint64
+			for k, v := range c.entries {
+				if oldestKey == "" || v.seq < oldestSeq {
+					oldestKey = k
+					oldestSeq = v.seq
+				}
+			}
+			if oldestKey != "" {
+				delete(c.entries, oldestKey)
+			}
 		}
 	}
+	c.nextSeq++
 	c.entries[challenge] = passkeyChallengeEntry{
 		Challenge: challenge,
 		Username:  username,
 		Kind:      kind,
-		ExpiresAt: now.Add(5 * time.Minute),
+		ExpiresAt: now.Add(passkeyChallengeTTL),
+		seq:       c.nextSeq,
 	}
 }
 
@@ -66,17 +123,19 @@ func (c *passkeyChallengeStore) take(challenge, kind string) (passkeyChallengeEn
 }
 
 func (s *Server) requestOriginAndRPID(r *http.Request) (string, string) {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin != "" {
-		if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
-			return strings.TrimRight(origin, "/"), u.Hostname()
+	scheme := s.requestScheme(r)
+	host := strings.TrimSpace(r.Host)
+	if s.allowDevCORS {
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			if u, err := url.Parse(origin); err == nil &&
+				strings.EqualFold(u.Scheme, "http") &&
+				u.Host != "" &&
+				isLoopbackHost(u.Host) &&
+				isLoopbackHost(host) {
+				return fmt.Sprintf("http://%s", u.Host), u.Hostname()
+			}
 		}
 	}
-	scheme := "http"
-	if s.isHTTPSRequest(r) {
-		scheme = "https"
-	}
-	host := r.Host
 	rpID := host
 	if h, _, err := net.SplitHostPort(host); err == nil && h != "" {
 		rpID = h
@@ -200,6 +259,11 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	if allowed, retrySec := s.publicLimiter.allow(s.clientIP(r), time.Now()); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("Passkey 登录请求过于频繁，请 %d 秒后再试", retrySec))
+		return
+	}
 	credIDs, err := s.core.ListAllPasskeyCredentialIDs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())

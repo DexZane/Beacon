@@ -273,6 +273,7 @@ func (s *Server) startMaintenance() {
 				s.stepUp.evictExpired(now)
 				s.csrf.evictExpired(now)
 				s.terminalTickets.evictExpired(now)
+				s.passkeyChallenges.evictExpired(now)
 				s.uptimeCache.evictExpired(now)
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
@@ -419,25 +420,42 @@ func isMutatingMethod(m string) bool {
 	return m == http.MethodPost || m == http.MethodPatch || m == http.MethodPut || m == http.MethodDelete
 }
 
+func (s *Server) requestScheme(r *http.Request) string {
+	if s.isHTTPSRequest(r) {
+		return "https"
+	}
+	return "http"
+}
+
 func (s *Server) isSameOriginRequest(r *http.Request) bool {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" {
-		ref := strings.TrimSpace(r.Header.Get("Referer"))
-		if ref == "" {
+	raw := strings.TrimSpace(r.Header.Get("Origin"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.Header.Get("Referer"))
+		if raw == "" {
 			// 非浏览器直连调用（无 Origin/Referer）允许通过，仍受同源 Cookie 鉴权保护
 			return true
 		}
-		u, err := url.Parse(ref)
-		if err != nil {
-			return false
-		}
-		return equalHost(u.Host, r.Host, s.allowDevCORS)
 	}
-	u, err := url.Parse(origin)
-	if err != nil {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return false
 	}
-	return equalHost(u.Host, r.Host, s.allowDevCORS)
+	if !equalHost(u.Host, r.Host, s.allowDevCORS) {
+		return false
+	}
+	if strings.EqualFold(u.Scheme, s.requestScheme(r)) {
+		return true
+	}
+	// 仅在显式开启 -allow-dev-cors 时允许本地开发回环地址使用 http Origin
+	return s.allowDevCORS && strings.EqualFold(u.Scheme, "http") && isLoopbackHost(u.Host) && isLoopbackHost(r.Host)
+}
+
+func isLoopbackHost(host string) bool {
+	h := host
+	if splitHost, _, err := net.SplitHostPort(host); err == nil {
+		h = splitHost
+	}
+	return strings.EqualFold(h, "localhost") || h == "127.0.0.1"
 }
 
 func equalHost(a, b string, allowDevCORS bool) bool {
@@ -448,17 +466,7 @@ func equalHost(a, b string, allowDevCORS bool) bool {
 		return false
 	}
 	// 仅在显式开启 -allow-dev-cors 时兼容本地开发 Vite 代理场景 localhost <-> 127.0.0.1
-	ah := a
-	if h, _, err := net.SplitHostPort(a); err == nil {
-		ah = h
-	}
-	bh := b
-	if h, _, err := net.SplitHostPort(b); err == nil {
-		bh = h
-	}
-	isLoopA := ah == "localhost" || ah == "127.0.0.1"
-	isLoopB := bh == "localhost" || bh == "127.0.0.1"
-	return isLoopA && isLoopB
+	return isLoopbackHost(a) && isLoopbackHost(b)
 }
 
 func extractRemoteIP(remoteAddr string) string {

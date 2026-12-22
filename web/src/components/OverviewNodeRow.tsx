@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import type { NodeItem } from "../types/contract";
@@ -71,18 +72,20 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               compact
             />
           </span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             title="在地图上定位"
             aria-label={`在地图上定位 ${n.name}`}
             onClick={(e) => {
               e.stopPropagation();
               onLocate(n.id);
             }}
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
+            className="text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
           >
             <MapPin className="size-3" />
-          </button>
+          </Button>
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap pl-3.5 text-[11px] text-muted-foreground">
           <span>{n.region || "默认区"}</span>

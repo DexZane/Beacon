@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { isInteractiveTarget } from "@/lib/utils";
 import type { NodeItem } from "../types/contract";
 import {
   computeBandwidthPct,
@@ -77,23 +78,34 @@ export const FleetNodeRow = memo(function FleetNodeRow({
 
   return (
     <TableRow
-      onClick={() => onSelect(n.id)}
+      onClick={(e) => {
+        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+        onSelect(n.id);
+      }}
       className={`cursor-pointer transition-colors ${isChecked ? "bg-primary/5" : "hover:bg-surface/70"}`}
     >
       <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
         <Checkbox
           checked={isChecked}
+          aria-label={`选择节点 ${n.name}`}
           onCheckedChange={(checked) => onToggleCheck(n.id, Boolean(checked))}
         />
       </TableCell>
       <TableCell>
         <div className="group text-left">
           <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold group-hover:text-primary">
-            <span className="inline-flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(n.id);
+              }}
+              className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
               <RegionFlag region={n.region} size="sm" />
               <span className="truncate">{n.name}</span>
               <ExternalLink className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-primary" />
-            </span>
+            </button>
             <AgentVersionBadge
               agentVersion={n.agent_version}
               serverVersion={serverVersion}
@@ -203,6 +215,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, n.live.cpu)}
               variant="cpu"
+              aria-label={`${n.name} CPU`}
               className="h-1.5 flex-1 bg-surface-container"
             />
             <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
@@ -215,6 +228,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, ramPct)}
               variant="ram"
+              aria-label={`${n.name} 内存`}
               className="h-1.5 flex-1 bg-surface-container"
             />
             <span className="w-8 text-right">{Math.round(ramPct)}%</span>
@@ -286,6 +300,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
+              aria-label={`${n.name} 流量配额`}
               className="h-1.5 bg-surface-container"
             />
             <div className="text-muted-foreground">

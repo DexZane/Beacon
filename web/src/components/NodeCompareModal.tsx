@@ -40,6 +40,8 @@ const SERIES_COLORS = [
   "var(--chart-6)",
 ];
 
+const formatNetValue = (v: number) => formatBytes(v, true);
+
 function extractMetric(pt: MetricPoint, metric: CompareMetric): number {
   switch (metric) {
     case "cpu":
@@ -120,6 +122,19 @@ export function NodeCompareModal({
     });
   };
 
+  const selectedNodeNamesKey = selectedIds
+    .map((id) => `${id}\0${nodes.find((n) => n.id === id)?.name ?? id}`)
+    .join("\n");
+
+  const selectedNodeNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const id of selectedIds) {
+      const node = nodes.find((n) => n.id === id);
+      map.set(id, node?.name ?? id);
+    }
+    return map;
+  }, [selectedNodeNamesKey]);
+
   const { chartSeries, stats } = useMemo(() => {
     const bucketSec = hours === 1 ? 60 : hours === 4 ? 180 : 600;
     const tsSet = new Set<number>();
@@ -142,8 +157,7 @@ export function NodeCompareModal({
       [];
 
     selectedIds.forEach((id, idx) => {
-      const node = nodes.find((n) => n.id === id);
-      const name = node?.name ?? id;
+      const name = selectedNodeNames.get(id) ?? id;
       const color = SERIES_COLORS[idx % SERIES_COLORS.length];
       const bMap = nodeBucketMap.get(id) ?? new Map<number, number>();
       const points = timeline.map((ts) => ({
@@ -158,7 +172,7 @@ export function NodeCompareModal({
     });
 
     return { chartSeries: series, stats: statList };
-  }, [selectedIds, rawData, metric, hours, nodes]);
+  }, [selectedIds, rawData, metric, hours, selectedNodeNames]);
 
   const isNet = metric === "net_in" || metric === "net_out";
   const formatVal = (v: number) => (isNet ? formatBytes(v, true) : `${v.toFixed(1)}%`);
@@ -279,7 +293,7 @@ export function NodeCompareModal({
               height={280}
               maxY={isNet ? undefined : 100}
               ariaLabel="多节点指标对比趋势图"
-              formatValue={isNet ? (v) => formatBytes(v, true) : undefined}
+              formatValue={isNet ? formatNetValue : undefined}
               series={chartSeries}
             />
           )}

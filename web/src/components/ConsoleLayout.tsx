@@ -62,6 +62,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { PageShell } from "@/components/ui/page-shell";
 import {
   Tooltip,
   TooltipContent,
@@ -109,6 +110,7 @@ interface ConsoleLayoutProps {
   onNavigateSurface: (next: SurfaceMode) => void;
   onLogout: () => void;
   topBanner?: ReactNode;
+  topBannerLabel?: string;
   rightPanel?: ReactNode;
   children: ReactNode;
 }
@@ -294,7 +296,7 @@ function SidebarContent({
                   <button
                     key={compact ? undefined : item.id}
                     type="button"
-                    aria-label={itemLabel}
+                    aria-label={compact ? itemLabel : undefined}
                     aria-current={active ? "page" : undefined}
                     onClick={() => onDomainChange(item.id)}
                     className={`group relative flex items-center whitespace-nowrap text-sm transition-colors duration-150 ${
@@ -569,6 +571,7 @@ export function ConsoleLayout({
   onNavigateSurface,
   onLogout,
   topBanner,
+  topBannerLabel,
   rightPanel,
   children,
 }: ConsoleLayoutProps) {
@@ -760,8 +763,12 @@ export function ConsoleLayout({
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {topBanner}
+      <PageShell
+        className="flex min-w-0 flex-1 flex-col"
+        topBanner={topBanner}
+        topBannerLabel={topBannerLabel}
+        header={
+          <>
         {/* Top App Bar (M3 Solid Tonal Bar vs Apple Floating Liquid Glass Pill) */}
         <header
           className={`sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 ${
@@ -941,7 +948,11 @@ export function ConsoleLayout({
         </header>
 
         {showWsOfflineBanner && (
-          <div className="animate-beacon-enter mx-3 mt-2 sm:mx-6">
+          <div
+            role="region"
+            aria-label={t("landmark.connectionStatus")}
+            className="animate-beacon-enter mx-3 mt-2 sm:mx-6"
+          >
             <Alert
               variant="warning"
               role="alert"
@@ -965,12 +976,11 @@ export function ConsoleLayout({
             </Alert>
           </div>
         )}
-
-        {/* Main Scroll Canvas */}
-        <main className="flex-1 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6">
-          <div className="mx-auto max-w-[1600px]">{children}</div>
-        </main>
-
+          </>
+        }
+        mainClassName="flex-1 scroll-mt-20 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6"
+        afterMain={
+          <>
         {/* Mobile Bottom Navigation Bar (<768px) */}
         <nav
           aria-label="移动端主导航"
@@ -1166,7 +1176,11 @@ export function ConsoleLayout({
             </div>
           </DrawerContent>
         </Drawer>
-      </div>
+          </>
+        }
+      >
+        <div className="mx-auto max-w-[1600px]">{children}</div>
+      </PageShell>
       {rightPanel}
 
       <Dialog

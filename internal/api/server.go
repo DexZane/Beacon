@@ -186,6 +186,7 @@ type Server struct {
 	digestMu             sync.Mutex
 	lastDigestSlot       string
 	demoMode             bool
+	validateAPITokenFn   func(string) (*protocol.APIToken, error)
 	mux                  *http.ServeMux
 	stopCh               chan struct{}
 	stopOnce             sync.Once
@@ -555,7 +556,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/terminal/ticket", s.requireStepUp(s.handleCreateTerminalTicket))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/geo/refresh", s.requireAuth(s.handleRefreshNodeGeo))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
-	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireStepUp(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
@@ -1400,9 +1401,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if patch.Group != nil || patch.Tags != nil {
-		for _, id := range patch.IDs {
-			_ = s.hub.PushConfigToNode(id)
-		}
+		s.hub.SyncAgents(patch.IDs)
 	}
 	auditSummary := fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs))
 	if patch.RenewCycle {

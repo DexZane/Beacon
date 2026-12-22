@@ -14,6 +14,24 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+function InteractiveCard({
+  className,
+  type = "button",
+  ...props
+}: React.ComponentProps<"button">) {
+  return (
+    <button
+      type={type}
+      data-slot="card"
+      className={cn(
+        "flex w-full cursor-pointer flex-col gap-6 rounded-xl border border-border bg-card py-6 text-left text-card-foreground shadow-none outline-none transition-[color,background-color,border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -82,6 +100,7 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 export {
   Card,
+  InteractiveCard,
   CardHeader,
   CardFooter,
   CardTitle,

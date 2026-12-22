@@ -899,19 +899,31 @@ export const WorldMapCard = memo(function WorldMapCard({
                   isSelected || hoveredId === c.id || isFocused || isExternallyHighlighted;
                 const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
                 const clusterAriaLabel =
-                  locale === "en-US"
-                    ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}: ${c.onlineCount} of ${c.nodes.length} nodes online`
-                    : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}，${c.onlineCount}/${c.nodes.length} 节点在线`;
+                  c.nodes.length === 1
+                    ? locale === "en-US"
+                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
+                    : locale === "en-US"
+                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}，${c.onlineCount}/${c.nodes.length} 节点在线`;
 
                 return (
                   <g
                     key={c.id}
-                    transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
-                    tabIndex={0}
                     role="button"
+                    tabIndex={0}
                     aria-label={clusterAriaLabel}
-                    aria-expanded={isSelected}
-                    className="group cursor-pointer focus:outline-none"
+                    aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
+                    transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
+                    className="group/pin cursor-pointer outline-none"
+                    onMouseEnter={() => {
+                      setHoveredId(c.id);
+                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredId((prev) => (prev === c.id ? null : prev));
+                      onHoverClusterNodes?.(null);
+                    }}
                     onFocus={() => {
                       setFocusedId(c.id);
                       onHoverClusterNodes?.(c.nodes.map((n) => n.id));
@@ -919,6 +931,14 @@ export const WorldMapCard = memo(function WorldMapCard({
                     onBlur={() => {
                       setFocusedId((prev) => (prev === c.id ? null : prev));
                       onHoverClusterNodes?.(null);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (suppressNextClickRef.current) {
+                        suppressNextClickRef.current = false;
+                        return;
+                      }
+                      activateCluster(c);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
@@ -931,22 +951,6 @@ export const WorldMapCard = memo(function WorldMapCard({
                         setSelectedClusterId(null);
                       }
                     }}
-                    onMouseEnter={() => {
-                      setHoveredId(c.id);
-                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
-                    }}
-                    onMouseLeave={() => {
-                      setHoveredId((prev) => (prev === c.id ? null : prev));
-                      onHoverClusterNodes?.(null);
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (suppressNextClickRef.current) {
-                        suppressNextClickRef.current = false;
-                        return;
-                      }
-                      activateCluster(c);
-                    }}
                   >
                     {/* Soft translucent outer glow halo */}
                     <circle r={haloRadius} fill={`url(#${haloId})`} />
@@ -957,14 +961,14 @@ export const WorldMapCard = memo(function WorldMapCard({
                       fill="none"
                       stroke="#ffffff"
                       strokeWidth="3.8"
-                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible:opacity-95"
+                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-95"
                     />
                     <circle
                       r={11.5}
                       fill="none"
                       stroke="var(--ring, #2563eb)"
                       strokeWidth="2.2"
-                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible:opacity-100"
+                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-100"
                     />
 
                     {/* Active selection ring */}
@@ -1095,14 +1099,16 @@ export const WorldMapCard = memo(function WorldMapCard({
                     {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
                   </Badge>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={() => setSelectedClusterId(null)}
-                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                  className="text-muted-foreground hover:bg-surface hover:text-foreground"
                   aria-label="关闭节点选择列表"
                 >
                   <X className="size-3.5" />
-                </button>
+                </Button>
               </div>
               <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
                 {selectedCluster.nodes.map((n) => {

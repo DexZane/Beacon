@@ -24,7 +24,6 @@ import (
 	"beacon/internal/collector"
 	"beacon/internal/diag"
 	"beacon/internal/ops"
-	"beacon/internal/probe"
 	"beacon/internal/protocol"
 	"beacon/internal/pty"
 	"beacon/internal/version"
@@ -470,20 +469,19 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		upgrader = &Upgrader{PublicKey: UpgradePublicKey}
 	}
 
-	type certCacheEntry struct {
-		daysLeft  int
-		checkedAt int64
-	}
+	sessionCtx, sessionCancel := context.WithCancel(ctx)
+	probes := newProbePool(sessionCtx, probePoolConfig{})
+	defer func() {
+		sessionCancel()
+		probes.Close()
+	}()
+
 	var (
-		cfgMu        sync.RWMutex
-		cfgVer       = 0
-		intervalMs   = 2000
-		activeProbes = []protocol.AgentProbeSpec{}
-		lastProbeRun = map[string]int64{}
-		certCacheMu  sync.Mutex
-		certCache    = map[string]certCacheEntry{}
-		writeMu      sync.Mutex
-		upgrading    atomic.Bool
+		cfgMu      sync.RWMutex
+		cfgVer     = 0
+		intervalMs = 2000
+		writeMu    sync.Mutex
+		upgrading  atomic.Bool
 	)
 
 	ptyMgr := pty.NewManager(cfg.AllowPTY, func(msg protocol.AgentPTYMessage) {
@@ -514,31 +512,13 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 				if err := json.Unmarshal(raw, &msg); err != nil {
 					continue
 				}
-				validProbeIDs := make(map[string]struct{}, len(msg.Probes))
-				validCertKeys := make(map[string]struct{}, len(msg.Probes))
-				for _, p := range msg.Probes {
-					validProbeIDs[p.ID] = struct{}{}
-					validCertKeys[p.ID+"|"+p.Target] = struct{}{}
-				}
 				cfgMu.Lock()
 				cfgVer = msg.ConfigVersion
 				if msg.ReportIntervalMs >= 1000 {
 					intervalMs = msg.ReportIntervalMs
 				}
-				activeProbes = msg.Probes
-				for id := range lastProbeRun {
-					if _, ok := validProbeIDs[id]; !ok {
-						delete(lastProbeRun, id)
-					}
-				}
 				cfgMu.Unlock()
-				certCacheMu.Lock()
-				for ck := range certCache {
-					if _, ok := validCertKeys[ck]; !ok {
-						delete(certCache, ck)
-					}
-				}
-				certCacheMu.Unlock()
+				probes.SyncConfig(msg.Probes)
 				log.Printf("synced config v%d (%d probes, interval=%dms)", msg.ConfigVersion, len(msg.Probes), msg.ReportIntervalMs)
 			case "agent.upgrade":
 				var msg protocol.AgentUpgradeMessage
@@ -627,65 +607,13 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 	}()
 
 	sendReport := func() error {
-		now := time.Now().Unix()
-		live := col.SnapshotContext(ctx)
+		live := col.SnapshotContext(sessionCtx)
 
-		var due []protocol.AgentProbeSpec
-		cfgMu.Lock()
+		cfgMu.RLock()
 		curVer := cfgVer
-		for _, p := range activeProbes {
-			interval := int64(p.IntervalSec)
-			if interval <= 0 {
-				interval = 60
-			}
-			if now-lastProbeRun[p.ID] >= interval {
-				lastProbeRun[p.ID] = now
-				due = append(due, p)
-			}
-		}
-		cfgMu.Unlock()
+		cfgMu.RUnlock()
 
-		// 并发执行到期拨测任务，避免单个超时目标阻塞心跳上报
-		probeResults := make([]protocol.AgentProbeResult, len(due))
-		if len(due) > 0 {
-			var wg sync.WaitGroup
-			wg.Add(len(due))
-			for i, p := range due {
-				go func(idx int, spec protocol.AgentProbeSpec) {
-					defer wg.Done()
-					lat := probe.Run(spec)
-					var certDays *int
-					if strings.EqualFold(spec.Kind, "http") || strings.EqualFold(spec.Kind, "tls") {
-						if _, _, ok := probe.ParseHostPortFromURL(spec.Target); ok {
-							cacheKey := spec.ID + "|" + spec.Target
-							certCacheMu.Lock()
-							entry, cached := certCache[cacheKey]
-							certCacheMu.Unlock()
-							if cached && now-entry.checkedAt < 6*3600 {
-								d := entry.daysLeft
-								certDays = &d
-							} else {
-								info := probe.CheckTLS(ctx, spec.Target, 5*time.Second)
-								if info.Error == "" {
-									d := info.DaysLeft
-									certDays = &d
-									certCacheMu.Lock()
-									certCache[cacheKey] = certCacheEntry{daysLeft: d, checkedAt: now}
-									certCacheMu.Unlock()
-								}
-							}
-						}
-					}
-					probeResults[idx] = protocol.AgentProbeResult{
-						TaskID:       spec.ID,
-						TS:           now,
-						LatencyMs:    lat,
-						CertDaysLeft: certDays,
-					}
-				}(i, p)
-			}
-			wg.Wait()
-		}
+		probeResults := probes.DrainResults()
 
 		rep := protocol.TelemetryReport{
 			Type:          "telemetry.report",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Sparkles, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { isSafeLogoUrl } from "../hooks/usePublicBranding";
 import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
 
@@ -169,7 +170,10 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
 
   if (collapsed) {
     return (
-      <div className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]">
+      <aside
+        aria-label={mascotName}
+        className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]"
+      >
         <button
           type="button"
           onClick={() => toggleCollapse(false)}
@@ -185,12 +189,15 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
             </span>
           )}
         </button>
-      </div>
+      </aside>
     );
   }
 
   return (
-    <div className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5">
+    <aside
+      aria-label={mascotName}
+      className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5"
+    >
       {bubbleOpen && (
         <div className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg">
           <div className="flex items-center justify-between gap-2">
@@ -201,14 +208,16 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
                 {moodMeta.label}
               </span>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               onClick={() => setBubbleOpen(false)}
-              className="rounded-full p-0.5 text-muted-foreground hover:bg-surface hover:text-foreground"
+              className="text-muted-foreground hover:bg-surface hover:text-foreground"
               aria-label="关闭气泡"
             >
               <X className="size-3.5" />
-            </button>
+            </Button>
           </div>
           <p className="mt-1.5 leading-relaxed text-muted-foreground">
             {mood === "normal" || mood === "night"
@@ -242,15 +251,17 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
       )}
 
       <div className="pointer-events-auto group relative flex items-end">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           onClick={() => toggleCollapse(true)}
           title={`收起 ${mascotName}`}
           aria-label={`收起 ${mascotName}`}
-          className="apple-glass absolute -right-1 -top-1 z-10 flex size-5 items-center justify-center rounded-full border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+          className="apple-glass absolute -right-1 -top-1 z-10 border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
         >
           <ChevronDown className="size-3" />
-        </button>
+        </Button>
         <button
           type="button"
           onClick={() => setBubbleOpen((v) => !v)}
@@ -270,6 +281,6 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           />
         </button>
       </div>
-    </div>
+    </aside>
   );
 }

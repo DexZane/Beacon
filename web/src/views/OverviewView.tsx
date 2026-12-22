@@ -25,7 +25,13 @@ import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  InteractiveCard,
+} from "@/components/ui/card";
 import { SlidingNumber } from "@/components/ui/sliding-number";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -51,12 +57,18 @@ import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { RegionFlag } from "../components/RegionFlag";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isInteractiveTarget } from "@/lib/utils";
 
 const WorldMapCard = lazy(() =>
   import("../components/WorldMapCard").then((m) => ({ default: m.WorldMapCard })),
 );
 import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
+import {
+  computeNodeIdsKey,
+  startHistoricalSummarySync,
+  type HistSummary,
+} from "../utils/historicalSummary";
 import { computeBillingSummary } from "../utils/forecast";
 import {
   currencySymbol,
@@ -84,20 +96,6 @@ interface OverviewViewProps {
   onRenewNode?: (node: NodeItem) => Promise<void>;
   onOpenCompare: () => void;
   onNavigateDomain: (domain: "fleet" | "alerting") => void;
-}
-
-const WINDOW_SECONDS: Record<Exclude<OverviewTimeWindow, "Live">, number> = {
-  "15m": 900,
-  "1h": 3600,
-  "6h": 21600,
-  "24h": 86400,
-};
-
-interface HistSummary {
-  cpuAvg: number;
-  ramAvg: number;
-  inBpsAvg: number;
-  outBpsAvg: number;
 }
 
 export function OverviewView({
@@ -138,63 +136,22 @@ export function OverviewView({
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, []);
 
-  const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
+  const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
 
   useEffect(() => {
-    if (!active || timeWindow === "Live" || nodes.length === 0) {
+    if (!active || timeWindow === "Live" || !nodeIdsKey) {
       setLoadingHist(false);
       return;
     }
-    let cancelled = false;
-    setLoadingHist(true);
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const fromSec = nowSec - WINDOW_SECONDS[timeWindow];
-    const stepSec = timeWindow === "24h" ? 300 : timeWindow === "6h" ? 120 : 30;
-
-    Promise.all(
-      nodes.map(async (n) => {
-        try {
-          const pts = await fetchNodeMetrics(n.id, fromSec, nowSec, stepSec);
-          if (!pts || pts.length === 0) return [n.id, null] as const;
-          let cpuSum = 0;
-          let ramSum = 0;
-          let inSum = 0;
-          let outSum = 0;
-          for (const p of pts) {
-            cpuSum += p.cpu;
-            ramSum += p.ram_pct;
-            inSum += p.net_in_bps;
-            outSum += p.net_out_bps;
-          }
-          const len = pts.length;
-          return [
-            n.id,
-            {
-              cpuAvg: cpuSum / len,
-              ramAvg: ramSum / len,
-              inBpsAvg: inSum / len,
-              outBpsAvg: outSum / len,
-            } satisfies HistSummary,
-          ] as const;
-        } catch {
-          return [n.id, null] as const;
-        }
-      }),
-    ).then((pairs) => {
-      if (cancelled) return;
-      const next: Record<string, HistSummary> = {};
-      for (const [id, summary] of pairs) {
-        if (summary) next[id] = summary;
-      }
-      setHistByNode(next);
-      setLoadingHist(false);
+    return startHistoricalSummarySync({
+      nodeIdsKey,
+      timeWindow,
+      fetchMetrics: fetchNodeMetrics,
+      onData: setHistByNode,
+      onLoadingChange: setLoadingHist,
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [active, timeWindow, nodeIdsKey, nodes]);
+  }, [active, timeWindow, nodeIdsKey]);
 
   const metrics = useMemo(() => {
     let onlineCount = 0;
@@ -418,7 +375,12 @@ export function OverviewView({
               <span className="ml-0.5 whitespace-nowrap text-[11px] text-muted-foreground sm:ml-1 sm:text-xs">CPU</span>
             </div>
             <div className="mt-2 space-y-1 sm:mt-2.5">
-              <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
+              <Progress
+                value={Math.min(100, metrics.avgCpu)}
+                variant="cpu"
+                aria-label={`${t("overview.kpi.load")} CPU`}
+                className="h-1.5"
+              />
               <div className="flex justify-between font-mono-num text-[11px] text-muted-foreground sm:text-xs">
                 <span className="truncate">{t("overview.kpi.ramAvg")}</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
@@ -456,9 +418,9 @@ export function OverviewView({
         </Card>
 
         {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
-        <Card
+        <InteractiveCard
           onClick={() => setBillingDialogOpen(true)}
-          className="m3-outlined-card cursor-pointer py-0 transition-colors hover:border-primary/50"
+          className="m3-outlined-card py-0 hover:border-primary/50"
         >
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
@@ -500,7 +462,7 @@ export function OverviewView({
               </span>
             </div>
           </CardContent>
-        </Card>
+        </InteractiveCard>
       </div>
 
       {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}
@@ -659,7 +621,10 @@ export function OverviewView({
                     return (
                       <div
                         key={n.id}
-                        onClick={() => onSelectNode(n.id)}
+                        onClick={(e) => {
+                          if (isInteractiveTarget(e.target, e.currentTarget)) return;
+                          onSelectNode(n.id);
+                        }}
                         onMouseEnter={() => setHoveredNodeId(n.id)}
                         onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
                         className={`block w-full cursor-pointer space-y-2 p-3.5 text-left transition-colors ${
@@ -667,12 +632,21 @@ export function OverviewView({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectNode(n.id);
+                            }}
+                            onFocus={() => setHoveredNodeId(n.id)}
+                            onBlur={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
+                            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          >
                             <RegionFlag region={n.region} size="sm" />
                             <span className="truncate text-sm font-medium text-foreground">
                               {n.name}
                             </span>
-                          </div>
+                          </button>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
                               type="button"
@@ -682,7 +656,7 @@ export function OverviewView({
                                 e.stopPropagation();
                                 handleLocateOnMap(n.id);
                               }}
-                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-primary/10 hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                             >
                               <MapPin className="size-3.5" />
                             </button>
@@ -701,14 +675,24 @@ export function OverviewView({
                               <Cpu className="size-3 text-metric-cpu" />
                               <span>{n.live.cpu.toFixed(0)}%</span>
                             </div>
-                            <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="mt-1 h-1" />
+                            <Progress
+                              value={Math.min(100, n.live.cpu)}
+                              variant="cpu"
+                              aria-label={`${n.name} CPU`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div>
                             <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                               <MemoryStick className="size-3 text-metric-ram" />
                               <span>{ramPct.toFixed(0)}%</span>
                             </div>
-                            <Progress value={ramPct} variant="ram" className="mt-1 h-1" />
+                            <Progress
+                              value={ramPct}
+                              variant="ram"
+                              aria-label={`${n.name} 内存`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div className="space-y-0.5 text-right text-[11px]">
                             <div className="flex items-center justify-end gap-1 text-foreground">
@@ -1106,17 +1090,28 @@ export function OverviewView({
                         return (
                           <TableRow
                             key={n.id}
-                            onClick={() => {
+                            onClick={(e) => {
+                              if (isInteractiveTarget(e.target, e.currentTarget)) return;
                               setBillingDialogOpen(false);
                               onSelectNode(n.id);
                             }}
                             className="cursor-pointer hover:bg-surface/60"
                           >
                             <TableCell className="py-2 pl-3 font-medium">
-                              {n.name}
-                              {n.region ? (
-                                <span className="ml-1.5 text-muted-foreground">({n.region})</span>
-                              ) : null}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setBillingDialogOpen(false);
+                                  onSelectNode(n.id);
+                                }}
+                                className="inline-flex max-w-full cursor-pointer items-center rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                              >
+                                <span className="truncate">{n.name}</span>
+                                {n.region ? (
+                                  <span className="ml-1.5 shrink-0 text-muted-foreground">({n.region})</span>
+                                ) : null}
+                              </button>
                             </TableCell>
                             <TableCell className="whitespace-nowrap py-2 font-mono-num">
                               {priceText || "--"}

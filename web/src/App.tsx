@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { toast } from "sonner";
+import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import {
@@ -21,6 +22,8 @@ import { PwaLaunchSplash } from "./components/PwaLaunchSplash";
 import { StepUpAuthModal } from "./components/StepUpAuthModal";
 import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
+import { useDocumentTitle } from "./hooks/useDocumentTitle";
+import { useI18n } from "./i18n";
 import type { NodeItem, NodePatch } from "./types/contract";
 import {
   detectBrowserEngine,
@@ -275,6 +278,15 @@ export default function App() {
     surface === "console" && domain === "overview" && timeWindow !== "Live";
 
   const cp = useControlPlane(pauseSnapshot);
+  const { t } = useI18n();
+
+  useDocumentTitle({
+    surface,
+    domain,
+    initialized: cp.initialized,
+    authenticated: cp.authenticated,
+    siteName: cp.site.site_name,
+  });
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -650,32 +662,33 @@ export default function App() {
   const content = (() => {
   if (cp.bootstrapping) {
     return (
-      <div className="min-h-screen bg-background px-4 py-6 sm:px-6">
-        <div className="mx-auto max-w-6xl space-y-5">
-          <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
-            <div className="flex items-center gap-3">
-              <Skeleton className="size-7 rounded-lg" />
-              <Skeleton className="h-4 w-36" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-8 w-24 rounded-full" />
-              <Skeleton className="size-8 rounded-full" />
-            </div>
+      <PageShell
+        className="min-h-screen bg-background px-4 py-6 sm:px-6"
+        mainClassName="mx-auto max-w-6xl space-y-5"
+      >
+        <div className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-7 rounded-lg" />
+            <Skeleton className="h-4 w-36" />
           </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3].map((idx) => (
-              <div key={idx} className="space-y-3 rounded-xl border border-border bg-card p-4">
-                <div className="flex items-center justify-between">
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-5 w-14 rounded-full" />
-                </div>
-                <Skeleton className="h-12 w-full rounded-md" />
-                <Skeleton className="h-4 w-3/4" />
-              </div>
-            ))}
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-8 w-24 rounded-full" />
+            <Skeleton className="size-8 rounded-full" />
           </div>
         </div>
-      </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="space-y-3 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-5 w-14 rounded-full" />
+              </div>
+              <Skeleton className="h-12 w-full rounded-md" />
+              <Skeleton className="h-4 w-3/4" />
+            </div>
+          ))}
+        </div>
+      </PageShell>
     );
   }
 
@@ -739,9 +752,10 @@ export default function App() {
   if (surface === "public") {
     return (
       <>
-        {demoBanner}
         <Suspense fallback={null}>
           <MinimalPublicView
+            topBanner={demoBanner}
+            topBannerLabel={t("landmark.demoBanner")}
             site={cp.site}
             themes={cp.themes}
             nodes={cp.nodes}
@@ -951,6 +965,7 @@ export default function App() {
       <Suspense fallback={null}>
         <ConsoleLayout
           topBanner={demoBanner}
+          topBannerLabel={t("landmark.demoBanner")}
         site={cp.site}
         domain={domain}
         onDomainChange={setDomain}
@@ -1185,15 +1200,22 @@ export default function App() {
     >
       <ErrorBoundary label="Beacon 应用">
         <a
-          href="#beacon-main-content"
+          href={`#${MAIN_CONTENT_ID}`}
+          onClick={(e) => {
+            const main = document.getElementById(MAIN_CONTENT_ID);
+            if (main) {
+              e.preventDefault();
+              main.focus();
+            }
+          }}
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
         >
-          跳至主内容
+          {t("a11y.skipToMain")}
         </a>
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {cp.liveAnnouncement}
         </div>
-        <div id="beacon-main-content">{content}</div>
+        {content}
         <PwaLaunchSplash
           bootstrapping={cp.bootstrapping}
           siteName={cp.site.site_name}

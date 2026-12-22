@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { isInteractiveTarget } from "@/lib/utils";
 import {
   createProbe,
   deleteProbe,
@@ -352,7 +353,10 @@ export function ProbesView({
             return (
               <div
                 key={p.id}
-                onClick={() => setSelectedProbeId(p.id)}
+                onClick={(e) => {
+                  if (isInteractiveTarget(e.target, e.currentTarget)) return;
+                  setSelectedProbeId(p.id);
+                }}
                 className={`cursor-pointer space-y-2 px-4 py-3 text-xs transition-colors ${
                   isSelected
                     ? "border-l-2 border-l-primary bg-primary/6"
@@ -360,7 +364,15 @@ export function ProbesView({
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedProbeId(p.id);
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer space-y-1 rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
                         className={`size-1.5 shrink-0 rounded-full ${p.enabled ? "bg-success" : "bg-muted-foreground"}`}
@@ -393,10 +405,11 @@ export function ProbesView({
                         {syncedCount}/{matchedCount} {allSynced ? "已同步" : "待下发"}
                       </Badge>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex shrink-0 items-center gap-1 pt-0.5" onClick={(e) => e.stopPropagation()}>
                     <Switch
                       checked={p.enabled}
+                      aria-label={`启用探测任务 ${p.name}`}
                       onCheckedChange={async (checked) => {
                         try {
                           await toggleProbe(p.id, checked);
@@ -413,6 +426,7 @@ export function ProbesView({
                       size="icon-xs"
                       variant="ghost"
                       title="编辑探测任务"
+                      aria-label={`编辑探测任务 ${p.name}`}
                       onClick={() => setEditingProbe(p)}
                       className="text-muted-foreground hover:text-primary"
                     >
@@ -423,6 +437,7 @@ export function ProbesView({
                       size="icon-xs"
                       variant="ghost"
                       title="删除探测任务"
+                      aria-label={`删除探测任务 ${p.name}`}
                       onClick={() => setDeletingProbe(p)}
                       className="text-muted-foreground hover:text-error"
                     >

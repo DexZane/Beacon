@@ -14,7 +14,7 @@ import (
 	"beacon/internal/store/core"
 )
 
-func setupAdminAndAgents(t *testing.T, count int) (*Server, string, []*http.Cookie, []string, []*websocket.Conn, func()) {
+func setupAdminAndAgents(t *testing.T, count int) (*Server, string, []*http.Cookie, string, []string, []*websocket.Conn, func()) {
 	t.Helper()
 	apiSrv, httpSrv, cleanup := newTestControlPlane(t)
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -38,15 +38,17 @@ func setupAdminAndAgents(t *testing.T, count int) (*Server, string, []*http.Cook
 		OK   bool `json:"ok"`
 		Data struct {
 			EnrollToken string `json:"enroll_token"`
+			CSRFToken   string `json:"csrf_token"`
 		} `json:"data"`
 	}
 	_ = json.NewDecoder(setupResp.Body).Decode(&setupEnv)
 	_ = setupResp.Body.Close()
-	if setupResp.StatusCode != http.StatusCreated || !setupEnv.OK || setupEnv.Data.EnrollToken == "" {
+	if setupResp.StatusCode != http.StatusCreated || !setupEnv.OK || setupEnv.Data.EnrollToken == "" || setupEnv.Data.CSRFToken == "" {
 		cleanup()
 		t.Fatalf("setup status=%d env=%+v", setupResp.StatusCode, setupEnv)
 	}
 	enrollToken := setupEnv.Data.EnrollToken
+	csrfToken := setupEnv.Data.CSRFToken
 
 	wsURL := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/ws/agent"
 	nodeIDs := make([]string, 0, count)
@@ -107,10 +109,10 @@ func setupAdminAndAgents(t *testing.T, count int) (*Server, string, []*http.Cook
 		}
 		cleanup()
 	}
-	return apiSrv, httpSrv.URL, cookies, nodeIDs, conns, fullCleanup
+	return apiSrv, httpSrv.URL, cookies, csrfToken, nodeIDs, conns, fullCleanup
 }
 
-func doAdminJSON(t *testing.T, baseURL string, cookies []*http.Cookie, method, path string, payload any) (*http.Response, []byte) {
+func doAdminJSON(t *testing.T, baseURL string, cookies []*http.Cookie, csrfToken, method, path string, payload any) (*http.Response, []byte) {
 	t.Helper()
 	var bodyReader *bytes.Reader
 	if payload != nil {
@@ -129,6 +131,9 @@ func doAdminJSON(t *testing.T, baseURL string, cookies []*http.Cookie, method, p
 	req.Header.Set("Origin", baseURL)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Beacon-Request", "1")
+	if isMutatingMethod(method) && csrfToken != "" {
+		req.Header.Set(csrfHeaderName, csrfToken)
+	}
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}
@@ -181,12 +186,12 @@ func startAgentReaders(conns []*websocket.Conn) []chan protocol.ConfigSyncMessag
 }
 
 func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
-	_, baseURL, cookies, nodeIDs, conns, cleanup := setupAdminAndAgents(t, 3)
+	_, baseURL, cookies, csrfToken, nodeIDs, conns, cleanup := setupAdminAndAgents(t, 3)
 	defer cleanup()
 	agentChs := startAgentReaders(conns)
 
 	// 1. handleCreateProbe -> all 3 agents receive config.sync with new probe
-	resp, body := doAdminJSON(t, baseURL, cookies, http.MethodPost, "/api/v1/probes", map[string]any{
+	resp, body := doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPost, "/api/v1/probes", map[string]any{
 		"name":         "Edge TCP",
 		"kind":         "tcp",
 		"target":       "1.1.1.1:443",
@@ -219,7 +224,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 	}
 
 	// 2. handleUpdateProbe -> all 3 agents receive updated target
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodPut, "/api/v1/probes/"+probeID, map[string]any{
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPut, "/api/v1/probes/"+probeID, map[string]any{
 		"target": "8.8.8.8:443",
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -240,7 +245,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 
 	// 3. handlePatchProbe (disable) -> disabled probe filtered out for all 3 agents
 	disabled := false
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodPatch, "/api/v1/probes/"+probeID, map[string]any{
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPatch, "/api/v1/probes/"+probeID, map[string]any{
 		"enabled": disabled,
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -257,7 +262,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 
 	// Re-enable probe before testing handleNodesBatch group reassignment.
 	enabled := true
-	resp, _ = doAdminJSON(t, baseURL, cookies, http.MethodPatch, "/api/v1/probes/"+probeID, map[string]any{
+	resp, _ = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPatch, "/api/v1/probes/"+probeID, map[string]any{
 		"enabled": enabled,
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -270,7 +275,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 	// 4. handleNodesBatch -> move only agents 0 and 1 to group "staging";
 	//    only agents 0 and 1 should receive config.sync (without prod-only probe).
 	newGroup := "staging"
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodPatch, "/api/v1/nodes/batch", core.NodeBatchPatch{
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPatch, "/api/v1/nodes/batch", core.NodeBatchPatch{
 		IDs:   []string{nodeIDs[0], nodeIDs[1]},
 		Group: &newGroup,
 	})
@@ -293,7 +298,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 	}
 
 	// 5. handleDeleteProbe -> all 3 agents receive config.sync without deleted probe
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodDelete, "/api/v1/probes/"+probeID, nil)
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodDelete, "/api/v1/probes/"+probeID, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete probe status=%d body=%s", resp.StatusCode, string(body))
 	}
@@ -307,7 +312,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 	}
 
 	// 6. handlePatchSettings -> all 3 agents receive updated report_interval_ms
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodPatch, "/api/v1/settings", map[string]any{
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPatch, "/api/v1/settings", map[string]any{
 		"report_interval_ms": 3000,
 	})
 	if resp.StatusCode != http.StatusOK {
@@ -321,7 +326,7 @@ func TestAdminConfigSyncEndpointsDeliverBatchedUpdates(t *testing.T) {
 	}
 
 	// 7. handleImportDeclarative -> all 3 agents receive imported probe
-	resp, body = doAdminJSON(t, baseURL, cookies, http.MethodPost, "/api/v1/system/declarative", map[string]any{
+	resp, body = doAdminJSON(t, baseURL, cookies, csrfToken, http.MethodPost, "/api/v1/system/declarative", map[string]any{
 		"probes": []map[string]any{
 			{
 				"id":           "probe-decl-1",

@@ -195,6 +195,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.SetRequireStepUp(true)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
 		Type:  "agent.hello",
@@ -212,6 +213,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 		req.Header.Set("Origin", "http://beacon.local")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfTok)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

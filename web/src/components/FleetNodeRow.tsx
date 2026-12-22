@@ -204,6 +204,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, n.live.cpu)}
               variant="cpu"
+              aria-label={`${n.name} CPU`}
               className="h-1.5 flex-1 bg-surface-container"
             />
             <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
@@ -216,6 +217,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, ramPct)}
               variant="ram"
+              aria-label={`${n.name} 内存`}
               className="h-1.5 flex-1 bg-surface-container"
             />
             <span className="w-8 text-right">{Math.round(ramPct)}%</span>
@@ -287,6 +289,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             <Progress
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
+              aria-label={`${n.name} 流量配额`}
               className="h-1.5 bg-surface-container"
             />
             <div className="text-muted-foreground">

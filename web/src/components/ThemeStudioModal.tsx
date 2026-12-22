@@ -491,7 +491,12 @@ export function ThemeStudioModal({
                             <Cpu className="size-3.5 shrink-0" />
                             <span>CPU</span>
                           </span>
-                          <Progress value={node.cpu} variant="cpu" className="h-1.5 flex-1" />
+                          <Progress
+                            value={node.cpu}
+                            variant="cpu"
+                            aria-label={`${node.name} CPU`}
+                            className="h-1.5 flex-1"
+                          />
                           <span className="w-9 shrink-0 text-right text-xs font-semibold text-foreground">
                             {node.cpu}%
                           </span>
@@ -501,7 +506,12 @@ export function ThemeStudioModal({
                             <MemoryStick className="size-3.5 shrink-0" />
                             <span>内存</span>
                           </span>
-                          <Progress value={node.ram} variant="ram" className="h-1.5 flex-1" />
+                          <Progress
+                            value={node.ram}
+                            variant="ram"
+                            aria-label={`${node.name} 内存`}
+                            className="h-1.5 flex-1"
+                          />
                           <span className="w-9 shrink-0 text-right text-xs font-semibold text-foreground">
                             {node.ram}%
                           </span>
@@ -511,7 +521,12 @@ export function ThemeStudioModal({
                             <HardDrive className="size-3.5 shrink-0" />
                             <span>磁盘</span>
                           </span>
-                          <Progress value={node.disk} variant="disk" className="h-1.5 flex-1" />
+                          <Progress
+                            value={node.disk}
+                            variant="disk"
+                            aria-label={`${node.name} 磁盘`}
+                            className="h-1.5 flex-1"
+                          />
                           <span className="w-9 shrink-0 text-right text-xs font-semibold text-foreground">
                             {node.disk}%
                           </span>
@@ -555,6 +570,7 @@ export function ThemeStudioModal({
                           <Progress
                             value={node.quotaPct}
                             variant="traffic"
+                            aria-label={`${node.name} 月度配额`}
                             className="h-1.5"
                           />
                         </div>

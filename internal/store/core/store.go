@@ -2510,6 +2510,59 @@ func (s *Store) ResolveAlertEvent(id string) error {
 	return err
 }
 
+// BatchPersistAlertEvents inserts newly firing alert events and resolves recovered event IDs
+// inside a single SQLite transaction under one writeMu acquisition.
+func (s *Store) BatchPersistAlertEvents(created []protocol.AlertEvent, resolvedIDs []string, resolvedAt int64) error {
+	if len(created) == 0 && len(resolvedIDs) == 0 {
+		return nil
+	}
+	if resolvedAt <= 0 {
+		resolvedAt = time.Now().Unix()
+	}
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if len(created) > 0 {
+		stmt, err := tx.Prepare(`
+			INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`)
+		if err != nil {
+			return err
+		}
+		for _, ev := range created {
+			if _, err := stmt.Exec(ev.ID, ev.RuleID, ev.RuleName, ev.NodeID, ev.NodeName, ev.Status, ev.Value, ev.Message, ev.StartedAt, ev.ResolvedAt); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		_ = stmt.Close()
+	}
+
+	if len(resolvedIDs) > 0 {
+		stmt, err := tx.Prepare(`UPDATE alert_events SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'firing'`)
+		if err != nil {
+			return err
+		}
+		for _, id := range resolvedIDs {
+			if _, err := stmt.Exec(resolvedAt, id); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+		}
+		_ = stmt.Close()
+	}
+
+	return tx.Commit()
+}
+
 // ---------- 操作审计 ----------
 
 func (s *Store) AppendAudit(actor, action, targetType, targetID, summary string) (protocol.AuditLogItem, error) {

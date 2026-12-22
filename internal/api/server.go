@@ -186,6 +186,7 @@ type Server struct {
 	digestMu             sync.Mutex
 	lastDigestSlot       string
 	demoMode             bool
+	validateAPITokenFn   func(string) (*protocol.APIToken, error)
 	mux                  *http.ServeMux
 	stopCh               chan struct{}
 	stopOnce             sync.Once

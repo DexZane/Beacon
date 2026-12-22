@@ -300,6 +300,8 @@ func (s *Store) RevokeAPIToken(id string) (bool, error) {
 	return aff > 0, nil
 }
 
+const apiTokenLastUsedThrottleSeconds int64 = 300
+
 func (s *Store) ValidateAPIToken(rawToken string) (*protocol.APIToken, error) {
 	if !strings.HasPrefix(rawToken, "bcn_api_") {
 		return nil, nil
@@ -329,9 +331,11 @@ func (s *Store) ValidateAPIToken(rawToken string) (*protocol.APIToken, error) {
 	if t.Scopes == nil {
 		t.Scopes = []string{}
 	}
-	t.LastUsedAt = now
-	s.writeMu.Lock()
-	_, _ = s.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, t.ID)
-	s.writeMu.Unlock()
+	if t.LastUsedAt == 0 || now-t.LastUsedAt >= apiTokenLastUsedThrottleSeconds {
+		t.LastUsedAt = now
+		s.writeMu.Lock()
+		_, _ = s.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, t.ID)
+		s.writeMu.Unlock()
+	}
 	return &t, nil
 }

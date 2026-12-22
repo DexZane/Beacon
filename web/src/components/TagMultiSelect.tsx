@@ -71,23 +71,25 @@ export function TagMultiSelect({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
-        <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
+        <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 py-1 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {value.map((t) => (
               <Badge
                 key={t}
                 variant="secondary"
-                className="gap-1 rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
+                className="gap-0.5 rounded-sm bg-card py-0 pl-2 pr-0.5 text-xs font-normal text-foreground"
               >
                 <span>{t}</span>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={() => toggle(t)}
                   aria-label={`移除标签 ${t}`}
-                  className="rounded-xs text-text-muted outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+                  className="rounded-sm text-text-muted hover:text-foreground"
                 >
                   <X className="size-3" aria-hidden="true" />
-                </button>
+                </Button>
               </Badge>
             ))}
             <PopoverTrigger asChild>
@@ -98,13 +100,13 @@ export function TagMultiSelect({
                 aria-labelledby={ariaLabelledBy}
                 aria-describedby={ariaDescribedBy}
                 aria-expanded={open}
-                className="inline-flex min-h-5 min-w-6 flex-1 items-center justify-between gap-2 text-left outline-none"
+                className="inline-flex min-h-6 min-w-6 flex-1 items-center justify-between gap-2 px-0.5 text-left outline-none"
               >
                 {value.length === 0 ? (
                   <span className="text-muted-foreground">{placeholder}</span>
                 ) : (
                   <span className="sr-only">
-                    {value.length > 0 ? `已选 ${value.length} 个标签，点击选择更多` : placeholder}
+                    {`已选 ${value.length} 个标签，点击选择更多`}
                   </span>
                 )}
                 <ChevronDown

@@ -42,7 +42,11 @@ export function PaletteSwitcher({
               : "h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs"
           }
           title={`配色方案：${current.name}（点击切换或打开主题工作台）`}
-          aria-label={`切换配色方案，当前为${current.name}`}
+          aria-label={
+            compact
+              ? `切换配色方案，当前为${current.name}`
+              : `${current.shortName}，切换配色方案`
+          }
         >
           <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
           {!compact && (

@@ -875,7 +875,12 @@ export function FleetView({
                       </span>
                       <span>{Math.round(n.live.cpu)}%</span>
                     </div>
-                    <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 bg-surface-container" />
+                    <Progress
+                      value={Math.min(100, n.live.cpu)}
+                      variant="cpu"
+                      aria-label={`${n.name} CPU`}
+                      className="h-1.5 bg-surface-container"
+                    />
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
                         <MemoryStick className="size-3 text-metric-ram" />
@@ -886,6 +891,7 @@ export function FleetView({
                     <Progress
                       value={Math.min(100, ramPct)}
                       variant="ram"
+                      aria-label={`${n.name} 内存`}
                       className="h-1.5 bg-surface-container"
                     />
                   </div>

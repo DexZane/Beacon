@@ -1,12 +1,6 @@
-import { memo, useState } from "react";
+import { memo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertTriangle, Info, Megaphone } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import type { NodeUptimeSummary, SiteSettings } from "../types/contract";
 
 interface PublicAnnouncementBannerProps {
@@ -44,79 +38,132 @@ interface PublicUptimeBarProps {
   uptime?: NodeUptimeSummary;
 }
 
+function getUptimeStatusText(pct: number): string {
+  if (pct < 0) return "无采样数据";
+  if (pct >= 99) return "运行正常";
+  if (pct >= 95) return "轻微波动";
+  return "存在中断";
+}
+
+function formatUptimeDaySummary(day: { date: string; pct: number }): string {
+  if (day.pct < 0) return `${day.date} · 无采样`;
+  return `${day.date} · ${day.pct.toFixed(2)}% (${getUptimeStatusText(day.pct)})`;
+}
+
 export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
-  const [selectedDay, setSelectedDay] = useState<{
-    date: string;
-    pct: number;
-  } | null>(null);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   if (!uptime || !uptime.days || uptime.days.length === 0) return null;
 
+  const days = uptime.days;
+  const clampedActiveIndex =
+    activeIndex !== null ? Math.min(Math.max(activeIndex, 0), days.length - 1) : null;
+  const selectedDay = clampedActiveIndex !== null ? days[clampedActiveIndex] : null;
+  const ariaIndex = clampedActiveIndex ?? days.length - 1;
+  const ariaDay = days[ariaIndex];
+
+  const selectFromPointer = (e: PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(0.999999, (e.clientX - rect.left) / rect.width));
+    setActiveIndex(Math.floor(ratio * days.length));
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveIndex((cur) => Math.max(0, (cur ?? days.length - 1) - 1));
+    } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveIndex((cur) => Math.min(days.length - 1, (cur ?? -1) + 1));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveIndex(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      e.stopPropagation();
+      setActiveIndex(days.length - 1);
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      setActiveIndex(null);
+    }
+  };
+
   return (
-    <div className="space-y-1.5 border-t border-border/70 pt-2">
+    <div className="space-y-1 border-t border-border/70 pt-2">
       <div className="flex items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
         <span className="truncate">
-          {selectedDay
-            ? selectedDay.pct < 0
-              ? `${selectedDay.date} · 无采样`
-              : `${selectedDay.date} · ${selectedDay.pct.toFixed(2)}% 在线`
-            : "30 天可用性"}
+          {selectedDay ? formatUptimeDaySummary(selectedDay) : `${days.length} 天可用性`}
         </span>
         <span className="shrink-0 font-semibold text-foreground">
           {uptime.uptime_30d > 0 ? `${uptime.uptime_30d.toFixed(2)}%` : "--"}
         </span>
       </div>
-      <TooltipProvider delayDuration={60}>
-        <div
-          className="flex h-3.5 items-end gap-[2px]"
-          onMouseLeave={() => setSelectedDay(null)}
-        >
-          {uptime.days.map((d) => {
-            const color =
-              d.pct < 0
-                ? "bg-border/60"
-                : d.pct >= 99
-                  ? "bg-success"
-                  : d.pct >= 95
-                    ? "bg-warning"
-                    : "bg-error";
-            const statusText =
-              d.pct < 0
-                ? "无采样数据"
-                : d.pct >= 99
-                  ? "运行正常"
-                  : d.pct >= 95
-                    ? "轻微波动"
-                    : "存在中断";
-            const tip =
-              d.pct < 0
-                ? `${d.date} · 无采样`
-                : `${d.date} · ${d.pct.toFixed(2)}% (${statusText})`;
-            const isSelected = selectedDay?.date === d.date;
-            return (
-              <Tooltip key={d.date}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={tip}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedDay((cur) => (cur?.date === d.date ? null : d));
-                    }}
-                    onFocus={() => setSelectedDay(d)}
-                    className={`h-full flex-1 rounded-[1.5px] transition-all hover:opacity-80 focus:outline-none ${color} ${
-                      isSelected ? "scale-y-115 ring-1 ring-foreground/50" : ""
-                    }`}
-                  />
-                </TooltipTrigger>
-                <TooltipContent className="font-mono-num text-[11px]">
-                  {tip}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
-      </TooltipProvider>
+      <div
+        role="slider"
+        tabIndex={0}
+        aria-label={`${days.length} 天可用性`}
+        aria-valuemin={1}
+        aria-valuemax={days.length}
+        aria-valuenow={ariaIndex + 1}
+        aria-valuetext={formatUptimeDaySummary(ariaDay)}
+        onFocus={() =>
+          setActiveIndex((cur) =>
+            cur !== null ? Math.min(cur, days.length - 1) : days.length - 1,
+          )
+        }
+        onBlur={() => setActiveIndex(null)}
+        onKeyDown={handleKeyDown}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          selectFromPointer(e);
+          if (e.pointerType !== "mouse") {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          }
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse" || e.buttons > 0) {
+            selectFromPointer(e);
+          }
+        }}
+        onPointerLeave={(e) => {
+          if (document.activeElement !== e.currentTarget) {
+            setActiveIndex(null);
+          }
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+        }}
+        className="flex min-h-6 w-full cursor-pointer items-center gap-[2px] rounded-sm py-[5px] touch-pan-y select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+      >
+        {days.map((d, idx) => {
+          const color =
+            d.pct < 0
+              ? "bg-border/60"
+              : d.pct >= 99
+                ? "bg-success"
+                : d.pct >= 95
+                  ? "bg-warning"
+                  : "bg-error";
+          const isSelected = clampedActiveIndex === idx;
+          return (
+            <span
+              key={d.date}
+              aria-hidden="true"
+              className={`h-3.5 flex-1 rounded-[1.5px] transition-all ${color} ${
+                isSelected
+                  ? "scale-y-115 opacity-100 ring-1 ring-foreground/50"
+                  : clampedActiveIndex !== null
+                    ? "opacity-75"
+                    : ""
+              }`}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 });

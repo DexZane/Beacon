@@ -1525,51 +1525,97 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		Services  []string `json:"services"`
 		Thermal   bool     `json:"thermal"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+			return
+		}
+	}
+
+	rawSrv := strings.TrimSpace(body.ServerURL)
+	var srv string
+	if rawSrv == "" {
+		host := sanitizeInstallHost(r.Host)
+		if host == "" {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求 Host 无效")
+			return
+		}
+		scheme := "http"
+		if s.isHTTPSRequest(r) {
+			scheme = "https"
+		}
+		validated, err := validateInstallServerURL(fmt.Sprintf("%s://%s", scheme, host))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
+		srv = validated
+	} else {
+		validated, err := validateInstallServerURL(rawSrv)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
+		srv = validated
+	}
+
+	grp := strings.TrimSpace(body.Group)
+	if grp == "" {
+		grp = "default"
+	}
+	if !isValidInstallIdent(grp) {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "分组名称包含非法字符")
+		return
+	}
+
+	var cleanTags []string
+	for _, t := range body.Tags {
+		if ts := strings.TrimSpace(t); ts != "" {
+			if !isValidInstallIdent(ts) {
+				writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "标签包含非法字符")
+				return
+			}
+			cleanTags = append(cleanTags, ts)
+		}
+	}
+
+	var cleanSvcs []string
+	for _, sv := range body.Services {
+		if sName := strings.TrimSpace(sv); sName != "" {
+			if !isValidInstallService(sName) {
+				writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "服务名称包含非法字符")
+				return
+			}
+			cleanSvcs = append(cleanSvcs, sName)
+		}
+	}
+
 	tok, err := s.core.GetOrCreateEnrollToken()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	srv := strings.TrimSpace(body.ServerURL)
-	if srv == "" {
-		scheme := "http"
-		if s.isHTTPSRequest(r) {
-			scheme = "https"
-		}
-		srv = fmt.Sprintf("%s://%s", scheme, r.Host)
+
+	args := []string{
+		"agent",
+		"--server", posixShellQuote(srv),
+		"--token", posixShellQuote(tok),
+		"--group", posixShellQuote(grp),
 	}
-	srv = strings.TrimRight(srv, "/")
-	grp := strings.TrimSpace(body.Group)
-	if grp == "" {
-		grp = "default"
-	}
-	var cleanTags []string
-	for _, t := range body.Tags {
-		if ts := strings.TrimSpace(t); ts != "" {
-			cleanTags = append(cleanTags, ts)
-		}
-	}
-	extraArgs := ""
 	if len(cleanTags) > 0 {
-		extraArgs += " --tags " + strings.Join(cleanTags, ",")
+		args = append(args, "--tags", posixShellQuote(strings.Join(cleanTags, ",")))
 	}
 	if body.Docker {
-		extraArgs += " --docker"
-	}
-	var cleanSvcs []string
-	for _, sv := range body.Services {
-		if sName := strings.TrimSpace(sv); sName != "" {
-			cleanSvcs = append(cleanSvcs, sName)
-		}
+		args = append(args, "--docker")
 	}
 	if len(cleanSvcs) > 0 {
-		extraArgs += " --services " + strings.Join(cleanSvcs, ",")
+		args = append(args, "--services", posixShellQuote(strings.Join(cleanSvcs, ",")))
 	}
 	if body.Thermal {
-		extraArgs += " --thermal"
+		args = append(args, "--thermal")
 	}
-	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- agent --server %s --token %s --group %s%s", srv, srv, tok, grp, extraArgs)
+
+	cmd := fmt.Sprintf("curl -fsSL %s | sh -s -- %s", posixShellQuote(srv+"/install.sh"), strings.Join(args, " "))
 	writeOK(w, http.StatusOK, map[string]string{
 		"command":      cmd,
 		"enroll_token": tok,

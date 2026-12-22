@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +13,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path"
@@ -1935,8 +1939,8 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case body.Kind == "email":
-		if strings.TrimSpace(body.Config.SMTPHost) == "" || strings.TrimSpace(body.Config.ToAddr) == "" {
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "SMTP 主机与收件人邮箱必填")
+		if err := alert.ValidateEmailConfig(body.Config, true); err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
 			return
 		}
 	default:
@@ -1971,6 +1975,30 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	if body.Kind != "" && body.Kind != "webhook" && body.Kind != "telegram" && body.Kind != "email" && !alert.IsPresetKind(body.Kind) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的通知渠道类型", "kind")
 		return
+	}
+	effectiveKind := body.Kind
+	var existing *core.ChannelRecord
+	if effectiveKind == "" || effectiveKind == "email" {
+		var err error
+		existing, err = s.core.GetChannelWithConfig(id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+		if existing == nil {
+			writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "通知渠道不存在")
+			return
+		}
+		if effectiveKind == "" {
+			effectiveKind = existing.Kind
+		}
+	}
+	if effectiveKind == "email" {
+		requireRequired := existing != nil && existing.Kind != "email"
+		if err := alert.ValidateEmailConfig(body.Config, requireRequired); err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
 	}
 	updated, err := s.core.UpdateChannel(id, body.Name, body.Kind, body.Enabled, body.Config)
 	if err != nil {
@@ -2036,11 +2064,69 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	if err := s.hub.Alerts().Notifier().Send(ctx, *rec, testEv); err != nil {
-		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, fmt.Sprintf("通知发送失败: %v", err))
+		log.Printf("alert channel test failed (channel=%s kind=%s actor=%s): %v", rec.ID, rec.Kind, actor, err)
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, sanitizeTestChannelError(err))
 		return
 	}
 	s.recordAudit(actor, "alert.channel_test", "channel", id, fmt.Sprintf("测试通知渠道 %s 发送成功", rec.Name))
 	writeOK(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+func sanitizeTestChannelError(err error) string {
+	if err == nil {
+		return "通知发送失败"
+	}
+	msgLower := strings.ToLower(err.Error())
+	if strings.Contains(msgLower, "ssrf guard") {
+		return "通知发送失败: 目标地址被安全策略拦截（禁止访问内网或回环地址）"
+	}
+	if errors.Is(err, alert.ErrInvalidEmailConfig) ||
+		strings.Contains(msgLower, "不能为空") ||
+		strings.Contains(msgLower, "收件人列表为空") ||
+		strings.Contains(msgLower, "unsupported notification channel") {
+		return "通知发送失败: 渠道配置无效，请检查主机、地址或凭证设置"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "通知发送失败: 连接或发送超时"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "通知发送失败: 连接或发送超时"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) || strings.Contains(msgLower, "resolve host") {
+		return "通知发送失败: 目标主机域名解析失败"
+	}
+	var unknownAuthErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var certInvalidErr x509.CertificateInvalidError
+	var recHeaderErr tls.RecordHeaderError
+	if errors.As(err, &unknownAuthErr) ||
+		errors.As(err, &hostnameErr) ||
+		errors.As(err, &certInvalidErr) ||
+		errors.As(err, &recHeaderErr) ||
+		strings.Contains(msgLower, "tls:") ||
+		strings.Contains(msgLower, "x509:") {
+		return "通知发送失败: TLS 握手或证书校验失败"
+	}
+	var tpErr *textproto.Error
+	if errors.As(err, &tpErr) {
+		if tpErr.Code == 530 || tpErr.Code == 534 || tpErr.Code == 535 {
+			return "通知发送失败: SMTP 身份认证失败，请检查用户名或密码"
+		}
+		return "通知发送失败: SMTP 服务器拒绝请求"
+	}
+	if strings.Contains(msgLower, "unencrypted connection") || strings.Contains(msgLower, "wrong host name") {
+		return "通知发送失败: SMTP 身份认证失败，请检查 TLS 与主机配置"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "通知发送失败: 无法连接到目标服务器"
+	}
+	if strings.Contains(msgLower, "http ") {
+		return "通知发送失败: 远端服务返回异常响应"
+	}
+	return "通知发送失败: 无法完成发送，请查看服务端日志了解详情"
 }
 
 func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {

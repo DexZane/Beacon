@@ -64,6 +64,11 @@ const WorldMapCard = lazy(() =>
 );
 import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
+import {
+  computeNodeIdsKey,
+  startHistoricalSummarySync,
+  type HistSummary,
+} from "../utils/historicalSummary";
 import { computeBillingSummary } from "../utils/forecast";
 import {
   currencySymbol,
@@ -91,20 +96,6 @@ interface OverviewViewProps {
   onRenewNode?: (node: NodeItem) => Promise<void>;
   onOpenCompare: () => void;
   onNavigateDomain: (domain: "fleet" | "alerting") => void;
-}
-
-const WINDOW_SECONDS: Record<Exclude<OverviewTimeWindow, "Live">, number> = {
-  "15m": 900,
-  "1h": 3600,
-  "6h": 21600,
-  "24h": 86400,
-};
-
-interface HistSummary {
-  cpuAvg: number;
-  ramAvg: number;
-  inBpsAvg: number;
-  outBpsAvg: number;
 }
 
 export function OverviewView({
@@ -145,63 +136,22 @@ export function OverviewView({
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, []);
 
-  const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
+  const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
 
   useEffect(() => {
-    if (!active || timeWindow === "Live" || nodes.length === 0) {
+    if (!active || timeWindow === "Live" || !nodeIdsKey) {
       setLoadingHist(false);
       return;
     }
-    let cancelled = false;
-    setLoadingHist(true);
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const fromSec = nowSec - WINDOW_SECONDS[timeWindow];
-    const stepSec = timeWindow === "24h" ? 300 : timeWindow === "6h" ? 120 : 30;
-
-    Promise.all(
-      nodes.map(async (n) => {
-        try {
-          const pts = await fetchNodeMetrics(n.id, fromSec, nowSec, stepSec);
-          if (!pts || pts.length === 0) return [n.id, null] as const;
-          let cpuSum = 0;
-          let ramSum = 0;
-          let inSum = 0;
-          let outSum = 0;
-          for (const p of pts) {
-            cpuSum += p.cpu;
-            ramSum += p.ram_pct;
-            inSum += p.net_in_bps;
-            outSum += p.net_out_bps;
-          }
-          const len = pts.length;
-          return [
-            n.id,
-            {
-              cpuAvg: cpuSum / len,
-              ramAvg: ramSum / len,
-              inBpsAvg: inSum / len,
-              outBpsAvg: outSum / len,
-            } satisfies HistSummary,
-          ] as const;
-        } catch {
-          return [n.id, null] as const;
-        }
-      }),
-    ).then((pairs) => {
-      if (cancelled) return;
-      const next: Record<string, HistSummary> = {};
-      for (const [id, summary] of pairs) {
-        if (summary) next[id] = summary;
-      }
-      setHistByNode(next);
-      setLoadingHist(false);
+    return startHistoricalSummarySync({
+      nodeIdsKey,
+      timeWindow,
+      fetchMetrics: fetchNodeMetrics,
+      onData: setHistByNode,
+      onLoadingChange: setLoadingHist,
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [active, timeWindow, nodeIdsKey, nodes]);
+  }, [active, timeWindow, nodeIdsKey]);
 
   const metrics = useMemo(() => {
     let onlineCount = 0;
@@ -425,7 +375,12 @@ export function OverviewView({
               <span className="ml-0.5 whitespace-nowrap text-[11px] text-muted-foreground sm:ml-1 sm:text-xs">CPU</span>
             </div>
             <div className="mt-2 space-y-1 sm:mt-2.5">
-              <Progress value={Math.min(100, metrics.avgCpu)} variant="cpu" className="h-1.5" />
+              <Progress
+                value={Math.min(100, metrics.avgCpu)}
+                variant="cpu"
+                aria-label={`${t("overview.kpi.load")} CPU`}
+                className="h-1.5"
+              />
               <div className="flex justify-between font-mono-num text-[11px] text-muted-foreground sm:text-xs">
                 <span className="truncate">{t("overview.kpi.ramAvg")}</span>
                 <span>{metrics.avgRamPct.toFixed(1)}%</span>
@@ -720,14 +675,24 @@ export function OverviewView({
                               <Cpu className="size-3 text-metric-cpu" />
                               <span>{n.live.cpu.toFixed(0)}%</span>
                             </div>
-                            <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="mt-1 h-1" />
+                            <Progress
+                              value={Math.min(100, n.live.cpu)}
+                              variant="cpu"
+                              aria-label={`${n.name} CPU`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div>
                             <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                               <MemoryStick className="size-3 text-metric-ram" />
                               <span>{ramPct.toFixed(0)}%</span>
                             </div>
-                            <Progress value={ramPct} variant="ram" className="mt-1 h-1" />
+                            <Progress
+                              value={ramPct}
+                              variant="ram"
+                              aria-label={`${n.name} 内存`}
+                              className="mt-1 h-1"
+                            />
                           </div>
                           <div className="space-y-0.5 text-right text-[11px]">
                             <div className="flex items-center justify-end gap-1 text-foreground">

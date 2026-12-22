@@ -333,10 +333,12 @@ export function fetchNodeMetrics(
   fromTS: number,
   toTS: number,
   stepSec?: number,
+  signal?: AbortSignal,
 ): Promise<MetricPoint[]> {
   const stepQuery = stepSec ? `&step=${stepSec}` : "";
   return apiFetch<MetricPoint[]>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/metrics?from=${fromTS}&to=${toTS}${stepQuery}`,
+    signal ? { signal } : undefined,
   );
 }
 

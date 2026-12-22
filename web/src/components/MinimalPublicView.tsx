@@ -208,7 +208,12 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                   <Cpu className="size-3.5 shrink-0" />
                   <span>{t("public.cpu")}</span>
                 </span>
-                <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 flex-1" />
+                <Progress
+                  value={Math.min(100, n.live.cpu)}
+                  variant="cpu"
+                  aria-label={`${n.name} ${t("public.cpu")}`}
+                  className="h-1.5 flex-1"
+                />
                 <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {n.live.cpu.toFixed(0)}%
                 </span>
@@ -219,7 +224,12 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                   <MemoryStick className="size-3.5 shrink-0" />
                   <span>{t("public.ram")}</span>
                 </span>
-                <Progress value={ramPct} variant="ram" className="h-1.5 flex-1" />
+                <Progress
+                  value={ramPct}
+                  variant="ram"
+                  aria-label={`${n.name} ${t("public.ram")}`}
+                  className="h-1.5 flex-1"
+                />
                 <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {ramPct.toFixed(0)}%
                 </span>
@@ -230,7 +240,12 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                   <HardDrive className="size-3.5 shrink-0" />
                   <span>{t("public.disk")}</span>
                 </span>
-                <Progress value={diskPct} variant="disk" className="h-1.5 flex-1" />
+                <Progress
+                  value={diskPct}
+                  variant="disk"
+                  aria-label={`${n.name} ${t("public.disk")}`}
+                  className="h-1.5 flex-1"
+                />
                 <span className="w-10 shrink-0 text-right text-sm font-semibold leading-none text-foreground">
                   {diskPct.toFixed(0)}%
                 </span>
@@ -307,7 +322,12 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                       {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} ({n.quota_pct.toFixed(0)}%)
                     </span>
                   </div>
-                  <Progress value={Math.min(100, n.quota_pct)} variant="traffic" className="h-1.5" />
+                  <Progress
+                    value={Math.min(100, n.quota_pct)}
+                    variant="traffic"
+                    aria-label={`${n.name} ${t("public.quota")}`}
+                    className="h-1.5"
+                  />
                 </div>
               )}
             </div>
@@ -728,7 +748,12 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                           </td>
                           <td className="px-2.5 py-2">
                             <div className="flex items-center gap-1.5">
-                              <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1.5 flex-1" />
+                              <Progress
+                                value={Math.min(100, n.live.cpu)}
+                                variant="cpu"
+                                aria-label={`${n.name} ${t("public.cpu")}`}
+                                className="h-1.5 flex-1"
+                              />
                               <span className="w-8 text-right font-semibold text-foreground">
                                 {n.live.cpu.toFixed(0)}%
                               </span>
@@ -736,7 +761,12 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                           </td>
                           <td className="px-2.5 py-2">
                             <div className="flex items-center gap-1.5">
-                              <Progress value={ramPct} variant="ram" className="h-1.5 flex-1" />
+                              <Progress
+                                value={ramPct}
+                                variant="ram"
+                                aria-label={`${n.name} ${t("public.ram")}`}
+                                className="h-1.5 flex-1"
+                              />
                               <span className="w-8 text-right font-semibold text-foreground">
                                 {ramPct.toFixed(0)}%
                               </span>
@@ -744,7 +774,12 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                           </td>
                           <td className="px-2.5 py-2">
                             <div className="flex items-center gap-1.5">
-                              <Progress value={diskPct} variant="disk" className="h-1.5 flex-1" />
+                              <Progress
+                                value={diskPct}
+                                variant="disk"
+                                aria-label={`${n.name} ${t("public.disk")}`}
+                                className="h-1.5 flex-1"
+                              />
                               <span className="w-8 text-right font-semibold text-foreground">
                                 {diskPct.toFixed(0)}%
                               </span>

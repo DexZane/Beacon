@@ -3,6 +3,7 @@ export type ColorPaletteId = "rainbow";
 export interface ColorPaletteMeta {
   id: ColorPaletteId;
   name: string;
+  /** Concise label rendered visibly on xl viewports and used in PaletteSwitcher's accessible name */
   shortName: string;
   description: string;
   /** Preview swatches: [primary/cpu, ram, disk, traffic, online, conns] */

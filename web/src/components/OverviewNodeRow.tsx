@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { isInteractiveTarget } from "@/lib/utils";
@@ -72,7 +73,6 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
           >
             <span
               className={`size-2 shrink-0 rounded-full ${sp.dot}`}
-              title={sp.label}
               aria-hidden="true"
             />
             <RegionFlag region={n.region} size="sm" />
@@ -85,18 +85,20 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               compact
             />
           </span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             title="在地图上定位"
             aria-label={`在地图上定位 ${n.name}`}
             onClick={(e) => {
               e.stopPropagation();
               onLocate(n.id);
             }}
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
           >
             <MapPin className="size-3" />
-          </button>
+          </Button>
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap pl-3.5 text-[11px] text-muted-foreground">
           <span>{n.region || "默认区"}</span>
@@ -108,14 +110,24 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
       <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
         <div className="w-14 space-y-1">
           <div>{n.live.cpu.toFixed(1)}%</div>
-          <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
+          <Progress
+            value={Math.min(100, n.live.cpu)}
+            variant="cpu"
+            aria-label={`${n.name} CPU`}
+            className="h-1"
+          />
         </div>
       </TableCell>
 
       <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
         <div className="w-14 space-y-1">
           <div>{ramPct.toFixed(1)}%</div>
-          <Progress value={ramPct} variant="ram" className="h-1" />
+          <Progress
+            value={ramPct}
+            variant="ram"
+            aria-label={`${n.name} 内存`}
+            className="h-1"
+          />
         </div>
       </TableCell>
 
@@ -179,6 +191,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
             <Progress
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
+              aria-label={`${n.name} 流量配额`}
               className="h-1"
             />
           </div>

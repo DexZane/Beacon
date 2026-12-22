@@ -170,6 +170,7 @@ type Server struct {
 	loginLimiter         *loginRateLimiter
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
+	sseStreams           *sseStreamRegistry
 	stepUp               *stepUpStore
 	terminalTickets      *terminalTicketStore
 	requireStepUpEnabled bool
@@ -207,6 +208,7 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
 		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
+		sseStreams:        newSSEStreamRegistry(),
 		stepUp:            newStepUpStore(),
 		terminalTickets:   newTerminalTicketStore(),
 		ptyIdleTimeout:    defaultPTYIdleTimeout,
@@ -853,6 +855,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		s.stepUp.revoke(hash)
 		s.terminalTickets.revokeSession(hash)
 		s.hub.DisconnectStreamBySession(hash)
+		s.sseStreams.disconnectBySession(hash)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -895,11 +898,12 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	keepHash := ""
 	if curSession != "" {
-		s.hub.DisconnectOtherStreams(core.HashToken(curSession))
-	} else {
-		s.hub.DisconnectOtherStreams("")
+		keepHash = core.HashToken(curSession)
 	}
+	s.hub.DisconnectOtherStreams(keepHash)
+	s.sseStreams.disconnectOtherSessions(keepHash)
 	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")
 	writeOK(w, http.StatusOK, map[string]bool{"updated": true})
 }

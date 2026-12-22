@@ -90,16 +90,24 @@ func (s *Server) requireAuthOrReadScope(scope string, next http.HandlerFunc) htt
 	}
 }
 
-func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
+func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (string, bool) {
 	raw, hasBearer := extractBearerToken(r)
 	if !hasBearer {
-		return false
+		return "", false
 	}
 	tok, err := s.core.ValidateAPIToken(raw)
 	if err != nil || tok == nil {
-		return false
+		return "", false
 	}
-	return hasScope(tok.Scopes, scope)
+	if !hasScope(tok.Scopes, scope) {
+		return "", false
+	}
+	return tok.ID, true
+}
+
+func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
+	_, ok := s.validBearerTokenIDWithScope(r, scope)
+	return ok
 }
 
 // ---------- X1: Brand & Style validation ----------
@@ -449,6 +457,7 @@ func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "API Token 不存在")
 		return
 	}
+	s.sseStreams.disconnectByToken(id)
 	s.recordAudit(actor, "token.revoke", "api_token", id, fmt.Sprintf("吊销只读 API Token %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"revoked": id})
 }

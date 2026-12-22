@@ -33,6 +33,7 @@ import {
   InteractiveCard,
 } from "@/components/ui/card";
 import { SlidingNumber } from "@/components/ui/sliding-number";
+import SpotlightCard from "@/components/ui/react-bits/SpotlightCard";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Dialog,
@@ -310,7 +311,8 @@ export function OverviewView({
 
       {/* 4 Material 3 Outlined KPI Summary Cards (2x2 compact grid on mobile) */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
-        <Card className="m3-outlined-card relative overflow-hidden py-0">
+        <SpotlightCard intensity={0.1} spotlightSize={220} borderGlow={0.35} className="h-full rounded-xl">
+        <Card className="m3-outlined-card relative h-full overflow-hidden py-0">
           {metrics.firingCount > 0 && (
             <BorderBeam
               size={90}
@@ -360,8 +362,10 @@ export function OverviewView({
             </div>
           </CardContent>
         </Card>
+        </SpotlightCard>
 
-        <Card className="m3-outlined-card py-0">
+        <SpotlightCard intensity={0.1} spotlightSize={220} borderGlow={0.35} className="h-full rounded-xl">
+        <Card className="m3-outlined-card h-full py-0">
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
               <span className="truncate">{t("overview.kpi.load")}</span>
@@ -369,8 +373,8 @@ export function OverviewView({
             </div>
             <div className="mt-1.5 flex items-baseline gap-1 sm:mt-2">
               <span className="inline-flex items-baseline font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
-                <SlidingNumber value={Math.floor(metrics.avgCpu)} />
-                <span>.{Math.round((metrics.avgCpu % 1) * 10) % 10}%</span>
+                <SlidingNumber value={metrics.avgCpu} decimalPlaces={1} />
+                <span>%</span>
               </span>
               <span className="ml-0.5 whitespace-nowrap text-[11px] text-muted-foreground sm:ml-1 sm:text-xs">CPU</span>
             </div>
@@ -383,13 +387,17 @@ export function OverviewView({
               />
               <div className="flex justify-between font-mono-num text-[11px] text-muted-foreground sm:text-xs">
                 <span className="truncate">{t("overview.kpi.ramAvg")}</span>
-                <span>{metrics.avgRamPct.toFixed(1)}%</span>
+                <span className="inline-flex items-baseline">
+                  <SlidingNumber value={metrics.avgRamPct} decimalPlaces={1} />%
+                </span>
               </div>
             </div>
           </CardContent>
         </Card>
+        </SpotlightCard>
 
-        <Card className="m3-outlined-card py-0">
+        <SpotlightCard intensity={0.1} spotlightSize={220} borderGlow={0.35} className="h-full rounded-xl">
+        <Card className="m3-outlined-card h-full py-0">
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
               <span className="inline-flex min-w-0 items-center gap-1 truncate">
@@ -404,13 +412,17 @@ export function OverviewView({
               <div className="flex items-center justify-between gap-1 sm:gap-2">
                 <ArrowDown className="size-3.5 shrink-0 text-metric-net-in" />
                 <span className="truncate text-sm font-semibold text-foreground sm:text-lg">
-                  {formatBytes(metrics.totalInBps, true)}
+                  <span key={metrics.totalInBps} className="animate-value-tick inline-block">
+                    {formatBytes(metrics.totalInBps, true)}
+                  </span>
                 </span>
               </div>
               <div className="flex items-center justify-between gap-1 sm:gap-2">
                 <ArrowUp className="size-3.5 shrink-0 text-metric-net-out" />
                 <span className="truncate text-xs font-medium text-foreground sm:text-sm">
-                  {formatBytes(metrics.totalOutBps, true)}
+                  <span key={metrics.totalOutBps} className="animate-value-tick inline-block">
+                    {formatBytes(metrics.totalOutBps, true)}
+                  </span>
                 </span>
               </div>
             </div>
@@ -418,6 +430,8 @@ export function OverviewView({
         </Card>
 
         {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
+        </SpotlightCard>
+        <SpotlightCard intensity={0.1} spotlightSize={220} borderGlow={0.35} className="h-full rounded-xl">
         <InteractiveCard
           onClick={() => setBillingDialogOpen(true)}
           className="m3-outlined-card py-0 hover:border-primary/50"
@@ -438,10 +452,7 @@ export function OverviewView({
                 <>
                   <span className="inline-flex items-baseline font-mono-num text-xl font-semibold text-foreground sm:text-2xl">
                     <span>¥</span>
-                    <SlidingNumber value={Math.floor(billingSummary.monthlyCnyTotal)} />
-                    <span className="text-xs font-medium text-muted-foreground sm:text-base">
-                      .{billingSummary.monthlyCnyTotal.toFixed(2).split(".")[1]}
-                    </span>
+                    <SlidingNumber value={billingSummary.monthlyCnyTotal} decimalPlaces={2} />
                   </span>
                   <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">/月</span>
                 </>
@@ -463,6 +474,7 @@ export function OverviewView({
             </div>
           </CardContent>
         </InteractiveCard>
+        </SpotlightCard>
       </div>
 
       {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}

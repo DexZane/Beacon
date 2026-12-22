@@ -22,6 +22,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import ActivityRibbon from "@/components/ui/react-bits/ActivityRibbon";
+import LatticeLoader from "@/components/ui/react-bits/LatticeLoader";
 import { isInteractiveTarget } from "@/lib/utils";
 import {
   createProbe,
@@ -79,24 +81,6 @@ function latencyTier(avgMs: number, lossPct: number) {
     return { badge: "正常", cls: "bg-primary/10 text-primary", stroke: "var(--color-primary, #3b82f6)" };
   }
   return { badge: "优秀", cls: "bg-success/10 text-success", stroke: "var(--color-success, #22c55e)" };
-}
-
-function buildSparklinePoints(seedStr: string, avgMs: number): string {
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
-  }
-  const pts: string[] = [];
-  const count = 12;
-  const base = Math.max(8, Math.min(20, 14 + (avgMs > 150 ? -3 : 2)));
-  for (let i = 0; i < count; i++) {
-    hash = (hash * 1664525 + 1013904223) >>> 0;
-    const jitter = ((hash % 11) - 5) * 1.1;
-    const x = (i / (count - 1)) * 68;
-    const y = Math.max(3, Math.min(23, base + jitter));
-    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-  }
-  return pts.join(" ");
 }
 
 export function ProbesView({
@@ -532,8 +516,8 @@ export function ProbesView({
             </CardHeader>
             <CardContent className="grid max-h-[540px] grid-cols-1 gap-3 overflow-y-auto beacon-scroll p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
               {matrixLoading ? (
-                <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
-                  正在加载延迟矩阵...
+                <div className="col-span-full flex justify-center py-8 text-muted-foreground">
+                  <LatticeLoader label="正在加载延迟矩阵" fontSize={12} cellSize={5} />
                 </div>
               ) : matrixRows.length === 0 ? (
                 <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
@@ -543,23 +527,30 @@ export function ProbesView({
                 matrixRows.map((row, idx) => {
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
-                  const sparkPoints = buildSparklinePoints(`${activeProbe.id}:${row.node_id}`, row.avg_ms);
+                  const series = (row.points ?? []).map((pt) => ({
+                    label: new Date(pt.ts * 1000).toLocaleTimeString("zh-CN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                    value: pt.latency_ms,
+                    timeout: pt.latency_ms < 0,
+                  }));
                   return (
                     <BlurFade
                       key={`${activeProbe.id}-${row.node_id}`}
                       delay={Math.min(idx * 0.03, 0.24)}
                       duration={0.22}
                     >
-                      <button
-                        type="button"
-                        onClick={() => onSelectNode(row.node_id)}
-                        className="w-full rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface"
-                      >
+                      <div className="w-full rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface">
                         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                          <span className="truncate font-medium text-foreground">
+                          <button
+                            type="button"
+                            onClick={() => onSelectNode(row.node_id)}
+                            className="truncate font-medium text-foreground transition-colors hover:text-primary"
+                          >
                             {row.node_name}
                             {matchedNode?.region ? ` (${matchedNode.region})` : ""}
-                          </span>
+                          </button>
                           <span
                             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono-num text-[11px] font-medium ${tier.cls}`}
                           >
@@ -589,22 +580,28 @@ export function ProbesView({
                               {(row.jitter_ms ?? 0) > 0 ? ` · 抖动 ${row.jitter_ms}ms` : ""}
                             </div>
                           </div>
-                          <svg
-                            viewBox="0 0 68 26"
-                            className="h-7 w-20 shrink-0 overflow-visible"
-                            aria-hidden="true"
-                          >
-                            <polyline
-                              fill="none"
-                              stroke={tier.stroke}
-                              strokeWidth="1.6"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              points={sparkPoints}
+                          {series.length >= 2 ? (
+                            <ActivityRibbon
+                              compact
+                              data={series}
+                              label={`${row.node_name} 延迟趋势`}
+                              unit="ms"
+                              width={150}
+                              height={44}
+                              strokeWidth={1.8}
+                              showGrid={false}
+                              showDelta={false}
+                              color={tier.stroke}
+                              formatValue={(v) => `${Math.round(v)}`}
+                              className="shrink-0"
                             />
-                          </svg>
+                          ) : (
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              采样不足
+                            </span>
+                          )}
                         </div>
-                      </button>
+                      </div>
                     </BlurFade>
                   );
                 })

@@ -134,9 +134,9 @@ const DOMAIN_ORDER: Domain[] = [
   "system",
 ];
 const PANEL_VARIANTS = {
-  enter: { opacity: 0, y: 8, filter: "blur(4px)" },
-  center: { opacity: 1, y: 0, filter: "blur(0px)" },
-  exit: { opacity: 0, y: -4, filter: "blur(2px)" },
+  enter: { opacity: 0, y: 8 },
+  center: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -4 },
 };
 
 const VALID_DRAWER_TABS = new Set<DetailTab>([

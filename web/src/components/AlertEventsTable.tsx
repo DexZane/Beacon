@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import StatusMark from "@/components/ui/react-bits/StatusMark";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -50,7 +51,7 @@ export function AlertEventsTable({
                     : "bg-success/10 text-success"
                 }`}
               >
-                <span className="mr-1.5 size-1.5 rounded-full bg-current" />
+                <StatusMark status={ev.status === "firing" ? "running" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                 {ev.status === "firing" ? "告警中" : "已恢复"}
               </Badge>
               <span className="font-mono-num text-text-muted">
@@ -120,7 +121,7 @@ export function AlertEventsTable({
                       : "bg-success/10 text-success"
                   }`}
                 >
-                  <span className="mr-1.5 size-1.5 rounded-full bg-current" />
+                  <StatusMark status={ev.status === "firing" ? "running" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                   {ev.status === "firing" ? "告警中" : "已恢复"}
                 </Badge>
               </TableCell>

@@ -139,7 +139,11 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "会话不存在或已过期")
 		return
 	}
+	s.stepUp.revoke(fullHash)
+	s.csrf.revoke(fullHash)
+	s.terminalTickets.revokeSession(fullHash)
 	s.hub.DisconnectStreamBySession(fullHash)
+	s.sseStreams.disconnectBySession(fullHash)
 	s.recordAudit(actor, "auth.session_revoke", "auth", prefix, "手动吊销管理员历史登录会话")
 	writeOK(w, http.StatusOK, map[string]string{"revoked": prefix})
 }

@@ -45,6 +45,7 @@ func TestDeclarativeConfigAndFeeds(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 	cookie := &http.Cookie{Name: sessionCookieName, Value: sessionToken}
+	csrfToken := fetchTestCSRFToken(t, srv.Handler(), sessionToken)
 
 	// 1. Declarative import
 	importPayload := DeclarativeConfig{
@@ -58,6 +59,7 @@ func TestDeclarativeConfigAndFeeds(t *testing.T) {
 	}
 	bodyBytes, _ := json.Marshal(importPayload)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/system/declarative", bytes.NewReader(bodyBytes))
+	req.Header.Set(csrfHeaderName, csrfToken)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)

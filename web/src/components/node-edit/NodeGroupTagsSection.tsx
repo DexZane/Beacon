@@ -84,11 +84,17 @@ export function NodeGroupTagsSection({
           {customTags.map((t) => (
             <Badge
               key={t}
+              asChild
               variant="secondary"
-              className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-xs text-primary"
-              onClick={() => onToggleTag(t)}
+              className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-xs text-primary outline-none hover:bg-primary/20"
             >
-              #{t} ×
+              <button
+                type="button"
+                aria-label={`移除标签 ${t}`}
+                onClick={() => onToggleTag(t)}
+              >
+                #{t} ×
+              </button>
             </Badge>
           ))}
         </div>

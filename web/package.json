@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "build": "node scripts/check-contrast.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint:a11y": "eslint src",
     "test:a11y": "node e2e/a11y.mjs"

@@ -100,19 +100,39 @@ func (s *Server) requireAuthOrReadScope(scope string, next http.HandlerFunc) htt
 	}
 }
 
-func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
+func (s *Server) hasValidBearerToken(r *http.Request) bool {
+	raw, hasBearer := extractBearerToken(r)
+	if !hasBearer || raw == "" {
+		return false
+	}
+	tok, err := s.core.ValidateAPIToken(raw)
+	return err == nil && tok != nil
+}
+
+func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (string, bool) {
 	if tok, ok := r.Context().Value(apiTokenContextKey{}).(*protocol.APIToken); ok && tok != nil {
-		return hasScope(tok.Scopes, scope)
+		if !hasScope(tok.Scopes, scope) {
+			return "", false
+		}
+		return tok.ID, true
 	}
 	raw, hasBearer := extractBearerToken(r)
 	if !hasBearer {
-		return false
+		return "", false
 	}
 	tok, err := s.validateAPIToken(raw)
 	if err != nil || tok == nil {
-		return false
+		return "", false
 	}
-	return hasScope(tok.Scopes, scope)
+	if !hasScope(tok.Scopes, scope) {
+		return "", false
+	}
+	return tok.ID, true
+}
+
+func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
+	_, ok := s.validBearerTokenIDWithScope(r, scope)
+	return ok
 }
 
 // ---------- X1: Brand & Style validation ----------
@@ -169,7 +189,7 @@ func (s *Server) handleListThemes(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, s.themes.List())
 }
 
-const externalThemeCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const externalThemeCSP = "sandbox allow-scripts; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func applyExternalThemeHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)
@@ -462,6 +482,7 @@ func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "API Token 不存在")
 		return
 	}
+	s.sseStreams.disconnectByToken(id)
 	s.recordAudit(actor, "token.revoke", "api_token", id, fmt.Sprintf("吊销只读 API Token %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"revoked": id})
 }

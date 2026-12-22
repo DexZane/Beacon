@@ -308,6 +308,7 @@ export const WorldMapCard = memo(function WorldMapCard({
   headerAction,
 }: WorldMapCardProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [transform, setTransform] = useState<ViewTransform>({ scale: 1, tx: 0, ty: 0 });
   const [dragging, setDragging] = useState(false);
@@ -746,7 +747,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                   ? "cursor-grab"
                   : "cursor-default"
             }`}
-            role="img"
+            role="group"
             aria-label="全球节点地理分布图"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
@@ -821,17 +822,34 @@ export const WorldMapCard = memo(function WorldMapCard({
                     ? "#e11d48"
                     : "#d97706";
                 const isSelected = selectedClusterId === c.id;
+                const isFocused = focusedId === c.id;
                 const isExternallyHighlighted =
                   Boolean(highlightedNodeId) &&
                   c.nodes.some((n) => n.id === highlightedNodeId);
-                const isActive = isSelected || hoveredId === c.id || isExternallyHighlighted;
+                const isActive = isSelected || isFocused || hoveredId === c.id || isExternallyHighlighted;
                 const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
+                const pinAriaLabel =
+                  c.nodes.length === 1
+                    ? `${c.label} · ${c.nodes[0].name} (${c.onlineCount > 0 ? "在线" : "离线"})`
+                    : `${c.label} 集群 · ${c.nodes.length} 台节点 (${c.onlineCount} 在线)`;
+                const activateCluster = () => {
+                  if (c.nodes.length === 1) {
+                    setSelectedClusterId(null);
+                    if (onSelectNode) onSelectNode(c.nodes[0].id);
+                    return;
+                  }
+                  setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
+                };
 
                 return (
                   <g
                     key={c.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={pinAriaLabel}
+                    aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
                     transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
-                    className="cursor-pointer"
+                    className="group/pin cursor-pointer outline-none"
                     onMouseEnter={() => {
                       setHoveredId(c.id);
                       onHoverClusterNodes?.(c.nodes.map((n) => n.id));
@@ -840,22 +858,41 @@ export const WorldMapCard = memo(function WorldMapCard({
                       setHoveredId((prev) => (prev === c.id ? null : prev));
                       onHoverClusterNodes?.(null);
                     }}
+                    onFocus={() => {
+                      setFocusedId(c.id);
+                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
+                    }}
+                    onBlur={() => {
+                      setFocusedId((prev) => (prev === c.id ? null : prev));
+                      onHoverClusterNodes?.(null);
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (suppressNextClickRef.current) {
                         suppressNextClickRef.current = false;
                         return;
                       }
-                      if (c.nodes.length === 1) {
-                        setSelectedClusterId(null);
-                        if (onSelectNode) onSelectNode(c.nodes[0].id);
-                        return;
+                      activateCluster();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        activateCluster();
                       }
-                      setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
                     }}
                   >
                     {/* Soft translucent outer glow halo */}
                     <circle r={haloRadius} fill={`url(#${haloId})`} />
+
+                    {/* Keyboard focus-visible indicator ring */}
+                    <circle
+                      r={16}
+                      fill="none"
+                      stroke="var(--ring, #3b82f6)"
+                      strokeWidth="2.5"
+                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-100"
+                    />
 
                     {/* Active selection ring */}
                     {isSelected && (

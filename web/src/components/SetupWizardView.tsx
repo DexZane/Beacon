@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PageShell } from "@/components/ui/page-shell";
 import { Spinner } from "@/components/ui/spinner";
 import type { PublicViewMode, SetupRequest } from "../types/contract";
 import { BeaconLogo } from "./BeaconLogo";
@@ -73,21 +74,24 @@ export function SetupWizardView({
   };
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-14 text-foreground">
-      <div className="fixed right-4 top-4 flex items-center gap-2">
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="outline"
-          onClick={onToggleDark}
-          aria-label="切换明暗主题"
-          className="h-8 w-8 rounded-md border-border bg-card"
-        >
-          {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-        </Button>
-      </div>
-
-      <div className="w-full max-w-md animate-beacon-enter">
+    <PageShell
+      className="relative flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-14 text-foreground"
+      header={
+        <header className="fixed right-4 top-4 flex items-center gap-2">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            onClick={onToggleDark}
+            aria-label="切换明暗主题"
+            className="h-8 w-8 rounded-md border-border bg-card"
+          >
+            {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          </Button>
+        </header>
+      }
+      mainClassName="w-full max-w-md animate-beacon-enter"
+    >
         <Card className="apple-card w-full border-0 py-6">
           <CardContent className="space-y-5 px-6">
             <div className="space-y-2 text-center">
@@ -237,7 +241,6 @@ export function SetupWizardView({
             </div>
           </CardContent>
         </Card>
-      </div>
-    </div>
+    </PageShell>
   );
 }

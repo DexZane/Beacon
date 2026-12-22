@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +13,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path"
@@ -170,7 +174,9 @@ type Server struct {
 	loginLimiter         *loginRateLimiter
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
+	sseStreams           *sseStreamRegistry
 	stepUp               *stepUpStore
+	csrf                 *csrfStore
 	terminalTickets      *terminalTicketStore
 	requireStepUpEnabled bool
 	allowDevCORS         bool
@@ -178,6 +184,8 @@ type Server struct {
 	passkeyChallenges    *passkeyChallengeStore
 	geoCache             *ipGeoCache
 	backhaul             *backhaulWatcher
+	uptimeCache          *uptimeCache
+	queryNodesUptime     func(days int) (map[string]protocol.NodeUptimeSummary, error)
 	trustedProxies       []netip.Prefix
 	relCache             releaseCache
 	upgradeMu            sync.Mutex
@@ -208,12 +216,16 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
 		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
+		sseStreams:        newSSEStreamRegistry(),
 		stepUp:            newStepUpStore(),
+		csrf:              newCSRFStore(),
 		terminalTickets:   newTerminalTicketStore(),
 		ptyIdleTimeout:    defaultPTYIdleTimeout,
 		passkeyChallenges: newPasskeyChallengeStore(),
 		geoCache:          newIPGeoCache(),
 		backhaul:          newBackhaulWatcher(),
+		uptimeCache:       newUptimeCache(defaultUptimeCacheTTL),
+		queryNodesUptime:  t.QueryNodesUptime,
 		mux:               http.NewServeMux(),
 		stopCh:            make(chan struct{}),
 	}
@@ -259,7 +271,9 @@ func (s *Server) startMaintenance() {
 				s.loginLimiter.evictExpired(now)
 				s.publicLimiter.evictExpired(now)
 				s.stepUp.evictExpired(now)
+				s.csrf.evictExpired(now)
 				s.terminalTickets.evictExpired(now)
+				s.uptimeCache.evictExpired(now)
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
@@ -319,6 +333,11 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		}
 
+		// 公开只读状态接口允许非凭据跨源 GET 读取，供沙箱化外部主题使用（绝不附加 Access-Control-Allow-Credentials）
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isPublicReadCORSPath(r.URL.Path) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+
 		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB，备份恢复 64 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
 			if s.demoMode {
@@ -347,16 +366,21 @@ func (s *Server) Handler() http.Handler {
 			}
 			originHdr := strings.TrimSpace(r.Header.Get("Origin"))
 			ref := strings.TrimSpace(r.Header.Get("Referer"))
-			if _, ckErr := r.Cookie(sessionCookieName); ckErr == nil && (originHdr != "" || ref != "" || secFetchSite != "") {
-				if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
-					return
+			if ck, ckErr := r.Cookie(sessionCookieName); ckErr == nil && strings.TrimSpace(ck.Value) != "" {
+				if originHdr != "" || ref != "" || secFetchSite != "" {
+					if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
+						writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
+						return
+					}
 				}
-			}
-			if ref != "" {
-				if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/themes/") {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "外部主题页面禁止调用控制面写接口")
-					return
+				if !isCSRFExemptPath(r.URL.Path) {
+					if _, sessionHash, ok := s.currentActorSession(r); ok {
+						csrfTok := strings.TrimSpace(r.Header.Get(csrfHeaderName))
+						if !s.csrf.validate(sessionHash, csrfTok, time.Now()) {
+							writeErr(w, http.StatusForbidden, errCodeCSRFRequired, "缺少或无效的控制面 CSRF 校验令牌")
+							return
+						}
+					}
 				}
 			}
 		}
@@ -364,8 +388,8 @@ func (s *Server) Handler() http.Handler {
 		// 公开只读接口按 IP 令牌桶限流（防 CC 刷量，管理员会话与有效只读 API Token 豁免）
 		if r.Method == http.MethodGet && isPublicRateLimitedPath(r.URL.Path) {
 			_, isAdmin := s.currentActor(r)
-			_, hasBearer := extractBearerToken(r)
-			if !isAdmin && !hasBearer {
+			hasValidBearer := s.hasValidBearerToken(r)
+			if !isAdmin && !hasValidBearer {
 				if allowed, retrySec := s.publicLimiter.allow(s.clientIP(r), time.Now()); !allowed {
 					w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 					writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("公开接口请求过于频繁，请 %d 秒后再试", retrySec))
@@ -525,6 +549,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /api/v1/auth/csrf", s.requireAuth(s.handleGetCSRFToken))
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
 	s.mux.HandleFunc("GET /api/v1/auth/step-up", s.requireAuth(s.handleGetStepUpStatus))
 	s.mux.HandleFunc("POST /api/v1/auth/step-up", s.requireAuth(s.handleStepUp))
@@ -556,7 +581,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/terminal/ticket", s.requireStepUp(s.handleCreateTerminalTicket))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/geo/refresh", s.requireAuth(s.handleRefreshNodeGeo))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
-	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireStepUp(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
@@ -759,7 +784,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.core.TouchSessionMeta(core.HashToken(sessionToken), s.clientIP(r), r.UserAgent())
+	sessionHash := core.HashToken(sessionToken)
+	s.core.TouchSessionMeta(sessionHash, s.clientIP(r), r.UserAgent())
+	csrfToken, _ := s.csrf.getOrCreate(sessionHash, sessionTTL)
 	s.hub.InvalidateSettingsCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
@@ -769,6 +796,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		"username":      req.Username,
 		"enroll_token":  enrollToken,
 		"site":          site,
+		"csrf_token":    csrfToken,
 	})
 }
 
@@ -835,6 +863,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	csrfToken, _ := s.csrf.getOrCreate(core.HashToken(token), sessionTTL)
 	s.setSessionCookie(w, r, token)
 	loginSummary := fmt.Sprintf("管理员 %s 登录控制面", username)
 	if usedRecovery {
@@ -843,7 +872,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		loginSummary = fmt.Sprintf("管理员 %s 通过 TOTP 两步验证登录控制面", username)
 	}
 	s.recordAudit(username, "auth.login", "auth", username, loginSummary)
-	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true})
+	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true, "csrf_token": csrfToken})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -852,8 +881,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.core.DeleteSession(ck.Value)
 		hash := core.HashToken(ck.Value)
 		s.stepUp.revoke(hash)
+		s.csrf.revoke(hash)
 		s.terminalTickets.revokeSession(hash)
 		s.hub.DisconnectStreamBySession(hash)
+		s.sseStreams.disconnectBySession(hash)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -896,11 +927,13 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	keepHash := ""
 	if curSession != "" {
-		s.hub.DisconnectOtherStreams(core.HashToken(curSession))
-	} else {
-		s.hub.DisconnectOtherStreams("")
+		keepHash = core.HashToken(curSession)
 	}
+	s.csrf.revokeOthers(keepHash)
+	s.hub.DisconnectOtherStreams(keepHash)
+	s.sseStreams.disconnectOtherSessions(keepHash)
 	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")
 	writeOK(w, http.StatusOK, map[string]bool{"updated": true})
 }
@@ -1022,6 +1055,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "迁移时序历史失败: "+tsErr.Error())
 		return
 	}
+	s.uptimeCache.Invalidate()
 	if body.DeleteSource {
 		s.hub.EvictNode(body.SourceID)
 	}
@@ -1053,6 +1087,17 @@ func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
+	}
+	_, authed := s.currentActor(r)
+	applyMask := !authed && !s.hasValidBearerScope(r, scopeMetricsRead)
+	if applyMask {
+		site, _ := s.core.GetSettings()
+		if site.MaskConnsOnPublic {
+			for i := range pts {
+				pts[i].TCPConns = 0
+				pts[i].UDPConns = 0
+			}
+		}
 	}
 	writeOK(w, http.StatusOK, pts)
 }
@@ -1252,13 +1297,19 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNodesUptime(w http.ResponseWriter, r *http.Request) {
-	days := int(queryInt64(r, "days", 30))
-	res, err := s.ts.QueryNodesUptime(days)
+	days := normalizeUptimeDays(int(queryInt64(r, "days", 30)))
+	loader := s.queryNodesUptime
+	if loader == nil {
+		loader = s.ts.QueryNodesUptime
+	}
+	payload, err := s.uptimeCache.getOrLoad(days, loader)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, res)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeOps(w http.ResponseWriter, r *http.Request) {
@@ -1401,9 +1452,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if patch.Group != nil || patch.Tags != nil {
-		for _, id := range patch.IDs {
-			_ = s.hub.PushConfigToNode(id)
-		}
+		s.hub.SyncAgents(patch.IDs)
 	}
 	auditSummary := fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs))
 	if patch.RenewCycle {
@@ -1482,51 +1531,97 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 		Services  []string `json:"services"`
 		Thermal   bool     `json:"thermal"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "JSON 解析失败")
+			return
+		}
+	}
+
+	rawSrv := strings.TrimSpace(body.ServerURL)
+	var srv string
+	if rawSrv == "" {
+		host := sanitizeInstallHost(r.Host)
+		if host == "" {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求 Host 无效")
+			return
+		}
+		scheme := "http"
+		if s.isHTTPSRequest(r) {
+			scheme = "https"
+		}
+		validated, err := validateInstallServerURL(fmt.Sprintf("%s://%s", scheme, host))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
+		srv = validated
+	} else {
+		validated, err := validateInstallServerURL(rawSrv)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
+		srv = validated
+	}
+
+	grp := strings.TrimSpace(body.Group)
+	if grp == "" {
+		grp = "default"
+	}
+	if !isValidInstallIdent(grp) {
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "分组名称包含非法字符")
+		return
+	}
+
+	var cleanTags []string
+	for _, t := range body.Tags {
+		if ts := strings.TrimSpace(t); ts != "" {
+			if !isValidInstallIdent(ts) {
+				writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "标签包含非法字符")
+				return
+			}
+			cleanTags = append(cleanTags, ts)
+		}
+	}
+
+	var cleanSvcs []string
+	for _, sv := range body.Services {
+		if sName := strings.TrimSpace(sv); sName != "" {
+			if !isValidInstallService(sName) {
+				writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "服务名称包含非法字符")
+				return
+			}
+			cleanSvcs = append(cleanSvcs, sName)
+		}
+	}
+
 	tok, err := s.core.GetOrCreateEnrollToken()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	srv := strings.TrimSpace(body.ServerURL)
-	if srv == "" {
-		scheme := "http"
-		if s.isHTTPSRequest(r) {
-			scheme = "https"
-		}
-		srv = fmt.Sprintf("%s://%s", scheme, r.Host)
+
+	args := []string{
+		"agent",
+		"--server", posixShellQuote(srv),
+		"--token", posixShellQuote(tok),
+		"--group", posixShellQuote(grp),
 	}
-	srv = strings.TrimRight(srv, "/")
-	grp := strings.TrimSpace(body.Group)
-	if grp == "" {
-		grp = "default"
-	}
-	var cleanTags []string
-	for _, t := range body.Tags {
-		if ts := strings.TrimSpace(t); ts != "" {
-			cleanTags = append(cleanTags, ts)
-		}
-	}
-	extraArgs := ""
 	if len(cleanTags) > 0 {
-		extraArgs += " --tags " + strings.Join(cleanTags, ",")
+		args = append(args, "--tags", posixShellQuote(strings.Join(cleanTags, ",")))
 	}
 	if body.Docker {
-		extraArgs += " --docker"
-	}
-	var cleanSvcs []string
-	for _, sv := range body.Services {
-		if sName := strings.TrimSpace(sv); sName != "" {
-			cleanSvcs = append(cleanSvcs, sName)
-		}
+		args = append(args, "--docker")
 	}
 	if len(cleanSvcs) > 0 {
-		extraArgs += " --services " + strings.Join(cleanSvcs, ",")
+		args = append(args, "--services", posixShellQuote(strings.Join(cleanSvcs, ",")))
 	}
 	if body.Thermal {
-		extraArgs += " --thermal"
+		args = append(args, "--thermal")
 	}
-	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- agent --server %s --token %s --group %s%s", srv, srv, tok, grp, extraArgs)
+
+	cmd := fmt.Sprintf("curl -fsSL %s | sh -s -- %s", posixShellQuote(srv+"/install.sh"), strings.Join(args, " "))
 	writeOK(w, http.StatusOK, map[string]string{
 		"command":      cmd,
 		"enroll_token": tok,
@@ -1936,8 +2031,8 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case body.Kind == "email":
-		if strings.TrimSpace(body.Config.SMTPHost) == "" || strings.TrimSpace(body.Config.ToAddr) == "" {
-			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "SMTP 主机与收件人邮箱必填")
+		if err := alert.ValidateEmailConfig(body.Config, true); err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
 			return
 		}
 	default:
@@ -1972,6 +2067,30 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	if body.Kind != "" && body.Kind != "webhook" && body.Kind != "telegram" && body.Kind != "email" && !alert.IsPresetKind(body.Kind) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "不支持的通知渠道类型", "kind")
 		return
+	}
+	effectiveKind := body.Kind
+	var existing *core.ChannelRecord
+	if effectiveKind == "" || effectiveKind == "email" {
+		var err error
+		existing, err = s.core.GetChannelWithConfig(id)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+		if existing == nil {
+			writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "通知渠道不存在")
+			return
+		}
+		if effectiveKind == "" {
+			effectiveKind = existing.Kind
+		}
+	}
+	if effectiveKind == "email" {
+		requireRequired := existing != nil && existing.Kind != "email"
+		if err := alert.ValidateEmailConfig(body.Config, requireRequired); err != nil {
+			writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
+			return
+		}
 	}
 	updated, err := s.core.UpdateChannel(id, body.Name, body.Kind, body.Enabled, body.Config)
 	if err != nil {
@@ -2037,11 +2156,69 @@ func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	if err := s.hub.Alerts().Notifier().Send(ctx, *rec, testEv); err != nil {
-		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, fmt.Sprintf("通知发送失败: %v", err))
+		log.Printf("alert channel test failed (channel=%s kind=%s actor=%s): %v", rec.ID, rec.Kind, actor, err)
+		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, sanitizeTestChannelError(err))
 		return
 	}
 	s.recordAudit(actor, "alert.channel_test", "channel", id, fmt.Sprintf("测试通知渠道 %s 发送成功", rec.Name))
 	writeOK(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+func sanitizeTestChannelError(err error) string {
+	if err == nil {
+		return "通知发送失败"
+	}
+	msgLower := strings.ToLower(err.Error())
+	if strings.Contains(msgLower, "ssrf guard") {
+		return "通知发送失败: 目标地址被安全策略拦截（禁止访问内网或回环地址）"
+	}
+	if errors.Is(err, alert.ErrInvalidEmailConfig) ||
+		strings.Contains(msgLower, "不能为空") ||
+		strings.Contains(msgLower, "收件人列表为空") ||
+		strings.Contains(msgLower, "unsupported notification channel") {
+		return "通知发送失败: 渠道配置无效，请检查主机、地址或凭证设置"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "通知发送失败: 连接或发送超时"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "通知发送失败: 连接或发送超时"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) || strings.Contains(msgLower, "resolve host") {
+		return "通知发送失败: 目标主机域名解析失败"
+	}
+	var unknownAuthErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var certInvalidErr x509.CertificateInvalidError
+	var recHeaderErr tls.RecordHeaderError
+	if errors.As(err, &unknownAuthErr) ||
+		errors.As(err, &hostnameErr) ||
+		errors.As(err, &certInvalidErr) ||
+		errors.As(err, &recHeaderErr) ||
+		strings.Contains(msgLower, "tls:") ||
+		strings.Contains(msgLower, "x509:") {
+		return "通知发送失败: TLS 握手或证书校验失败"
+	}
+	var tpErr *textproto.Error
+	if errors.As(err, &tpErr) {
+		if tpErr.Code == 530 || tpErr.Code == 534 || tpErr.Code == 535 {
+			return "通知发送失败: SMTP 身份认证失败，请检查用户名或密码"
+		}
+		return "通知发送失败: SMTP 服务器拒绝请求"
+	}
+	if strings.Contains(msgLower, "unencrypted connection") || strings.Contains(msgLower, "wrong host name") {
+		return "通知发送失败: SMTP 身份认证失败，请检查 TLS 与主机配置"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "通知发送失败: 无法连接到目标服务器"
+	}
+	if strings.Contains(msgLower, "http ") {
+		return "通知发送失败: 远端服务返回异常响应"
+	}
+	return "通知发送失败: 无法完成发送，请查看服务端日志了解详情"
 }
 
 func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {

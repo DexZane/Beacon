@@ -20,6 +20,7 @@ import {
   PRESET_GROUPS,
   PRESET_TAGS,
   matchesSelector,
+  posixShellQuote,
 } from "../utils/format";
 
 interface EnrollViewProps {
@@ -106,7 +107,8 @@ export function EnrollView({
       .filter(Boolean)
       .join(",");
     const tok = activeEnrollToken || "<ENROLL_TOKEN>";
-    return `sh install.sh agent --server ${origin} --token ${tok} --group ${installGroup || "default"}${cleanTags ? ` --tags ${cleanTags}` : ""}${installDocker ? " --docker" : ""}${cleanServices ? ` --services ${cleanServices}` : ""}${installThermal ? " --thermal" : ""}`;
+    const group = installGroup || "default";
+    return `sh install.sh agent --server ${posixShellQuote(origin)} --token ${posixShellQuote(tok)} --group ${posixShellQuote(group)}${cleanTags ? ` --tags ${posixShellQuote(cleanTags)}` : ""}${installDocker ? " --docker" : ""}${cleanServices ? ` --services ${posixShellQuote(cleanServices)}` : ""}${installThermal ? " --thermal" : ""}`;
   }, [
     remoteInstallCmd,
     activeEnrollToken,

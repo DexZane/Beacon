@@ -18,6 +18,7 @@ import {
   createSystemBackup,
   fetchRemoteBackupConfig,
   fetchSystemBackups,
+  importDeclarativeConfig,
   restoreSystemBackup,
   saveRemoteBackupConfig,
   testRemoteBackup,
@@ -309,17 +310,7 @@ export function BackupExportCard({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const res = await fetch("/api/v1/system/declarative", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(parsed),
-      });
-      const json = await res.json();
-      if (!res.ok || !json?.ok) {
-        throw new Error(json?.error?.message || "导入声明式配置失败");
-      }
-      const d = json.data ?? {};
+      const d = (await importDeclarativeConfig(parsed)) ?? {};
       const msg = `声明式配置已应用：站点=${d.site_updated ? "已更新" : "未变更"}，探测=${d.probes_upserted ?? 0}，告警规则=${d.rules_upserted ?? 0}`;
       setImportStatus(msg);
       toast.success(msg);

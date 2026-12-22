@@ -278,6 +278,7 @@ export function NodeCompareModal({
             <AreaChart
               height={280}
               maxY={isNet ? undefined : 100}
+              ariaLabel="多节点指标对比趋势图"
               formatValue={isNet ? (v) => formatBytes(v, true) : undefined}
               series={chartSeries}
             />

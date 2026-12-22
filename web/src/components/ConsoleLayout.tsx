@@ -26,8 +26,9 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import { MotionConfig, motion } from "motion/react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
 import {
@@ -691,10 +692,6 @@ export function ConsoleLayout({
   const isApple = resolvedDesign === "apple";
 
   return (
-    <MotionConfig
-      reducedMotion="user"
-      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
-    >
     <TooltipProvider delayDuration={120}>
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
@@ -944,20 +941,28 @@ export function ConsoleLayout({
         </header>
 
         {showWsOfflineBanner && (
-          <div className="animate-beacon-enter mx-3 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2 text-xs text-warning sm:mx-6">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{t("topbar.ws.disconnectedBanner")}</span>
-            </div>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => window.location.reload()}
-              className="h-6 rounded-full border-warning/40 bg-card/80 px-2.5 text-[11px] text-warning hover:bg-warning/15"
+          <div className="animate-beacon-enter mx-3 mt-2 sm:mx-6">
+            <Alert
+              variant="warning"
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs [&>svg]:translate-y-0"
             >
-              {t("topbar.ws.reload")}
-            </Button>
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <AlertDescription className="col-start-auto text-xs text-warning">
+                  {t("topbar.ws.disconnectedBanner")}
+                </AlertDescription>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => window.location.reload()}
+                className="h-6 rounded-full border-warning/40 bg-card/80 px-2.5 text-[11px] text-warning hover:bg-warning/15"
+              >
+                {t("topbar.ws.reload")}
+              </Button>
+            </Alert>
           </div>
         )}
 
@@ -1290,6 +1295,5 @@ export function ConsoleLayout({
       </div>
     </div>
     </TooltipProvider>
-    </MotionConfig>
   );
 }

@@ -1,5 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronDown, Table2 } from "lucide-react";
 import uPlot from "uplot";
+import {
+  Disclosure,
+  DisclosureContent,
+  DisclosureTrigger,
+} from "@/components/ui/disclosure";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useI18n } from "../i18n";
 import { formatShortTime } from "../utils/format";
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -26,6 +42,8 @@ interface AreaChartProps {
     label?: string;
     color?: string;
   };
+  ariaLabel?: string;
+  summary?: string;
 }
 
 function resolveColor(input: string, el: HTMLElement | null, fallback: string): string {
@@ -77,7 +95,11 @@ function AreaChartInner({
   onActiveIndexChange,
   onPinIndex,
   threshold,
+  ariaLabel,
+  summary,
 }: AreaChartProps) {
+  const { t, locale } = useI18n();
+  const summaryId = useId();
   const hostRef = useRef<HTMLDivElement>(null);
   const plotWrapRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -90,6 +112,7 @@ function AreaChartInner({
   const [themeTick, setThemeTick] = useState(0);
   const [isTouchMode, setIsTouchMode] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
   const [hoverData, setHoverData] = useState<{
     ts: number;
     left: number;
@@ -130,6 +153,82 @@ function AreaChartInner({
     const hasAnyValue = ys.some((arr) => arr.some((v) => v !== null));
     return { xs, ys, hasAnyValue };
   }, [series]);
+
+  const { computedAriaLabel, computedSummary } = useMemo(() => {
+    const isEn = locale === "en-US";
+    const seriesNames = series.map((s) => s.label).filter(Boolean);
+    const baseTitle =
+      ariaLabel?.trim() ||
+      (seriesNames.length > 0
+        ? isEn
+          ? `${seriesNames.join(" / ")} trend chart`
+          : `${seriesNames.join(" / ")} 趋势图`
+        : t("chart.defaultTitle"));
+
+    if (aligned.xs.length === 0 || !aligned.hasAnyValue) {
+      const noDataText = t("chart.noData");
+      return {
+        computedAriaLabel: isEn
+          ? `${baseTitle} (${noDataText})`
+          : `${baseTitle}（${noDataText}）`,
+        computedSummary: summary?.trim() || noDataText,
+      };
+    }
+
+    const statParts: string[] = [];
+    for (let si = 0; si < series.length; si++) {
+      const ys = aligned.ys[si];
+      if (!ys) continue;
+      let min = Infinity;
+      let max = -Infinity;
+      let latest: number | null = null;
+      for (let i = 0; i < ys.length; i++) {
+        const v = ys[i];
+        if (typeof v === "number" && Number.isFinite(v)) {
+          if (v < min) min = v;
+          if (v > max) max = v;
+          latest = v;
+        }
+      }
+      if (latest !== null && Number.isFinite(min) && Number.isFinite(max)) {
+        statParts.push(
+          isEn
+            ? `${series[si].label}: latest ${fmtVal(latest)}, min ${fmtVal(min)}, max ${fmtVal(max)}`
+            : `${series[si].label} 最新 ${fmtVal(latest)}，最小 ${fmtVal(min)}，最大 ${fmtVal(max)}`,
+        );
+      }
+    }
+
+    const statsText = statParts.join(isEn ? "; " : "；");
+    const fullAriaLabel = statsText
+      ? isEn
+        ? `${baseTitle}. ${statsText}`
+        : `${baseTitle}：${statsText}`
+      : baseTitle;
+
+    if (summary?.trim()) {
+      return {
+        computedAriaLabel: fullAriaLabel,
+        computedSummary: summary.trim(),
+      };
+    }
+
+    const startTime = formatShortTime(aligned.xs[0]);
+    const endTime = formatShortTime(aligned.xs[aligned.xs.length - 1]);
+    const thresholdNote = threshold
+      ? isEn
+        ? ` Threshold: ${threshold.label ? `${threshold.label} ` : ""}${fmtVal(threshold.value)}.`
+        : ` 阈值：${threshold.label ? `${threshold.label} ` : ""}${fmtVal(threshold.value)}。`
+      : "";
+    const autoSummary = isEn
+      ? `${baseTitle} from ${startTime} to ${endTime} (${aligned.xs.length} samples). ${statsText}.${thresholdNote}`
+      : `${baseTitle}，时间范围 ${startTime} 至 ${endTime}，共 ${aligned.xs.length} 条采样。${statsText}。${thresholdNote}`;
+
+    return {
+      computedAriaLabel: fullAriaLabel,
+      computedSummary: autoSummary.trim(),
+    };
+  }, [aligned, ariaLabel, fmtVal, locale, series, summary, t, threshold]);
 
   useEffect(() => {
     const wrap = plotWrapRef.current;
@@ -412,16 +511,26 @@ function AreaChartInner({
         </div>
       )}
 
+      <p id={summaryId} className="sr-only">
+        {computedSummary}
+      </p>
+
       {aligned.xs.length === 0 || !aligned.hasAnyValue ? (
         <div
+          role="img"
+          aria-label={computedAriaLabel}
+          aria-describedby={summaryId}
           className="flex items-center justify-center rounded-md border border-dashed border-border bg-surface/40 text-xs text-muted-foreground"
           style={{ height }}
         >
-          暂无采样数据
+          {t("chart.noData")}
         </div>
       ) : (
         <div
           ref={plotWrapRef}
+          role="img"
+          aria-label={computedAriaLabel}
+          aria-describedby={summaryId}
           className="relative w-full touch-pan-y"
           style={{ minHeight: height }}
           onPointerDown={(e) => {
@@ -493,6 +602,77 @@ function AreaChartInner({
             ))}
           </div>
         </div>
+      )}
+      {/* Collapsible semantic data table for screen reader & keyboard users (WCAG G92) */}
+      {aligned.xs.length > 0 && aligned.hasAnyValue && (
+        <Disclosure open={tableOpen} onOpenChange={setTableOpen} className="mt-1.5 select-text">
+          <DisclosureTrigger>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Table2 className="size-3 shrink-0" aria-hidden="true" />
+              <span>
+                {tableOpen ? t("chart.table.hide") : t("chart.table.show")} ({aligned.xs.length}{" "}
+                {t("chart.table.samples")})
+              </span>
+              <ChevronDown
+                className={`size-3 shrink-0 transition-transform duration-150 ${
+                  tableOpen ? "rotate-180" : ""
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          </DisclosureTrigger>
+          <DisclosureContent className="mt-1.5">
+            <div className="rounded-lg border border-border bg-card/60">
+              <Table
+                containerClassName="max-h-56 overflow-y-auto"
+                className="text-xs"
+              >
+                <TableCaption className="sr-only">
+                  {ariaLabel?.trim() || t("chart.table.caption")}
+                </TableCaption>
+                <TableHeader className="sticky top-0 z-10 bg-surface/95 backdrop-blur-xs">
+                  <TableRow>
+                    <TableHead scope="col" className="h-8 px-2.5 text-[11px] text-muted-foreground">
+                      {t("chart.table.time")}
+                    </TableHead>
+                    {series.map((s) => (
+                      <TableHead
+                        key={s.id}
+                        scope="col"
+                        className="h-8 px-2.5 text-right text-[11px] text-muted-foreground"
+                      >
+                        {s.label}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {aligned.xs.map((ts, idx) => (
+                    <TableRow key={ts}>
+                      <TableCell className="px-2.5 py-1.5 font-mono-num text-[11px] text-muted-foreground">
+                        {formatShortTime(ts)}
+                      </TableCell>
+                      {series.map((s, si) => {
+                        const val = aligned.ys[si]?.[idx] ?? null;
+                        return (
+                          <TableCell
+                            key={s.id}
+                            className="px-2.5 py-1.5 text-right font-mono-num text-[11px] text-foreground"
+                          >
+                            {val === null ? "—" : fmtVal(val)}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </DisclosureContent>
+        </Disclosure>
       )}
     </div>
   );

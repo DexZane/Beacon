@@ -84,7 +84,7 @@ import {
   trafficTypeLabel,
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
-import { AreaChart } from "./AreaChart";
+import { AreaChart, type ChartSeries } from "./AreaChart";
 import { NodeConnsCard } from "./NodeConnsCard";
 import type { DiagKind } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
@@ -126,6 +126,11 @@ interface NodeDetailDrawerProps {
 }
 
 export type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
+
+const PROBE_SERIES_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"] as const;
+
+const formatNetValue = (v: number) => formatBytes(v, true);
+const formatConnsValue = (v: number) => `${Math.round(v)}`;
 
 function operatorSymbol(op: string): string {
   switch (op) {
@@ -318,6 +323,107 @@ export function NodeDetailDrawer({
       .sort((a, b) => a[0] - b[0])
       .map(([, pt]) => pt);
   }, [metricHistory]);
+
+  const realtimeChartSeries = useMemo<ChartSeries[]>(
+    () => [
+      {
+        id: "preview-cpu",
+        label: "CPU",
+        color: "var(--metric-cpu)",
+        points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
+      },
+      {
+        id: "preview-ram",
+        label: "内存",
+        color: "var(--metric-ram)",
+        points: metricHistory.map((p) => ({
+          ts: p.ts,
+          value: p.ram_pct,
+        })),
+      },
+    ],
+    [metricHistory],
+  );
+
+  const historyChartSeries = useMemo<ChartSeries[]>(() => {
+    if (loadMetric === "net") {
+      return [
+        {
+          id: "in",
+          label: "下行",
+          color: "var(--metric-net-in)",
+          points: sortedHistory.map((p) => ({
+            ts: p.ts,
+            value: p.net_in_bps,
+          })),
+        },
+        {
+          id: "out",
+          label: "上行",
+          color: "var(--metric-net-out)",
+          dashed: true,
+          points: sortedHistory.map((p) => ({
+            ts: p.ts,
+            value: p.net_out_bps,
+          })),
+        },
+      ];
+    }
+    if (loadMetric === "conns") {
+      return [
+        {
+          id: "tcp",
+          label: "TCP 连接",
+          color: "var(--metric-conns)",
+          points: sortedHistory.map((p) => ({
+            ts: p.ts,
+            value: p.tcp_conns ?? 0,
+          })),
+        },
+        {
+          id: "udp",
+          label: "UDP 连接",
+          color: "var(--metric-ram)",
+          dashed: true,
+          points: sortedHistory.map((p) => ({
+            ts: p.ts,
+            value: p.udp_conns ?? 0,
+          })),
+        },
+      ];
+    }
+    return [
+      {
+        id: loadMetric,
+        label: loadMetric === "cpu" ? "CPU" : loadMetric === "ram" ? "内存" : "磁盘",
+        color:
+          loadMetric === "ram"
+            ? "var(--metric-ram)"
+            : loadMetric === "disk"
+              ? "var(--metric-disk)"
+              : "var(--metric-cpu)",
+        points: sortedHistory.map((p) => ({
+          ts: p.ts,
+          value:
+            loadMetric === "cpu" ? p.cpu : loadMetric === "ram" ? p.ram_pct : p.disk_pct,
+        })),
+      },
+    ];
+  }, [sortedHistory, loadMetric]);
+
+  const probeChartSeries = useMemo<ChartSeries[]>(
+    () =>
+      probeSeries.map((ps, idx) => ({
+        id: ps.task_id,
+        label: ps.name,
+        color: PROBE_SERIES_COLORS[idx % PROBE_SERIES_COLORS.length],
+        points: ps.points.map((pt) => ({
+          ts: pt.ts,
+          value: pt.latency_ms < 0 ? null : pt.latency_ms,
+        })),
+      })),
+    [probeSeries],
+  );
 
   const maxHistoryIdx = Math.max(0, sortedHistory.length - 1);
   const clampedPinnedHistoryIdx =
@@ -1009,23 +1115,7 @@ export function NodeDetailDrawer({
                         height={190}
                         maxY={100}
                         syncKey={`node-detail-${node.id}`}
-                        series={[
-                          {
-                            id: "preview-cpu",
-                            label: "CPU",
-                            color: "var(--metric-cpu)",
-                            points: metricHistory.map((p) => ({ ts: p.ts, value: p.cpu })),
-                          },
-                          {
-                            id: "preview-ram",
-                            label: "内存",
-                            color: "var(--metric-ram)",
-                            points: metricHistory.map((p) => ({
-                              ts: p.ts,
-                              value: p.ram_pct,
-                            })),
-                          },
-                        ]}
+                        series={realtimeChartSeries}
                       />
                     </CardContent>
                   </Card>
@@ -1145,87 +1235,16 @@ export function NodeDetailDrawer({
                         syncKey={`node-detail-${node.id}`}
                         activeIndex={clampedHoverHistoryIdx ?? clampedPinnedHistoryIdx}
                         onActiveIndexChange={setHoverHistoryIdx}
-                        onPinIndex={(idx) => setPinnedHistoryIdx(idx)}
+                        onPinIndex={setPinnedHistoryIdx}
                         maxY={loadMetric === "net" || loadMetric === "conns" ? undefined : 100}
                         formatValue={
                           loadMetric === "net"
-                            ? (v) => formatBytes(v, true)
+                            ? formatNetValue
                             : loadMetric === "conns"
-                              ? (v) => `${Math.round(v)}`
+                              ? formatConnsValue
                               : undefined
                         }
-                        series={
-                          loadMetric === "net"
-                            ? [
-                                {
-                                  id: "in",
-                                  label: "下行",
-                                  color: "var(--metric-net-in)",
-                                  points: sortedHistory.map((p) => ({
-                                    ts: p.ts,
-                                    value: p.net_in_bps,
-                                  })),
-                                },
-                                {
-                                  id: "out",
-                                  label: "上行",
-                                  color: "var(--metric-net-out)",
-                                  dashed: true,
-                                  points: sortedHistory.map((p) => ({
-                                    ts: p.ts,
-                                    value: p.net_out_bps,
-                                  })),
-                                },
-                              ]
-                            : loadMetric === "conns"
-                              ? [
-                                  {
-                                    id: "tcp",
-                                    label: "TCP 连接",
-                                    color: "var(--metric-conns)",
-                                    points: sortedHistory.map((p) => ({
-                                      ts: p.ts,
-                                      value: p.tcp_conns ?? 0,
-                                    })),
-                                  },
-                                  {
-                                    id: "udp",
-                                    label: "UDP 连接",
-                                    color: "var(--metric-ram)",
-                                    dashed: true,
-                                    points: sortedHistory.map((p) => ({
-                                      ts: p.ts,
-                                      value: p.udp_conns ?? 0,
-                                    })),
-                                  },
-                                ]
-                              : [
-                                  {
-                                    id: loadMetric,
-                                    label:
-                                      loadMetric === "cpu"
-                                        ? "CPU"
-                                        : loadMetric === "ram"
-                                          ? "内存"
-                                          : "磁盘",
-                                    color:
-                                      loadMetric === "ram"
-                                        ? "var(--metric-ram)"
-                                        : loadMetric === "disk"
-                                          ? "var(--metric-disk)"
-                                          : "var(--metric-cpu)",
-                                    points: sortedHistory.map((p) => ({
-                                      ts: p.ts,
-                                      value:
-                                        loadMetric === "cpu"
-                                          ? p.cpu
-                                          : loadMetric === "ram"
-                                            ? p.ram_pct
-                                            : p.disk_pct,
-                                    })),
-                                  },
-                                ]
-                        }
+                        series={historyChartSeries}
                       />
 
                       {activeHistoryPoint && sortedHistory.length > 0 && (() => {
@@ -1586,15 +1605,7 @@ export function NodeDetailDrawer({
                         height={220}
                         unit=" ms"
                         syncKey={`node-detail-${node.id}`}
-                        series={probeSeries.map((ps, idx) => ({
-                          id: ps.task_id,
-                          label: ps.name,
-                          color: ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"][idx % 3],
-                          points: ps.points.map((pt) => ({
-                            ts: pt.ts,
-                            value: pt.latency_ms < 0 ? null : pt.latency_ms,
-                          })),
-                        }))}
+                        series={probeChartSeries}
                       />
                     </CardContent>
                   </Card>

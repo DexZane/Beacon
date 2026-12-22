@@ -143,6 +143,7 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	s.csrf.revoke(fullHash)
 	s.terminalTickets.revokeSession(fullHash)
 	s.hub.DisconnectStreamBySession(fullHash)
+	s.sseStreams.disconnectBySession(fullHash)
 	s.recordAudit(actor, "auth.session_revoke", "auth", prefix, "手动吊销管理员历史登录会话")
 	writeOK(w, http.StatusOK, map[string]string{"revoked": prefix})
 }

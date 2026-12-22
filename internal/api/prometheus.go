@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"beacon/internal/protocol"
@@ -149,6 +150,112 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	_, _ = w.Write([]byte(b.String()))
 }
 
+type sseStreamEntry struct {
+	sessionHash string
+	tokenID     string
+	done        chan struct{}
+	closeOnce   sync.Once
+}
+
+func (e *sseStreamEntry) close() {
+	if e == nil {
+		return
+	}
+	e.closeOnce.Do(func() {
+		close(e.done)
+	})
+}
+
+type sseStreamRegistry struct {
+	mu      sync.Mutex
+	entries map[*sseStreamEntry]struct{}
+}
+
+func newSSEStreamRegistry() *sseStreamRegistry {
+	return &sseStreamRegistry{
+		entries: make(map[*sseStreamEntry]struct{}),
+	}
+}
+
+func (r *sseStreamRegistry) register(sessionHash, tokenID string) *sseStreamEntry {
+	if r == nil {
+		return nil
+	}
+	e := &sseStreamEntry{
+		sessionHash: sessionHash,
+		tokenID:     tokenID,
+		done:        make(chan struct{}),
+	}
+	r.mu.Lock()
+	r.entries[e] = struct{}{}
+	r.mu.Unlock()
+	return e
+}
+
+func (r *sseStreamRegistry) unregister(e *sseStreamEntry) {
+	if r == nil || e == nil {
+		return
+	}
+	r.mu.Lock()
+	delete(r.entries, e)
+	r.mu.Unlock()
+	e.close()
+}
+
+func (r *sseStreamRegistry) disconnectBySession(sessionHash string) {
+	if r == nil || sessionHash == "" {
+		return
+	}
+	r.mu.Lock()
+	var toClose []*sseStreamEntry
+	for e := range r.entries {
+		if e.sessionHash == sessionHash {
+			toClose = append(toClose, e)
+			delete(r.entries, e)
+		}
+	}
+	r.mu.Unlock()
+	for _, e := range toClose {
+		e.close()
+	}
+}
+
+func (r *sseStreamRegistry) disconnectOtherSessions(keepSessionHash string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	var toClose []*sseStreamEntry
+	for e := range r.entries {
+		if e.sessionHash != "" && (keepSessionHash == "" || e.sessionHash != keepSessionHash) {
+			toClose = append(toClose, e)
+			delete(r.entries, e)
+		}
+	}
+	r.mu.Unlock()
+	for _, e := range toClose {
+		e.close()
+	}
+}
+
+func (r *sseStreamRegistry) disconnectByToken(tokenID string) {
+	if r == nil || tokenID == "" {
+		return
+	}
+	r.mu.Lock()
+	var toClose []*sseStreamEntry
+	for e := range r.entries {
+		if e.tokenID == tokenID {
+			toClose = append(toClose, e)
+			delete(r.entries, e)
+		}
+	}
+	r.mu.Unlock()
+	for _, e := range toClose {
+		e.close()
+	}
+}
+
 // handleStreamSSE provides a Server-Sent Events fallback stream for live node snapshots.
 func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -157,8 +264,30 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, authed := s.currentActor(r)
-	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
+	_, sessionHash, authed := s.currentActorSession(r)
+	tokenID, hasToken := s.validBearerTokenIDWithScope(r, scopeNodesRead)
+	applyMask := !authed && !hasToken
+	if applyMask {
+		ip := s.clientIP(r)
+		if ok, msg := s.wsTracker.acquire(ip); !ok {
+			writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, msg)
+			return
+		}
+		defer s.wsTracker.release(ip)
+	}
+
+	var revokedCh <-chan struct{}
+	regSessionHash := ""
+	if authed && !s.demoMode {
+		regSessionHash = sessionHash
+	}
+	if regSessionHash != "" || tokenID != "" {
+		entry := s.sseStreams.register(regSessionHash, tokenID)
+		if entry != nil {
+			defer s.sseStreams.unregister(entry)
+			revokedCh = entry.done
+		}
+	}
 
 	site, _ := s.core.GetSettings()
 	interval := time.Duration(site.ReportIntervalMs) * time.Millisecond
@@ -208,7 +337,19 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-s.stopCh:
 			return
+		case <-revokedCh:
+			return
 		case <-ticker.C:
+			if revokedCh != nil {
+				select {
+				case <-revokedCh:
+					return
+				default:
+				}
+			}
+			if hasToken && !authed && !s.hasValidBearerScope(r, scopeNodesRead) {
+				return
+			}
 			if !sendSnapshot() {
 				return
 			}

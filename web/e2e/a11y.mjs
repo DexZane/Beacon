@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+/**
+ * Beacon Admin Console Accessibility E2E Suite (Playwright + axe-core).
+ *
+ * Verifies WCAG 2.2 Level A form & button labeling across admin routes:
+ *  - /admin/fleet
+ *  - /admin/system (including Branding / BrandStyleCard)
+ *  - /admin/probes
+ *  - /admin/enroll (including TagMultiSelect keyboard & nested-interactive checks)
+ *  - /admin/audit
+ *  - /admin/alerting (including IncidentsCard)
+ *
+ * Usage:
+ *   BEACON_URL=http://127.0.0.1:18080 node e2e/a11y.mjs
+ *   CAPTURE_SCREENSHOTS=1 BEACON_URL=http://127.0.0.1:18080 node e2e/a11y.mjs
+ */
+import fs from "node:fs";
+import { chromium } from "playwright-core";
+import AxeBuilder from "@axe-core/playwright";
+
+const BASE_URL = (process.env.BEACON_URL || "http://127.0.0.1:18080").replace(/\/+$/, "");
+const CAPTURE_SCREENSHOTS = process.env.CAPTURE_SCREENSHOTS === "1";
+
+const ADMIN_ROUTES = [
+  "/admin/fleet",
+  "/admin/system",
+  "/admin/probes",
+  "/admin/enroll",
+  "/admin/audit",
+  "/admin/alerting",
+];
+
+const REQUIRED_RULES = ["button-name", "label", "nested-interactive"];
+
+function resolveChromePath() {
+  if (process.env.PLAYWRIGHT_CHROME_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROME_PATH)) {
+    return process.env.PLAYWRIGHT_CHROME_PATH;
+  }
+  for (const candidate of [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+async function waitForAdminReady(page) {
+  await page.waitForSelector("#root", { state: "attached", timeout: 15000 });
+  await page.waitForFunction(
+    () => {
+      const root = document.querySelector("#root");
+      if (!root) return false;
+      const text = (root.textContent || "").trim();
+      return text.length > 20;
+    },
+    { timeout: 15000 },
+  );
+  // Allow lazy-loaded cards and Framer Motion transitions to settle.
+  await page.waitForTimeout(700);
+}
+
+async function runAxeAudit(page, label) {
+  const results = await new AxeBuilder({ page })
+    .withRules(REQUIRED_RULES)
+    .analyze();
+
+  const violations = results.violations || [];
+  if (violations.length > 0) {
+    console.error(`[e2e-a11y] FAIL on ${label}: ${violations.length} rule violation(s)`);
+    for (const v of violations) {
+      console.error(`  Rule: ${v.id} (${v.impact}) - ${v.help}`);
+      for (const node of v.nodes) {
+        console.error(`    Target: ${JSON.stringify(node.target)}`);
+        console.error(`    HTML: ${node.html}`);
+        console.error(`    Summary: ${node.failureSummary}`);
+      }
+    }
+    return violations;
+  }
+  console.log(`[e2e-a11y] PASS axe (${REQUIRED_RULES.join(", ")}) on ${label}`);
+  return [];
+}
+
+async function verifyTagMultiSelect(page) {
+  await page.goto(`${BASE_URL}/admin/enroll`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  // Locate the TagMultiSelect trigger button inside the enroll view.
+  const trigger = page.locator('button[aria-haspopup="dialog"]').first();
+  await trigger.waitFor({ state: "visible", timeout: 10000 });
+  await trigger.click();
+
+  // Select a preset tag option inside the popover.
+  const option = page.locator('[role="option"]').first();
+  await option.waitFor({ state: "visible", timeout: 5000 });
+  await option.click();
+
+  // Close popover with Escape so focus returns cleanly and chip is visible.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+
+  // Verify zero nested interactive elements in the entire document.
+  const nestedCount = await page.evaluate(() => {
+    const selectors = [
+      "button button",
+      'button [role="button"]',
+      '[role="button"] button',
+      "a button",
+      "button a",
+    ];
+    return document.querySelectorAll(selectors.join(", ")).length;
+  });
+  if (nestedCount > 0) {
+    throw new Error(`Expected 0 nested interactive elements on /admin/enroll, found ${nestedCount}`);
+  }
+
+  // Locate the remove button on the selected tag chip and remove it via keyboard Enter.
+  const removeBtn = page.locator('button[aria-label^="移除标签 "]').first();
+  await removeBtn.waitFor({ state: "visible", timeout: 5000 });
+  const removeLabel = await removeBtn.getAttribute("aria-label");
+
+  // Confirm the remove button is NOT inside any other button.
+  const isNestedInButton = await removeBtn.evaluate((el) => Boolean(el.parentElement?.closest("button")));
+  if (isNestedInButton) {
+    throw new Error(`Tag remove button (${removeLabel}) is nested inside another <button>`);
+  }
+
+  await removeBtn.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+
+  const remaining = await page.locator(`button[aria-label="${removeLabel}"]`).count();
+  if (remaining !== 0) {
+    throw new Error(`Expected tag (${removeLabel}) to be removed via Enter key, still present`);
+  }
+
+  // Re-run axe with TagMultiSelect populated as well.
+  await trigger.click();
+  await page.locator('[role="option"]').first().click();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  const violations = await runAxeAudit(page, "/admin/enroll (with selected tag chip)");
+  if (violations.length > 0) {
+    throw new Error("axe violations found on /admin/enroll with selected tag chip");
+  }
+
+  console.log(`[e2e-a11y] PASS TagMultiSelect: 0 nested interactive elements & Enter-key removal (${removeLabel})`);
+}
+
+async function verifySystemValidationError(page) {
+  await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  const siteInput = page.getByLabel("站点名称");
+  await siteInput.waitFor({ state: "visible", timeout: 10000 });
+
+  await siteInput.fill("");
+  await page.getByRole("button", { name: "保存名称" }).click();
+  await page.waitForTimeout(250);
+
+  const ariaInvalid = await siteInput.getAttribute("aria-invalid");
+  if (ariaInvalid !== "true") {
+    throw new Error(`Expected Site name input aria-invalid="true", got ${JSON.stringify(ariaInvalid)}`);
+  }
+
+  const describedBy = await siteInput.getAttribute("aria-describedby");
+  if (!describedBy) {
+    throw new Error("Expected Site name input to have aria-describedby referencing error text");
+  }
+
+  const errorIds = describedBy.split(/\s+/).filter(Boolean);
+  let visibleErrorText = "";
+  for (const id of errorIds) {
+    const errEl = page.locator(`[id="${id}"]`);
+    if ((await errEl.count()) > 0 && (await errEl.isVisible())) {
+      const role = await errEl.getAttribute("role");
+      const text = (await errEl.textContent())?.trim() || "";
+      if (role === "alert" && text.length > 0) {
+        visibleErrorText = text;
+        break;
+      }
+    }
+  }
+  if (!visibleErrorText) {
+    throw new Error(`aria-describedby (${describedBy}) did not reference a visible role="alert" error element`);
+  }
+
+  console.log(
+    `[e2e-a11y] PASS form validation association: aria-invalid="true", aria-describedby="${describedBy}", error="${visibleErrorText}"`,
+  );
+}
+
+async function main() {
+  const executablePath = resolveChromePath();
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+
+  const failures = [];
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    for (const route of ADMIN_ROUTES) {
+      await page.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const violations = await runAxeAudit(page, route);
+      if (violations.length > 0) {
+        failures.push(`${route}: ${violations.map((v) => v.id).join(", ")}`);
+      }
+
+      if (CAPTURE_SCREENSHOTS) {
+        if (route === "/admin/fleet") {
+          await page.screenshot({ path: "/tmp/a11y-fleet.png", fullPage: false });
+        } else if (route === "/admin/system") {
+          await page.screenshot({ path: "/tmp/a11y-system.png", fullPage: false });
+        } else if (route === "/admin/enroll") {
+          await page.screenshot({ path: "/tmp/a11y-enroll.png", fullPage: false });
+        }
+      }
+    }
+
+    // Check BrandStyleCard tab on /admin/system if tabbed
+    await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const brandTab = page.getByRole("tab", { name: /品牌|外观/ });
+    if ((await brandTab.count()) > 0) {
+      await brandTab.first().click();
+      await page.waitForTimeout(500);
+      const brandViolations = await runAxeAudit(page, "/admin/system (BrandStyleCard tab)");
+      if (brandViolations.length > 0) {
+        failures.push(`/admin/system (BrandStyleCard): ${brandViolations.map((v) => v.id).join(", ")}`);
+      }
+    }
+
+    // Check IncidentsCard tab on /admin/alerting if tabbed
+    await page.goto(`${BASE_URL}/admin/alerting`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const incidentsTab = page.getByRole("tab", { name: /事件|故障|公告/ });
+    if ((await incidentsTab.count()) > 0) {
+      await incidentsTab.first().click();
+      await page.waitForTimeout(500);
+      const incViolations = await runAxeAudit(page, "/admin/alerting (IncidentsCard tab)");
+      if (incViolations.length > 0) {
+        failures.push(`/admin/alerting (IncidentsCard): ${incViolations.map((v) => v.id).join(", ")}`);
+      }
+    }
+
+    await verifyTagMultiSelect(page);
+    await verifySystemValidationError(page);
+  } finally {
+    await browser.close();
+  }
+
+  if (failures.length > 0) {
+    console.error(`[e2e-a11y] FAILED with ${failures.length} route failure(s):\n  - ${failures.join("\n  - ")}`);
+    process.exit(1);
+  }
+
+  console.log("[e2e-a11y] ALL CHECKS PASSED (0 button-name, 0 label, 0 nested-interactive violations).");
+}
+
+main().catch((err) => {
+  console.error("[e2e-a11y] ERROR:", err);
+  process.exit(1);
+});

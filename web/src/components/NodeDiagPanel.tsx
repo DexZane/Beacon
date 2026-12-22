@@ -148,6 +148,7 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
 
         <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
           <Input
+            aria-label={kind === "conns" ? "连接过滤范围" : "诊断目标域名、IP 或 URL"}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             placeholder={

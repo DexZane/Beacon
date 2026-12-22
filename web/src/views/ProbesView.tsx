@@ -15,14 +15,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  FormInputField,
+  FormSelectField,
+} from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
   createProbe,
@@ -292,6 +290,7 @@ export function ProbesView({
           <div className="relative flex-1 sm:w-52 sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="搜索探测任务"
               value={taskSearch}
               onChange={(e) => setTaskSearch(e.target.value)}
               placeholder="搜索任务..."
@@ -396,6 +395,7 @@ export function ProbesView({
                   </div>
                   <div className="flex shrink-0 items-center gap-1 pt-0.5" onClick={(e) => e.stopPropagation()}>
                     <Switch
+                      aria-label={`启用探测任务 ${p.name}`}
                       checked={p.enabled}
                       onCheckedChange={async (checked) => {
                         try {
@@ -413,6 +413,7 @@ export function ProbesView({
                       size="icon-xs"
                       variant="ghost"
                       title="编辑探测任务"
+                      aria-label={`编辑探测任务 ${p.name}`}
                       onClick={() => setEditingProbe(p)}
                       className="text-muted-foreground hover:text-primary"
                     >
@@ -423,6 +424,7 @@ export function ProbesView({
                       size="icon-xs"
                       variant="ghost"
                       title="删除探测任务"
+                      aria-label={`删除探测任务 ${p.name}`}
                       onClick={() => setDeletingProbe(p)}
                       className="text-muted-foreground hover:text-error"
                     >
@@ -615,83 +617,69 @@ export function ProbesView({
           </DialogHeader>
           <form onSubmit={handleCreateProbe} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              <div className="space-y-1 sm:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">任务名称</label>
-                <Input
-                  value={newProbeName}
-                  onChange={(e) => setNewProbeName(e.target.value)}
-                  placeholder="例如：东京 ICMP 拨测"
-                  className="bg-surface/60"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">协议类型</label>
-                <Select
-                  value={newProbeKind}
-                  onValueChange={(v) => setNewProbeKind(v as ProbeKind)}
-                >
-                  <SelectTrigger className="w-full bg-surface/60 font-mono-num">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="tcp">TCP</SelectItem>
-                    <SelectItem value="icmp">ICMP</SelectItem>
-                    <SelectItem value="http">HTTP</SelectItem>
-                    <SelectItem value="tls">TLS</SelectItem>
-                    <SelectItem value="dns">DNS</SelectItem>
-                    <SelectItem value="ws">WS</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">IP 协议族</label>
-                <Select
-                  value={newProbeIPFamily}
-                  onValueChange={(v) => setNewProbeIPFamily(v as ProbeIPFamily)}
-                >
-                  <SelectTrigger className="w-full bg-surface/60 font-mono-num">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">自动 (双栈)</SelectItem>
-                    <SelectItem value="ipv4">仅 IPv4</SelectItem>
-                    <SelectItem value="ipv6">仅 IPv6</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <FormInputField
+                containerClassName="space-y-1 sm:col-span-2"
+                label="任务名称"
+                value={newProbeName}
+                onChange={(e) => setNewProbeName(e.target.value)}
+                placeholder="例如：东京 ICMP 拨测"
+                className="bg-surface/60"
+              />
+              <FormSelectField
+                containerClassName="space-y-1"
+                label="协议类型"
+                value={newProbeKind}
+                onValueChange={(v) => setNewProbeKind(v as ProbeKind)}
+                triggerClassName="bg-surface/60 font-mono-num"
+              >
+                <SelectItem value="tcp">TCP</SelectItem>
+                <SelectItem value="icmp">ICMP</SelectItem>
+                <SelectItem value="http">HTTP</SelectItem>
+                <SelectItem value="tls">TLS</SelectItem>
+                <SelectItem value="dns">DNS</SelectItem>
+                <SelectItem value="ws">WS</SelectItem>
+              </FormSelectField>
+              <FormSelectField
+                containerClassName="space-y-1"
+                label="IP 协议族"
+                value={newProbeIPFamily}
+                onValueChange={(v) => setNewProbeIPFamily(v as ProbeIPFamily)}
+                triggerClassName="bg-surface/60 font-mono-num"
+              >
+                <SelectItem value="auto">自动 (双栈)</SelectItem>
+                <SelectItem value="ipv4">仅 IPv4</SelectItem>
+                <SelectItem value="ipv6">仅 IPv6</SelectItem>
+              </FormSelectField>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">探测目标地址</label>
-              <Input
-                value={newProbeTarget}
-                onChange={(e) => setNewProbeTarget(e.target.value)}
-                placeholder="例如：1.1.1.1 或 https://example.com/health"
-                className="bg-surface/60 font-mono-num"
-              />
-            </div>
+            <FormInputField
+              containerClassName="space-y-1"
+              label="探测目标地址"
+              value={newProbeTarget}
+              onChange={(e) => setNewProbeTarget(e.target.value)}
+              placeholder="例如：1.1.1.1 或 https://example.com/health"
+              className="bg-surface/60 font-mono-num"
+            />
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">采样周期（秒）</label>
-                <Input
-                  type="number"
-                  min="5"
-                  value={newProbeInterval}
-                  onChange={(e) => setNewProbeInterval(e.target.value)}
-                  className="bg-surface/60 font-mono-num"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">超时时间（毫秒）</label>
-                <Input
-                  type="number"
-                  min="200"
-                  value={newProbeTimeout}
-                  onChange={(e) => setNewProbeTimeout(e.target.value)}
-                  className="bg-surface/60 font-mono-num"
-                />
-              </div>
+              <FormInputField
+                containerClassName="space-y-1"
+                label="采样周期（秒）"
+                type="number"
+                min="5"
+                value={newProbeInterval}
+                onChange={(e) => setNewProbeInterval(e.target.value)}
+                className="bg-surface/60 font-mono-num"
+              />
+              <FormInputField
+                containerClassName="space-y-1"
+                label="超时时间（毫秒）"
+                type="number"
+                min="200"
+                value={newProbeTimeout}
+                onChange={(e) => setNewProbeTimeout(e.target.value)}
+                className="bg-surface/60 font-mono-num"
+              />
             </div>
 
             <SelectorEditor

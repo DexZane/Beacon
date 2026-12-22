@@ -176,13 +176,13 @@ export function AlertRuleEditModal({
                   required
                 />
               </label>
-              <label className="space-y-1">
-                <span className="text-muted-foreground">监控指标</span>
+              <div className="space-y-1">
+                <label htmlFor="alert-rule-metric" className="block text-muted-foreground">监控指标</label>
                 <Select
                   value={metricMode}
                   onValueChange={(v) => setMetricMode(v as BuiltinAlertMetric | "ext")}
                 >
-                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="alert-rule-metric" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -203,7 +203,7 @@ export function AlertRuleEditModal({
                     <SelectItem value="ext">ext:&lt;key&gt; (自定义指标)</SelectItem>
                   </SelectContent>
                 </Select>
-              </label>
+              </div>
             </div>
 
             {metricMode === "ext" && (
@@ -244,10 +244,10 @@ export function AlertRuleEditModal({
             )}
 
             <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-3 sm:gap-3">
-              <label className="space-y-1">
-                <span className="text-muted-foreground">比较符</span>
+              <div className="space-y-1">
+                <label htmlFor="alert-rule-operator" className="block text-muted-foreground">比较符</label>
                 <Select value={operator} onValueChange={(v) => setOperator(v as AlertOperator)}>
-                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="alert-rule-operator" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -257,7 +257,7 @@ export function AlertRuleEditModal({
                     <SelectItem value="lt">&lt; (lt)</SelectItem>
                   </SelectContent>
                 </Select>
-              </label>
+              </div>
               <label className="space-y-1">
                 <span className="text-muted-foreground">
                   {metricMode === "expire_days" || metricMode === "cert_days"
@@ -285,10 +285,10 @@ export function AlertRuleEditModal({
             </div>
 
             {isProbeMetric && (
-              <label className="block space-y-1">
-                <span className="text-muted-foreground">关联探测任务（可选，留空按节点全部任务聚合）</span>
+              <div className="block space-y-1">
+                <label htmlFor="alert-rule-probe-task" className="block text-muted-foreground">关联探测任务（可选，留空按节点全部任务聚合）</label>
                 <Select value={probeTaskId} onValueChange={setProbeTaskId}>
-                  <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
+                  <SelectTrigger id="alert-rule-probe-task" size="sm" className="w-full bg-surface/60 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -300,7 +300,7 @@ export function AlertRuleEditModal({
                     ))}
                   </SelectContent>
                 </Select>
-              </label>
+              </div>
             )}
 
             <div className="space-y-2 border-t border-border-subtle pt-4">
@@ -328,6 +328,7 @@ export function AlertRuleEditModal({
                       className="flex cursor-pointer items-center gap-2 rounded border border-border bg-surface/50 px-3 py-2 hover:border-primary/40"
                     >
                       <Checkbox
+                        aria-label={`绑定通知渠道 ${ch.name}`}
                         checked={channelIds.includes(ch.id)}
                         onCheckedChange={() => toggleChannel(ch.id)}
                       />
@@ -353,14 +354,22 @@ export function AlertRuleEditModal({
                   <div className="font-medium">恢复通知</div>
                   <div className="text-xs text-muted-foreground">告警恢复时推送通知</div>
                 </div>
-                <Switch checked={notifyRecovery} onCheckedChange={setNotifyRecovery} />
+                <Switch
+                  aria-label="告警恢复时推送通知"
+                  checked={notifyRecovery}
+                  onCheckedChange={setNotifyRecovery}
+                />
               </div>
               <div className="flex items-center justify-between rounded-md border border-border bg-surface/50 px-3.5 py-2.5">
                 <div>
                   <div className="font-medium">启用规则</div>
                   <div className="text-xs text-muted-foreground">参与实时阈值评估</div>
                 </div>
-                <Switch checked={enabled} onCheckedChange={setEnabled} />
+                <Switch
+                  aria-label="启用告警规则"
+                  checked={enabled}
+                  onCheckedChange={setEnabled}
+                />
               </div>
             </div>
           </div>

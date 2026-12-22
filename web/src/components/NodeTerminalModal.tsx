@@ -385,6 +385,7 @@ export function NodeTerminalModal({
           <span className="font-mono text-xs font-semibold text-primary">$</span>
           <Input
             ref={inputRef}
+            aria-label="终端 Shell 命令输入"
             value={cmdInput}
             onChange={(e) => {
               setCmdInput(e.target.value);

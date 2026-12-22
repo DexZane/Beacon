@@ -96,6 +96,7 @@ export function PasskeySecurityCard() {
 
         <form onSubmit={handleRegister} className="flex flex-wrap items-center gap-2">
           <Input
+            aria-label="Passkey 设备备注名"
             value={deviceName}
             onChange={(e) => setDeviceName(e.target.value)}
             placeholder="设备备注名，例如 MacBook Touch ID / YubiKey"

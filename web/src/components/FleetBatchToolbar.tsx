@@ -139,12 +139,14 @@ export function FleetBatchToolbar({
               </div>
               <div className="space-y-2">
                 <Input
+                  aria-label="批量覆盖分组"
                   value={batchGroupDraft}
                   onChange={(e) => onGroupChange(e.target.value)}
                   placeholder="覆盖分组 (如: prod)"
                   className="h-8 bg-surface/60 text-xs"
                 />
                 <Input
+                  aria-label="批量覆盖标签"
                   value={batchTagsDraft}
                   onChange={(e) => onTagsChange(e.target.value)}
                   placeholder="覆盖标签 (逗号分隔)"
@@ -152,12 +154,14 @@ export function FleetBatchToolbar({
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <Input
+                    aria-label="批量设置月度流量限额 GB"
                     value={batchQuotaGbDraft}
                     onChange={(e) => onQuotaGbChange(e.target.value)}
                     placeholder="月限额 GB (0=不限)"
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                   <Input
+                    aria-label="批量设置流量重置日"
                     type="number"
                     min={1}
                     max={31}

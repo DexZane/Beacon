@@ -10,20 +10,33 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 interface TagMultiSelectProps {
+  id?: string;
   options: readonly string[];
   value: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
 }
 
 export function TagMultiSelect({
+  id,
   options,
   value,
   onChange,
   placeholder = "选择标签（可多选）",
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
 }: TagMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
@@ -52,53 +65,59 @@ export function TagMultiSelect({
   const canCreateCustom =
     trimmedSearch.length > 0 && !mergedOptions.includes(trimmedSearch);
 
+  const triggerAriaLabel =
+    ariaLabel ?? (!id && !ariaLabelledBy ? placeholder : undefined);
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors outline-none hover:border-ring/60 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
+      <PopoverAnchor asChild>
+        <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {value.length === 0 ? (
-              <span className="text-muted-foreground">{placeholder}</span>
-            ) : (
-              value.map((t) => (
-                <Badge
-                  key={t}
-                  variant="secondary"
-                  className="gap-1 rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
+            {value.map((t) => (
+              <Badge
+                key={t}
+                variant="secondary"
+                className="gap-1 rounded-sm bg-card px-1.5 py-0 text-xs font-normal text-foreground"
+              >
+                <span>{t}</span>
+                <button
+                  type="button"
+                  onClick={() => toggle(t)}
+                  aria-label={`移除标签 ${t}`}
+                  className="rounded-xs text-text-muted outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
-                  <span>{t}</span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggle(t);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        toggle(t);
-                      }
-                    }}
-                    className="rounded-xs text-text-muted hover:text-foreground"
-                  >
-                    <X className="size-3" />
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </Badge>
+            ))}
+            <PopoverTrigger asChild>
+              <button
+                id={id}
+                type="button"
+                aria-label={triggerAriaLabel}
+                aria-labelledby={ariaLabelledBy}
+                aria-describedby={ariaDescribedBy}
+                aria-expanded={open}
+                className="inline-flex min-h-5 min-w-6 flex-1 items-center justify-between gap-2 text-left outline-none"
+              >
+                {value.length === 0 ? (
+                  <span className="text-muted-foreground">{placeholder}</span>
+                ) : (
+                  <span className="sr-only">
+                    {value.length > 0 ? `已选 ${value.length} 个标签，点击选择更多` : placeholder}
                   </span>
-                </Badge>
-              ))
-            )}
+                )}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`ml-auto size-4 shrink-0 text-muted-foreground transition-transform ${
+                    open ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            </PopoverTrigger>
           </div>
-          <ChevronDown
-            className={`size-4 shrink-0 text-muted-foreground transition-transform ${
-              open ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-      </PopoverTrigger>
+        </div>
+      </PopoverAnchor>
 
       <PopoverContent
         align="start"

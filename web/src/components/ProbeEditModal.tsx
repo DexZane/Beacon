@@ -112,8 +112,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">任务名称</Label>
+                <Label htmlFor="probe-edit-name" className="text-xs text-muted-foreground">任务名称</Label>
                 <Input
+                  id="probe-edit-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="h-8 bg-surface/60 text-xs"
@@ -121,9 +122,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">探测协议</Label>
+                <Label htmlFor="probe-edit-kind" className="text-xs text-muted-foreground">探测协议</Label>
                 <Select value={kind} onValueChange={(v) => setKind(v as ProbeKind)}>
-                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="probe-edit-kind" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -137,9 +138,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">IP 协议族</Label>
+                <Label htmlFor="probe-edit-ip-family" className="text-xs text-muted-foreground">IP 协议族</Label>
                 <Select value={ipFamily} onValueChange={(v) => setIpFamily(v as ProbeIPFamily)}>
-                  <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="probe-edit-ip-family" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -152,8 +153,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">目标地址</Label>
+              <Label htmlFor="probe-edit-target" className="text-xs text-muted-foreground">目标地址</Label>
               <Input
+                id="probe-edit-target"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
                 placeholder="如: 1.1.1.1、example.com:443 或 https://..."
@@ -164,8 +166,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">采样周期 (秒)</Label>
+                <Label htmlFor="probe-edit-interval" className="text-xs text-muted-foreground">采样周期 (秒)</Label>
                 <Input
+                  id="probe-edit-interval"
                   type="number"
                   min="5"
                   value={intervalSec}
@@ -174,8 +177,9 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">单次超时 (毫秒)</Label>
+                <Label htmlFor="probe-edit-timeout" className="text-xs text-muted-foreground">单次超时 (毫秒)</Label>
                 <Input
+                  id="probe-edit-timeout"
                   type="number"
                   min="200"
                   value={timeoutMs}
@@ -194,7 +198,11 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 <div className="font-medium text-foreground">启用该探测任务</div>
                 <div className="text-xs text-muted-foreground">关闭后将停止向 Agent 下发</div>
               </div>
-              <Switch checked={enabled} onCheckedChange={setEnabled} />
+              <Switch
+                aria-label="启用该探测任务"
+                checked={enabled}
+                onCheckedChange={setEnabled}
+              />
             </div>
           </div>
 

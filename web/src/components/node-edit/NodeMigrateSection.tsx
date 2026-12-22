@@ -45,7 +45,7 @@ export function NodeMigrateSection({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <Select value={migrateSourceId} onValueChange={onMigrateSourceIdChange}>
-                <SelectTrigger size="sm" className="h-8 w-full bg-card text-xs">
+                <SelectTrigger aria-label="选择要继承数据的旧节点" size="sm" className="h-8 w-full bg-card text-xs">
                   <SelectValue placeholder="选择要继承数据的旧节点..." />
                 </SelectTrigger>
                 <SelectContent>
@@ -70,6 +70,7 @@ export function NodeMigrateSection({
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
             <Checkbox
+              aria-label="迁移完成后自动删除旧节点记录"
               checked={deleteSourceAfterMigrate}
               onCheckedChange={(v) => onDeleteSourceAfterMigrateChange(Boolean(v))}
             />

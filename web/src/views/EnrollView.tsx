@@ -5,15 +5,13 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+  FormField,
+  FormInputField,
+  FormSelectField,
+  FormSwitchField,
+} from "@/components/ui/form-field";
+import { SelectItem } from "@/components/ui/select";
 import { fetchInstallScript, rotateEnrollToken } from "../api/client";
 import { TagMultiSelect } from "../components/TagMultiSelect";
 import type { ProbeTask } from "../types/contract";
@@ -174,70 +172,77 @@ export function EnrollView({
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5 text-xs">
-                <span className="block font-medium text-foreground">目标分组 (--group)</span>
-                <Select value={installGroup} onValueChange={setInstallGroup}>
-                  <SelectTrigger className="w-full bg-surface/60">
-                    <SelectValue placeholder="选择分组" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
-                      <SelectItem key={g} value={g}>
-                        {g}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[11px] text-muted-foreground">
-                  用于公开状态页分组展示与声明式策略匹配
-                </p>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <span className="block font-medium text-foreground">节点标签 (--tags，可多选)</span>
-                <TagMultiSelect
-                  options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
-                  value={installTags
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean)}
-                  onChange={(next) => setInstallTags(next.join(","))}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  匹配对应标签的探测与告警规则将自动下发
-                </p>
-              </div>
+              <FormSelectField
+                label="目标分组 (--group)"
+                labelClassName="text-foreground"
+                description="用于公开状态页分组展示与声明式策略匹配"
+                value={installGroup}
+                onValueChange={setInstallGroup}
+                placeholder="选择分组"
+                triggerClassName="bg-surface/60"
+              >
+                {Array.from(new Set([...PRESET_GROUPS, ...groups])).map((g) => (
+                  <SelectItem key={g} value={g}>
+                    {g}
+                  </SelectItem>
+                ))}
+              </FormSelectField>
+              <FormField
+                label="节点标签 (--tags，可多选)"
+                labelClassName="text-foreground"
+                description="匹配对应标签的探测与告警规则将自动下发"
+              >
+                {(field) => (
+                  <TagMultiSelect
+                    id={field.id}
+                    aria-describedby={field.ariaDescribedBy}
+                    options={Array.from(new Set([...PRESET_TAGS, ...allTags]))}
+                    value={installTags
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)}
+                    onChange={(next) => setInstallTags(next.join(","))}
+                  />
+                )}
+              </FormField>
             </div>
 
             <div className="space-y-3 rounded-xl border border-border-subtle bg-surface/40 p-4">
               <div className="text-xs font-semibold text-foreground">扩展采集器选项</div>
               <div className="divide-y divide-border-subtle">
-                <div className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
-                  <div className="text-xs">
-                    <div className="font-medium text-foreground">Docker 容器观测</div>
-                    <div className="text-muted-foreground">
+                <FormSwitchField
+                  containerClassName="py-2.5 first:pt-0"
+                  label="Docker 容器观测"
+                  labelClassName="text-xs"
+                  description={
+                    <>
                       附加 <code className="font-mono-num">--docker</code>，上报运行中容器数量与状态
-                    </div>
-                  </div>
-                  <Switch checked={installDocker} onCheckedChange={setInstallDocker} />
-                </div>
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="text-xs">
-                    <div className="font-medium text-foreground">硬件温度观测</div>
-                    <div className="text-muted-foreground">
+                    </>
+                  }
+                  checked={installDocker}
+                  onCheckedChange={setInstallDocker}
+                />
+                <FormSwitchField
+                  containerClassName="py-2.5"
+                  label="硬件温度观测"
+                  labelClassName="text-xs"
+                  description={
+                    <>
                       附加 <code className="font-mono-num">--thermal</code>，采集 CPU / NVMe 传感器温度
-                    </div>
-                  </div>
-                  <Switch checked={installThermal} onCheckedChange={setInstallThermal} />
-                </div>
-                <div className="space-y-1.5 pt-2.5 text-xs">
-                  <span className="block font-medium text-foreground">关键 systemd 服务 (--services)</span>
-                  <Input
-                    value={installServices}
-                    onChange={(e) => setInstallServices(e.target.value)}
-                    placeholder="逗号分隔，例如：nginx,docker,postgresql"
-                    className="h-8 bg-card font-mono-num text-xs"
-                  />
-                </div>
+                    </>
+                  }
+                  checked={installThermal}
+                  onCheckedChange={setInstallThermal}
+                />
+                <FormInputField
+                  containerClassName="pt-2.5"
+                  label="关键 systemd 服务 (--services)"
+                  labelClassName="text-foreground"
+                  value={installServices}
+                  onChange={(e) => setInstallServices(e.target.value)}
+                  placeholder="逗号分隔，例如：nginx,docker,postgresql"
+                  className="h-8 bg-card font-mono-num text-xs"
+                />
               </div>
             </div>
 

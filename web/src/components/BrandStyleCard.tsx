@@ -277,6 +277,7 @@ export function BrandStyleCard({
         <input
           ref={fileInputRef}
           type="file"
+          aria-label="上传品牌视觉素材"
           accept=".png,.jpg,.jpeg,.webp,.gif"
           className="hidden"
           onChange={(e) => void handleFileSelected(e)}
@@ -427,9 +428,10 @@ export function BrandStyleCard({
           {/* Logo & 主色 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-muted-foreground">站点 Logo URL</Label>
+              <Label htmlFor="brand-logo-url" className="text-xs font-medium text-muted-foreground">站点 Logo URL</Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="brand-logo-url"
                   type="text"
                   value={logoUrl}
                   onChange={(e) => setLogoUrl(e.target.value)}
@@ -447,7 +449,7 @@ export function BrandStyleCard({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-muted-foreground">
+              <Label htmlFor="brand-primary-color" className="text-xs font-medium text-muted-foreground">
                 公开看板主色 (Hex)
               </Label>
               <div className="flex items-center gap-2">
@@ -459,6 +461,7 @@ export function BrandStyleCard({
                   className="h-9 w-10 shrink-0 cursor-pointer rounded border border-border bg-surface p-0.5"
                 />
                 <Input
+                  id="brand-primary-color"
                   type="text"
                   value={primaryColor}
                   onChange={(e) => setPrimaryColor(e.target.value)}
@@ -532,11 +535,12 @@ export function BrandStyleCard({
             {bgType !== "none" && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5 sm:col-span-2">
-                  <Label className="text-xs text-muted-foreground">
+                  <Label htmlFor="brand-bg-url" className="text-xs text-muted-foreground">
                     背景图片 URL（支持上传 .png/.jpg/.webp/.gif）
                   </Label>
                   <div className="flex items-center gap-1.5">
                     <Input
+                      id="brand-bg-url"
                       type="text"
                       value={bgUrl}
                       onChange={(e) => setBgUrl(e.target.value)}
@@ -558,10 +562,11 @@ export function BrandStyleCard({
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>背景模糊半径</span>
+                    <Label htmlFor="brand-bg-blur" className="text-xs font-normal text-muted-foreground">背景模糊半径</Label>
                     <span className="font-mono-num text-foreground">{bgBlur} px</span>
                   </div>
                   <input
+                    id="brand-bg-blur"
                     type="range"
                     min={0}
                     max={24}
@@ -574,10 +579,11 @@ export function BrandStyleCard({
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>可读性遮罩浓度</span>
+                    <Label htmlFor="brand-bg-overlay" className="text-xs font-normal text-muted-foreground">可读性遮罩浓度</Label>
                     <span className="font-mono-num text-foreground">{bgOverlayOpacity}%</span>
                   </div>
                   <input
+                    id="brand-bg-overlay"
                     type="range"
                     min={0}
                     max={90}
@@ -634,8 +640,9 @@ export function BrandStyleCard({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">角色名称</Label>
+                    <Label htmlFor="brand-mascot-name" className="text-xs text-muted-foreground">角色名称</Label>
                     <Input
+                      id="brand-mascot-name"
                       type="text"
                       value={mascotName}
                       onChange={(e) => setMascotName(e.target.value)}
@@ -644,8 +651,9 @@ export function BrandStyleCard({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">自定义迎宾语（留空自动播报集群状态）</Label>
+                    <Label htmlFor="brand-mascot-greeting" className="text-xs text-muted-foreground">自定义迎宾语（留空自动播报集群状态）</Label>
                     <Input
+                      id="brand-mascot-greeting"
                       type="text"
                       value={mascotGreeting}
                       onChange={(e) => setMascotGreeting(e.target.value)}
@@ -665,9 +673,10 @@ export function BrandStyleCard({
                     ] as const
                   ).map(([fieldKey, label, val, setter]) => (
                     <div key={fieldKey} className="space-y-1">
-                      <Label className="text-xs text-muted-foreground">{label}</Label>
+                      <Label htmlFor={`brand-${fieldKey}`} className="text-xs text-muted-foreground">{label}</Label>
                       <div className="flex items-center gap-1.5">
                         <Input
+                          id={`brand-${fieldKey}`}
                           type="text"
                           value={val}
                           onChange={(e) => setter(e.target.value)}
@@ -677,6 +686,8 @@ export function BrandStyleCard({
                           type="button"
                           size="xs"
                           variant="outline"
+                          title={`上传${label}`}
+                          aria-label={`上传${label}`}
                           disabled={uploadingField === fieldKey}
                           onClick={() => triggerUpload(fieldKey)}
                         >
@@ -713,6 +724,7 @@ export function BrandStyleCard({
                 {customLinks.map((lnk, idx) => (
                   <div key={idx} className="flex items-center gap-2">
                     <Input
+                      aria-label={`外链 ${idx + 1} 名称`}
                       value={lnk.label}
                       onChange={(e) =>
                         setCustomLinks((prev) =>
@@ -723,6 +735,7 @@ export function BrandStyleCard({
                       className="h-8 w-36 bg-card text-xs"
                     />
                     <Input
+                      aria-label={`外链 ${idx + 1} 地址`}
                       value={lnk.url}
                       onChange={(e) =>
                         setCustomLinks((prev) =>
@@ -736,6 +749,8 @@ export function BrandStyleCard({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
+                      title="删除外链"
+                      aria-label={`删除外链 ${lnk.label || idx + 1}`}
                       onClick={() =>
                         setCustomLinks((prev) => prev.filter((_, i) => i !== idx))
                       }
@@ -751,7 +766,7 @@ export function BrandStyleCard({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <Label className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
+              <Label htmlFor="brand-custom-css" className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
               <span
                 className={`font-mono-num text-xs ${
                   cssByteLen > MAX_CSS_BYTES ? "text-error" : "text-muted-foreground"
@@ -761,6 +776,7 @@ export function BrandStyleCard({
               </span>
             </div>
             <Textarea
+              id="brand-custom-css"
               value={customCss}
               onChange={(e) => setCustomCss(e.target.value)}
               rows={4}

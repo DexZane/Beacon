@@ -259,7 +259,11 @@ export function ChannelEditModal({ channel, onClose, onSave }: ChannelEditModalP
                 <div className="font-medium text-foreground">启用该渠道</div>
                 <div className="text-xs text-muted-foreground">接收告警触发与恢复通知</div>
               </div>
-              <Switch checked={enabled} onCheckedChange={setEnabled} />
+              <Switch
+                aria-label="启用该渠道"
+                checked={enabled}
+                onCheckedChange={setEnabled}
+              />
             </div>
           </div>
 

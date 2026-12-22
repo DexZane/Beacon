@@ -102,10 +102,11 @@ export function SetupWizardView({
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-muted-foreground">
+                <Label htmlFor="setup-site-name" className="text-xs font-medium text-muted-foreground">
                   观测台站点名称
                 </Label>
                 <Input
+                  id="setup-site-name"
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
                   placeholder="Beacon 观测台"
@@ -142,10 +143,11 @@ export function SetupWizardView({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-muted-foreground">
+                <Label htmlFor="setup-admin-username" className="text-xs font-medium text-muted-foreground">
                   管理员账号
                 </Label>
                 <Input
+                  id="setup-admin-username"
                   type="text"
                   autoComplete="username"
                   value={username}
@@ -157,10 +159,11 @@ export function SetupWizardView({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-muted-foreground">
+                  <Label htmlFor="setup-admin-password" className="text-xs font-medium text-muted-foreground">
                     管理员密码（至少 8 位）
                   </Label>
                   <Input
+                    id="setup-admin-password"
                     type="password"
                     autoComplete="new-password"
                     value={password}
@@ -170,10 +173,11 @@ export function SetupWizardView({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-muted-foreground">
+                  <Label htmlFor="setup-confirm-password" className="text-xs font-medium text-muted-foreground">
                     确认密码
                   </Label>
                   <Input
+                    id="setup-confirm-password"
                     type="password"
                     autoComplete="new-password"
                     value={confirmPwd}

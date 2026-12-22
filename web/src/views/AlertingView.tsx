@@ -536,6 +536,7 @@ export function AlertingView({
                     <span className="truncate text-sm font-semibold">{r.name}</span>
                     <div className="flex shrink-0 items-center gap-1">
                       <Switch
+                        aria-label={`启用告警规则 ${r.name}`}
                         checked={r.enabled}
                         onCheckedChange={async (checked) => {
                           try {
@@ -555,6 +556,7 @@ export function AlertingView({
                         size="icon-xs"
                         variant="ghost"
                         title="编辑告警规则"
+                        aria-label={`编辑告警规则 ${r.name}`}
                         onClick={() => setEditingRule(r)}
                         className="text-muted-foreground hover:text-primary"
                       >
@@ -565,6 +567,7 @@ export function AlertingView({
                         size="icon-xs"
                         variant="ghost"
                         title="删除告警规则"
+                        aria-label={`删除告警规则 ${r.name}`}
                         onClick={() => setDeletingRule(r)}
                         className="text-muted-foreground hover:text-error"
                       >
@@ -684,6 +687,7 @@ export function AlertingView({
                       <TableCell className="pr-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <Switch
+                            aria-label={`启用告警规则 ${r.name}`}
                             checked={r.enabled}
                             onCheckedChange={async (checked) => {
                               try {
@@ -703,6 +707,7 @@ export function AlertingView({
                             size="icon-xs"
                             variant="ghost"
                             title="编辑告警规则"
+                            aria-label={`编辑告警规则 ${r.name}`}
                             onClick={() => setEditingRule(r)}
                             className="text-muted-foreground hover:text-primary"
                           >
@@ -713,6 +718,7 @@ export function AlertingView({
                             size="icon-xs"
                             variant="ghost"
                             title="删除告警规则"
+                            aria-label={`删除告警规则 ${r.name}`}
                             onClick={() => setDeletingRule(r)}
                             className="text-muted-foreground hover:text-error"
                           >
@@ -768,8 +774,9 @@ export function AlertingView({
           <form onSubmit={handleCreateRule} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">规则名称</label>
+                <label htmlFor="new-alert-rule-name" className="text-xs font-medium text-muted-foreground">规则名称</label>
                 <Input
+                  id="new-alert-rule-name"
                   value={newRuleName}
                   onChange={(e) => setNewRuleName(e.target.value)}
                   placeholder="例如：CPU 持续高负载"
@@ -777,7 +784,7 @@ export function AlertingView({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">监控指标</label>
+                <label htmlFor="new-alert-rule-metric" className="text-xs font-medium text-muted-foreground">监控指标</label>
                 <Select
                   value={newRuleMetricMode}
                   onValueChange={(v) => {
@@ -798,7 +805,7 @@ export function AlertingView({
                     }
                   }}
                 >
-                  <SelectTrigger className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="new-alert-rule-metric" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -824,12 +831,12 @@ export function AlertingView({
 
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">比较符</label>
+                <label htmlFor="new-alert-rule-op" className="text-xs font-medium text-muted-foreground">比较符</label>
                 <Select
                   value={newRuleOp}
                   onValueChange={(v) => setNewRuleOp(v as AlertOperator)}
                 >
-                  <SelectTrigger className="w-full bg-surface/60 font-mono-num text-xs">
+                  <SelectTrigger id="new-alert-rule-op" className="w-full bg-surface/60 font-mono-num text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -841,8 +848,9 @@ export function AlertingView({
                 </Select>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">触发阈值</label>
+                <label htmlFor="new-alert-rule-threshold" className="text-xs font-medium text-muted-foreground">触发阈值</label>
                 <Input
+                  id="new-alert-rule-threshold"
                   value={newRuleThreshold}
                   onChange={(e) => setNewRuleThreshold(e.target.value)}
                   placeholder="85"
@@ -850,8 +858,9 @@ export function AlertingView({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">防抖秒数</label>
+                <label htmlFor="new-alert-rule-duration" className="text-xs font-medium text-muted-foreground">防抖秒数</label>
                 <Input
+                  id="new-alert-rule-duration"
                   value={newRuleDuration}
                   onChange={(e) => setNewRuleDuration(e.target.value)}
                   placeholder="30"
@@ -864,6 +873,7 @@ export function AlertingView({
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-surface/60 px-2.5 py-2 text-xs">
                 <span className="font-mono-num text-xs text-muted-foreground">ext:</span>
                 <Input
+                  aria-label="自定义扩展指标键名"
                   value={newRuleExtKey}
                   onChange={(e) => setNewRuleExtKey(e.target.value)}
                   placeholder="指标键名 (如 gpu_temp)"
@@ -884,9 +894,9 @@ export function AlertingView({
 
             {isProbeMetric && (
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">关联探测任务</label>
+                <label htmlFor="new-alert-rule-probe" className="text-xs font-medium text-muted-foreground">关联探测任务</label>
                 <Select value={newRuleProbeId} onValueChange={setNewRuleProbeId}>
-                  <SelectTrigger className="w-full bg-surface/60 text-xs">
+                  <SelectTrigger id="new-alert-rule-probe" className="w-full bg-surface/60 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -909,6 +919,7 @@ export function AlertingView({
                 {channels.map((ch) => (
                   <label key={ch.id} className="inline-flex cursor-pointer items-center gap-1.5">
                     <Checkbox
+                      aria-label={`绑定通知渠道 ${ch.name}`}
                       checked={newRuleChannelIds.includes(ch.id)}
                       onCheckedChange={(checked) =>
                         setNewRuleChannelIds((prev) =>

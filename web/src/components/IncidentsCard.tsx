@@ -123,13 +123,14 @@ export function IncidentsCard() {
         <form onSubmit={handleCreate} className="space-y-3 rounded-lg border border-border bg-surface/40 p-3.5 text-xs">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
             <Input
+              aria-label="事件标题"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="事件标题，例如：东京机房线路例行割接"
               className="bg-card text-xs sm:col-span-2"
             />
             <Select value={severity} onValueChange={(v) => setSeverity(v as IncidentItem["severity"])}>
-              <SelectTrigger className="bg-card text-xs">
+              <SelectTrigger aria-label="事件级别" className="bg-card text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -139,7 +140,7 @@ export function IncidentsCard() {
               </SelectContent>
             </Select>
             <Select value={status} onValueChange={(v) => setStatus(v as IncidentItem["status"])}>
-              <SelectTrigger className="bg-card text-xs">
+              <SelectTrigger aria-label="事件状态" className="bg-card text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -151,6 +152,7 @@ export function IncidentsCard() {
             </Select>
           </div>
           <Textarea
+            aria-label="事件详细说明"
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={2}
@@ -229,6 +231,8 @@ export function IncidentsCard() {
                       type="button"
                       size="icon-xs"
                       variant="ghost"
+                      title="删除状态事件"
+                      aria-label={`删除状态事件 ${item.title}`}
                       onClick={() => void handleDelete(item.id)}
                       className="text-muted-foreground hover:text-error"
                     >

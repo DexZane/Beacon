@@ -125,6 +125,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="text"
+              aria-label="搜索节点、地区或标签"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="搜索节点、地区或标签..."
@@ -270,6 +271,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
           <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
           <Input
             type="text"
+            aria-label="搜索节点、地区或标签"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="搜索节点、地区或标签..."

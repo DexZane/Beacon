@@ -573,6 +573,7 @@ export function FleetView({
           <div className="relative min-w-[160px] flex-1 sm:w-56 sm:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="搜索节点名称、IP或标签"
               value={fleetSearch}
               onChange={(e) => setFleetSearch(e.target.value)}
               placeholder="搜索名称、IP或标签"
@@ -591,7 +592,11 @@ export function FleetView({
           </div>
 
           <Select value={fleetGroup} onValueChange={setFleetGroup}>
-            <SelectTrigger size="sm" className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs">
+            <SelectTrigger
+              aria-label="按分组筛选节点"
+              size="sm"
+              className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
+            >
               <span className="text-muted-foreground">分组:</span>
               <SelectValue />
             </SelectTrigger>
@@ -607,7 +612,11 @@ export function FleetView({
 
           {allTags.length > 0 && (
             <Select value={fleetTag} onValueChange={setFleetTag}>
-              <SelectTrigger size="sm" className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs">
+              <SelectTrigger
+                aria-label="按标签筛选节点"
+                size="sm"
+                className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
+              >
                 <span className="text-muted-foreground">标签:</span>
                 <SelectValue />
               </SelectTrigger>
@@ -626,7 +635,11 @@ export function FleetView({
             value={fleetSort}
             onValueChange={(v) => setFleetSort(v as typeof fleetSort)}
           >
-            <SelectTrigger size="sm" className="h-8 w-auto min-w-[118px] rounded-full bg-surface/60 px-3 text-xs">
+            <SelectTrigger
+              aria-label="节点排序方式"
+              size="sm"
+              className="h-8 w-auto min-w-[118px] rounded-full bg-surface/60 px-3 text-xs"
+            >
               <span className="text-muted-foreground">排序:</span>
               <SelectValue />
             </SelectTrigger>
@@ -733,6 +746,7 @@ export function FleetView({
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
                     <Checkbox
+                      aria-label={`选择节点 ${n.name}`}
                       checked={isChecked}
                       className="mt-1"
                       onCheckedChange={(checked) =>
@@ -814,6 +828,7 @@ export function FleetView({
                           size="icon-xs"
                           variant="ghost"
                           title="节点操作"
+                          aria-label={`节点 ${n.name} 更多操作`}
                           className="text-muted-foreground hover:text-primary"
                         >
                           <MoreHorizontal className="size-4" />
@@ -943,6 +958,7 @@ export function FleetView({
               <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="w-10 pl-4">
                   <Checkbox
+                    aria-label="全选当前列表节点"
                     checked={
                       filteredFleetNodes.length > 0 &&
                       checkedIds.length === filteredFleetNodes.length

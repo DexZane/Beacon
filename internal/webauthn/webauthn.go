@@ -249,8 +249,21 @@ func toInt64(v any) (int64, bool) {
 	}
 }
 
+const (
+	maxCBORDepth        = 32
+	maxCBORContainerLen = 1024
+	maxCBORPrealloc     = 64
+)
+
 // Minimal RFC 8949 CBOR decoder covering all types used in WebAuthn attestationObject & COSE keys.
 func decodeCBOR(b []byte) (any, int, error) {
+	return decodeCBORDepth(b, 0)
+}
+
+func decodeCBORDepth(b []byte, depth int) (any, int, error) {
+	if depth > maxCBORDepth {
+		return nil, 0, ioErr("CBOR nesting depth exceeded")
+	}
 	if len(b) == 0 {
 		return nil, 0, ioErr("empty CBOR input")
 	}
@@ -263,6 +276,7 @@ func decodeCBOR(b []byte) (any, int, error) {
 		return nil, 0, err
 	}
 	pos := 1 + n
+	remaining := uint64(len(b) - pos)
 
 	switch major {
 	case 0: // unsigned int
@@ -270,23 +284,29 @@ func decodeCBOR(b []byte) (any, int, error) {
 	case 1: // negative int
 		return -1 - int64(val), pos, nil
 	case 2: // byte string
-		length := int(val)
-		if len(b) < pos+length {
+		if val > remaining {
 			return nil, 0, ioErr("CBOR byte string truncated")
 		}
+		length := int(val)
 		out := append([]byte(nil), b[pos:pos+length]...)
 		return out, pos + length, nil
 	case 3: // text string
-		length := int(val)
-		if len(b) < pos+length {
+		if val > remaining {
 			return nil, 0, ioErr("CBOR text string truncated")
 		}
+		length := int(val)
 		return string(b[pos : pos+length]), pos + length, nil
 	case 4: // array
+		if val > remaining {
+			return nil, 0, ioErr("CBOR array truncated")
+		}
+		if val > maxCBORContainerLen {
+			return nil, 0, ioErr("CBOR array too large")
+		}
 		count := int(val)
-		arr := make([]any, 0, count)
+		arr := make([]any, 0, min(count, maxCBORPrealloc))
 		for i := 0; i < count; i++ {
-			item, used, err := decodeCBOR(b[pos:])
+			item, used, err := decodeCBORDepth(b[pos:], depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -295,15 +315,26 @@ func decodeCBOR(b []byte) (any, int, error) {
 		}
 		return arr, pos, nil
 	case 5: // map
+		if val > remaining/2 {
+			return nil, 0, ioErr("CBOR map truncated")
+		}
+		if val > maxCBORContainerLen {
+			return nil, 0, ioErr("CBOR map too large")
+		}
 		count := int(val)
-		m := make(map[any]any, count)
+		m := make(map[any]any, min(count, maxCBORPrealloc))
 		for i := 0; i < count; i++ {
-			k, kUsed, err := decodeCBOR(b[pos:])
+			k, kUsed, err := decodeCBORDepth(b[pos:], depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
 			pos += kUsed
-			v, vUsed, err := decodeCBOR(b[pos:])
+			switch k.(type) {
+			case string, int64, uint64, bool:
+			default:
+				return nil, 0, ioErr("unsupported CBOR map key type")
+			}
+			v, vUsed, err := decodeCBORDepth(b[pos:], depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -312,7 +343,7 @@ func decodeCBOR(b []byte) (any, int, error) {
 		}
 		return m, pos, nil
 	case 6: // tag — unwrap
-		inner, used, err := decodeCBOR(b[pos:])
+		inner, used, err := decodeCBORDepth(b[pos:], depth+1)
 		if err != nil {
 			return nil, 0, err
 		}

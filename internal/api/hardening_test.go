@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -195,7 +197,6 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 	srv, coreStore, sessTok := newTestHardeningServer(t)
 	srv.SetRequireStepUp(true)
 	handler := srv.Handler()
-	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	node, _, err := coreStore.EnrollNode(protocol.AgentHello{
 		Type:  "agent.hello",
@@ -205,6 +206,8 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enroll node: %v", err)
 	}
+
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	doPost := func(path, payload string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -612,3 +615,270 @@ func TestHardening_HeadersAndExternalThemeIsolation(t *testing.T) {
 		t.Fatalf("expected 200 with valid CSRF token, got %d body=%s", okMutRec.Code, okMutRec.Body.String())
 	}
 }
+
+type testSSEStream struct {
+	resp      *http.Response
+	cancel    context.CancelFunc
+	closed    chan error
+	snapCount atomic.Int64
+}
+
+func (st *testSSEStream) close() {
+	st.cancel()
+	_ = st.resp.Body.Close()
+}
+
+func openTestSSE(t *testing.T, tsURL, sessCookie, bearerToken string) *testSSEStream {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tsURL+"/api/v1/stream", nil)
+	if err != nil {
+		cancel()
+		t.Fatalf("new sse request: %v", err)
+	}
+	if sessCookie != "" {
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessCookie})
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("open sse stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		cancel()
+		t.Fatalf("expected 200 for SSE stream, got %d body=%s", resp.StatusCode, string(body))
+	}
+	reader := bufio.NewReader(resp.Body)
+	// Read initial snapshot event ("event: snapshot\ndata: ...\n\n") to ensure handler is active.
+	for i := 0; i < 3; i++ {
+		if _, err := reader.ReadString('\n'); err != nil {
+			_ = resp.Body.Close()
+			cancel()
+			t.Fatalf("read initial sse frame line %d: %v", i, err)
+		}
+	}
+	st := &testSSEStream{
+		resp:   resp,
+		cancel: cancel,
+		closed: make(chan error, 1),
+	}
+	st.snapCount.Store(1)
+	go func() {
+		for {
+			line, err := reader.ReadString('\n')
+			if strings.HasPrefix(line, "data:") {
+				st.snapCount.Add(1)
+			}
+			if err != nil {
+				st.closed <- err
+				return
+			}
+		}
+	}()
+	return st
+}
+
+func expectSSEClosed(t *testing.T, st *testSSEStream, label string) {
+	t.Helper()
+	select {
+	case <-st.closed:
+		// Stream closed promptly as expected.
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s: timed out waiting for SSE stream to close", label)
+	}
+}
+
+func TestHardening_SSERevocation(t *testing.T) {
+	srv, coreStore, sessTok := newTestHardeningServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	doAdminMutation := func(method, path, cookieVal, body string) *http.Response {
+		t.Helper()
+		var bodyReader io.Reader
+		if body != "" {
+			bodyReader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, ts.URL+path, bodyReader)
+		if err != nil {
+			t.Fatalf("new request %s %s: %v", method, path, err)
+		}
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("X-Beacon-Request", "1")
+		if cookieVal != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieVal})
+			req.Header.Set(csrfHeaderName, fetchTestCSRFToken(t, srv.Handler(), cookieVal))
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("do request %s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. Logout terminates the logged-out session's SSE stream immediately.
+	t.Run("logout", func(t *testing.T) {
+		logoutSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-logout", time.Hour)
+		if err != nil {
+			t.Fatalf("create logout session: %v", err)
+		}
+		st := openTestSSE(t, ts.URL, logoutSess, "")
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodPost, "/api/v1/auth/logout", logoutSess, "")
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("logout status=%d", mutResp.StatusCode)
+		}
+		expectSSEClosed(t, st, "logout")
+	})
+
+	// 2. Session revocation terminates the revoked session's SSE stream immediately.
+	t.Run("session_revoke", func(t *testing.T) {
+		victimSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-victim", time.Hour)
+		if err != nil {
+			t.Fatalf("create victim session: %v", err)
+		}
+		prefix := core.HashToken(victimSess)[:16]
+
+		st := openTestSSE(t, ts.URL, victimSess, "")
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodDelete, "/api/v1/auth/sessions/"+prefix, sessTok, "")
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("revoke session status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, st, "session_revoke")
+	})
+
+	// 3. API token revocation terminates the token's SSE stream immediately.
+	t.Run("api_token_revoke", func(t *testing.T) {
+		tok, rawToken, err := coreStore.CreateAPIToken("sse-test-token", []string{scopeNodesRead}, 0)
+		if err != nil {
+			t.Fatalf("create api token: %v", err)
+		}
+
+		st := openTestSSE(t, ts.URL, "", rawToken)
+		defer st.close()
+
+		mutResp := doAdminMutation(http.MethodDelete, "/api/v1/tokens/"+tok.ID, sessTok, "")
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("revoke api token status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, st, "api_token_revoke")
+	})
+
+	// 4. Password change terminates other sessions' SSE streams while keeping the current session open.
+	t.Run("password_change", func(t *testing.T) {
+		otherSess, err := coreStore.CreateSessionWithMeta("admin", "127.0.0.1", "test-other", time.Hour)
+		if err != nil {
+			t.Fatalf("create other session: %v", err)
+		}
+		otherStream := openTestSSE(t, ts.URL, otherSess, "")
+		defer otherStream.close()
+
+		keepStream := openTestSSE(t, ts.URL, sessTok, "")
+		defer keepStream.close()
+
+		mutResp := doAdminMutation(http.MethodPost, "/api/v1/auth/password", sessTok, `{"old_password":"test-admin-pass-2026","new_password":"new-admin-pass-2026"}`)
+		body, _ := io.ReadAll(mutResp.Body)
+		_ = mutResp.Body.Close()
+		if mutResp.StatusCode != http.StatusOK {
+			t.Fatalf("change password status=%d body=%s", mutResp.StatusCode, string(body))
+		}
+		expectSSEClosed(t, otherStream, "password_change_other_session")
+
+		// Verify the current session's SSE stream is NOT closed by password change.
+		select {
+		case err := <-keepStream.closed:
+			t.Fatalf("expected current session SSE stream to stay open after password change, got err=%v", err)
+		case <-time.After(250 * time.Millisecond):
+			// Still open as expected.
+		}
+	})
+
+	// 5. Demo mode SSE streams are not tracked for session revocation.
+	t.Run("demo_mode_not_disconnected", func(t *testing.T) {
+		srv.SetDemoMode(true)
+		defer srv.SetDemoMode(false)
+
+		st := openTestSSE(t, ts.URL, "", "")
+		defer st.close()
+
+		srv.sseStreams.disconnectBySession("demo-session")
+		srv.sseStreams.disconnectOtherSessions("")
+
+		select {
+		case err := <-st.closed:
+			t.Fatalf("expected demo SSE stream to remain open, got err=%v", err)
+		case <-time.After(250 * time.Millisecond):
+			// Still open as expected.
+		}
+	})
+}
+
+func TestHardening_SSEConcurrencyCap(t *testing.T) {
+	srv, _, _ := newTestHardeningServer(t)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	streams := make([]*testSSEStream, 0, defaultWSMaxPerIP)
+	defer func() {
+		for _, st := range streams {
+			st.close()
+		}
+	}()
+
+	for i := 0; i < defaultWSMaxPerIP; i++ {
+		streams = append(streams, openTestSSE(t, ts.URL, "", ""))
+	}
+
+	// The (defaultWSMaxPerIP + 1)-th concurrent unauthenticated SSE stream must be rejected with 429.
+	overResp, err := http.Get(ts.URL + "/api/v1/stream")
+	if err != nil {
+		t.Fatalf("over-limit sse request: %v", err)
+	}
+	_ = overResp.Body.Close()
+	if overResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected HTTP 429 when exceeding defaultWSMaxPerIP (%d), got %d", defaultWSMaxPerIP, overResp.StatusCode)
+	}
+
+	// Closing one stream must release its slot so a new unauthenticated stream succeeds.
+	streams[0].close()
+	streams = streams[1:]
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		reqCtx, reqCancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, ts.URL+"/api/v1/stream", nil)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("new retry sse request: %v", err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			reqCancel()
+			t.Fatalf("retry sse request: %v", err)
+		}
+		if resp.StatusCode == http.StatusOK {
+			streams = append(streams, &testSSEStream{resp: resp, cancel: reqCancel, closed: make(chan error, 1)})
+			break
+		}
+		_ = resp.Body.Close()
+		reqCancel()
+		if time.Now().After(deadline) {
+			t.Fatalf("expected SSE slot to be released after client disconnect, last status=%d", resp.StatusCode)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+

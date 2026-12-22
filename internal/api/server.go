@@ -1400,9 +1400,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if patch.Group != nil || patch.Tags != nil {
-		for _, id := range patch.IDs {
-			_ = s.hub.PushConfigToNode(id)
-		}
+		s.hub.SyncAgents(patch.IDs)
 	}
 	auditSummary := fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs))
 	if patch.RenewCycle {

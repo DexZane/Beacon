@@ -57,6 +57,11 @@ const WorldMapCard = lazy(() =>
 );
 import { useI18n } from "../i18n";
 import type { AlertEvent, NodeItem, ProbeTask, SiteSettings } from "../types/contract";
+import {
+  computeNodeIdsKey,
+  startHistoricalSummarySync,
+  type HistSummary,
+} from "../utils/historicalSummary";
 import { computeBillingSummary } from "../utils/forecast";
 import {
   currencySymbol,
@@ -84,20 +89,6 @@ interface OverviewViewProps {
   onRenewNode?: (node: NodeItem) => Promise<void>;
   onOpenCompare: () => void;
   onNavigateDomain: (domain: "fleet" | "alerting") => void;
-}
-
-const WINDOW_SECONDS: Record<Exclude<OverviewTimeWindow, "Live">, number> = {
-  "15m": 900,
-  "1h": 3600,
-  "6h": 21600,
-  "24h": 86400,
-};
-
-interface HistSummary {
-  cpuAvg: number;
-  ramAvg: number;
-  inBpsAvg: number;
-  outBpsAvg: number;
 }
 
 export function OverviewView({
@@ -138,63 +129,22 @@ export function OverviewView({
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, []);
 
-  const nodeIdsKey = useMemo(() => nodes.map((n) => n.id).join(","), [nodes]);
+  const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
 
   useEffect(() => {
-    if (!active || timeWindow === "Live" || nodes.length === 0) {
+    if (!active || timeWindow === "Live" || !nodeIdsKey) {
       setLoadingHist(false);
       return;
     }
-    let cancelled = false;
-    setLoadingHist(true);
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const fromSec = nowSec - WINDOW_SECONDS[timeWindow];
-    const stepSec = timeWindow === "24h" ? 300 : timeWindow === "6h" ? 120 : 30;
-
-    Promise.all(
-      nodes.map(async (n) => {
-        try {
-          const pts = await fetchNodeMetrics(n.id, fromSec, nowSec, stepSec);
-          if (!pts || pts.length === 0) return [n.id, null] as const;
-          let cpuSum = 0;
-          let ramSum = 0;
-          let inSum = 0;
-          let outSum = 0;
-          for (const p of pts) {
-            cpuSum += p.cpu;
-            ramSum += p.ram_pct;
-            inSum += p.net_in_bps;
-            outSum += p.net_out_bps;
-          }
-          const len = pts.length;
-          return [
-            n.id,
-            {
-              cpuAvg: cpuSum / len,
-              ramAvg: ramSum / len,
-              inBpsAvg: inSum / len,
-              outBpsAvg: outSum / len,
-            } satisfies HistSummary,
-          ] as const;
-        } catch {
-          return [n.id, null] as const;
-        }
-      }),
-    ).then((pairs) => {
-      if (cancelled) return;
-      const next: Record<string, HistSummary> = {};
-      for (const [id, summary] of pairs) {
-        if (summary) next[id] = summary;
-      }
-      setHistByNode(next);
-      setLoadingHist(false);
+    return startHistoricalSummarySync({
+      nodeIdsKey,
+      timeWindow,
+      fetchMetrics: fetchNodeMetrics,
+      onData: setHistByNode,
+      onLoadingChange: setLoadingHist,
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [active, timeWindow, nodeIdsKey, nodes]);
+  }, [active, timeWindow, nodeIdsKey]);
 
   const metrics = useMemo(() => {
     let onlineCount = 0;

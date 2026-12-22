@@ -58,8 +58,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         <div className="flex items-center gap-1.5">
           <span
             className={`size-2 shrink-0 rounded-full ${sp.dot}`}
-            title={sp.label}
-            aria-label={sp.label}
+            aria-hidden="true"
           />
           <RegionFlag region={n.region} size="sm" />
           <span className="truncate font-medium text-foreground">
@@ -95,14 +94,24 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
       <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
         <div className="w-14 space-y-1">
           <div>{n.live.cpu.toFixed(1)}%</div>
-          <Progress value={Math.min(100, n.live.cpu)} variant="cpu" className="h-1" />
+          <Progress
+            value={Math.min(100, n.live.cpu)}
+            variant="cpu"
+            aria-label={`${n.name} CPU`}
+            className="h-1"
+          />
         </div>
       </TableCell>
 
       <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
         <div className="w-14 space-y-1">
           <div>{ramPct.toFixed(1)}%</div>
-          <Progress value={ramPct} variant="ram" className="h-1" />
+          <Progress
+            value={ramPct}
+            variant="ram"
+            aria-label={`${n.name} 内存`}
+            className="h-1"
+          />
         </div>
       </TableCell>
 
@@ -166,6 +175,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
             <Progress
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
+              aria-label={`${n.name} 流量配额`}
               className="h-1"
             />
           </div>

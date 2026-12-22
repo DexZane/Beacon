@@ -17,6 +17,15 @@ export interface ContextItem {
 export interface ContextMeterProps {
   items?: readonly ContextItem[];
   limit?: number;
+  /**
+   * Amount counted toward the limit (drives %, available, over-limit).
+   * Defaults to the sum of items. Pass explicitly when the breakdown
+   * segments don't sum to the metered usage (e.g. traffic quota counted
+   * by max/up/down while segments show in+out).
+   */
+  used?: number;
+  /** No cap: show absolute usage instead of a percentage of a limit. */
+  unlimited?: boolean;
   title?: string;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -47,7 +56,9 @@ const format = (n: number) => n.toLocaleString('en-US');
 export default function ContextMeter({
   items = examples,
   limit = 128000,
-  title = 'Context window',
+  used,
+  unlimited = false,
+  title = '用量',
   defaultOpen = false,
   onOpenChange,
   onSelect,
@@ -75,10 +86,17 @@ export default function ContextMeter({
     tokens: amount(item.tokens),
     color: item.color ?? palette[i % palette.length]
   }));
-  let total = 0;
+  const itemsTotal = data.reduce((sum, item) => sum + item.tokens, 0);
+  // `total` is what counts toward the limit; segment proportions are
+  // scaled so the lit ring matches total/limit even when the breakdown
+  // sums to something else. Free space is the unlit remainder, never a
+  // "used" segment.
+  const total = unlimited ? itemsTotal : amount(used ?? itemsTotal);
+  const scale = itemsTotal > 0 ? total / itemsTotal : 0;
+  let acc = 0;
   const ends = data.map(item => {
-    total += item.tokens;
-    return total / max;
+    acc += item.tokens * scale;
+    return acc / max;
   });
   const current = hover >= 0 ? hover : focused >= 0 ? focused : pinned;
   const chosen = data[current];
@@ -86,8 +104,8 @@ export default function ContextMeter({
     const pct = Math.round((value / max) * 100);
     return pct > 999 ? '999%+' : `${pct}%`;
   };
-  const over = total > max;
-  const pctText = percentage(chosen?.tokens ?? total);
+  const over = !unlimited && total > max;
+  const pctText = unlimited && !chosen ? '无上限' : percentage(chosen?.tokens ?? total);
   const reduce = useReducedMotion();
   const time = reduce ? 0 : Math.max(0, duration) / 1000;
   const spring = time ? { type: 'spring' as const, duration: time, bounce: 0 } : { duration: 0 };
@@ -105,7 +123,7 @@ export default function ContextMeter({
   };
   const headline = chosen?.label ?? title;
   const fmtVal = formatValue ?? format;
-  const caption = chosen ? fmtVal(chosen.tokens) : `${fmtVal(total)} / ${fmtVal(max)}`;
+  const caption = chosen ? fmtVal(chosen.tokens) : unlimited ? `累计 ${fmtVal(total)}` : `${fmtVal(total)} / ${fmtVal(max)}`;
   return (
     <div
       className={`[--cm-muted:color-mix(in_srgb,var(--cm-ink)_68%,transparent)] [--cm-empty:color-mix(in_srgb,var(--cm-ink)_14%,transparent)] [--cm-alert:var(--error)] [--cm-inner:max(4px,calc(var(--cm-radius)_-_6px))] max-w-full flex justify-center [container-type:inline-size] [font-family:inherit] [color:var(--cm-ink)] tabular-nums ${className}`}
@@ -133,7 +151,7 @@ export default function ContextMeter({
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}
-          aria-label={`${title}, ${fmtVal(total)} of ${fmtVal(max)} used${over ? ', over limit' : ''}`}
+          aria-label={unlimited ? `${title}，累计 ${fmtVal(total)}，无上限` : `${title}，已用 ${fmtVal(total)} / ${fmtVal(max)}${over ? '，超出上限' : ''}`}
         >
           <motion.span
             className="relative grid place-items-center shrink-0"
@@ -196,7 +214,7 @@ export default function ContextMeter({
               animate={{ opacity: open ? 0 : 1 }}
               transition={{ duration: time * 0.24, delay: open ? 0 : time * 0.32 }}
             >
-              {percentage(total)} used
+              {unlimited ? fmtVal(total) : `已用 ${percentage(total)}`}
             </motion.span>
           </span>
           <motion.span
@@ -248,7 +266,7 @@ export default function ContextMeter({
                     <motion.span
                       initial={false}
                       animate={{
-                        width: open ? `${Math.min(100, (item.tokens / max) * 100)}%` : '0%',
+                        width: open ? `${Math.min(100, ((item.tokens * scale) / max) * 100)}%` : '0%',
                         opacity: chosen && current !== i ? 0.45 : 1
                       }}
                       className="block h-full [border-radius:inherit]"
@@ -261,13 +279,13 @@ export default function ContextMeter({
                   </span>
                 </button>
               ))}
-              {(!data.length || showRemaining || over) && (
+              {!unlimited && (!data.length || showRemaining || over) && (
                 <div
                   className="flex justify-between items-center gap-[8px] [padding:9px_10px_8px] text-[12px] leading-[16px] [color:var(--cm-muted)]"
                   onPointerEnter={() => setHover(-1)}
                   style={{ color: over ? 'var(--cm-alert)' : undefined }}
                 >
-                  <span>{over ? 'Over limit' : 'Available'}</span>
+                  <span>{over ? '超出上限' : '可用'}</span>
                   <span>{fmtVal(Math.abs(max - total))}</span>
                 </div>
               )}

@@ -113,8 +113,8 @@ const fmt = (ds: number) =>
   ds < 600 ? `${(ds / 10).toFixed(1)}s` : `${Math.floor(ds / 600)}m ${((ds % 600) / 10).toFixed(1)}s`;
 const spoken = (ds: number) =>
   ds < 600
-    ? `${(ds / 10).toFixed(1)} seconds`
-    : `${Math.floor(ds / 600)} minutes ${((ds % 600) / 10).toFixed(1)} seconds`;
+    ? `${(ds / 10).toFixed(1)} 秒`
+    : `${Math.floor(ds / 600)} 分 ${((ds % 600) / 10).toFixed(1)} 秒`;
 
 const LatticeLoader: React.FC<LatticeLoaderProps> = ({
   label = '处理中',

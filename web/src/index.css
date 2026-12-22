@@ -1601,4 +1601,11 @@ html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant=
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+
+  /* HoldButton progress is functional feedback, not decoration: keep the
+     linear opacity ramp over the hold duration so it doesn't look
+     instantly confirmed. */
+  .hb-root[data-phase="holding"] .hb-fill {
+    transition-duration: var(--hb-hold) !important;
+  }
 }

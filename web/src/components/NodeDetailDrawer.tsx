@@ -3,7 +3,6 @@ import {
   ArrowUpCircle,
   ArrowUpDown,
   BadgeCheck,
-  BellOff,
   Cable,
   ChevronDown,
   ChevronLeft,
@@ -543,10 +542,6 @@ export function NodeDetailDrawer({
                 <span>{upgradingAgent ? "升级下发中..." : "升级 Agent"}</span>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => onToggleMute(currentNode.id)}>
-              <BellOff className="size-3.5 text-warning" />
-              <span>{isMuted ? "取消维护静默" : "维护静默 2h"}</span>
-            </DropdownMenuItem>
             {onDeleteNode && (
               <>
                 <DropdownMenuSeparator />
@@ -912,11 +907,6 @@ export function NodeDetailDrawer({
                           limit={Math.max(1, node.mem_total)}
                           items={[
                             { label: "已用", tokens: node.live.ram_used, color: "var(--metric-ram)" },
-                            {
-                              label: "空闲",
-                              tokens: Math.max(0, node.mem_total - node.live.ram_used),
-                              color: "color-mix(in srgb, var(--metric-ram) 25%, transparent)",
-                            },
                           ]}
                           formatValue={(v) => formatBytes(v)}
                           style={{ width: "100%" }}
@@ -927,11 +917,6 @@ export function NodeDetailDrawer({
                           limit={Math.max(1, node.disk_total)}
                           items={[
                             { label: "已用", tokens: node.live.disk_used, color: "var(--metric-disk)" },
-                            {
-                              label: "空闲",
-                              tokens: Math.max(0, node.disk_total - node.live.disk_used),
-                              color: "color-mix(in srgb, var(--metric-disk) 25%, transparent)",
-                            },
                           ]}
                           formatValue={(v) => formatBytes(v)}
                           style={{ width: "100%" }}
@@ -939,6 +924,8 @@ export function NodeDetailDrawer({
                         />
                         <ContextMeter
                           title="本月流量"
+                          unlimited={node.traffic_limit <= 0}
+                          used={node.quota_used}
                           limit={Math.max(
                             1,
                             node.traffic_limit > 0

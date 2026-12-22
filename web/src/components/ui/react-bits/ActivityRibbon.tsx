@@ -16,7 +16,12 @@ import {
   type PointerEvent
 } from 'react';
 
-export type ActivityPoint = { label: string; value: number };
+export type ActivityPoint = {
+  label: string;
+  value: number;
+  /** Sample timed out / was lost: rendered as a red tick, breaks the line. */
+  timeout?: boolean;
+};
 export interface ActivityRibbonProps {
   data?: ActivityPoint[];
   label?: string;
@@ -171,41 +176,69 @@ function Readout({ text, index, measure }: { text: string; index: number; measur
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 function trace(data: ActivityPoint[], rounded: boolean) {
-  const values = data.map(p => Math.max(0, p.value));
+  const valid = data.map(p => !p.timeout && Number.isFinite(p.value));
+  const values = data.map((p, i) => (valid[i] ? Math.max(0, p.value) : 0));
   const peak = values.reduce((max, v) => Math.max(v, max), 0) || 1;
   const order = 10 ** Math.floor(Math.log10(peak));
   const top = Math.ceil(peak / order) * order;
   const last = values.length - 1;
-  const y = values.map(v => 100 - (v / top) * 100);
+  const y = values.map((v, i) => (valid[i] ? 100 - (v / top) * 100 : 100));
   const tangent = y.map((v, i) => {
-    const left = v - y[i - 1],
-      right = y[i + 1] - v;
-    if (i === 0) return right;
-    if (i === last) return left;
+    if (!valid[i]) return 0;
+    const left = valid[i - 1] ? v - y[i - 1] : 0;
+    const right = valid[i + 1] ? y[i + 1] - v : 0;
+    if (!valid[i - 1]) return right;
+    if (!valid[i + 1]) return left;
     return left * right > 0 ? (2 * left * right) / (left + right) : 0;
   });
   const step = 1000 / Math.max(1, last);
-  const d = y
-    .map((v, i) => {
-      if (i === 0) return `M0 ${v}`;
-      if (!rounded) return `L${i * step} ${v}`;
-      return `C${(i - 2 / 3) * step} ${y[i - 1] + tangent[i - 1] / 3} ${(i - 1 / 3) * step} ${v - tangent[i] / 3} ${i * step} ${v}`;
-    })
-    .join('');
+  // One subpath per contiguous run of valid samples; timeouts break the
+  // line instead of being interpolated over (packet loss must stay visible).
+  let d = '';
+  let fill = '';
+  let runStart = -1;
+  const closeRun = (end: number) => {
+    if (runStart < 0) return;
+    if (end === runStart) {
+      d += `M${runStart * step} ${y[runStart]}h0.01`;
+    } else {
+      fill += `M${runStart * step} ${y[runStart]}`;
+      for (let i = runStart + 1; i <= end; i++) {
+        const seg = !rounded
+          ? `L${i * step} ${y[i]}`
+          : `C${(i - 2 / 3) * step} ${y[i - 1] + tangent[i - 1] / 3} ${(i - 1 / 3) * step} ${y[i] - tangent[i] / 3} ${i * step} ${y[i]}`;
+        d += (i === runStart + 1 ? `M${runStart * step} ${y[runStart]}` : '') + seg;
+        fill += seg;
+      }
+      fill += `L${end * step} 100H${runStart * step}Z`;
+    }
+    runStart = -1;
+  };
+  for (let i = 0; i <= last; i++) {
+    if (valid[i] && runStart < 0) runStart = i;
+    if (!valid[i] && runStart >= 0) closeRun(i - 1);
+  }
+  closeRun(last);
+  if (last === 0 && valid[0]) {
+    d = `M0 ${y[0]}H1000`;
+    fill = `M0 ${y[0]}H1000V100H0Z`;
+  }
   const sampleY = (f: number) => {
     if (last < 1) return y[0] ?? 100;
     const i = Math.min(Math.floor(f * last), last - 1);
+    if (!valid[i] || !valid[i + 1]) return valid[Math.round(f * last)] ? y[Math.round(f * last)] : 100;
     const u = f * last - i;
     if (!rounded) return y[i] + (y[i + 1] - y[i]) * u;
     return y[i] + (y[i + 1] - y[i]) * u * u * (3 - 2 * u) + u * (1 - u) * ((1 - u) * tangent[i] - u * tangent[i + 1]);
   };
-  return { d: last === 0 ? `M0 ${y[0]}H1000` : d, sampleY, top };
+  const timeouts = data.flatMap((_p, i) => (valid[i] ? [] : [last === 0 ? 500 : i * step]));
+  return { d, fill, sampleY, top, timeouts };
 }
 
 export default function ActivityRibbon({
   data = sample,
-  label = 'Token usage',
-  unit = 'tokens',
+  label = '趋势',
+  unit = '',
   index,
   defaultIndex,
   onIndexChange,
@@ -230,7 +263,7 @@ export default function ActivityRibbon({
   const measure = useMemo(
     () =>
       data.reduce((widest, p) => {
-        const next = formatValue(p.value);
+        const next = p.timeout ? '超时' : formatValue(p.value);
         return next.length > widest.length ? next : widest;
       }, ''),
     [data, formatValue]
@@ -302,10 +335,10 @@ export default function ActivityRibbon({
     const bounds = e.currentTarget.getBoundingClientRect();
     if (bounds.width) choose(((n - 1) * (e.clientX - bounds.left)) / bounds.width);
   };
-  const value = formatValue(current.value);
+  const value = current.timeout ? '超时' : formatValue(current.value);
 
   const prev = data[selected - 1]?.value;
-  const delta = prev > 0 ? ((current.value - prev) / prev) * 100 : null;
+  const delta = !current.timeout && prev > 0 && !data[selected - 1]?.timeout ? ((current.value - prev) / prev) * 100 : null;
   const scale = [graphic.top, graphic.top / 2, 0];
   const labels = [...new Set([0, Math.floor(n / 2), n - 1])];
   return (
@@ -341,7 +374,7 @@ export default function ActivityRibbon({
           <span
             className="inline-flex items-center gap-[5px] font-medium py-[3px] px-[8px] rounded-[8px] text-[12px] leading-[16px] tracking-[-.01em] text-[color:var(--error)] bg-[color-mix(in_srgb,currentColor_10%,transparent)] data-[up=true]:text-[color:var(--success)]"
             data-up={delta >= 0}
-            title={`${delta.toFixed(1)}% from the previous sample`}
+            title={`较上一个采样 ${delta.toFixed(1)}%`}
           >
             <svg
               width="14"
@@ -373,7 +406,7 @@ export default function ActivityRibbon({
         <div
           role="slider"
           aria-label={label}
-          aria-valuetext={`${current.label}, ${value} ${unit}`}
+          aria-valuetext={current.timeout ? `${current.label}，超时（丢包）` : `${current.label}, ${value} ${unit}`}
           aria-valuenow={selected}
           aria-valuemin={0}
           aria-valuemax={n - 1}
@@ -455,7 +488,7 @@ export default function ActivityRibbon({
               strokeLinejoin="round"
             />
             <g style={{ clipPath: 'inset(-10% calc(100% - var(--ac-x)) -10% -1%)' }}>
-              <path d={graphic.d + 'L1000 100H0Z'} fill={`url(#${id})`} />
+              {graphic.fill && <path d={graphic.fill} fill={`url(#${id})`} />}
               <path
                 d={graphic.d}
                 vectorEffect="non-scaling-stroke"
@@ -465,13 +498,26 @@ export default function ActivityRibbon({
                 strokeLinejoin="round"
               />
             </g>
+            {graphic.timeouts.map((x, i) => (
+              <line
+                key={i}
+                x1={x}
+                y1="86"
+                x2={x}
+                y2="100"
+                stroke="var(--error)"
+                strokeWidth="2"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
           </svg>
           <div
             className="absolute -top-[5px] -bottom-[6px] left-[var(--ac-x)] w-px -translate-x-1/2 bg-[linear-gradient(transparent,var(--ac-ink)_32%,var(--ac-ink)_68%,transparent)] opacity-[.64] pointer-events-none"
             aria-hidden="true"
           />
           <div
-            className="absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[10px] rounded-full bg-[var(--ac-ink)] shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none motion-safe:[transition:width_.18s_ease-out,height_.18s_ease-out] motion-safe:group-data-[engaged=true]:size-[12px]"
+            className={`absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[10px] rounded-full ${current.timeout ? "bg-[var(--error)]" : "bg-[var(--ac-ink)]"} shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none motion-safe:[transition:width_.18s_ease-out,height_.18s_ease-out] motion-safe:group-data-[engaged=true]:size-[12px]`}
             aria-hidden="true"
           />
           {showRange &&

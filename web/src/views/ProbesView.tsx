@@ -527,15 +527,14 @@ export function ProbesView({
                 matrixRows.map((row, idx) => {
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
-                  const series = (row.points ?? [])
-                    .filter((pt) => pt.latency_ms >= 0)
-                    .map((pt) => ({
-                      label: new Date(pt.ts * 1000).toLocaleTimeString("zh-CN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      }),
-                      value: pt.latency_ms,
-                    }));
+                  const series = (row.points ?? []).map((pt) => ({
+                    label: new Date(pt.ts * 1000).toLocaleTimeString("zh-CN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                    value: pt.latency_ms,
+                    timeout: pt.latency_ms < 0,
+                  }));
                   return (
                     <BlurFade
                       key={`${activeProbe.id}-${row.node_id}`}

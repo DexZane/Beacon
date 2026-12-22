@@ -114,3 +114,70 @@ func TestAPITokensLifecycle(t *testing.T) {
 		t.Fatalf("expected revoked token to be rejected, got %+v (err=%v)", v, err)
 	}
 }
+
+func TestValidateAPITokenThrottleLastUsedAt(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	tok, raw, err := store.CreateAPIToken("throttle-test", []string{"nodes:read"}, time.Now().Add(time.Hour).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readLastUsed := func() int64 {
+		t.Helper()
+		var lastUsed int64
+		if err := store.db.QueryRow(`SELECT last_used_at FROM api_tokens WHERE id = ?`, tok.ID).Scan(&lastUsed); err != nil {
+			t.Fatal(err)
+		}
+		return lastUsed
+	}
+
+	if got := readLastUsed(); got != 0 {
+		t.Fatalf("expected initial last_used_at=0, got %d", got)
+	}
+
+	// First use writes last_used_at immediately.
+	v1, err := store.ValidateAPIToken(raw)
+	if err != nil || v1 == nil || v1.LastUsedAt == 0 {
+		t.Fatalf("expected first validation to set last_used_at, got %+v (err=%v)", v1, err)
+	}
+	if got := readLastUsed(); got != v1.LastUsedAt {
+		t.Fatalf("expected DB last_used_at=%d after first use, got %d", v1.LastUsedAt, got)
+	}
+
+	// Within the 300s throttle window, ValidateAPIToken skips the SQLite write.
+	recent := time.Now().Unix() - 60
+	if _, err := store.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, recent, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	v2, err := store.ValidateAPIToken(raw)
+	if err != nil || v2 == nil {
+		t.Fatalf("expected valid token within throttle window, got %+v (err=%v)", v2, err)
+	}
+	if v2.LastUsedAt != recent {
+		t.Fatalf("expected throttled token LastUsedAt=%d, got %d", recent, v2.LastUsedAt)
+	}
+	if got := readLastUsed(); got != recent {
+		t.Fatalf("expected DB last_used_at to remain %d within throttle window, got %d", recent, got)
+	}
+
+	// Once the 300s throttle window elapses, ValidateAPIToken writes last_used_at again.
+	stale := time.Now().Unix() - apiTokenLastUsedThrottleSeconds
+	if _, err := store.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, stale, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	v3, err := store.ValidateAPIToken(raw)
+	if err != nil || v3 == nil {
+		t.Fatalf("expected valid token after throttle window, got %+v (err=%v)", v3, err)
+	}
+	if v3.LastUsedAt <= stale {
+		t.Fatalf("expected updated LastUsedAt > %d after throttle window, got %d", stale, v3.LastUsedAt)
+	}
+	if got := readLastUsed(); got != v3.LastUsedAt {
+		t.Fatalf("expected DB last_used_at=%d after throttle window, got %d", v3.LastUsedAt, got)
+	}
+}

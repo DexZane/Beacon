@@ -546,3 +546,80 @@ func TestProbesAlertRulesEventsAuditsAndBackup(t *testing.T) {
 		t.Fatalf("expected 10 audits in restored backup, got %d err=%v", len(restoredAudits), err)
 	}
 }
+
+func TestBatchPersistAlertEvents(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	// Empty batch is a no-op.
+	if err := st.BatchPersistAlertEvents(nil, nil, 0); err != nil {
+		t.Fatalf("empty BatchPersistAlertEvents: %v", err)
+	}
+
+	now := time.Now().Unix()
+	initial := []protocol.AlertEvent{
+		{
+			ID: "evt-b1", RuleID: "r1", RuleName: "CPU", NodeID: "n1", NodeName: "Node 1",
+			Status: "firing", Value: 92, Message: "high cpu", StartedAt: now - 10,
+		},
+		{
+			ID: "evt-b2", RuleID: "r1", RuleName: "CPU", NodeID: "n2", NodeName: "Node 2",
+			Status: "firing", Value: 95, Message: "high cpu", StartedAt: now - 10,
+		},
+	}
+	if err := st.BatchPersistAlertEvents(initial, nil, now); err != nil {
+		t.Fatalf("BatchPersistAlertEvents create: %v", err)
+	}
+
+	firing, err := st.ListFiringAlertEvents()
+	if err != nil || len(firing) != 2 {
+		t.Fatalf("expected 2 firing events, got len=%d err=%v", len(firing), err)
+	}
+
+	// Atomically create evt-b3 and resolve evt-b1 in one transaction.
+	next := []protocol.AlertEvent{
+		{
+			ID: "evt-b3", RuleID: "r2", RuleName: "RAM", NodeID: "n3", NodeName: "Node 3",
+			Status: "firing", Value: 88, Message: "high ram", StartedAt: now,
+		},
+	}
+	if err := st.BatchPersistAlertEvents(next, []string{"evt-b1"}, now); err != nil {
+		t.Fatalf("BatchPersistAlertEvents mixed: %v", err)
+	}
+
+	firing, err = st.ListFiringAlertEvents()
+	if err != nil || len(firing) != 2 {
+		t.Fatalf("expected 2 firing events (evt-b2, evt-b3), got %+v err=%v", firing, err)
+	}
+	ids := map[string]bool{}
+	for _, ev := range firing {
+		ids[ev.ID] = true
+	}
+	if !ids["evt-b2"] || !ids["evt-b3"] || ids["evt-b1"] {
+		t.Fatalf("unexpected firing set after mixed batch: %+v", ids)
+	}
+
+	// Duplicate ID causes the entire transaction to roll back (evt-b2 must remain firing, evt-b4 must not exist).
+	badBatch := []protocol.AlertEvent{
+		{
+			ID: "evt-b4", RuleID: "r2", RuleName: "RAM", NodeID: "n4", NodeName: "Node 4",
+			Status: "firing", Value: 91, Message: "high ram", StartedAt: now,
+		},
+		{
+			ID: "evt-b2", RuleID: "r1", RuleName: "CPU", NodeID: "n2", NodeName: "Node 2",
+			Status: "firing", Value: 99, Message: "dup", StartedAt: now,
+		},
+	}
+	if err := st.BatchPersistAlertEvents(badBatch, []string{"evt-b2"}, now); err == nil {
+		t.Fatalf("expected duplicate primary key error in BatchPersistAlertEvents")
+	}
+
+	firing, err = st.ListFiringAlertEvents()
+	if err != nil || len(firing) != 2 {
+		t.Fatalf("rollback failed: expected 2 firing events intact, got %+v err=%v", firing, err)
+	}
+}

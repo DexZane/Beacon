@@ -78,8 +78,16 @@ func parseHHMM(s string) (int, bool) {
 	return h*60 + m, true
 }
 
+type alertStore interface {
+	ListFiringAlertEvents() ([]protocol.AlertEvent, error)
+	ListAlertRules() ([]protocol.AlertRule, error)
+	GetSettings() (protocol.SiteSettings, error)
+	ListChannelsWithConfig() ([]core.ChannelRecord, error)
+	BatchPersistAlertEvents(created []protocol.AlertEvent, resolvedIDs []string, resolvedAt int64) error
+}
+
 type Engine struct {
-	core            *core.Store
+	core            alertStore
 	notifier        *Notifier
 	onEvent         func(protocol.AlertEvent)
 	mu              sync.Mutex
@@ -87,6 +95,8 @@ type Engine struct {
 	rulesCache      []protocol.AlertRule
 	rulesLoaded     bool
 	needsProbeStats bool
+	inFlightPersist int
+	manualResolved  map[string]struct{}
 }
 
 func NewEngine(c *core.Store, onEvent func(protocol.AlertEvent)) *Engine {
@@ -175,6 +185,12 @@ func (e *Engine) loadRules() ([]protocol.AlertRule, error) {
 func (e *Engine) AcknowledgeManualResolve(eventID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.inFlightPersist > 0 {
+		if e.manualResolved == nil {
+			e.manualResolved = make(map[string]struct{})
+		}
+		e.manualResolved[eventID] = struct{}{}
+	}
 	for _, st := range e.states {
 		if st.firingEvent != nil && st.firingEvent.ID == eventID {
 			st.firingEvent = nil
@@ -209,6 +225,19 @@ func opSymbol(op string) string {
 	}
 }
 
+func buildCertMinByNode(certStats map[ts.NodeTaskKey]int) map[string]int {
+	if len(certStats) == 0 {
+		return nil
+	}
+	minByNode := make(map[string]int)
+	for k, days := range certStats {
+		if cur, ok := minByNode[k.NodeID]; !ok || days < cur {
+			minByNode[k.NodeID] = days
+		}
+	}
+	return minByNode
+}
+
 func extractMetric(
 	n protocol.NodeItem,
 	rule protocol.AlertRule,
@@ -216,6 +245,7 @@ func extractMetric(
 	probeStats map[string]ts.NodeProbeWindowStat,
 	taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat,
 	certStats map[ts.NodeTaskKey]int,
+	certMinByNode map[string]int,
 ) (float64, bool) {
 	switch rule.Metric {
 	case "offline":
@@ -288,7 +318,7 @@ func extractMetric(
 		}
 		return float64(n.ExpiredAt-now) / 86400.0, true
 	case "cert_days":
-		if len(certStats) == 0 {
+		if len(certStats) == 0 && len(certMinByNode) == 0 {
 			return 0, false
 		}
 		if rule.ProbeTaskID != "" {
@@ -297,6 +327,13 @@ func extractMetric(
 				return 0, false
 			}
 			return float64(days), true
+		}
+		if certMinByNode != nil {
+			minDays, ok := certMinByNode[n.ID]
+			if !ok {
+				return 0, false
+			}
+			return float64(minDays), true
 		}
 		found := false
 		minDays := 0
@@ -353,9 +390,8 @@ func lookupProbeStat(
 	return st, ok
 }
 
-func (e *Engine) dispatchNotifications(rule protocol.AlertRule, ev protocol.AlertEvent) {
-	channels, err := e.core.ListChannelsWithConfig()
-	if err != nil || len(channels) == 0 {
+func (e *Engine) dispatchNotifications(channels []core.ChannelRecord, rule protocol.AlertRule, ev protocol.AlertEvent) {
+	if len(channels) == 0 {
 		return
 	}
 	wantSet := make(map[string]struct{}, len(rule.ChannelIDs))
@@ -415,6 +451,7 @@ func (e *Engine) EvaluateWithCerts(
 	settings, _ := e.core.GetSettings()
 	quietNow := IsInQuietHours(settings.AlertQuietHours, nowTime)
 	repeatInterval := int64(settings.AlertRepeatIntervalSec)
+	certMinByNode := buildCertMinByNode(certStats)
 
 	type dispatchJob struct {
 		rule       protocol.AlertRule
@@ -422,8 +459,26 @@ func (e *Engine) EvaluateWithCerts(
 		group      string
 		notifyOnly bool
 	}
-	var jobs []dispatchJob
+	type pendingCreate struct {
+		k     key
+		rule  protocol.AlertRule
+		ev    protocol.AlertEvent
+		group string
+	}
+	type pendingResolve struct {
+		k              key
+		rule           protocol.AlertRule
+		ev             protocol.AlertEvent
+		group          string
+		notifyExternal bool
+	}
 
+	var pendingCreates []pendingCreate
+	var pendingResolves []pendingResolve
+	var reminderJobs []dispatchJob
+	var deferredOnEvents []protocol.AlertEvent
+
+	// Phase 1: Pure in-memory evaluation under e.mu (no SQLite I/O, no callbacks).
 	e.mu.Lock()
 	for _, rule := range rules {
 		if !rule.Enabled {
@@ -433,7 +488,7 @@ func (e *Engine) EvaluateWithCerts(
 			if !matcher.Matches(node.Group, node.Tags, rule.Selector) {
 				continue
 			}
-			val, ok := extractMetric(node, rule, now, probeStats, taskStats, certStats)
+			val, ok := extractMetric(node, rule, now, probeStats, taskStats, certStats, certMinByNode)
 			if !ok {
 				continue
 			}
@@ -466,17 +521,18 @@ func (e *Engine) EvaluateWithCerts(
 						Message:   fmt.Sprintf("%s 当前值 %.1f %s 阈值 %.1f（持续 %ds）", rule.Metric, val, opSymbol(rule.Operator), rule.Threshold, rule.DurationSec),
 						StartedAt: now,
 					}
-					if err := e.core.CreateAlertEvent(ev); err == nil {
-						st.firingEvent = &ev
-						st.lastNotifiedAt = now
-						jobs = append(jobs, dispatchJob{rule: rule, ev: ev, group: node.Group})
-					}
+					pendingCreates = append(pendingCreates, pendingCreate{
+						k:     k,
+						rule:  rule,
+						ev:    ev,
+						group: node.Group,
+					})
 				} else if st.firingEvent != nil && repeatInterval >= 60 && now-st.lastNotifiedAt >= repeatInterval {
 					st.lastNotifiedAt = now
 					rem := *st.firingEvent
 					rem.Value = val
 					rem.Message = fmt.Sprintf("[持续告警提醒] %s 当前值 %.1f %s 阈值 %.1f", rule.Metric, val, opSymbol(rule.Operator), rule.Threshold)
-					jobs = append(jobs, dispatchJob{rule: rule, ev: rem, group: node.Group, notifyOnly: true})
+					reminderJobs = append(reminderJobs, dispatchJob{rule: rule, ev: rem, group: node.Group, notifyOnly: true})
 				}
 			} else {
 				st.pendingSince = 0
@@ -484,39 +540,97 @@ func (e *Engine) EvaluateWithCerts(
 					ev := *st.firingEvent
 					ev.Status = "resolved"
 					ev.ResolvedAt = now
-					_ = e.core.ResolveAlertEvent(ev.ID)
-					st.firingEvent = nil
-					if rule.NotifyRecovery && !isMuted {
-						jobs = append(jobs, dispatchJob{rule: rule, ev: ev, group: node.Group})
-					} else if e.onEvent != nil {
-						// 即便不发外部恢复通知，也通知前端面板刷新状态为 resolved
-						e.onEvent(ev)
-					}
+					pendingResolves = append(pendingResolves, pendingResolve{
+						k:              k,
+						rule:           rule,
+						ev:             ev,
+						group:          node.Group,
+						notifyExternal: rule.NotifyRecovery && !isMuted,
+					})
 				}
 			}
 		}
 	}
-	if len(e.states) > len(rules)*len(nodes)+32 {
-		activeRules := make(map[string]struct{}, len(rules))
-		for _, r := range rules {
-			activeRules[r.ID] = struct{}{}
-		}
-		activeNodes := make(map[string]struct{}, len(nodes))
-		for _, n := range nodes {
-			activeNodes[n.ID] = struct{}{}
-		}
-		for k, st := range e.states {
-			if st.firingEvent == nil && st.pendingSince == 0 {
-				_, rOK := activeRules[k.ruleID]
-				_, nOK := activeNodes[k.nodeID]
-				if !rOK || !nOK {
-					delete(e.states, k)
-				}
-			}
-		}
+
+	needsPersist := len(pendingCreates) > 0 || len(pendingResolves) > 0
+	if needsPersist {
+		e.inFlightPersist++
+	} else {
+		e.pruneStaleStatesLocked(rules, nodes)
 	}
 	e.mu.Unlock()
 
+	var jobs []dispatchJob
+
+	// Phase 2: Batched SQLite persistence outside e.mu, followed by consistent state commit.
+	if needsPersist {
+		createdEvents := make([]protocol.AlertEvent, len(pendingCreates))
+		for i, pc := range pendingCreates {
+			createdEvents[i] = pc.ev
+		}
+		resolvedIDs := make([]string, len(pendingResolves))
+		for i, pr := range pendingResolves {
+			resolvedIDs[i] = pr.ev.ID
+		}
+
+		persistErr := e.core.BatchPersistAlertEvents(createdEvents, resolvedIDs, now)
+		if persistErr != nil {
+			log.Printf("alert batch persist failed (creates=%d resolves=%d): %v", len(createdEvents), len(resolvedIDs), persistErr)
+		}
+
+		e.mu.Lock()
+		e.inFlightPersist--
+		if persistErr == nil {
+			for _, pc := range pendingCreates {
+				if _, manuallyResolved := e.manualResolved[pc.ev.ID]; manuallyResolved {
+					if st, ok := e.states[pc.k]; ok {
+						st.firingEvent = nil
+						st.pendingSince = 0
+					}
+					continue
+				}
+				st, ok := e.states[pc.k]
+				if !ok {
+					st = &state{}
+					e.states[pc.k] = st
+				}
+				evCopy := pc.ev
+				st.firingEvent = &evCopy
+				st.lastNotifiedAt = now
+				jobs = append(jobs, dispatchJob{rule: pc.rule, ev: pc.ev, group: pc.group})
+			}
+			for _, pr := range pendingResolves {
+				if st, ok := e.states[pr.k]; ok && st.firingEvent != nil && st.firingEvent.ID == pr.ev.ID {
+					st.firingEvent = nil
+				}
+				if _, manuallyResolved := e.manualResolved[pr.ev.ID]; manuallyResolved {
+					continue
+				}
+				if pr.notifyExternal {
+					jobs = append(jobs, dispatchJob{rule: pr.rule, ev: pr.ev, group: pr.group})
+				} else if e.onEvent != nil {
+					// 即便不发外部恢复通知，也通知前端面板刷新状态为 resolved
+					deferredOnEvents = append(deferredOnEvents, pr.ev)
+				}
+			}
+		}
+		if e.inFlightPersist == 0 {
+			e.manualResolved = nil
+		}
+		e.pruneStaleStatesLocked(rules, nodes)
+		e.mu.Unlock()
+	}
+
+	// Emit deferred onEvent callbacks outside e.mu (muted or non-recovery resolves).
+	if e.onEvent != nil {
+		for _, ev := range deferredOnEvents {
+			e.onEvent(ev)
+		}
+	}
+
+	if len(reminderJobs) > 0 {
+		jobs = append(jobs, reminderJobs...)
+	}
 	if len(jobs) == 0 {
 		return
 	}
@@ -525,6 +639,10 @@ func (e *Engine) EvaluateWithCerts(
 	type stormKey struct {
 		ruleID string
 		group  string
+	}
+	type stormSummary struct {
+		rule protocol.AlertRule
+		ev   protocol.AlertEvent
 	}
 	stormGroups := make(map[stormKey][]dispatchJob)
 	for _, job := range jobs {
@@ -535,6 +653,7 @@ func (e *Engine) EvaluateWithCerts(
 	}
 
 	suppressed := make(map[string]bool)
+	var summaries []stormSummary
 	for sk, groupJobs := range stormGroups {
 		if len(groupJobs) < 3 {
 			continue
@@ -556,8 +675,34 @@ func (e *Engine) EvaluateWithCerts(
 				Message:   fmt.Sprintf("分组「%s」共 %d 台节点同时触发「%s」（已合并告警风暴）：%s", sk.group, len(groupJobs), groupJobs[0].rule.Name, strings.Join(names, "、")),
 				StartedAt: now,
 			}
-			e.dispatchNotifications(groupJobs[0].rule, summaryEv)
+			summaries = append(summaries, stormSummary{rule: groupJobs[0].rule, ev: summaryEv})
 		}
+	}
+
+	// Load and decrypt notification channels at most once per evaluation cycle when delivery is needed.
+	needExternalNotify := false
+	if !quietNow {
+		if len(summaries) > 0 {
+			needExternalNotify = true
+		} else {
+			for _, job := range jobs {
+				if !suppressed[job.ev.ID] {
+					needExternalNotify = true
+					break
+				}
+			}
+		}
+	}
+
+	var channels []core.ChannelRecord
+	if needExternalNotify {
+		if chs, err := e.core.ListChannelsWithConfig(); err == nil {
+			channels = chs
+		}
+	}
+
+	for _, s := range summaries {
+		e.dispatchNotifications(channels, s.rule, s.ev)
 	}
 
 	for _, job := range jobs {
@@ -565,7 +710,30 @@ func (e *Engine) EvaluateWithCerts(
 			e.onEvent(job.ev)
 		}
 		if !suppressed[job.ev.ID] && !quietNow {
-			e.dispatchNotifications(job.rule, job.ev)
+			e.dispatchNotifications(channels, job.rule, job.ev)
+		}
+	}
+}
+
+func (e *Engine) pruneStaleStatesLocked(rules []protocol.AlertRule, nodes []protocol.NodeItem) {
+	if len(e.states) <= len(rules)*len(nodes)+32 {
+		return
+	}
+	activeRules := make(map[string]struct{}, len(rules))
+	for _, r := range rules {
+		activeRules[r.ID] = struct{}{}
+	}
+	activeNodes := make(map[string]struct{}, len(nodes))
+	for _, n := range nodes {
+		activeNodes[n.ID] = struct{}{}
+	}
+	for k, st := range e.states {
+		if st.firingEvent == nil && st.pendingSince == 0 {
+			_, rOK := activeRules[k.ruleID]
+			_, nOK := activeNodes[k.nodeID]
+			if !rOK || !nOK {
+				delete(e.states, k)
+			}
 		}
 	}
 }

@@ -293,7 +293,7 @@ function SidebarContent({
                   <button
                     key={compact ? undefined : item.id}
                     type="button"
-                    aria-label={itemLabel}
+                    aria-label={compact ? itemLabel : undefined}
                     aria-current={active ? "page" : undefined}
                     onClick={() => onDomainChange(item.id)}
                     className={`group relative flex items-center whitespace-nowrap text-sm transition-colors duration-150 ${

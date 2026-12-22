@@ -25,7 +25,13 @@ import { AnimatedListItem } from "@/components/ui/animated-list";
 import { Badge } from "@/components/ui/badge";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  InteractiveCard,
+} from "@/components/ui/card";
 import { SlidingNumber } from "@/components/ui/sliding-number";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -51,6 +57,7 @@ import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { RegionFlag } from "../components/RegionFlag";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isInteractiveTarget } from "@/lib/utils";
 
 const WorldMapCard = lazy(() =>
   import("../components/WorldMapCard").then((m) => ({ default: m.WorldMapCard })),
@@ -456,9 +463,9 @@ export function OverviewView({
         </Card>
 
         {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
-        <Card
+        <InteractiveCard
           onClick={() => setBillingDialogOpen(true)}
-          className="m3-outlined-card cursor-pointer py-0 transition-colors hover:border-primary/50"
+          className="m3-outlined-card py-0 hover:border-primary/50"
         >
           <CardContent className="p-3 sm:p-4">
             <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
@@ -500,7 +507,7 @@ export function OverviewView({
               </span>
             </div>
           </CardContent>
-        </Card>
+        </InteractiveCard>
       </div>
 
       {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}
@@ -659,7 +666,10 @@ export function OverviewView({
                     return (
                       <div
                         key={n.id}
-                        onClick={() => onSelectNode(n.id)}
+                        onClick={(e) => {
+                          if (isInteractiveTarget(e.target, e.currentTarget)) return;
+                          onSelectNode(n.id);
+                        }}
                         onMouseEnter={() => setHoveredNodeId(n.id)}
                         onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
                         className={`block w-full cursor-pointer space-y-2 p-3.5 text-left transition-colors ${
@@ -667,12 +677,21 @@ export function OverviewView({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectNode(n.id);
+                            }}
+                            onFocus={() => setHoveredNodeId(n.id)}
+                            onBlur={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
+                            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          >
                             <RegionFlag region={n.region} size="sm" />
                             <span className="truncate text-sm font-medium text-foreground">
                               {n.name}
                             </span>
-                          </div>
+                          </button>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <button
                               type="button"
@@ -682,7 +701,7 @@ export function OverviewView({
                                 e.stopPropagation();
                                 handleLocateOnMap(n.id);
                               }}
-                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-primary/10 hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                             >
                               <MapPin className="size-3.5" />
                             </button>
@@ -1106,17 +1125,28 @@ export function OverviewView({
                         return (
                           <TableRow
                             key={n.id}
-                            onClick={() => {
+                            onClick={(e) => {
+                              if (isInteractiveTarget(e.target, e.currentTarget)) return;
                               setBillingDialogOpen(false);
                               onSelectNode(n.id);
                             }}
                             className="cursor-pointer hover:bg-surface/60"
                           >
                             <TableCell className="py-2 pl-3 font-medium">
-                              {n.name}
-                              {n.region ? (
-                                <span className="ml-1.5 text-muted-foreground">({n.region})</span>
-                              ) : null}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setBillingDialogOpen(false);
+                                  onSelectNode(n.id);
+                                }}
+                                className="inline-flex max-w-full cursor-pointer items-center rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                              >
+                                <span className="truncate">{n.name}</span>
+                                {n.region ? (
+                                  <span className="ml-1.5 shrink-0 text-muted-foreground">({n.region})</span>
+                                ) : null}
+                              </button>
                             </TableCell>
                             <TableCell className="whitespace-nowrap py-2 font-mono-num">
                               {priceText || "--"}

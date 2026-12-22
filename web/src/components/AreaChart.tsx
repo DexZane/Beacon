@@ -422,17 +422,69 @@ function AreaChartInner({
       ) : (
         <div
           ref={plotWrapRef}
-          className="relative w-full touch-pan-y"
+          role={onPinIndex ? "button" : undefined}
+          tabIndex={onPinIndex ? 0 : undefined}
+          aria-label={
+            onPinIndex
+              ? "趋势图表，按左右方向键选择时间点，按回车或空格固定读数"
+              : undefined
+          }
+          className={`relative w-full touch-pan-y ${
+            onPinIndex
+              ? "cursor-pointer rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+              : ""
+          }`}
           style={{ minHeight: height }}
           onPointerDown={(e) => {
             if (e.pointerType === "touch") setIsTouchMode(true);
             else if (e.pointerType === "mouse") setIsTouchMode(false);
           }}
-          onClick={() => {
-            if (lastCursorIdxRef.current !== null) {
-              onPinIndexRef.current?.(lastCursorIdxRef.current);
-            }
-          }}
+          onClick={
+            onPinIndex
+              ? () => {
+                  if (lastCursorIdxRef.current !== null) {
+                    onPinIndexRef.current?.(lastCursorIdxRef.current);
+                  }
+                }
+              : undefined
+          }
+          onKeyDown={
+            onPinIndex
+              ? (e) => {
+                  const len = aligned.xs.length;
+                  if (len === 0) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    const idx = lastCursorIdxRef.current ?? len - 1;
+                    lastCursorIdxRef.current = idx;
+                    onPinIndexRef.current?.(idx);
+                    return;
+                  }
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const current = lastCursorIdxRef.current ?? len - 1;
+                    const next =
+                      e.key === "ArrowLeft"
+                        ? Math.max(0, current - 1)
+                        : Math.min(len - 1, current + 1);
+                    lastCursorIdxRef.current = next;
+                    onActiveIndexChangeRef.current?.(next);
+                    const plot = plotRef.current;
+                    if (plot) {
+                      const left = plot.valToPos(aligned.xs[next], "x");
+                      const yVal = aligned.ys[0]?.[next];
+                      const top =
+                        typeof yVal === "number"
+                          ? plot.valToPos(yVal, "y")
+                          : Math.round(height / 2);
+                      if (Number.isFinite(left)) {
+                        plot.setCursor({ left, top: Number.isFinite(top) ? top : 0 });
+                      }
+                    }
+                  }
+                }
+              : undefined
+          }
           onDoubleClick={() => {
             if (plotRef.current && aligned.xs.length > 0) {
               plotRef.current.setScale("x", {

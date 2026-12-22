@@ -2,6 +2,7 @@ import { memo } from "react";
 import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { isInteractiveTarget } from "@/lib/utils";
 import type { NodeItem } from "../types/contract";
 import { formatBytes, trafficTypeLabel } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
@@ -47,7 +48,10 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
 
   return (
     <TableRow
-      onClick={() => onSelect(n.id)}
+      onClick={(e) => {
+        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+        onSelect(n.id);
+      }}
       onMouseEnter={() => onHover(n.id)}
       onMouseLeave={() => onHover(null)}
       className={`group cursor-pointer transition-colors ${
@@ -56,15 +60,24 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
     >
       <TableCell className="max-w-[210px] py-2.5 pl-4">
         <div className="flex items-center gap-1.5">
-          <span
-            className={`size-2 shrink-0 rounded-full ${sp.dot}`}
-            title={sp.label}
-            aria-label={sp.label}
-          />
-          <RegionFlag region={n.region} size="sm" />
-          <span className="truncate font-medium text-foreground">
-            {n.name}
-          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(n.id);
+            }}
+            onFocus={() => onHover(n.id)}
+            onBlur={() => onHover(null)}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <span
+              className={`size-2 shrink-0 rounded-full ${sp.dot}`}
+              title={sp.label}
+              aria-hidden="true"
+            />
+            <RegionFlag region={n.region} size="sm" />
+            <span className="truncate">{n.name}</span>
+          </button>
           <span className="hidden shrink-0 2xl:inline-flex">
             <AgentVersionBadge
               agentVersion={n.agent_version}
@@ -80,7 +93,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               e.stopPropagation();
               onLocate(n.id);
             }}
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none transition-all hover:bg-primary/10 hover:text-primary group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <MapPin className="size-3" />
           </button>

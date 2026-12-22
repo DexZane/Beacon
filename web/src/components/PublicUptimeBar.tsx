@@ -104,7 +104,7 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
                       setSelectedDay((cur) => (cur?.date === d.date ? null : d));
                     }}
                     onFocus={() => setSelectedDay(d)}
-                    className={`h-full flex-1 rounded-[1.5px] transition-all hover:opacity-80 focus:outline-none ${color} ${
+                    className={`h-full flex-1 rounded-[1.5px] outline-none transition-all hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring ${color} ${
                       isSelected ? "scale-y-115 ring-1 ring-foreground/50" : ""
                     }`}
                   />

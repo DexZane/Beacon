@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "uplot/dist/uPlot.min.css";
 
 @custom-variant dark (&:is(.dark *));
@@ -1068,6 +1069,31 @@ html.dark .spatial-light-glass {
   animation: beacon-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* One-shot row highlight when a node flips online/offline */
+@keyframes beacon-status-flash-offline {
+  from { background-color: color-mix(in srgb, var(--color-error) 16%, transparent); }
+  to { background-color: transparent; }
+}
+@keyframes beacon-status-flash-online {
+  from { background-color: color-mix(in srgb, var(--color-success) 16%, transparent); }
+  to { background-color: transparent; }
+}
+.animate-status-flash-offline {
+  animation: beacon-status-flash-offline 900ms ease-out both;
+}
+.animate-status-flash-online {
+  animation: beacon-status-flash-online 900ms ease-out both;
+}
+
+/* Subtle fade when a live numeric value ticks (rates etc.) */
+@keyframes beacon-value-tick {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.animate-value-tick {
+  animation: beacon-value-tick 240ms ease-out both;
+}
+
 @keyframes beacon-pulse-ring {
   0% {
     transform: scale(0.9);
@@ -1571,5 +1597,8 @@ html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant=
   *::before,
   *::after {
     scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -2,6 +2,7 @@ import * as React from "react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import HoldButton from "@/components/ui/react-bits/HoldButton";
 
 function AlertDialog({
   ...props
@@ -157,16 +158,24 @@ function ConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() => void onConfirm()}
-            className={
-              destructive
-                ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                : undefined
-            }
-          >
-            {confirmLabel}
-          </AlertDialogAction>
+          {destructive ? (
+            <HoldButton
+              size="sm"
+              radius={999}
+              holdTime={1200}
+              doneLabel="已确认"
+              onHold={() => {
+                onOpenChange(false);
+                void onConfirm();
+              }}
+            >
+              {`按住${confirmLabel}`}
+            </HoldButton>
+          ) : (
+            <AlertDialogAction onClick={() => void onConfirm()}>
+              {confirmLabel}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

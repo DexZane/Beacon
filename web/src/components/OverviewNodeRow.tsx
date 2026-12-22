@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -40,6 +40,22 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
   onLocate,
 }: OverviewNodeRowProps) {
   const sp = statusMeta(n.status);
+  const prevStatusRef = useRef(n.status);
+  const [flashClass, setFlashClass] = useState("");
+  useEffect(() => {
+    if (prevStatusRef.current === n.status) return;
+    const wasOnline = prevStatusRef.current !== "offline";
+    prevStatusRef.current = n.status;
+    setFlashClass(
+      n.status === "offline"
+        ? "animate-status-flash-offline"
+        : wasOnline
+          ? ""
+          : "animate-status-flash-online",
+    );
+    const t = setTimeout(() => setFlashClass(""), 950);
+    return () => clearTimeout(t);
+  }, [n.status]);
   const ramPct =
     n.mem_total > 0
       ? Math.min(100, (n.live.ram_used / n.mem_total) * 100)
@@ -55,7 +71,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
       }}
       onMouseEnter={() => onHover(n.id)}
       onMouseLeave={() => onHover(null)}
-      className={`group cursor-pointer transition-colors ${
+      className={`group cursor-pointer transition-colors ${flashClass} ${
         isMapHighlighted ? "bg-primary/8" : "hover:bg-surface/70"
       }`}
     >
@@ -72,7 +88,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
             className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <span
-              className={`size-2 shrink-0 rounded-full ${sp.dot}`}
+              className={`size-2 shrink-0 rounded-full transition-colors duration-300 ${sp.dot}`}
               aria-hidden="true"
             />
             <RegionFlag region={n.region} size="sm" />

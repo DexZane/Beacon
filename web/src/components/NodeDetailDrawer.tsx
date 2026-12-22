@@ -51,6 +51,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import BellToggle from "@/components/ui/react-bits/BellToggle";
+import ContextMeter from "@/components/ui/react-bits/ContextMeter";
 import type {
   AlertEvent,
   AlertRule,
@@ -502,6 +504,16 @@ export function NodeDetailDrawer({
         </Button>
       )}
       {!readOnly && (
+        <BellToggle
+          size="sm"
+          pressed={isMuted}
+          onChange={() => onToggleMute(currentNode.id)}
+          offLabel="静默"
+          onLabel="已静默"
+          label={isMuted ? "取消维护静默" : "维护静默 2 小时"}
+        />
+      )}
+      {!readOnly && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -890,6 +902,60 @@ export function NodeDetailDrawer({
                       </CardContent>
                     </Card>
                   </div>
+
+                  <Card className="py-4 shadow-none">
+                    <CardContent className="space-y-3 px-4">
+                      <h3 className="text-sm font-bold">资源构成</h3>
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <ContextMeter
+                          title="内存"
+                          limit={Math.max(1, node.mem_total)}
+                          items={[
+                            { label: "已用", tokens: node.live.ram_used, color: "var(--metric-ram)" },
+                            {
+                              label: "空闲",
+                              tokens: Math.max(0, node.mem_total - node.live.ram_used),
+                              color: "color-mix(in srgb, var(--metric-ram) 25%, transparent)",
+                            },
+                          ]}
+                          formatValue={(v) => formatBytes(v)}
+                          style={{ width: "100%" }}
+                          radius={14}
+                        />
+                        <ContextMeter
+                          title="磁盘"
+                          limit={Math.max(1, node.disk_total)}
+                          items={[
+                            { label: "已用", tokens: node.live.disk_used, color: "var(--metric-disk)" },
+                            {
+                              label: "空闲",
+                              tokens: Math.max(0, node.disk_total - node.live.disk_used),
+                              color: "color-mix(in srgb, var(--metric-disk) 25%, transparent)",
+                            },
+                          ]}
+                          formatValue={(v) => formatBytes(v)}
+                          style={{ width: "100%" }}
+                          radius={14}
+                        />
+                        <ContextMeter
+                          title="本月流量"
+                          limit={Math.max(
+                            1,
+                            node.traffic_limit > 0
+                              ? node.traffic_limit
+                              : (node.period_in ?? 0) + (node.period_out ?? 0),
+                          )}
+                          items={[
+                            { label: "下行", tokens: node.period_in ?? 0, color: "var(--metric-net-in)" },
+                            { label: "上行", tokens: node.period_out ?? 0, color: "var(--metric-net-out)" },
+                          ]}
+                          formatValue={(v) => formatBytes(v)}
+                          style={{ width: "100%" }}
+                          radius={14}
+                        />
+                      </div>
+                    </CardContent>
+                  </Card>
 
                   <Card className="py-4 shadow-none">
                     <CardContent className="space-y-3 px-4">

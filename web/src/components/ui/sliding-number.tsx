@@ -6,13 +6,14 @@ import {
   useSpring,
   useTransform,
   motionValue,
+  useReducedMotion,
 } from 'motion/react';
 import useMeasure from 'react-use-measure';
 
 const TRANSITION = {
   type: 'spring' as const,
   stiffness: 280,
-  damping: 18,
+  damping: 24,
   mass: 0.3,
 };
 
@@ -20,10 +21,15 @@ function Digit({ value, place }: { value: number; place: number }) {
   const valueRoundedToPlace = Math.floor(value / place) % 10;
   const initial = motionValue(valueRoundedToPlace);
   const animatedValue = useSpring(initial, TRANSITION);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
-    animatedValue.set(valueRoundedToPlace);
-  }, [animatedValue, valueRoundedToPlace]);
+    if (reduceMotion) {
+      animatedValue.jump(valueRoundedToPlace);
+    } else {
+      animatedValue.set(valueRoundedToPlace);
+    }
+  }, [animatedValue, valueRoundedToPlace, reduceMotion]);
 
   return (
     <div className='relative inline-block w-[1ch] overflow-x-visible overflow-y-clip leading-none tabular-nums'>
@@ -78,15 +84,20 @@ type SlidingNumberProps = {
   value: number;
   padStart?: boolean;
   decimalSeparator?: string;
+  /** Fix the number of decimal digits shown (e.g. 1 → "5.0"). */
+  decimalPlaces?: number;
 };
 
 export function SlidingNumber({
   value,
   padStart = false,
   decimalSeparator = '.',
+  decimalPlaces,
 }: SlidingNumberProps) {
   const absValue = Math.abs(value);
-  const [integerPart, decimalPart] = absValue.toString().split('.');
+  const formatted =
+    decimalPlaces != null ? absValue.toFixed(decimalPlaces) : absValue.toString();
+  const [integerPart, decimalPart] = formatted.split('.');
   const integerValue = parseInt(integerPart, 10);
   const paddedInteger =
     padStart && integerValue < 10 ? `0${integerPart}` : integerPart;

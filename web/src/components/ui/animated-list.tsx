@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils"
 
 export function AnimatedListItem({ children }: { children: React.ReactNode }) {
   const animations: MotionProps = {
-    initial: { scale: 0, opacity: 0 },
-    animate: { scale: 1, opacity: 1, originY: 0 },
-    exit: { scale: 0, opacity: 0 },
+    initial: { y: 12, opacity: 0 },
+    animate: { y: 0, opacity: 1 },
+    exit: { y: -8, opacity: 0 },
     transition: { type: "spring", stiffness: 350, damping: 40 },
   }
 

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Box, Cpu, ServerCog } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import StatusMark from "@/components/ui/react-bits/StatusMark";
 import { Card, CardContent } from "@/components/ui/card";
 import type { ExtMetric } from "../types/contract";
 
@@ -107,7 +108,7 @@ export function NodeServicesCard({ ext }: NodeServicesCardProps) {
                         : "bg-surface text-muted-foreground"
                     }`}
                   >
-                    <span className="size-1.5 rounded-full bg-current" />
+                    <StatusMark status={c.running ? "done" : "cancelled"} size={13} strokeWidth={2.4} />
                     {c.name}
                   </Badge>
                 ))}
@@ -127,10 +128,11 @@ export function NodeServicesCard({ ext }: NodeServicesCardProps) {
                 >
                   <span className="truncate font-mono-num">{s.name}</span>
                   <span
-                    className={`shrink-0 font-medium ${
+                    className={`inline-flex shrink-0 items-center gap-1 font-medium ${
                       s.active ? "text-success" : "text-error"
                     }`}
                   >
+                    <StatusMark status={s.active ? "done" : "failed"} size={13} strokeWidth={2.4} />
                     {s.active ? "运行中" : "已停止"}
                   </span>
                 </div>

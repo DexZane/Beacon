@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { CheckCircle2, Play, Terminal, WifiOff, XCircle } from "lucide-react";
+import { Play, Terminal } from "lucide-react";
+import StatusMark from "@/components/ui/react-bits/StatusMark";
+import LatticeLoader from "@/components/ui/react-bits/LatticeLoader";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,8 +117,14 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
               disabled={running || nodes.length === 0}
               onClick={() => void handleRun()}
             >
-              <Play className="size-3.5" />
-              <span>{running ? "并发执行中..." : "立即批量执行"}</span>
+              {running ? (
+                <LatticeLoader label="并发执行中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} />
+              ) : (
+                <>
+                  <Play className="size-3.5" />
+                  <span>立即批量执行</span>
+                </>
+              )}
             </Button>
           </div>
 
@@ -145,13 +153,17 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-medium text-foreground">
-                        {item.status === "ok" ? (
-                          <CheckCircle2 className="size-3.5 text-success" />
-                        ) : item.status === "offline" ? (
-                          <WifiOff className="size-3.5 text-muted-foreground" />
-                        ) : (
-                          <XCircle className="size-3.5 text-error" />
-                        )}
+                        <StatusMark
+                          status={
+                            item.status === "ok"
+                              ? "done"
+                              : item.status === "offline"
+                                ? "cancelled"
+                                : "failed"
+                          }
+                          size={15}
+                          strokeWidth={2.2}
+                        />
                         <span>{item.node_name}</span>
                       </div>
                       <span className="font-mono-num text-[11px] text-muted-foreground">

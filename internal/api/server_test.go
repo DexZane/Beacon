@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"beacon/internal/hub"
+	"beacon/internal/netutil"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
@@ -591,5 +594,177 @@ func TestStreamDisconnectOnLogoutAndM5M6APIs(t *testing.T) {
 	_ = streamWS.SetReadDeadline(time.Now().Add(1 * time.Second))
 	if _, _, err := streamWS.ReadMessage(); err == nil {
 		t.Fatalf("expected /ws/stream to be closed on logout")
+	}
+}
+
+func TestEmailChannelValidationAndTestErrorSanitization(t *testing.T) {
+	srv, _, sessToken := newM13TestServer(t)
+
+	doReq := func(method, path string, payload any) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		if payload != nil {
+			_ = json.NewEncoder(&body).Encode(payload)
+		}
+		req := httptest.NewRequest(method, "http://localhost:8080"+path, &body)
+		req.Host = "localhost:8080"
+		req.Header.Set("Origin", "http://localhost:8080")
+		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Create email channel rejects CRLF, control chars, and invalid email addresses
+	invalidCreates := []struct {
+		name string
+		cfg  map[string]any
+	}{
+		{"CRLF in smtp_host", map[string]any{"smtp_host": "smtp.example.com\r\n", "to_addr": "ops@example.com"}},
+		{"CRLF in from_addr", map[string]any{"smtp_host": "smtp.example.com", "from_addr": "a@example.com\r\nBcc: b@example.com", "to_addr": "ops@example.com"}},
+		{"invalid from_addr", map[string]any{"smtp_host": "smtp.example.com", "from_addr": "not-an-email", "to_addr": "ops@example.com"}},
+		{"CRLF in to_addr", map[string]any{"smtp_host": "smtp.example.com", "to_addr": "ops@example.com\nBcc: evil@example.com"}},
+		{"invalid address in multi-recipient to_addr", map[string]any{"smtp_host": "smtp.example.com", "to_addr": "ops@example.com, bad-email"}},
+		{"LF in smtp_user", map[string]any{"smtp_host": "smtp.example.com", "smtp_user": "user\n@example.com", "to_addr": "ops@example.com"}},
+	}
+	for _, tc := range invalidCreates {
+		rec := doReq(http.MethodPost, "/api/v1/alerts/channels", map[string]any{
+			"name":   "Email-" + tc.name,
+			"kind":   "email",
+			"config": tc.cfg,
+		})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("create (%s): expected 400, got %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Create valid multi-recipient email channel succeeds
+	createRec := doReq(http.MethodPost, "/api/v1/alerts/channels", map[string]any{
+		"name": "Ops Mail",
+		"kind": "email",
+		"config": map[string]any{
+			"smtp_host": "127.0.0.1",
+			"smtp_port": 2525,
+			"from_addr": "alerts@example.com",
+			"to_addr":   "ops@example.com, oncall@example.com",
+		},
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for valid email channel, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var created protocol.ApiResponse[protocol.NotificationChannel]
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created channel: %v", err)
+	}
+	chID := created.Data.ID
+
+	// 3. Update email channel (with kind omitted) rejects CRLF / invalid email, allows valid partial update
+	badPut := doReq(http.MethodPut, "/api/v1/alerts/channels/"+chID, map[string]any{
+		"name": "Ops Mail",
+		"config": map[string]any{
+			"to_addr": "ops@example.com\r\nBcc: evil@example.com",
+		},
+	})
+	if badPut.Code != http.StatusBadRequest {
+		t.Fatalf("PUT with CRLF to_addr: expected 400, got %d: %s", badPut.Code, badPut.Body.String())
+	}
+
+	badPutEmail := doReq(http.MethodPut, "/api/v1/alerts/channels/"+chID, map[string]any{
+		"name": "Ops Mail",
+		"config": map[string]any{
+			"from_addr": "invalid-email",
+		},
+	})
+	if badPutEmail.Code != http.StatusBadRequest {
+		t.Fatalf("PUT with invalid from_addr: expected 400, got %d: %s", badPutEmail.Code, badPutEmail.Body.String())
+	}
+
+	okPartialPut := doReq(http.MethodPut, "/api/v1/alerts/channels/"+chID, map[string]any{
+		"name": "Ops Mail Renamed",
+		"config": map[string]any{
+			"smtp_host": "127.0.0.1",
+			"smtp_port": 2525,
+			"from_addr": "alerts@example.com",
+			"to_addr":   "ops@example.com, oncall@example.com",
+		},
+	})
+	if okPartialPut.Code != http.StatusOK {
+		t.Fatalf("valid PUT email channel: expected 200, got %d: %s", okPartialPut.Code, okPartialPut.Body.String())
+	}
+
+	// 4. Test channel against loopback IP when private webhooks are disallowed -> 400 SSRF category, no IP leak
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "")
+	prevAllow := netutil.AllowPrivateWebhooks()
+	netutil.SetAllowPrivateWebhooks(false)
+	t.Cleanup(func() { netutil.SetAllowPrivateWebhooks(prevAllow) })
+
+	ssrfTestRec := doReq(http.MethodPost, "/api/v1/alerts/channels/"+chID+"/test", nil)
+	if ssrfTestRec.Code != http.StatusBadRequest {
+		t.Fatalf("SSRF test channel: expected 400, got %d: %s", ssrfTestRec.Code, ssrfTestRec.Body.String())
+	}
+	ssrfBody := ssrfTestRec.Body.String()
+	if !strings.Contains(ssrfBody, "安全策略拦截") {
+		t.Fatalf("expected SSRF safe category message, got: %s", ssrfBody)
+	}
+	if strings.Contains(ssrfBody, "127.0.0.1") {
+		t.Fatalf("response must not leak internal target IP: %s", ssrfBody)
+	}
+
+	// 5. Test channel against local TCP listener returning secret banner + 550 error -> no banner leak
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen fake smtp: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		_, _ = conn.Write([]byte("220 internal-secret-banner-XYZ123 ESMTP\r\n"))
+		r := bufio.NewReader(conn)
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			upper := strings.ToUpper(strings.TrimSpace(line))
+			if strings.HasPrefix(upper, "EHLO") || strings.HasPrefix(upper, "HELO") {
+				_, _ = conn.Write([]byte("250-internal-secret-banner-XYZ123\r\n250 OK\r\n"))
+			} else {
+				_, _ = conn.Write([]byte("550 5.1.1 SECRET-REMOTE-BANNER-LEAK\r\n"))
+				return
+			}
+		}
+	}()
+	tcpPort := ln.Addr().(*net.TCPAddr).Port
+
+	netutil.SetAllowPrivateWebhooks(true)
+	updPort := doReq(http.MethodPut, "/api/v1/alerts/channels/"+chID, map[string]any{
+		"name": "Ops Mail Banner Test",
+		"config": map[string]any{
+			"smtp_host": "127.0.0.1",
+			"smtp_port": tcpPort,
+			"from_addr": "alerts@example.com",
+			"to_addr":   "ops@example.com",
+		},
+	})
+	if updPort.Code != http.StatusOK {
+		t.Fatalf("update port: expected 200, got %d: %s", updPort.Code, updPort.Body.String())
+	}
+
+	bannerTestRec := doReq(http.MethodPost, "/api/v1/alerts/channels/"+chID+"/test", nil)
+	if bannerTestRec.Code != http.StatusBadRequest {
+		t.Fatalf("banner test channel: expected 400, got %d: %s", bannerTestRec.Code, bannerTestRec.Body.String())
+	}
+	bannerBody := bannerTestRec.Body.String()
+	if strings.Contains(bannerBody, "internal-secret-banner-XYZ123") || strings.Contains(bannerBody, "SECRET-REMOTE-BANNER-LEAK") {
+		t.Fatalf("handleTestChannel leaked raw remote SMTP banner: %s", bannerBody)
+	}
+	if !strings.Contains(bannerBody, "SMTP 服务器拒绝请求") {
+		t.Fatalf("expected safe SMTP rejection category message, got: %s", bannerBody)
 	}
 }

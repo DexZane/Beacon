@@ -1,6 +1,7 @@
 package ts
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -68,6 +69,56 @@ func BenchmarkQueryMetrics(b *testing.B) {
 		pts, err := s.QueryMetrics("bench-node", base, base+3600, 60, 4<<30, 100<<30)
 		if err != nil || len(pts) == 0 {
 			b.Fatalf("query metrics failed: len=%d err=%v", len(pts), err)
+		}
+	}
+}
+
+func BenchmarkQueryRecentProbeStats(b *testing.B) {
+	dir := b.TempDir()
+	s, err := Open(filepath.Join(dir, "ts.db"))
+	if err != nil {
+		b.Fatalf("open ts: %v", err)
+	}
+	defer s.Close()
+
+	const (
+		numNodes   = 50
+		numProbes  = 20
+		numSamples = 18 // 180s window at 10s interval => 50 * 20 * 18 = 18,000 rows
+		interval   = 10
+	)
+	sinceTS := int64(1_700_000_000)
+
+	for n := 0; n < numNodes; n++ {
+		nodeID := fmt.Sprintf("node-%02d", n)
+		for p := 0; p < numProbes; p++ {
+			taskID := fmt.Sprintf("probe-%02d", p)
+			for i := 0; i < numSamples; i++ {
+				lat := float64(10 + (n+p+i)%40)
+				if (n+p+i)%15 == 0 {
+					lat = -1 // simulate packet loss
+				}
+				s.EnqueueProbe(ProbeRow{
+					NodeID:    nodeID,
+					TaskID:    taskID,
+					TS:        sinceTS + int64(i*interval),
+					LatencyMs: lat,
+				})
+			}
+		}
+	}
+	if err := s.Flush(); err != nil {
+		b.Fatalf("flush probe points: %v", err)
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		byNode, byTask, err := s.QueryRecentProbeStats(sinceTS)
+		if err != nil {
+			b.Fatalf("QueryRecentProbeStats: %v", err)
+		}
+		if len(byNode) != numNodes || len(byTask) != numNodes*numProbes {
+			b.Fatalf("unexpected result sizes: nodes=%d tasks=%d", len(byNode), len(byTask))
 		}
 	}
 }

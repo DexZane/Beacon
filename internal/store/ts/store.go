@@ -203,7 +203,8 @@ CREATE TABLE IF NOT EXISTS probe_points (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_metric_points_ts ON metric_points(ts);
-CREATE INDEX IF NOT EXISTS idx_probe_points_ts ON probe_points(ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_ts_latency ON probe_points(ts, latency_ms);
+DROP INDEX IF EXISTS idx_probe_points_ts;
 CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts);
 `
 	s.writeMu.Lock()
@@ -607,17 +608,15 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 	byNode := make(map[string]*acc)
 	byNodeTask := make(map[NodeTaskKey]*acc)
 
-	record := func(nid, tid string, lat float64) {
+	addCounts := func(nid, tid string, total, ok int, sumMs float64) {
 		a := byNode[nid]
 		if a == nil {
 			a = &acc{}
 			byNode[nid] = a
 		}
-		a.total++
-		if lat >= 0 {
-			a.sumMs += lat
-			a.ok++
-		}
+		a.total += total
+		a.ok += ok
+		a.sumMs += sumMs
 
 		if tid != "" {
 			k := NodeTaskKey{NodeID: nid, TaskID: tid}
@@ -626,16 +625,22 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 				ta = &acc{}
 				byNodeTask[k] = ta
 			}
-			ta.total++
-			if lat >= 0 {
-				ta.sumMs += lat
-				ta.ok++
-			}
+			ta.total += total
+			ta.ok += ok
+			ta.sumMs += sumMs
 		}
 	}
 
 	rows, err := s.db.Query(`
-		SELECT node_id, task_id, latency_ms FROM probe_points WHERE ts >= ?
+		SELECT
+			node_id,
+			task_id,
+			COUNT(*),
+			SUM(CASE WHEN latency_ms >= 0 THEN 1 ELSE 0 END),
+			COALESCE(SUM(CASE WHEN latency_ms >= 0 THEN latency_ms ELSE 0.0 END), 0.0)
+		FROM probe_points
+		WHERE ts >= ?
+		GROUP BY +node_id, +task_id
 	`, sinceTS)
 	if err != nil {
 		return nil, nil, err
@@ -643,11 +648,12 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 	defer rows.Close()
 	for rows.Next() {
 		var nid, tid string
-		var lat float64
-		if err := rows.Scan(&nid, &tid, &lat); err != nil {
+		var total, okCnt int
+		var sumMs float64
+		if err := rows.Scan(&nid, &tid, &total, &okCnt, &sumMs); err != nil {
 			return nil, nil, err
 		}
-		record(nid, tid, lat)
+		addCounts(nid, tid, total, okCnt, sumMs)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
@@ -655,14 +661,17 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 
 	// 合并内存中尚未刷盘的探测点，确保秒级实时评估
 	s.mu.Lock()
-	bufCopy := append([]ProbeRow(nil), s.pBuf...)
-	s.mu.Unlock()
-	for _, p := range bufCopy {
+	for _, p := range s.pBuf {
 		if p.TS < sinceTS {
 			continue
 		}
-		record(p.NodeID, p.TaskID, p.LatencyMs)
+		if p.LatencyMs >= 0 {
+			addCounts(p.NodeID, p.TaskID, 1, 1, p.LatencyMs)
+		} else {
+			addCounts(p.NodeID, p.TaskID, 1, 0, 0)
+		}
 	}
+	s.mu.Unlock()
 
 	finalize := func(a *acc) NodeProbeWindowStat {
 		var avg float64

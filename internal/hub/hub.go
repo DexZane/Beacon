@@ -326,7 +326,11 @@ func (h *Hub) startLoop() {
 				if err != nil {
 					continue
 				}
-				probeStats, taskStats, _ := h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
+				var probeStats map[string]ts.NodeProbeWindowStat
+				var taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat
+				if h.alerts.NeedsProbeStats() {
+					probeStats, taskStats, _ = h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
+				}
 				h.alerts.EvaluateWithCerts(nodes, probeStats, taskStats, h.snapshotCertDays())
 				h.emitNodeTransitions(nodes)
 				h.broadcastSnapshot(nodes)

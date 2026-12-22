@@ -7,6 +7,7 @@ import {
   formatUptime,
   isAgentOutdated,
   matchesSelector,
+  posixShellQuote,
   trafficTypeLabel,
 } from "./format.ts";
 
@@ -66,4 +67,11 @@ test("isAgentOutdated compares semver strings accurately", () => {
   assert.equal(isAgentOutdated("v2.3.0", "v2.4.0"), true);
   assert.equal(isAgentOutdated("2.4.0", "v2.4.0"), false);
   assert.equal(isAgentOutdated("v2.5.0", "v2.4.0"), false);
+});
+
+test("posixShellQuote safely single-quotes shell metacharacters and single quotes", () => {
+  assert.equal(posixShellQuote("http://[::1]:8080"), "'http://[::1]:8080'");
+  assert.equal(posixShellQuote("prod;echo pwn"), "'prod;echo pwn'");
+  assert.equal(posixShellQuote("a$(id)`uname`"), "'a$(id)`uname`'");
+  assert.equal(posixShellQuote("it's"), "'it'\\''s'");
 });

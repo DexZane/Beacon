@@ -100,6 +100,15 @@ func (s *Server) requireAuthOrReadScope(scope string, next http.HandlerFunc) htt
 	}
 }
 
+func (s *Server) hasValidBearerToken(r *http.Request) bool {
+	raw, hasBearer := extractBearerToken(r)
+	if !hasBearer || raw == "" {
+		return false
+	}
+	tok, err := s.core.ValidateAPIToken(raw)
+	return err == nil && tok != nil
+}
+
 func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (string, bool) {
 	if tok, ok := r.Context().Value(apiTokenContextKey{}).(*protocol.APIToken); ok && tok != nil {
 		if !hasScope(tok.Scopes, scope) {

@@ -83,6 +83,10 @@ export function trafficTypeLabel(t: TrafficLimitType): string {
   }
 }
 
+export function posixShellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 export const PRESET_GROUPS = [
   "香港",
   "日本",

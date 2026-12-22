@@ -492,7 +492,6 @@ export function NodeDetailDrawer({
                       title={`上一节点: ${prevNode.name} (←)`}
                       aria-label={`上一节点: ${prevNode.name}`}
                       onClick={() => onSelectNode(prevNode.id)}
-                      className="size-5"
                     >
                       <ChevronLeft className="size-3" />
                     </Button>
@@ -506,7 +505,6 @@ export function NodeDetailDrawer({
                       title={`下一节点: ${nextNode.name} (→)`}
                       aria-label={`下一节点: ${nextNode.name}`}
                       onClick={() => onSelectNode(nextNode.id)}
-                      className="size-5"
                     >
                       <ChevronRight className="size-3" />
                     </Button>
@@ -806,8 +804,14 @@ export function NodeDetailDrawer({
                         </span>
                       </div>
                       <Progress
-                        value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : 14}
+                        value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : undefined}
                         variant="traffic"
+                        aria-label={`${node.name} 月度流量配额`}
+                        aria-valuetext={
+                          node.traffic_limit > 0
+                            ? undefined
+                            : `已用 ${formatBytes(node.quota_used)}，无限制`
+                        }
                         className="h-2 bg-surface-container"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">

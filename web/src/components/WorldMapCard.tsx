@@ -5,6 +5,7 @@ import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { NodeItem } from "../types/contract";
 
@@ -980,14 +981,16 @@ export const WorldMapCard = memo(function WorldMapCard({
                     {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
                   </Badge>
                 </div>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={() => setSelectedClusterId(null)}
-                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                  className="text-muted-foreground hover:bg-surface hover:text-foreground"
                   aria-label="关闭节点选择列表"
                 >
                   <X className="size-3.5" />
-                </button>
+                </Button>
               </div>
               <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
                 {selectedCluster.nodes.map((n) => {

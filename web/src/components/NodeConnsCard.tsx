@@ -172,6 +172,7 @@ export function NodeConnsCard({
                 </div>
                 <Progress
                   value={conntrackPct ?? 0}
+                  aria-label="Conntrack 使用率"
                   className="mt-1.5 h-1.5 bg-surface-container"
                 />
               </>

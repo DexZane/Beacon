@@ -111,7 +111,11 @@ export function NodeGpuCard({ gpus }: NodeGpuCardProps) {
                         {Math.round(vramPct)}%)
                       </span>
                     </div>
-                    <Progress value={vramPct} className="h-1.5 bg-surface-container" />
+                    <Progress
+                      value={vramPct}
+                      aria-label={`GPU ${g.index} ${g.name} 显存 VRAM`}
+                      className="h-1.5 bg-surface-container"
+                    />
                   </div>
 
                   <div>
@@ -121,6 +125,7 @@ export function NodeGpuCard({ gpus }: NodeGpuCardProps) {
                     </div>
                     <Progress
                       value={Math.min(100, g.util_pct)}
+                      aria-label={`GPU ${g.index} ${g.name} 核心利用率`}
                       className="h-1.5 bg-surface-container [&_[data-slot=progress-indicator]]:bg-success"
                     />
                   </div>

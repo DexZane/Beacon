@@ -556,7 +556,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/terminal/ticket", s.requireStepUp(s.handleCreateTerminalTicket))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/geo/refresh", s.requireAuth(s.handleRefreshNodeGeo))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
-	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireStepUp(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))

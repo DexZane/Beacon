@@ -84,13 +84,13 @@ export function NodeTrafficSection({
             className="h-8 bg-surface/60 font-mono-num text-xs"
           />
         </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">计费方式（单向/双向）</span>
+        <div className="space-y-1">
+          <label htmlFor="node-traffic-limit-type" className="block text-muted-foreground">计费方式（单向/双向）</label>
           <Select
             value={limitType}
             onValueChange={(v) => onLimitTypeChange(v as TrafficLimitType)}
           >
-            <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
+            <SelectTrigger id="node-traffic-limit-type" size="sm" className="w-full bg-surface/60 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -101,7 +101,7 @@ export function NodeTrafficSection({
               <SelectItem value="min">单向取小 min(入站,出站)</SelectItem>
             </SelectContent>
           </Select>
-        </label>
+        </div>
         <label className="space-y-1">
           <span className="text-muted-foreground">已用入站校准 (MB, ↓ 下行)</span>
           <Input
@@ -143,9 +143,11 @@ export function NodeTrafficSection({
             </strong>
           </span>
         </div>
-        <label className="space-y-1 sm:col-span-2">
+        <div className="space-y-1 sm:col-span-2">
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">端口带宽 (Mbps, 0=不限)</span>
+            <label htmlFor="node-traffic-bandwidth" className="text-muted-foreground">
+              端口带宽 (Mbps, 0=不限)
+            </label>
             {formatBandwidth(Number(bandwidthMbps)) && (
               <span className="font-mono-num text-[11px] text-primary">
                 {formatBandwidth(Number(bandwidthMbps))}
@@ -154,6 +156,7 @@ export function NodeTrafficSection({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Input
+              id="node-traffic-bandwidth"
               type="number"
               min="0"
               step="1"
@@ -180,7 +183,7 @@ export function NodeTrafficSection({
               </Button>
             ))}
           </div>
-        </label>
+        </div>
       </div>
     </section>
   );

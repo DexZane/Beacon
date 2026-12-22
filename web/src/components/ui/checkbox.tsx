@@ -2,11 +2,18 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { CheckIcon } from "lucide-react"
 import { Checkbox as CheckboxPrimitive } from "radix-ui"
+import type { AccessibleLabelProps } from "@/components/ui/form-field"
+
+type CheckboxProps = Omit<
+  React.ComponentProps<typeof CheckboxPrimitive.Root>,
+  "id" | "aria-label" | "aria-labelledby"
+> &
+  AccessibleLabelProps
 
 function Checkbox({
   className,
   ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+}: CheckboxProps) {
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"

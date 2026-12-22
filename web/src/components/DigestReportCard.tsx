@@ -121,6 +121,7 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
             </div>
           </div>
           <Switch
+            aria-label="启用定时巡检报告推送"
             checked={Boolean(site.digest_enabled)}
             onCheckedChange={(checked) =>
               void onPatchSite(
@@ -138,10 +139,10 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-          <label className="space-y-1">
-            <span className="text-muted-foreground">推送周期</span>
+          <div className="space-y-1">
+            <label htmlFor="digest-schedule" className="block text-muted-foreground">推送周期</label>
             <Select value={schedule} onValueChange={(v) => setSchedule(v as "weekly" | "monthly")}>
-              <SelectTrigger className="h-8 bg-surface text-xs">
+              <SelectTrigger id="digest-schedule" className="h-8 bg-surface text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -149,13 +150,13 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
                 <SelectItem value="monthly">每月 1 日月报</SelectItem>
               </SelectContent>
             </Select>
-          </label>
+          </div>
 
           {schedule === "weekly" && (
-            <label className="space-y-1">
-              <span className="text-muted-foreground">推送星期</span>
+            <div className="space-y-1">
+              <label htmlFor="digest-weekday" className="block text-muted-foreground">推送星期</label>
               <Select value={weekday} onValueChange={setWeekday}>
-                <SelectTrigger className="h-8 bg-surface text-xs">
+                <SelectTrigger id="digest-weekday" className="h-8 bg-surface text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -166,13 +167,13 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
                   ))}
                 </SelectContent>
               </Select>
-            </label>
+            </div>
           )}
 
-          <label className="space-y-1">
-            <span className="text-muted-foreground">推送整点（服务器时区）</span>
+          <div className="space-y-1">
+            <label htmlFor="digest-hour" className="block text-muted-foreground">推送整点（服务器时区）</label>
             <Select value={hour} onValueChange={setHour}>
-              <SelectTrigger className="h-8 bg-surface font-mono-num text-xs">
+              <SelectTrigger id="digest-hour" className="h-8 bg-surface font-mono-num text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -183,7 +184,7 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
                 ))}
               </SelectContent>
             </Select>
-          </label>
+          </div>
         </div>
 
         <div className="space-y-1.5 text-xs">

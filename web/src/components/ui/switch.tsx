@@ -3,14 +3,20 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
 import { Switch as SwitchPrimitive } from "radix-ui"
+import type { AccessibleLabelProps } from "@/components/ui/form-field"
+
+type SwitchProps = Omit<
+  React.ComponentProps<typeof SwitchPrimitive.Root>,
+  "id" | "aria-label" | "aria-labelledby"
+> & {
+  size?: "sm" | "default"
+} & AccessibleLabelProps
 
 function Switch({
   className,
   size = "default",
   ...props
-}: React.ComponentProps<typeof SwitchPrimitive.Root> & {
-  size?: "sm" | "default"
-}) {
+}: SwitchProps) {
   return (
     <SwitchPrimitive.Root
       data-slot="switch"

@@ -4,6 +4,14 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "radix-ui"
+import type { AccessibleLabelProps } from "@/components/ui/form-field"
+
+type SelectTriggerProps = Omit<
+  React.ComponentProps<typeof SelectPrimitive.Trigger>,
+  "id" | "aria-label" | "aria-labelledby"
+> & {
+  size?: "sm" | "default"
+} & AccessibleLabelProps
 
 function Select({
   ...props
@@ -28,9 +36,7 @@ function SelectTrigger({
   size = "default",
   children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: "sm" | "default"
-}) {
+}: SelectTriggerProps) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"

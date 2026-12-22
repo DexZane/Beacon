@@ -10,20 +10,33 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 interface TagMultiSelectProps {
+  id?: string;
   options: readonly string[];
   value: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
 }
 
 export function TagMultiSelect({
+  id,
   options,
   value,
   onChange,
   placeholder = "选择标签（可多选）",
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
 }: TagMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
@@ -52,70 +65,59 @@ export function TagMultiSelect({
   const canCreateCustom =
     trimmedSearch.length > 0 && !mergedOptions.includes(trimmedSearch);
 
+  const triggerAriaLabel =
+    ariaLabel ?? (!id && !ariaLabelledBy ? placeholder : undefined);
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
         <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 py-1 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
-          {value.length === 0 ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            {value.map((t) => (
+              <Badge
+                key={t}
+                variant="secondary"
+                className="gap-0.5 rounded-sm bg-card py-0 pl-2 pr-0.5 text-xs font-normal text-foreground"
+              >
+                <span>{t}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => toggle(t)}
+                  aria-label={`移除标签 ${t}`}
+                  className="rounded-sm text-text-muted hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </Button>
+              </Badge>
+            ))}
             <PopoverTrigger asChild>
               <button
+                id={id}
                 type="button"
-                className="flex min-h-6 w-full items-center justify-between gap-2 px-0.5 text-left text-xs outline-none"
+                aria-label={triggerAriaLabel}
+                aria-labelledby={ariaLabelledBy}
+                aria-describedby={ariaDescribedBy}
+                aria-expanded={open}
+                className="inline-flex min-h-6 min-w-6 flex-1 items-center justify-between gap-2 px-0.5 text-left outline-none"
               >
-                <span className="text-muted-foreground">{placeholder}</span>
+                {value.length === 0 ? (
+                  <span className="text-muted-foreground">{placeholder}</span>
+                ) : (
+                  <span className="sr-only">
+                    {`已选 ${value.length} 个标签，点击选择更多`}
+                  </span>
+                )}
                 <ChevronDown
-                  className={`size-4 shrink-0 text-muted-foreground transition-transform ${
+                  aria-hidden="true"
+                  className={`ml-auto size-4 shrink-0 text-muted-foreground transition-transform ${
                     open ? "rotate-180" : ""
                   }`}
                 />
               </button>
             </PopoverTrigger>
-          ) : (
-            <>
-              <div
-                className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1"
-                onClick={() => setOpen((v) => !v)}
-              >
-                {value.map((t) => (
-                  <Badge
-                    key={t}
-                    variant="secondary"
-                    className="gap-0.5 rounded-sm bg-card py-0 pl-2 pr-0.5 text-xs font-normal text-foreground"
-                  >
-                    <span>{t}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`移除标签 ${t}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggle(t);
-                      }}
-                      className="rounded-sm text-text-muted hover:text-foreground"
-                    >
-                      <X className="size-3" />
-                    </Button>
-                  </Badge>
-                ))}
-              </div>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={placeholder}
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                  <ChevronDown
-                    className={`size-4 transition-transform ${
-                      open ? "rotate-180" : ""
-                    }`}
-                  />
-                </Button>
-              </PopoverTrigger>
-            </>
-          )}
+          </div>
         </div>
       </PopoverAnchor>
 

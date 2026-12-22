@@ -14,7 +14,12 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  FormInputField,
+  FormSwitchField,
+} from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -23,7 +28,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   downloadSystemBackup,
@@ -82,6 +86,7 @@ export function SystemView({
 }: SystemViewProps) {
   const [section, setSection] = useState<SystemSection>("general");
   const [siteNameDraft, setSiteNameDraft] = useState(site.site_name);
+  const [siteNameError, setSiteNameError] = useState<string | null>(null);
   const [announcementDraft, setAnnouncementDraft] = useState(site.announcement || "");
   const [announcementTone, setAnnouncementTone] = useState<"info" | "warning" | "danger">(
     (site.announcement_tone as "info" | "warning" | "danger") || "info",
@@ -227,22 +232,29 @@ export function SystemView({
             <div className="lg:col-span-8">
               <Card className="m3-outlined-card py-5">
                 <CardContent className="space-y-5 px-5">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                      站点名称
-                    </label>
-                    <div className="flex items-center gap-2.5">
-                      <Input
-                        type="text"
-                        value={siteNameDraft}
-                        onChange={(e) => setSiteNameDraft(e.target.value)}
-                        className="flex-1 bg-surface/60"
-                      />
+                  <FormInputField
+                    label="站点名称"
+                    type="text"
+                    value={siteNameDraft}
+                    onChange={(e) => {
+                      setSiteNameDraft(e.target.value);
+                      if (siteNameError && e.target.value.trim()) {
+                        setSiteNameError(null);
+                      }
+                    }}
+                    error={siteNameError}
+                    className="flex-1 bg-surface/60"
+                    inputWrapperClassName="gap-2.5"
+                    trailing={
                       <Button
                         type="button"
                         className="bg-primary text-on-primary hover:bg-primary-hover"
                         onClick={() => {
-                          if (!siteNameDraft.trim()) return;
+                          if (!siteNameDraft.trim()) {
+                            setSiteNameError("请输入站点名称");
+                            return;
+                          }
+                          setSiteNameError(null);
                           void handlePatchSite(
                             { site_name: siteNameDraft.trim() },
                             `站点名称已更新为「${siteNameDraft.trim()}」`,
@@ -251,74 +263,62 @@ export function SystemView({
                       >
                         保存名称
                       </Button>
-                    </div>
-                  </div>
+                    }
+                  />
 
                   <div>
                     <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
                       公开状态页数据脱敏策略
                     </span>
                     <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface/50">
-                      <div className="flex items-center justify-between px-4 py-3">
-                        <div>
-                          <div className="text-sm font-medium">公开看板隐藏真实 IP</div>
-                          <div className="text-xs text-muted-foreground">
-                            公开页仅展示节点区域与脱敏段（如 137.xx.xx.189）
-                          </div>
-                        </div>
-                        <Switch
-                          checked={site.mask_ip_on_public}
-                          onCheckedChange={(next) => {
-                            void handlePatchSite(
-                              { mask_ip_on_public: next },
-                              next ? "已开启公开看板 IP 脱敏" : "已关闭公开看板 IP 脱敏",
-                            );
-                          }}
-                        />
-                      </div>
+                      <FormSwitchField
+                        containerClassName="px-4 py-3"
+                        label="公开看板隐藏真实 IP"
+                        description="公开页仅展示节点区域与脱敏段（如 137.xx.xx.189）"
+                        checked={site.mask_ip_on_public}
+                        onCheckedChange={(next) => {
+                          void handlePatchSite(
+                            { mask_ip_on_public: next },
+                            next ? "已开启公开看板 IP 脱敏" : "已关闭公开看板 IP 脱敏",
+                          );
+                        }}
+                      />
 
-                      <div className="flex items-center justify-between px-4 py-3">
-                        <div>
-                          <div className="text-sm font-medium">公开看板隐藏账单价格</div>
-                          <div className="text-xs text-muted-foreground">
-                            屏蔽实例月付成本与续费周期
-                          </div>
-                        </div>
-                        <Switch
-                          checked={site.mask_billing_on_public}
-                          onCheckedChange={(next) => {
-                            void handlePatchSite(
-                              { mask_billing_on_public: next },
-                              next ? "已开启公开看板账单脱敏" : "已关闭公开看板账单脱敏",
-                            );
-                          }}
-                        />
-                      </div>
+                      <FormSwitchField
+                        containerClassName="px-4 py-3"
+                        label="公开看板隐藏账单价格"
+                        description="屏蔽实例月付成本与续费周期"
+                        checked={site.mask_billing_on_public}
+                        onCheckedChange={(next) => {
+                          void handlePatchSite(
+                            { mask_billing_on_public: next },
+                            next ? "已开启公开看板账单脱敏" : "已关闭公开看板账单脱敏",
+                          );
+                        }}
+                      />
 
-                      <div className="flex items-center justify-between px-4 py-3">
-                        <div>
-                          <div className="text-sm font-medium">公开看板隐藏活跃连接数</div>
-                          <div className="text-xs text-muted-foreground">
-                            对未登录访客屏蔽单机与汇总的 TCP/UDP 活跃连接数与 Conntrack 详情
-                          </div>
-                        </div>
-                        <Switch
-                          checked={Boolean(site.mask_conns_on_public)}
-                          onCheckedChange={(next) => {
-                            void handlePatchSite(
-                              { mask_conns_on_public: next },
-                              next ? "已开启公开看板连接数脱敏" : "已关闭公开看板连接数脱敏",
-                            );
-                          }}
-                        />
-                      </div>
+                      <FormSwitchField
+                        containerClassName="px-4 py-3"
+                        label="公开看板隐藏活跃连接数"
+                        description="对未登录访客屏蔽单机与汇总的 TCP/UDP 活跃连接数与 Conntrack 详情"
+                        checked={Boolean(site.mask_conns_on_public)}
+                        onCheckedChange={(next) => {
+                          void handlePatchSite(
+                            { mask_conns_on_public: next },
+                            next ? "已开启公开看板连接数脱敏" : "已关闭公开看板连接数脱敏",
+                          );
+                        }}
+                      />
                     </div>
                   </div>
 
                   <div className="space-y-2 border-t border-border-subtle pt-4">
-                    <span className="block text-xs font-medium text-muted-foreground">
+                    <Label
+                      htmlFor="system-announcement-input"
+                      className="block text-xs font-medium text-muted-foreground"
+                    >
                       公开页维护 / 故障公告横幅（留空不显示）
-                    </span>
+                    </Label>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <Select
                         value={announcementTone}
@@ -326,7 +326,10 @@ export function SystemView({
                           setAnnouncementTone(v as "info" | "warning" | "danger")
                         }
                       >
-                        <SelectTrigger className="w-full bg-surface/60 sm:w-32">
+                        <SelectTrigger
+                          aria-label="公开页公告类型"
+                          className="w-full bg-surface/60 sm:w-32"
+                        >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -336,6 +339,7 @@ export function SystemView({
                         </SelectContent>
                       </Select>
                       <Input
+                        id="system-announcement-input"
                         type="text"
                         value={announcementDraft}
                         onChange={(e) => setAnnouncementDraft(e.target.value)}

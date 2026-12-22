@@ -220,6 +220,7 @@ export function NotificationChannelsCard({
           >
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Input
+                aria-label="通知渠道名称"
                 value={newChName}
                 onChange={(e) => setNewChName(e.target.value)}
                 placeholder="渠道名称 (如: 运维群)"
@@ -229,7 +230,7 @@ export function NotificationChannelsCard({
                 value={newChKind}
                 onValueChange={(v) => setNewChKind(v as ChannelKind)}
               >
-                <SelectTrigger size="sm" className="w-full bg-card font-mono-num text-xs">
+                <SelectTrigger aria-label="通知渠道类型" size="sm" className="w-full bg-card font-mono-num text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -245,6 +246,7 @@ export function NotificationChannelsCard({
               </Select>
             </div>
             <Input
+              aria-label={channelField1Placeholder(newChKind)}
               value={newChField1}
               onChange={(e) => setNewChField1(e.target.value)}
               placeholder={channelField1Placeholder(newChKind)}
@@ -252,6 +254,7 @@ export function NotificationChannelsCard({
             />
             {showField2 && (
               <Input
+                aria-label={channelField2Placeholder(newChKind)}
                 value={newChField2}
                 onChange={(e) => setNewChField2(e.target.value)}
                 placeholder={channelField2Placeholder(newChKind)}
@@ -260,6 +263,7 @@ export function NotificationChannelsCard({
             )}
             {newChKind === "email" && (
               <Input
+                aria-label="SMTP 认证凭据"
                 type="password"
                 value={newChSmtpAuth}
                 onChange={(e) => setNewChSmtpAuth(e.target.value)}
@@ -306,6 +310,7 @@ export function NotificationChannelsCard({
                     <span>{testingChannelId === c.id ? "发送中" : "测试"}</span>
                   </Button>
                   <Switch
+                    aria-label={`启用通知渠道 ${c.name}`}
                     checked={c.enabled}
                     onCheckedChange={async (checked) => {
                       try {
@@ -325,6 +330,7 @@ export function NotificationChannelsCard({
                     size="icon-xs"
                     variant="ghost"
                     title="编辑渠道"
+                    aria-label={`编辑通知渠道 ${c.name}`}
                     onClick={() => setEditingChannel(c)}
                     className="text-muted-foreground hover:text-primary"
                   >
@@ -335,6 +341,7 @@ export function NotificationChannelsCard({
                     size="icon-xs"
                     variant="ghost"
                     title="删除渠道"
+                    aria-label={`删除通知渠道 ${c.name}`}
                     onClick={() => setDeletingChannel(c)}
                     className="text-muted-foreground hover:text-error"
                   >

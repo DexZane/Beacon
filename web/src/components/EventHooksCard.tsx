@@ -268,18 +268,21 @@ export function EventHooksCard() {
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <Input
+                aria-label="事件 Hook 名称"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="名称 (如: 自动化工单)"
                 className="h-8 bg-card text-xs"
               />
               <Input
+                aria-label="事件 Hook 回调 URL"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://hooks.example.com/beacon"
                 className="h-8 bg-card font-mono-num text-xs"
               />
               <Input
+                aria-label="HMAC 签名密钥"
                 type="password"
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
@@ -301,6 +304,7 @@ export function EventHooksCard() {
                     className="inline-flex cursor-pointer items-center gap-1.5 text-xs"
                   >
                     <Checkbox
+                      aria-label={`订阅事件 ${ev.desc}`}
                       checked={selectedEvents.includes(ev.id)}
                       onCheckedChange={() => toggleEvent(ev.id)}
                     />
@@ -385,6 +389,7 @@ export function EventHooksCard() {
                         <span>投递日志</span>
                       </Button>
                       <Switch
+                        aria-label={`启用事件 Hook ${hook.name}`}
                         checked={hook.enabled}
                         onCheckedChange={(checked) => void handleToggleEnabled(hook, checked)}
                       />
@@ -393,6 +398,7 @@ export function EventHooksCard() {
                         size="icon-xs"
                         variant="ghost"
                         title="编辑 Hook"
+                        aria-label={`编辑事件 Hook ${hook.name}`}
                         onClick={() => handleEdit(hook)}
                         className="text-muted-foreground hover:text-primary"
                       >
@@ -403,6 +409,7 @@ export function EventHooksCard() {
                         size="icon-xs"
                         variant="ghost"
                         title="删除 Hook"
+                        aria-label={`删除事件 Hook ${hook.name}`}
                         onClick={() => setDeletingHook(hook)}
                         className="text-muted-foreground hover:text-error"
                       >

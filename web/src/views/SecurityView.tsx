@@ -78,6 +78,7 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
                 className="grid grid-cols-1 gap-3 sm:grid-cols-3"
               >
                 <Input
+                  aria-label="当前管理员密码"
                   type="password"
                   autoComplete="current-password"
                   value={oldPasswordDraft}
@@ -86,6 +87,7 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
                   className="bg-surface/60"
                 />
                 <Input
+                  aria-label="新管理员密码"
                   type="password"
                   autoComplete="new-password"
                   value={newPasswordDraft}

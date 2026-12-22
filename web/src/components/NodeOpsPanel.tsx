@@ -93,6 +93,7 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
 
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-surface/60 p-2.5">
             <Input
+              aria-label="systemd 或 OpenRC 服务名"
               value={serviceName}
               onChange={(e) => setServiceName(e.target.value)}
               placeholder="systemd / OpenRC 服务名 (如 nginx)"

@@ -223,11 +223,12 @@ export function TotpSecurityCard() {
             </div>
 
             <form onSubmit={handleConfirmSetup} className="space-y-2.5 pt-1">
-              <Label className="text-xs text-foreground">
+              <Label htmlFor="totp-confirm-code" className="text-xs text-foreground">
                 第 2 步：输入认证器生成的 6 位动态码以激活
               </Label>
               <div className="flex flex-wrap items-center gap-3">
                 <InputOTP
+                  id="totp-confirm-code"
                   maxLength={6}
                   value={confirmCode}
                   onChange={(val) => setConfirmCode(val.replace(/\D/g, ""))}
@@ -330,6 +331,7 @@ export function TotpSecurityCard() {
                 <Input
                   type="password"
                   autoComplete="current-password"
+                  aria-label="当前管理员密码"
                   value={disablePassword}
                   onChange={(e) => setDisablePassword(e.target.value)}
                   placeholder="当前管理员密码"
@@ -338,6 +340,7 @@ export function TotpSecurityCard() {
                 <Input
                   type="text"
                   autoComplete="one-time-code"
+                  aria-label="6 位动态码或恢复码"
                   value={disableCode}
                   onChange={(e) => setDisableCode(e.target.value)}
                   placeholder="6 位动态码或恢复码"

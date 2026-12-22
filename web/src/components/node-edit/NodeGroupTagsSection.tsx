@@ -47,6 +47,7 @@ export function NodeGroupTagsSection({
           </Button>
         ))}
         <Input
+          aria-label="自定义分组"
           value={group}
           onChange={(e) => onGroupChange(e.target.value)}
           placeholder="自定义分组"
@@ -101,6 +102,7 @@ export function NodeGroupTagsSection({
 
       <div className="flex items-center gap-2">
         <Input
+          aria-label="自定义标签"
           value={customTagInput}
           onChange={(e) => onCustomTagInputChange(e.target.value)}
           onKeyDown={(e) => {

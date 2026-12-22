@@ -393,6 +393,7 @@ export function BackupExportCard({
           <input
             ref={fileInputRef}
             type="file"
+            aria-label="导入资产 JSON 文件"
             accept="application/json,.json"
             onChange={(e) => void handleFileSelected(e)}
             className="hidden"
@@ -400,6 +401,7 @@ export function BackupExportCard({
           <input
             ref={restoreInputRef}
             type="file"
+            aria-label="上传数据库快照文件恢复"
             accept=".db,.sqlite,.sqlite3,application/octet-stream"
             onChange={(e) => void handleUploadRestoreSelected(e)}
             className="hidden"
@@ -419,6 +421,7 @@ export function BackupExportCard({
               </div>
             </div>
             <Switch
+              aria-label="启用定时自动备份（本地轮转）"
               checked={Boolean(site.backup_enabled)}
               onCheckedChange={(checked) =>
                 void onPatchSite(
@@ -558,21 +561,22 @@ export function BackupExportCard({
               </div>
             </div>
             <Switch
+              aria-label="启用远程异地备份"
               checked={remoteCfg.enabled}
               onCheckedChange={(checked) => setRemoteCfg((c) => ({ ...c, enabled: checked }))}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="text-muted-foreground">存储协议</span>
+            <div className="space-y-1">
+              <label htmlFor="backup-remote-provider" className="block text-muted-foreground">存储协议</label>
               <Select
                 value={remoteCfg.provider}
                 onValueChange={(v) =>
                   setRemoteCfg((c) => ({ ...c, provider: v as "webdav" | "s3" }))
                 }
               >
-                <SelectTrigger className="h-8 bg-card text-xs">
+                <SelectTrigger id="backup-remote-provider" className="h-8 bg-card text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -580,7 +584,7 @@ export function BackupExportCard({
                   <SelectItem value="s3">S3 兼容（Cloudflare R2 / B2 / MinIO / AWS）</SelectItem>
                 </SelectContent>
               </Select>
-            </label>
+            </div>
             <label className="space-y-1">
               <span className="text-muted-foreground">Endpoint URL</span>
               <Input
@@ -705,6 +709,7 @@ export function BackupExportCard({
             <input
               ref={declarativeInputRef}
               type="file"
+              aria-label="导入声明式配置 JSON 文件"
               accept="application/json,.json"
               onChange={(e) => void handleDeclarativeSelected(e)}
               className="hidden"

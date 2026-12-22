@@ -172,12 +172,14 @@ export function ApiTokensCard() {
           >
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <Input
+                aria-label="只读令牌名称"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="令牌名称 (如: Grafana 同步)"
                 className="h-8 bg-card text-xs sm:col-span-2"
               />
               <Input
+                aria-label="令牌有效天数"
                 type="number"
                 min="1"
                 value={expiresDays}
@@ -196,6 +198,7 @@ export function ApiTokensCard() {
                     className="inline-flex cursor-pointer items-center gap-1.5 font-mono-num text-xs"
                   >
                     <Checkbox
+                      aria-label={`作用域 ${sc.label}`}
                       checked={scopes.includes(sc.id)}
                       onCheckedChange={() => toggleScope(sc.id)}
                     />

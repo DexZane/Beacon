@@ -3,6 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import { Slot } from "radix-ui"
 import { M3RippleLayer, useM3Ripple } from "@/components/ui/m3-ripple"
+import type { AccessibleLabelProps } from "@/components/ui/form-field"
 
 const buttonVariants = cva(
   "relative isolate inline-flex shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-200 ease-[var(--md-sys-motion-easing-standard)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -40,6 +41,27 @@ const buttonVariants = cva(
   }
 )
 
+type StandardButtonSize = "default" | "xs" | "sm" | "lg" | null | undefined
+
+type BaseButtonProps = Omit<
+  React.ComponentProps<"button">,
+  "id" | "aria-label" | "aria-labelledby"
+> &
+  Omit<VariantProps<typeof buttonVariants>, "size"> & {
+    asChild?: boolean
+  }
+
+type ButtonProps =
+  | (BaseButtonProps & {
+      size?: StandardButtonSize
+      id?: string
+      "aria-label"?: string
+      "aria-labelledby"?: string
+    })
+  | (BaseButtonProps & {
+      size?: VariantProps<typeof buttonVariants>["size"]
+    } & AccessibleLabelProps)
+
 function Button({
   className,
   variant = "default",
@@ -48,10 +70,7 @@ function Button({
   onPointerDown,
   children,
   ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & {
-    asChild?: boolean
-  }) {
+}: ButtonProps) {
   const { waves, triggerRipple } = useM3Ripple()
 
   if (asChild) {

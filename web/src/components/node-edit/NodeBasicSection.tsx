@@ -110,7 +110,7 @@ export function NodeBasicSection({
               }
             }}
           >
-            <SelectTrigger size="sm" className="h-8 w-full bg-surface/60 text-xs">
+            <SelectTrigger aria-label="国家或地区" size="sm" className="h-8 w-full bg-surface/60 text-xs">
               <SelectValue placeholder="选择国家或地区" />
             </SelectTrigger>
             <SelectContent className="max-h-64">
@@ -144,6 +144,7 @@ export function NodeBasicSection({
                 <RegionFlag region={region} size="sm" />
               </div>
               <Input
+                aria-label="自定义地区"
                 value={region}
                 onChange={(e) => onRegionChange(e.target.value)}
                 placeholder="输入自定义地区，如: Tokyo, JP"
@@ -185,9 +186,11 @@ export function NodeBasicSection({
             className="h-8 bg-surface/60 font-mono-num text-xs"
           />
         </label>
-        <label className="space-y-1">
+        <div className="space-y-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-muted-foreground">经度 (Lon)</span>
+            <label htmlFor="node-basic-geo-lon" className="text-muted-foreground">
+              经度 (Lon)
+            </label>
             <Button
               type="button"
               size="xs"
@@ -201,6 +204,7 @@ export function NodeBasicSection({
             </Button>
           </div>
           <Input
+            id="node-basic-geo-lon"
             type="number"
             step="any"
             min="-180"
@@ -210,7 +214,7 @@ export function NodeBasicSection({
             placeholder="-118.2437"
             className="h-8 bg-surface/60 font-mono-num text-xs"
           />
-        </label>
+        </div>
       </div>
       <label className="block space-y-1">
         <span className="text-muted-foreground">备注（仅管理后台可见）</span>

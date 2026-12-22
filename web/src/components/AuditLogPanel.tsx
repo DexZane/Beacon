@@ -152,6 +152,7 @@ export function AuditLogPanel({
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
+              aria-label="搜索审计日志关键词"
               value={auditKeyword}
               onChange={(e) => setAuditKeyword(e.target.value)}
               placeholder="搜索摘要、动作或操作者..."
@@ -169,13 +170,14 @@ export function AuditLogPanel({
             )}
           </div>
           <Input
+            aria-label="按操作者筛选"
             value={auditActorFilter}
             onChange={(e) => setAuditActorFilter(e.target.value)}
             placeholder="操作者 (如 admin)"
             className="h-8 bg-card text-xs shadow-none"
           />
           <Select value={auditActionFilter} onValueChange={setAuditActionFilter}>
-            <SelectTrigger size="sm" className="w-full bg-card text-xs shadow-none">
+            <SelectTrigger aria-label="按审计动作筛选" size="sm" className="w-full bg-card text-xs shadow-none">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

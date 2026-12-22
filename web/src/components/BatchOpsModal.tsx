@@ -96,6 +96,7 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
 
           {selectedOp.needsTarget && (
             <Input
+              aria-label="目标 systemd 服务名"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               placeholder="输入 systemd 服务名，如 nginx、caddy、docker、xray"

@@ -41,10 +41,10 @@ export function NodeBillingSection({
         <span>费用、到期时间与自动续费</span>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <label className="space-y-1">
-          <span className="text-muted-foreground">币种</span>
+        <div className="space-y-1">
+          <label htmlFor="node-billing-currency" className="block text-muted-foreground">币种</label>
           <Select value={currency} onValueChange={onCurrencyChange}>
-            <SelectTrigger size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
+            <SelectTrigger id="node-billing-currency" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -56,7 +56,7 @@ export function NodeBillingSection({
               <SelectItem value="GBP">GBP (£)</SelectItem>
             </SelectContent>
           </Select>
-        </label>
+        </div>
         <label className="space-y-1">
           <span className="text-muted-foreground">费用金额</span>
           <Input
@@ -68,10 +68,10 @@ export function NodeBillingSection({
             className="h-8 bg-surface/60 font-mono-num text-xs"
           />
         </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">计费周期</span>
+        <div className="space-y-1">
+          <label htmlFor="node-billing-cycle" className="block text-muted-foreground">计费周期</label>
           <Select value={billingCycle} onValueChange={onBillingCycleChange}>
-            <SelectTrigger size="sm" className="w-full bg-surface/60 text-xs">
+            <SelectTrigger id="node-billing-cycle" size="sm" className="w-full bg-surface/60 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -84,7 +84,7 @@ export function NodeBillingSection({
               <SelectItem value="0">一次性 / 不计周期</SelectItem>
             </SelectContent>
           </Select>
-        </label>
+        </div>
         <label className="space-y-1">
           <span className="flex items-center gap-1 text-muted-foreground">
             <CalendarClock className="size-3" />
@@ -109,7 +109,11 @@ export function NodeBillingSection({
             </div>
           </div>
         </div>
-        <Switch checked={autoRenew} onCheckedChange={onAutoRenewChange} />
+        <Switch
+          aria-label="自动续费"
+          checked={autoRenew}
+          onCheckedChange={onAutoRenewChange}
+        />
       </div>
     </section>
   );

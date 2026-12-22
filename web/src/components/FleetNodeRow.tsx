@@ -86,8 +86,8 @@ export const FleetNodeRow = memo(function FleetNodeRow({
     >
       <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
         <Checkbox
-          checked={isChecked}
           aria-label={`选择节点 ${n.name}`}
+          checked={isChecked}
           onCheckedChange={(checked) => onToggleCheck(n.id, Boolean(checked))}
         />
       </TableCell>
@@ -339,6 +339,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
                 size="icon-xs"
                 variant="ghost"
                 title="节点操作"
+                aria-label={`节点 ${n.name} 更多操作`}
                 className="text-muted-foreground hover:text-primary"
               >
                 <MoreHorizontal className="size-3.5" />

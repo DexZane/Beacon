@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1193,44 +1194,49 @@ export default function App() {
   })();
 
   return (
-    <ErrorBoundary label="Beacon 应用">
-      <a
-        href={`#${MAIN_CONTENT_ID}`}
-        onClick={(e) => {
-          const main = document.getElementById(MAIN_CONTENT_ID);
-          if (main) {
-            e.preventDefault();
-            main.focus();
-          }
-        }}
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
-      >
-        {t("a11y.skipToMain")}
-      </a>
-      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {cp.liveAnnouncement}
-      </div>
-      {content}
-      <PwaLaunchSplash
-        bootstrapping={cp.bootstrapping}
-        siteName={cp.site.site_name}
-        dark={dark}
-      />
-      <StepUpAuthModal
-        open={Boolean(stepUpPrompt)}
-        reason={stepUpPrompt?.reason}
-        passkeyEnabled={cp.passkeyEnabled}
-        onSuccess={() => {
-          const p = stepUpPrompt;
-          setStepUpPrompt(null);
-          p?.resolve(true);
-        }}
-        onCancel={() => {
-          const p = stepUpPrompt;
-          setStepUpPrompt(null);
-          p?.resolve(false);
-        }}
-      />
-    </ErrorBoundary>
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
+    >
+      <ErrorBoundary label="Beacon 应用">
+        <a
+          href={`#${MAIN_CONTENT_ID}`}
+          onClick={(e) => {
+            const main = document.getElementById(MAIN_CONTENT_ID);
+            if (main) {
+              e.preventDefault();
+              main.focus();
+            }
+          }}
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
+        >
+          {t("a11y.skipToMain")}
+        </a>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {cp.liveAnnouncement}
+        </div>
+        {content}
+        <PwaLaunchSplash
+          bootstrapping={cp.bootstrapping}
+          siteName={cp.site.site_name}
+          dark={dark}
+        />
+        <StepUpAuthModal
+          open={Boolean(stepUpPrompt)}
+          reason={stepUpPrompt?.reason}
+          passkeyEnabled={cp.passkeyEnabled}
+          onSuccess={() => {
+            const p = stepUpPrompt;
+            setStepUpPrompt(null);
+            p?.resolve(true);
+          }}
+          onCancel={() => {
+            const p = stepUpPrompt;
+            setStepUpPrompt(null);
+            p?.resolve(false);
+          }}
+        />
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

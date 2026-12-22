@@ -1,12 +1,33 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { geoMercator, geoPath } from "d3-geo";
-import { ChevronRight, Globe2, MapPin, Minus, Plus, RotateCcw, X } from "lucide-react";
+import {
+  ChevronRight,
+  Globe2,
+  MapPin,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { feature } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useReducedMotion } from "../hooks/useReducedMotion";
+import { useI18n } from "../i18n";
 import type { NodeItem } from "../types/contract";
 
 interface WorldMapCardProps {
@@ -307,11 +328,16 @@ export const WorldMapCard = memo(function WorldMapCard({
   compact = false,
   headerAction,
 }: WorldMapCardProps) {
+  const { t, locale } = useI18n();
+  const mapTitleId = useId();
+  const prefersReducedMotion = useReducedMotion();
+  const [animationsPaused, setAnimationsPaused] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [transform, setTransform] = useState<ViewTransform>({ scale: 1, tx: 0, ty: 0 });
   const [dragging, setDragging] = useState(false);
+  const shouldAnimatePulses = !prefersReducedMotion && !animationsPaused;
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragStateRef = useRef<{
@@ -612,6 +638,18 @@ export const WorldMapCard = memo(function WorldMapCard({
     }
   }, [flyToNodeId, clusters]);
 
+  const activateCluster = useCallback(
+    (c: RegionCluster) => {
+      if (c.nodes.length === 1) {
+        setSelectedClusterId(null);
+        if (onSelectNode) onSelectNode(c.nodes[0].id);
+        return;
+      }
+      setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
+    },
+    [onSelectNode],
+  );
+
   const selectedCluster = clusters.find((c) => c.id === selectedClusterId) ?? null;
   const hoveredCluster = !selectedCluster
     ? clusters.find((c) => c.id === hoveredId) ?? null
@@ -690,11 +728,41 @@ export const WorldMapCard = memo(function WorldMapCard({
             }}
           />
 
-          {/* Top-right Zoom & Reset Controls */}
+          {/* Top-right Zoom, Motion & Reset Controls */}
           <div
             className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-full border border-border/80 bg-card/85 p-1 shadow-md backdrop-blur-md"
             onClick={(e) => e.stopPropagation()}
           >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => setAnimationsPaused((p) => !p)}
+              disabled={prefersReducedMotion}
+              aria-pressed={animationsPaused || prefersReducedMotion}
+              title={
+                prefersReducedMotion
+                  ? t("map.reducedMotionActive")
+                  : animationsPaused
+                    ? t("map.resumeAnimation")
+                    : t("map.pauseAnimation")
+              }
+              aria-label={
+                prefersReducedMotion
+                  ? t("map.reducedMotionActive")
+                  : animationsPaused
+                    ? t("map.resumeAnimation")
+                    : t("map.pauseAnimation")
+              }
+              className="text-foreground hover:bg-surface"
+            >
+              {animationsPaused || prefersReducedMotion ? (
+                <Play className="size-3" aria-hidden="true" />
+              ) : (
+                <Pause className="size-3" aria-hidden="true" />
+              )}
+            </Button>
+            <span className="h-3.5 w-px bg-border/70" aria-hidden="true" />
             <button
               type="button"
               onClick={() => zoomByFactor(1.4)}
@@ -748,13 +816,14 @@ export const WorldMapCard = memo(function WorldMapCard({
                   : "cursor-default"
             }`}
             role="group"
-            aria-label="全球节点地理分布图"
+            aria-labelledby={mapTitleId}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUpOrCancel}
             onPointerCancel={handlePointerUpOrCancel}
             onDoubleClick={handleDoubleClick}
           >
+            <title id={mapTitleId}>{t("map.title")}</title>
             <defs>
               {/* Subtle square cartographic grid */}
               <pattern
@@ -826,27 +895,24 @@ export const WorldMapCard = memo(function WorldMapCard({
                 const isExternallyHighlighted =
                   Boolean(highlightedNodeId) &&
                   c.nodes.some((n) => n.id === highlightedNodeId);
-                const isActive = isSelected || isFocused || hoveredId === c.id || isExternallyHighlighted;
+                const isActive =
+                  isSelected || hoveredId === c.id || isFocused || isExternallyHighlighted;
                 const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
-                const pinAriaLabel =
+                const clusterAriaLabel =
                   c.nodes.length === 1
-                    ? `${c.label} · ${c.nodes[0].name} (${c.onlineCount > 0 ? "在线" : "离线"})`
-                    : `${c.label} 集群 · ${c.nodes.length} 台节点 (${c.onlineCount} 在线)`;
-                const activateCluster = () => {
-                  if (c.nodes.length === 1) {
-                    setSelectedClusterId(null);
-                    if (onSelectNode) onSelectNode(c.nodes[0].id);
-                    return;
-                  }
-                  setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
-                };
+                    ? locale === "en-US"
+                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
+                    : locale === "en-US"
+                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}，${c.onlineCount}/${c.nodes.length} 节点在线`;
 
                 return (
                   <g
                     key={c.id}
                     role="button"
                     tabIndex={0}
-                    aria-label={pinAriaLabel}
+                    aria-label={clusterAriaLabel}
                     aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
                     transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
                     className="group/pin cursor-pointer outline-none"
@@ -872,25 +938,36 @@ export const WorldMapCard = memo(function WorldMapCard({
                         suppressNextClickRef.current = false;
                         return;
                       }
-                      activateCluster();
+                      activateCluster(c);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         e.stopPropagation();
-                        activateCluster();
+                        activateCluster(c);
+                      } else if (e.key === "Escape" && selectedClusterId === c.id) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedClusterId(null);
                       }
                     }}
                   >
                     {/* Soft translucent outer glow halo */}
                     <circle r={haloRadius} fill={`url(#${haloId})`} />
 
-                    {/* Keyboard focus-visible indicator ring */}
+                    {/* High-contrast keyboard focus ring (cross-browser SVG focus indicator) */}
                     <circle
-                      r={16}
+                      r={11.5}
                       fill="none"
-                      stroke="var(--ring, #3b82f6)"
-                      strokeWidth="2.5"
+                      stroke="#ffffff"
+                      strokeWidth="3.8"
+                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-95"
+                    />
+                    <circle
+                      r={11.5}
+                      fill="none"
+                      stroke="var(--ring, #2563eb)"
+                      strokeWidth="2.2"
                       className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-100"
                     />
 
@@ -905,7 +982,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                       />
                     )}
 
-                    {/* Subtle breathing pulse ring for online clusters */}
+                    {/* Subtle breathing pulse ring for online clusters (gated by reduced-motion & pause control) */}
                     {allOnline && (
                       <circle
                         r={isActive ? 12 : 9}
@@ -914,18 +991,22 @@ export const WorldMapCard = memo(function WorldMapCard({
                         strokeOpacity={isActive ? 0.55 : 0.3}
                         strokeWidth="1"
                       >
-                        <animate
-                          attributeName="r"
-                          values="6;18;6"
-                          dur="3.6s"
-                          repeatCount="indefinite"
-                        />
-                        <animate
-                          attributeName="stroke-opacity"
-                          values="0.45;0;0.45"
-                          dur="3.6s"
-                          repeatCount="indefinite"
-                        />
+                        {shouldAnimatePulses && (
+                          <>
+                            <animate
+                              attributeName="r"
+                              values="6;18;6"
+                              dur="3.6s"
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="stroke-opacity"
+                              values="0.45;0;0.45"
+                              dur="3.6s"
+                              repeatCount="indefinite"
+                            />
+                          </>
+                        )}
                       </circle>
                     )}
 

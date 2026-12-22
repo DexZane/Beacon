@@ -1118,6 +1118,7 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={190}
                         maxY={100}
+                        ariaLabel={`${node.name} CPU 与内存趋势图`}
                         syncKey={`node-detail-${node.id}`}
                         series={realtimeChartSeries}
                       />
@@ -1236,6 +1237,7 @@ export function NodeDetailDrawer({
 
                       <AreaChart
                         height={260}
+                        ariaLabel={`${node.name} 历史监控趋势图`}
                         syncKey={`node-detail-${node.id}`}
                         activeIndex={clampedHoverHistoryIdx ?? clampedPinnedHistoryIdx}
                         onActiveIndexChange={setHoverHistoryIdx}
@@ -1608,6 +1610,7 @@ export function NodeDetailDrawer({
                       <AreaChart
                         height={220}
                         unit=" ms"
+                        ariaLabel={`${node.name} 网络探测延迟趋势图`}
                         syncKey={`node-detail-${node.id}`}
                         series={probeChartSeries}
                       />

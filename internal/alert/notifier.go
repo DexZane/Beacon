@@ -8,19 +8,122 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/smtp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"beacon/internal/netutil"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 )
+
+// ErrInvalidEmailConfig indicates invalid SMTP channel configuration or header values.
+var ErrInvalidEmailConfig = errors.New("invalid email channel configuration")
+
+func hasHeaderControlChars(s string) bool {
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeHeaderValue(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\r' || r == '\n':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func isValidBareEmail(addr string) bool {
+	if addr == "" || hasHeaderControlChars(addr) {
+		return false
+	}
+	parsed, err := mail.ParseAddress(addr)
+	if err != nil {
+		return false
+	}
+	return parsed.Address == addr
+}
+
+// ValidateEmailConfig validates SMTP host, port, sender, and recipient fields for an email channel.
+// When requireRequired is true (e.g. channel creation), smtp_host and to_addr must be present.
+func ValidateEmailConfig(cfg protocol.ChannelConfig, requireRequired bool) error {
+	if hasHeaderControlChars(cfg.SMTPHost) {
+		return fmt.Errorf("%w: smtp_host 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(cfg.FromAddr) {
+		return fmt.Errorf("%w: from_addr 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(cfg.SMTPUser) {
+		return fmt.Errorf("%w: smtp_user 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(cfg.ToAddr) {
+		return fmt.Errorf("%w: to_addr 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+
+	host := strings.TrimSpace(cfg.SMTPHost)
+	if requireRequired && host == "" {
+		return fmt.Errorf("%w: SMTP 主机与收件人邮箱必填", ErrInvalidEmailConfig)
+	}
+	if host != "" {
+		for _, r := range host {
+			if unicode.IsSpace(r) {
+				return fmt.Errorf("%w: smtp_host 不能包含空白字符", ErrInvalidEmailConfig)
+			}
+		}
+	}
+
+	if cfg.SMTPPort < 0 || cfg.SMTPPort > 65535 {
+		return fmt.Errorf("%w: smtp_port 必须在 1-65535 之间", ErrInvalidEmailConfig)
+	}
+
+	if from := strings.TrimSpace(cfg.FromAddr); from != "" {
+		if !isValidBareEmail(from) {
+			return fmt.Errorf("%w: from_addr 邮箱格式无效", ErrInvalidEmailConfig)
+		}
+	}
+
+	toRaw := strings.TrimSpace(cfg.ToAddr)
+	if requireRequired && toRaw == "" {
+		return fmt.Errorf("%w: SMTP 主机与收件人邮箱必填", ErrInvalidEmailConfig)
+	}
+	if toRaw != "" {
+		var count int
+		for _, part := range strings.Split(toRaw, ",") {
+			addr := strings.TrimSpace(part)
+			if addr == "" {
+				continue
+			}
+			if !isValidBareEmail(addr) {
+				return fmt.Errorf("%w: to_addr 包含无效邮箱地址", ErrInvalidEmailConfig)
+			}
+			count++
+		}
+		if count == 0 {
+			return fmt.Errorf("%w: 收件人列表为空", ErrInvalidEmailConfig)
+		}
+	}
+	return nil
+}
 
 type Notifier struct {
 	client *http.Client
@@ -139,6 +242,16 @@ func (n *Notifier) sendTelegram(ctx context.Context, cfg protocol.ChannelConfig,
 }
 
 func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev protocol.AlertEvent) error {
+	if hasHeaderControlChars(cfg.SMTPHost) {
+		return fmt.Errorf("%w: smtp_host 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(cfg.FromAddr) || hasHeaderControlChars(cfg.SMTPUser) {
+		return fmt.Errorf("%w: from_addr 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(cfg.ToAddr) {
+		return fmt.Errorf("%w: to_addr 包含非法控制字符", ErrInvalidEmailConfig)
+	}
+
 	host := strings.TrimSpace(cfg.SMTPHost)
 	port := cfg.SMTPPort
 	if port <= 0 {
@@ -150,20 +263,27 @@ func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev
 	}
 	toRaw := strings.TrimSpace(cfg.ToAddr)
 	if host == "" || from == "" || toRaw == "" {
-		return fmt.Errorf("smtp_host、from_addr 与 to_addr 不能为空")
+		return fmt.Errorf("%w: smtp_host、from_addr 与 to_addr 不能为空", ErrInvalidEmailConfig)
+	}
+	if hasHeaderControlChars(host) || hasHeaderControlChars(from) {
+		return fmt.Errorf("%w: SMTP 头部字段包含非法控制字符", ErrInvalidEmailConfig)
 	}
 
 	var recipients []string
 	for _, part := range strings.Split(toRaw, ",") {
 		if addr := strings.TrimSpace(part); addr != "" {
+			if hasHeaderControlChars(addr) {
+				return fmt.Errorf("%w: 收件人地址包含非法控制字符", ErrInvalidEmailConfig)
+			}
 			recipients = append(recipients, addr)
 		}
 	}
 	if len(recipients) == 0 {
-		return fmt.Errorf("收件人列表为空")
+		return fmt.Errorf("%w: 收件人列表为空", ErrInvalidEmailConfig)
 	}
 
 	subject, body := formatAlertText(ev)
+	subject = sanitizeHeaderValue(subject)
 	msg := bytes.NewBuffer(nil)
 	fmt.Fprintf(msg, "From: %s\r\n", from)
 	fmt.Fprintf(msg, "To: %s\r\n", strings.Join(recipients, ", "))
@@ -179,8 +299,9 @@ func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev
 	}
 
 	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	safeDial := netutil.SafeDialContext(dialer)
 	if port == 465 {
-		conn, err := dialer.DialContext(ctx, "tcp", addr)
+		conn, err := safeDial(ctx, "tcp", addr)
 		if err != nil {
 			return err
 		}
@@ -222,7 +343,7 @@ func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev
 		return c.Quit()
 	}
 
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := safeDial(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}

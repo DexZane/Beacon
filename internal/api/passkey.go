@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"beacon/internal/protocol"
+	"beacon/internal/store/core"
 	"beacon/internal/webauthn"
 )
 
@@ -290,7 +291,8 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	csrfToken, _ := s.csrf.getOrCreate(core.HashToken(token), sessionTTL)
 	s.setSessionCookie(w, r, token)
 	s.recordAudit(pk.Username, "auth.passkey_login", "auth", pk.ID, fmt.Sprintf("管理员 %s 通过 Passkey (%s) 登录控制面", pk.Username, pk.Name))
-	writeOK(w, http.StatusOK, map[string]any{"username": pk.Username, "authenticated": true})
+	writeOK(w, http.StatusOK, map[string]any{"username": pk.Username, "authenticated": true, "csrf_token": csrfToken})
 }

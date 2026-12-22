@@ -69,6 +69,7 @@ func TestStrictEqualHostAndDevCORS(t *testing.T) {
 
 func TestBrowserCSRFAntiHeaderEnforcement(t *testing.T) {
 	srv, _, sessToken := newM13TestServer(t)
+	csrfToken := fetchTestCSRFToken(t, srv.Handler(), sessToken)
 
 	// Browser mutating request with Origin + Cookie but WITHOUT X-Beacon-Request: 1 -> 403
 	req := httptest.NewRequest(http.MethodPatch, "http://localhost:8080/api/v1/settings", bytes.NewBufferString(`{"site_name":"Hack"}`))
@@ -82,11 +83,12 @@ func TestBrowserCSRFAntiHeaderEnforcement(t *testing.T) {
 		t.Fatalf("expected 403 without X-Beacon-Request header, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Same request WITH X-Beacon-Request: 1 -> 200
+	// Same request WITH X-Beacon-Request: 1 and valid CSRF token -> 200
 	req2 := httptest.NewRequest(http.MethodPatch, "http://localhost:8080/api/v1/settings", bytes.NewBufferString(`{"site_name":"Beacon OK"}`))
 	req2.Host = "localhost:8080"
 	req2.Header.Set("Origin", "http://localhost:8080")
 	req2.Header.Set("X-Beacon-Request", "1")
+	req2.Header.Set(csrfHeaderName, csrfToken)
 	req2.Header.Set("Content-Type", "application/json")
 	req2.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 	rec2 := httptest.NewRecorder()
@@ -100,6 +102,7 @@ func TestBrowserCSRFAntiHeaderEnforcement(t *testing.T) {
 	req3.Host = "localhost:8080"
 	req3.Header.Set("Origin", "http://localhost:5173")
 	req3.Header.Set("X-Beacon-Request", "1")
+	req3.Header.Set(csrfHeaderName, csrfToken)
 	req3.Header.Set("Content-Type", "application/json")
 	req3.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 	rec3 := httptest.NewRecorder()
@@ -112,6 +115,7 @@ func TestBrowserCSRFAntiHeaderEnforcement(t *testing.T) {
 func TestTerminalTicketStepUpAndSingleUse(t *testing.T) {
 	srv, cs, sessToken := newM13TestServer(t)
 	srv.SetRequireStepUp(true)
+	csrfToken := fetchTestCSRFToken(t, srv.Handler(), sessToken)
 
 	node, _, err := cs.EnrollNode(protocol.AgentHello{
 		Type: "agent.hello",
@@ -125,6 +129,7 @@ func TestTerminalTicketStepUpAndSingleUse(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/v1/nodes/"+node.ID+"/terminal/ticket", nil)
 	req.Host = "localhost:8080"
 	req.Header.Set("X-Beacon-Request", "1")
+	req.Header.Set(csrfHeaderName, csrfToken)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
@@ -136,6 +141,7 @@ func TestTerminalTicketStepUpAndSingleUse(t *testing.T) {
 	suReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/v1/auth/step-up", bytes.NewBufferString(`{"password":"Password123!"}`))
 	suReq.Host = "localhost:8080"
 	suReq.Header.Set("X-Beacon-Request", "1")
+	suReq.Header.Set(csrfHeaderName, csrfToken)
 	suReq.Header.Set("Content-Type", "application/json")
 	suReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 	suRec := httptest.NewRecorder()
@@ -148,6 +154,7 @@ func TestTerminalTicketStepUpAndSingleUse(t *testing.T) {
 	tReq := httptest.NewRequest(http.MethodPost, "http://localhost:8080/api/v1/nodes/"+node.ID+"/terminal/ticket", nil)
 	tReq.Host = "localhost:8080"
 	tReq.Header.Set("X-Beacon-Request", "1")
+	tReq.Header.Set(csrfHeaderName, csrfToken)
 	tReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 	tRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(tRec, tReq)

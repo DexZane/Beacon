@@ -32,6 +32,11 @@ func TestCSPHeaderAndTOTPLifecycle(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "object-src 'none'") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Fatalf("missing expected CSP directives: %q", csp)
 	}
+	var setupEnv protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	_ = json.NewDecoder(setupResp.Body).Decode(&setupEnv)
+	csrfToken := setupEnv.Data.CSRFToken
 	cookies := setupResp.Cookies()
 	_ = setupResp.Body.Close()
 
@@ -46,6 +51,9 @@ func TestCSPHeaderAndTOTPLifecycle(t *testing.T) {
 		req, _ := http.NewRequest(method, httpSrv.URL+path, r)
 		req.Header.Set("Origin", httpSrv.URL)
 		req.Header.Set("X-Beacon-Request", "1")
+		if isMutatingMethod(method) {
+			req.Header.Set(csrfHeaderName, csrfToken)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookies[0])
 		resp, err := client.Do(req)

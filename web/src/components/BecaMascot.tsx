@@ -169,7 +169,10 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
 
   if (collapsed) {
     return (
-      <div className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]">
+      <aside
+        aria-label={mascotName}
+        className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]"
+      >
         <button
           type="button"
           onClick={() => toggleCollapse(false)}
@@ -185,12 +188,15 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
             </span>
           )}
         </button>
-      </div>
+      </aside>
     );
   }
 
   return (
-    <div className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5">
+    <aside
+      aria-label={mascotName}
+      className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5"
+    >
       {bubbleOpen && (
         <div className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg">
           <div className="flex items-center justify-between gap-2">
@@ -270,6 +276,6 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           />
         </button>
       </div>
-    </div>
+    </aside>
   );
 }

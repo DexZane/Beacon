@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -41,6 +41,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
 import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
@@ -99,6 +100,8 @@ interface MinimalPublicViewProps {
   onSwitchViewMode?: (mode: string) => void;
   onSelectNode: (id: string) => void;
   onOpenConsole?: () => void;
+  topBanner?: ReactNode;
+  topBannerLabel?: string;
 }
 
 interface MinimalPublicNodeCardProps {
@@ -844,6 +847,8 @@ export function MinimalPublicView({
   onToggleDark,
   onSelectNode,
   onOpenConsole,
+  topBanner,
+  topBannerLabel,
 }: MinimalPublicViewProps) {
   usePublicBranding(site);
   const { locale, toggleLocale, t } = useI18n();
@@ -974,10 +979,14 @@ export function MinimalPublicView({
   const hasMediaBg = Boolean(site.bg_type && site.bg_type !== "none" && site.bg_url);
 
   return (
-    <div className={`beacon-public-root relative min-h-dvh bg-background text-foreground ${hasMediaBg ? "has-media-bg" : ""}`}>
-      <PublicBackgroundLayer site={site} dark={dark} />
-      {/* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */}
-      <header
+    <PageShell
+      className={`beacon-public-root relative min-h-dvh bg-background text-foreground ${hasMediaBg ? "has-media-bg" : ""}`}
+      background={<PublicBackgroundLayer site={site} dark={dark} />}
+      topBanner={topBanner}
+      topBannerLabel={topBannerLabel}
+      header={
+        /* Top App Bar (M3 Sticky or Apple Floating Liquid Glass Pill) */
+        <header
         className={
           isApple
             ? "sticky top-3 z-30 mx-auto max-w-7xl px-3 pt-3 sm:px-6"
@@ -1003,9 +1012,9 @@ export function MinimalPublicView({
                 <BeaconLogo className="h-4 w-4" />
               </div>
             )}
-            <span className="truncate text-sm font-semibold text-foreground">
+            <h1 className="truncate text-sm font-semibold text-foreground">
               {site.site_name || "Beacon Service Status"}
-            </span>
+            </h1>
             <span
               className={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
                 allHealthy ? "beacon-live-dot bg-success text-success" : "bg-warning"
@@ -1163,8 +1172,12 @@ export function MinimalPublicView({
           </div>
         </div>
       </header>
-
-      <main className="relative z-10 mx-auto max-w-7xl space-y-4 px-4 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
+      }
+      mainClassName="relative z-10 mx-auto max-w-7xl scroll-mt-20 space-y-4 px-4 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6"
+      afterMain={
+        <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
+      }
+    >
         <PublicAnnouncementBanner site={site} />
         {activeIncidents.length > 0 && (
           <section className="space-y-2">
@@ -1346,8 +1359,6 @@ export function MinimalPublicView({
             </Card>
           )}
         </section>
-      </main>
-      <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
-    </div>
+    </PageShell>
   );
 }

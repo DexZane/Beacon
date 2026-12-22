@@ -3,10 +3,21 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"beacon/internal/version"
 )
+
+const maxInstallIdentLen = 128
+
+func posixShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 func sanitizeInstallHost(host string) string {
 	host = strings.TrimSpace(host)
@@ -24,6 +35,96 @@ func sanitizeInstallHost(host string) string {
 		}
 	}
 	return host
+}
+
+func validateInstallServerURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("server_url 不能为空")
+	}
+	if len(raw) > 512 {
+		return "", fmt.Errorf("server_url 长度超出限制")
+	}
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '#' || r == '%' {
+			return "", fmt.Errorf("server_url 包含非法字符")
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("server_url 格式无效")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("server_url 仅支持 http 或 https 协议")
+	}
+	if u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return "", fmt.Errorf("server_url 不允许包含认证信息、查询参数或片段")
+	}
+	if u.Host == "" || sanitizeInstallHost(u.Host) != u.Host {
+		return "", fmt.Errorf("server_url 主机名包含非法字符")
+	}
+	hostname := u.Hostname()
+	if hostname == "" {
+		return "", fmt.Errorf("server_url 缺少主机名")
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		if _, err := netip.ParseAddr(hostname); err != nil {
+			return "", fmt.Errorf("server_url IPv6 地址格式无效")
+		}
+	}
+	if port := u.Port(); port != "" {
+		p, err := strconv.Atoi(port)
+		if err != nil || p < 1 || p > 65535 {
+			return "", fmt.Errorf("server_url 端口无效")
+		}
+	}
+	cleanPath := strings.TrimRight(u.Path, "/")
+	for i := 0; i < len(cleanPath); i++ {
+		c := cleanPath[i]
+		ok := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '-' || c == '_' || c == '/'
+		if !ok {
+			return "", fmt.Errorf("server_url 路径包含非法字符")
+		}
+	}
+	if strings.Contains(cleanPath, "..") {
+		return "", fmt.Errorf("server_url 路径非法")
+	}
+	return u.Scheme + "://" + u.Host + cleanPath, nil
+}
+
+func isValidInstallIdent(val string) bool {
+	if val == "" || len(val) > maxInstallIdentLen || !utf8.ValidString(val) {
+		return false
+	}
+	for _, r := range val {
+		ok := unicode.IsLetter(r) ||
+			unicode.IsDigit(r) ||
+			r == '.' || r == '_' || r == ':' || r == '@' || r == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidInstallService(val string) bool {
+	if val == "" || len(val) > maxInstallIdentLen {
+		return false
+	}
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		ok := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == ':' || c == '@' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleServeInstallScript(w http.ResponseWriter, r *http.Request) {

@@ -558,7 +558,7 @@ export function ProbesView({
                           </span>
                         </div>
                         <div className="mt-2.5 flex items-end justify-between gap-3">
-                          <div className="font-mono-num">
+                          <div className="min-w-0 font-mono-num">
                             <div className="flex items-baseline gap-1">
                               <span
                                 className={`text-xl font-semibold ${
@@ -570,14 +570,20 @@ export function ProbesView({
                               <span className="text-xs text-muted-foreground">ms</span>
                             </div>
                             <div
-                              className={`mt-0.5 text-[11px] ${
+                              className={`mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] ${
                                 row.loss_pct >= 2 ? "text-warning" : "text-muted-foreground"
                               }`}
                             >
-                              丢包 {row.loss_pct}%
-                              {(row.p95_ms ?? 0) > 0 ? ` · P95 ${row.p95_ms}ms` : ""}
-                              {(row.p99_ms ?? 0) > 0 ? ` · P99 ${row.p99_ms}ms` : ""}
-                              {(row.jitter_ms ?? 0) > 0 ? ` · 抖动 ${row.jitter_ms}ms` : ""}
+                              <span className="whitespace-nowrap">丢包 {row.loss_pct}%</span>
+                              {(row.p95_ms ?? 0) > 0 && (
+                                <span className="whitespace-nowrap">P95 {row.p95_ms}ms</span>
+                              )}
+                              {(row.p99_ms ?? 0) > 0 && (
+                                <span className="whitespace-nowrap">P99 {row.p99_ms}ms</span>
+                              )}
+                              {(row.jitter_ms ?? 0) > 0 && (
+                                <span className="whitespace-nowrap">抖动 {row.jitter_ms}ms</span>
+                              )}
                             </div>
                           </div>
                           {series.length >= 2 ? (

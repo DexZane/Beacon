@@ -258,6 +258,8 @@ export default function ActivityRibbon({
   const [cursor, setCursor] = useState(defaultIndex ?? Math.max(0, n - 1));
   const selected = clamp(index ?? cursor, n);
   const [engaged, setEngaged] = useState(false);
+  const engagedRef = useRef(false);
+  engagedRef.current = engaged;
 
   const graphic = useMemo(() => trace(data, rounded), [data, rounded]);
   const measure = useMemo(
@@ -281,12 +283,21 @@ export default function ActivityRibbon({
     const resize = () => {
       const width = el.clientWidth,
         half = stamp.offsetWidth / 2;
+      // Chip is centered on the playhead; clamp by its real half-width so
+      // it never overflows the plot (and card) at either edge.
+      el.style.setProperty('--ac-stamp-half', `${Math.ceil(half)}px`);
       const boxes = ticks.map(tick => {
         const left = Number(tick.dataset.tick) * (width - tick.offsetWidth);
         return { tick, left, right: left + tick.offsetWidth };
       });
       layoutLabels.current = f => {
-        const x = Math.min(width - 12, Math.max(12, width * f));
+        // Chip only shows while scrubbing/hovering/focused; at rest the
+        // axis labels stay fully visible and unobstructed.
+        if (!engagedRef.current) {
+          for (const { tick } of boxes) tick.style.opacity = '1';
+          return;
+        }
+        const x = Math.min(width - half, Math.max(half, width * f));
         for (const { tick, left, right } of boxes) {
           const gap = Math.max(left - x, x - right) - half;
           tick.style.opacity = String(Math.max(0, Math.min(1, (gap - 4) / 12)));
@@ -302,6 +313,9 @@ export default function ActivityRibbon({
       layoutLabels.current = () => {};
     };
   }, [n, showRange]);
+  useEffect(() => {
+    layoutLabels.current(progress.current);
+  }, [engaged]);
   useEffect(() => {
     const el = plot.current;
     if (!el) return;
@@ -513,11 +527,11 @@ export default function ActivityRibbon({
             ))}
           </svg>
           <div
-            className="absolute -top-[5px] -bottom-[6px] left-[var(--ac-x)] w-px -translate-x-1/2 bg-[linear-gradient(transparent,var(--ac-ink)_32%,var(--ac-ink)_68%,transparent)] opacity-[.64] pointer-events-none"
+            className="absolute top-0 bottom-0 left-[clamp(8px,var(--ac-x),calc(100%_-_8px))] w-px -translate-x-1/2 bg-[linear-gradient(transparent,var(--ac-ink)_32%,var(--ac-ink)_68%,transparent)] opacity-[.64] pointer-events-none"
             aria-hidden="true"
           />
           <div
-            className={`absolute left-[var(--ac-x)] top-[var(--ac-y)] -translate-1/2 size-[10px] rounded-full ${current.timeout ? "bg-[var(--error)]" : "bg-[var(--ac-ink)]"} shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none motion-safe:[transition:width_.18s_ease-out,height_.18s_ease-out] motion-safe:group-data-[engaged=true]:size-[12px]`}
+            className={`absolute left-[clamp(8px,var(--ac-x),calc(100%_-_8px))] top-[clamp(8px,var(--ac-y),calc(100%_-_8px))] -translate-1/2 size-[10px] rounded-full ${current.timeout ? "bg-[var(--error)]" : "bg-[var(--ac-ink)]"} shadow-[0_0_0_2px_var(--ac-base),0_0_0_6px_color-mix(in_srgb,var(--ac-ink)_18%,transparent)] pointer-events-none motion-safe:[transition:width_.18s_ease-out,height_.18s_ease-out] motion-safe:group-data-[engaged=true]:size-[12px]`}
             aria-hidden="true"
           />
           {showRange &&
@@ -537,7 +551,7 @@ export default function ActivityRibbon({
             })}
           <span
             data-stamp=""
-            className="absolute top-[calc(100%+13px)] py-[4px] truncate pointer-events-none left-[clamp(12px,var(--ac-x),100%_-_12px)] -translate-x-1/2 text-[color:var(--ac-base)] bg-[var(--fg)] rounded-[7px] min-w-[49px] max-w-[42%] px-[7px] text-center font-[550]"
+            className="absolute top-[calc(100%+13px)] py-[4px] truncate pointer-events-none left-[clamp(var(--ac-stamp-half,28px),var(--ac-x),calc(100%_-_var(--ac-stamp-half,28px)))] -translate-x-1/2 text-[color:var(--ac-base)] bg-[var(--fg)] rounded-[7px] min-w-[49px] max-w-[42%] px-[7px] text-center font-[550] opacity-0 transition-opacity duration-150 group-data-[engaged=true]:opacity-100"
             aria-hidden="true"
           >
             {current.label}

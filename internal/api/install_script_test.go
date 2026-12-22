@@ -31,6 +31,7 @@ func TestPosixShellQuote(t *testing.T) {
 func TestHandleInstallScript_RejectsInvalidAndMetacharacters(t *testing.T) {
 	srv, _, sessTok := newTestHardeningServer(t)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	cases := []struct {
 		name string
@@ -145,6 +146,7 @@ func TestHandleInstallScript_RejectsInvalidAndMetacharacters(t *testing.T) {
 			req.Host = tc.host
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Beacon-Request", "1")
+			req.Header.Set(csrfHeaderName, csrfTok)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -171,6 +173,7 @@ func TestHandleInstallScript_RejectsInvalidAndMetacharacters(t *testing.T) {
 func TestHandleInstallScript_ValidInputsAndPosixQuoting(t *testing.T) {
 	srv, _, sessTok := newTestHardeningServer(t)
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	cases := []struct {
 		name     string
@@ -223,6 +226,7 @@ func TestHandleInstallScript_ValidInputsAndPosixQuoting(t *testing.T) {
 			req.Host = tc.host
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Beacon-Request", "1")
+			req.Header.Set(csrfHeaderName, csrfTok)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)

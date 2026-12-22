@@ -133,6 +133,27 @@ func doAdminJSON(t *testing.T, baseURL string, cookies []*http.Cookie, method, p
 		req.AddCookie(c)
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
+	if method != http.MethodGet && method != http.MethodHead {
+		csrfReq, err := http.NewRequest(http.MethodGet, baseURL+"/api/v1/auth/csrf", nil)
+		if err != nil {
+			t.Fatalf("new csrf req: %v", err)
+		}
+		for _, c := range cookies {
+			csrfReq.AddCookie(c)
+		}
+		csrfResp, err := client.Do(csrfReq)
+		if err != nil {
+			t.Fatalf("do csrf req: %v", err)
+		}
+		var csrfEnv protocol.ApiResponse[struct {
+			CSRFToken string `json:"csrf_token"`
+		}]
+		_ = json.NewDecoder(csrfResp.Body).Decode(&csrfEnv)
+		_ = csrfResp.Body.Close()
+		if csrfEnv.Data.CSRFToken != "" {
+			req.Header.Set(csrfHeaderName, csrfEnv.Data.CSRFToken)
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("do %s %s: %v", method, path, err)

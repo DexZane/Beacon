@@ -207,6 +207,8 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 		t.Fatalf("enroll node: %v", err)
 	}
 
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
+
 	doPost := func(path, payload string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
@@ -214,6 +216,7 @@ func TestHardening_StepUpBatchOpsAndNodeUpgrade(t *testing.T) {
 		req.Header.Set("Origin", "http://beacon.local")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfTok)
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

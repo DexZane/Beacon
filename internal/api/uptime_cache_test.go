@@ -174,12 +174,14 @@ func TestNodesUptimeCacheInvalidatedOnMigrate(t *testing.T) {
 	}
 
 	// 2. Migrate history from srcNode to dstNode via handleMigrateNode.
+	csrfTok := fetchTestCSRFToken(t, srv.Handler(), sessionCookie.Value)
 	migBody, _ := json.Marshal(map[string]any{
 		"source_id":     srcNode.ID,
 		"delete_source": false,
 	})
 	migReq := httptest.NewRequest(http.MethodPost, "/api/v1/nodes/"+dstNode.ID+"/migrate", bytes.NewReader(migBody))
 	migReq.Header.Set("Content-Type", "application/json")
+	migReq.Header.Set(csrfHeaderName, csrfTok)
 	migReq.AddCookie(sessionCookie)
 	migRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(migRec, migReq)

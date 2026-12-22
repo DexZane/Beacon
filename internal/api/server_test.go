@@ -599,6 +599,7 @@ func TestStreamDisconnectOnLogoutAndM5M6APIs(t *testing.T) {
 
 func TestEmailChannelValidationAndTestErrorSanitization(t *testing.T) {
 	srv, _, sessToken := newM13TestServer(t)
+	csrfToken := fetchTestCSRFToken(t, srv.Handler(), sessToken)
 
 	doReq := func(method, path string, payload any) *httptest.ResponseRecorder {
 		var body bytes.Buffer
@@ -609,6 +610,7 @@ func TestEmailChannelValidationAndTestErrorSanitization(t *testing.T) {
 		req.Host = "localhost:8080"
 		req.Header.Set("Origin", "http://localhost:8080")
 		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfToken)
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessToken})
 		rec := httptest.NewRecorder()

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,6 +60,22 @@ func doAuthedJSON(t *testing.T, method, url string, cookies []*http.Cookie, orig
 	if origin != "" {
 		req.Header.Set("Origin", origin)
 		req.Header.Set("X-Beacon-Request", "1")
+		if isMutatingMethod(method) && len(cookies) > 0 {
+			csrfReq, _ := http.NewRequest(http.MethodGet, origin+"/api/v1/auth/csrf", nil)
+			for _, c := range cookies {
+				csrfReq.AddCookie(c)
+			}
+			if csrfResp, err := http.DefaultClient.Do(csrfReq); err == nil {
+				var csrfEnv protocol.ApiResponse[struct {
+					CSRFToken string `json:"csrf_token"`
+				}]
+				_ = json.NewDecoder(csrfResp.Body).Decode(&csrfEnv)
+				_ = csrfResp.Body.Close()
+				if csrfEnv.Data.CSRFToken != "" {
+					req.Header.Set(csrfHeaderName, csrfEnv.Data.CSRFToken)
+				}
+			}
+		}
 	}
 	for _, c := range cookies {
 		req.AddCookie(c)
@@ -365,5 +382,132 @@ func TestM7X3X4X5ExtAlertHooksAndReadOnlyTokens(t *testing.T) {
 	}
 	if !sawCreate || !sawRevoke {
 		t.Fatalf("expected token.create and token.revoke audit logs, got %+v", audEnv.Data.Items)
+	}
+}
+
+func TestBearerTokenContextCacheAndSingleValidation(t *testing.T) {
+	apiSrv, httpSrv, _, cleanup := setupAuthedTestServer(t)
+	defer cleanup()
+
+	// Seed a node with a sensitive IPv4 and an alert event with a detailed message.
+	node, _, err := apiSrv.core.EnrollNode(protocol.AgentHello{
+		Name:   "cache-node",
+		Group:  "prod",
+		Region: "us-east",
+		IPv4:   "198.51.100.77",
+	}, "198.51.100.77")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiSrv.hub.InvalidateNodesCache()
+
+	const alertMsg = "CPU usage 98.4% exceeded threshold on cache-node"
+	if err := apiSrv.core.CreateAlertEvent(protocol.AlertEvent{
+		ID:        "evt-cache-1",
+		RuleID:    "rule-1",
+		RuleName:  "High CPU",
+		NodeID:    node.ID,
+		NodeName:  node.Name,
+		Status:    "firing",
+		Value:     98.4,
+		Message:   alertMsg,
+		StartedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, rawTok, err := apiSrv.core.CreateAPIToken("cache-bot", []string{scopeNodesRead, scopeEventsRead}, time.Now().Add(time.Hour).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var validations atomic.Int64
+	apiSrv.validateAPITokenFn = func(raw string) (*protocol.APIToken, error) {
+		validations.Add(1)
+		return apiSrv.core.ValidateAPIToken(raw)
+	}
+
+	doGET := func(path string, bearer string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, httpSrv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. GET /api/v1/nodes: unmasked IPv4 + exactly 1 ValidateAPIToken call.
+	validations.Store(0)
+	resp := doGET("/api/v1/nodes", rawTok)
+	var nodesEnv protocol.ApiResponse[[]protocol.NodeItem]
+	_ = json.NewDecoder(resp.Body).Decode(&nodesEnv)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(nodesEnv.Data) != 1 || nodesEnv.Data[0].IPv4 != "198.51.100.77" {
+		t.Fatalf("GET /api/v1/nodes expected unmasked IPv4, status=%d data=%+v", resp.StatusCode, nodesEnv.Data)
+	}
+	if got := validations.Load(); got != 1 {
+		t.Fatalf("GET /api/v1/nodes expected 1 token validation, got %d", got)
+	}
+
+	// 2. GET /api/v1/nodes/{id}: unmasked IPv4 + exactly 1 ValidateAPIToken call.
+	validations.Store(0)
+	resp = doGET("/api/v1/nodes/"+node.ID, rawTok)
+	var nodeDetailEnv protocol.ApiResponse[struct {
+		Node protocol.NodeItem `json:"node"`
+	}]
+	_ = json.NewDecoder(resp.Body).Decode(&nodeDetailEnv)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || nodeDetailEnv.Data.Node.IPv4 != "198.51.100.77" {
+		t.Fatalf("GET /api/v1/nodes/{id} expected unmasked IPv4, status=%d data=%+v", resp.StatusCode, nodeDetailEnv.Data)
+	}
+	if got := validations.Load(); got != 1 {
+		t.Fatalf("GET /api/v1/nodes/{id} expected 1 token validation, got %d", got)
+	}
+
+	// 3. GET /api/v1/alerts/events: unmasked alert message + exactly 1 ValidateAPIToken call.
+	validations.Store(0)
+	resp = doGET("/api/v1/alerts/events", rawTok)
+	var eventsEnv protocol.ApiResponse[[]protocol.AlertEvent]
+	_ = json.NewDecoder(resp.Body).Decode(&eventsEnv)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(eventsEnv.Data) != 1 || eventsEnv.Data[0].Message != alertMsg {
+		t.Fatalf("GET /api/v1/alerts/events expected unmasked message %q, status=%d data=%+v", alertMsg, resp.StatusCode, eventsEnv.Data)
+	}
+	if got := validations.Load(); got != 1 {
+		t.Fatalf("GET /api/v1/alerts/events expected 1 token validation, got %d", got)
+	}
+
+	// 4. Unauthenticated GET /api/v1/alerts/events: masked message + 0 ValidateAPIToken calls.
+	validations.Store(0)
+	resp = doGET("/api/v1/alerts/events", "")
+	var anonEventsEnv protocol.ApiResponse[[]protocol.AlertEvent]
+	_ = json.NewDecoder(resp.Body).Decode(&anonEventsEnv)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(anonEventsEnv.Data) != 1 || anonEventsEnv.Data[0].Message == alertMsg {
+		t.Fatalf("anonymous GET /api/v1/alerts/events expected masked message, status=%d data=%+v", resp.StatusCode, anonEventsEnv.Data)
+	}
+	if got := validations.Load(); got != 0 {
+		t.Fatalf("anonymous GET /api/v1/alerts/events expected 0 token validations, got %d", got)
+	}
+
+	// 5. Fallback path (e.g. GET /api/v1/stream without requireReadScope): validates via store.
+	validations.Store(0)
+	streamReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream", nil)
+	streamReq.Header.Set("Authorization", "Bearer "+rawTok)
+	if !apiSrv.hasValidBearerScope(streamReq, scopeNodesRead) {
+		t.Fatalf("expected fallback hasValidBearerScope to allow %s", scopeNodesRead)
+	}
+	if got := validations.Load(); got != 1 {
+		t.Fatalf("expected 1 fallback validation call, got %d", got)
+	}
+	if apiSrv.hasValidBearerScope(streamReq, scopeProbesRead) {
+		t.Fatalf("expected fallback hasValidBearerScope to reject missing scope %s", scopeProbesRead)
 	}
 }

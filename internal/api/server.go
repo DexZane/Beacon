@@ -171,6 +171,7 @@ type Server struct {
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
 	stepUp               *stepUpStore
+	csrf                 *csrfStore
 	terminalTickets      *terminalTicketStore
 	requireStepUpEnabled bool
 	allowDevCORS         bool
@@ -178,6 +179,8 @@ type Server struct {
 	passkeyChallenges    *passkeyChallengeStore
 	geoCache             *ipGeoCache
 	backhaul             *backhaulWatcher
+	uptimeCache          *uptimeCache
+	queryNodesUptime     func(days int) (map[string]protocol.NodeUptimeSummary, error)
 	trustedProxies       []netip.Prefix
 	relCache             releaseCache
 	upgradeMu            sync.Mutex
@@ -186,6 +189,7 @@ type Server struct {
 	digestMu             sync.Mutex
 	lastDigestSlot       string
 	demoMode             bool
+	validateAPITokenFn   func(string) (*protocol.APIToken, error)
 	mux                  *http.ServeMux
 	stopCh               chan struct{}
 	stopOnce             sync.Once
@@ -208,11 +212,14 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
 		stepUp:            newStepUpStore(),
+		csrf:              newCSRFStore(),
 		terminalTickets:   newTerminalTicketStore(),
 		ptyIdleTimeout:    defaultPTYIdleTimeout,
 		passkeyChallenges: newPasskeyChallengeStore(),
 		geoCache:          newIPGeoCache(),
 		backhaul:          newBackhaulWatcher(),
+		uptimeCache:       newUptimeCache(defaultUptimeCacheTTL),
+		queryNodesUptime:  t.QueryNodesUptime,
 		mux:               http.NewServeMux(),
 		stopCh:            make(chan struct{}),
 	}
@@ -258,8 +265,10 @@ func (s *Server) startMaintenance() {
 				s.loginLimiter.evictExpired(now)
 				s.publicLimiter.evictExpired(now)
 				s.stepUp.evictExpired(now)
+				s.csrf.evictExpired(now)
 				s.terminalTickets.evictExpired(now)
 				s.passkeyChallenges.evictExpired(now)
+				s.uptimeCache.evictExpired(now)
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
@@ -319,6 +328,11 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 		}
 
+		// 公开只读状态接口允许非凭据跨源 GET 读取，供沙箱化外部主题使用（绝不附加 Access-Control-Allow-Credentials）
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isPublicReadCORSPath(r.URL.Path) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+
 		// 管理端与所有写操作强制同源校验与请求体大小上限（普通写 2 MiB，品牌资源上传 25 MiB，备份恢复 64 MiB）
 		if strings.HasPrefix(r.URL.Path, "/api/") && isMutatingMethod(r.Method) {
 			if s.demoMode {
@@ -347,16 +361,21 @@ func (s *Server) Handler() http.Handler {
 			}
 			originHdr := strings.TrimSpace(r.Header.Get("Origin"))
 			ref := strings.TrimSpace(r.Header.Get("Referer"))
-			if _, ckErr := r.Cookie(sessionCookieName); ckErr == nil && (originHdr != "" || ref != "" || secFetchSite != "") {
-				if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
-					return
+			if ck, ckErr := r.Cookie(sessionCookieName); ckErr == nil && strings.TrimSpace(ck.Value) != "" {
+				if originHdr != "" || ref != "" || secFetchSite != "" {
+					if strings.TrimSpace(r.Header.Get("X-Beacon-Request")) != "1" {
+						writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "缺少 X-Beacon-Request 防跨站校验请求头")
+						return
+					}
 				}
-			}
-			if ref != "" {
-				if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/themes/") {
-					writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "外部主题页面禁止调用控制面写接口")
-					return
+				if !isCSRFExemptPath(r.URL.Path) {
+					if _, sessionHash, ok := s.currentActorSession(r); ok {
+						csrfTok := strings.TrimSpace(r.Header.Get(csrfHeaderName))
+						if !s.csrf.validate(sessionHash, csrfTok, time.Now()) {
+							writeErr(w, http.StatusForbidden, errCodeCSRFRequired, "缺少或无效的控制面 CSRF 校验令牌")
+							return
+						}
+					}
 				}
 			}
 		}
@@ -364,8 +383,8 @@ func (s *Server) Handler() http.Handler {
 		// 公开只读接口按 IP 令牌桶限流（防 CC 刷量，管理员会话与有效只读 API Token 豁免）
 		if r.Method == http.MethodGet && isPublicRateLimitedPath(r.URL.Path) {
 			_, isAdmin := s.currentActor(r)
-			_, hasBearer := extractBearerToken(r)
-			if !isAdmin && !hasBearer {
+			hasValidBearer := s.hasValidBearerToken(r)
+			if !isAdmin && !hasValidBearer {
 				if allowed, retrySec := s.publicLimiter.allow(s.clientIP(r), time.Now()); !allowed {
 					w.Header().Set("Retry-After", strconv.Itoa(retrySec))
 					writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("公开接口请求过于频繁，请 %d 秒后再试", retrySec))
@@ -532,6 +551,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/setup", s.handleSetup)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /api/v1/auth/csrf", s.requireAuth(s.handleGetCSRFToken))
 	s.mux.HandleFunc("POST /api/v1/auth/password", s.requireAuth(s.handleChangePassword))
 	s.mux.HandleFunc("GET /api/v1/auth/step-up", s.requireAuth(s.handleGetStepUpStatus))
 	s.mux.HandleFunc("POST /api/v1/auth/step-up", s.requireAuth(s.handleStepUp))
@@ -563,7 +583,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/terminal/ticket", s.requireStepUp(s.handleCreateTerminalTicket))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/geo/refresh", s.requireAuth(s.handleRefreshNodeGeo))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/migrate", s.requireAuth(s.handleMigrateNode))
-	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireAuth(s.handleUpgradeNode))
+	s.mux.HandleFunc("POST /api/v1/nodes/{id}/upgrade", s.requireStepUp(s.handleUpgradeNode))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/diag", s.requireAuth(s.handleNodeDiag))
 	s.mux.HandleFunc("POST /api/v1/nodes/{id}/ops", s.requireAuth(s.handleNodeOps))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}/metrics", s.requireReadScope(scopeMetricsRead, s.handleNodeMetrics))
@@ -766,7 +786,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.core.TouchSessionMeta(core.HashToken(sessionToken), s.clientIP(r), r.UserAgent())
+	sessionHash := core.HashToken(sessionToken)
+	s.core.TouchSessionMeta(sessionHash, s.clientIP(r), r.UserAgent())
+	csrfToken, _ := s.csrf.getOrCreate(sessionHash, sessionTTL)
 	s.hub.InvalidateSettingsCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
@@ -776,6 +798,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		"username":      req.Username,
 		"enroll_token":  enrollToken,
 		"site":          site,
+		"csrf_token":    csrfToken,
 	})
 }
 
@@ -842,6 +865,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	csrfToken, _ := s.csrf.getOrCreate(core.HashToken(token), sessionTTL)
 	s.setSessionCookie(w, r, token)
 	loginSummary := fmt.Sprintf("管理员 %s 登录控制面", username)
 	if usedRecovery {
@@ -850,7 +874,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		loginSummary = fmt.Sprintf("管理员 %s 通过 TOTP 两步验证登录控制面", username)
 	}
 	s.recordAudit(username, "auth.login", "auth", username, loginSummary)
-	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true})
+	writeOK(w, http.StatusOK, map[string]any{"username": username, "authenticated": true, "csrf_token": csrfToken})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -859,6 +883,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.core.DeleteSession(ck.Value)
 		hash := core.HashToken(ck.Value)
 		s.stepUp.revoke(hash)
+		s.csrf.revoke(hash)
 		s.terminalTickets.revokeSession(hash)
 		s.hub.DisconnectStreamBySession(hash)
 	}
@@ -904,8 +929,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if curSession != "" {
-		s.hub.DisconnectOtherStreams(core.HashToken(curSession))
+		curHash := core.HashToken(curSession)
+		s.csrf.revokeOthers(curHash)
+		s.hub.DisconnectOtherStreams(curHash)
 	} else {
+		s.csrf.revokeOthers("")
 		s.hub.DisconnectOtherStreams("")
 	}
 	s.recordAudit(actor, "auth.password_change", "auth", actor, "更新管理员访问密码并清理旧会话")
@@ -1029,6 +1057,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "迁移时序历史失败: "+tsErr.Error())
 		return
 	}
+	s.uptimeCache.Invalidate()
 	if body.DeleteSource {
 		s.hub.EvictNode(body.SourceID)
 	}
@@ -1060,6 +1089,17 @@ func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
+	}
+	_, authed := s.currentActor(r)
+	applyMask := !authed && !s.hasValidBearerScope(r, scopeMetricsRead)
+	if applyMask {
+		site, _ := s.core.GetSettings()
+		if site.MaskConnsOnPublic {
+			for i := range pts {
+				pts[i].TCPConns = 0
+				pts[i].UDPConns = 0
+			}
+		}
 	}
 	writeOK(w, http.StatusOK, pts)
 }
@@ -1259,13 +1299,19 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNodesUptime(w http.ResponseWriter, r *http.Request) {
-	days := int(queryInt64(r, "days", 30))
-	res, err := s.ts.QueryNodesUptime(days)
+	days := normalizeUptimeDays(int(queryInt64(r, "days", 30)))
+	loader := s.queryNodesUptime
+	if loader == nil {
+		loader = s.ts.QueryNodesUptime
+	}
+	payload, err := s.uptimeCache.getOrLoad(days, loader)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, res)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeOps(w http.ResponseWriter, r *http.Request) {
@@ -1408,9 +1454,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if patch.Group != nil || patch.Tags != nil {
-		for _, id := range patch.IDs {
-			_ = s.hub.PushConfigToNode(id)
-		}
+		s.hub.SyncAgents(patch.IDs)
 	}
 	auditSummary := fmt.Sprintf("批量更新 %d 台节点配置", len(patch.IDs))
 	if patch.RenewCycle {

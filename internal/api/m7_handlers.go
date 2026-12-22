@@ -52,6 +52,15 @@ func extractBearerToken(r *http.Request) (string, bool) {
 	return strings.TrimSpace(auth[7:]), true
 }
 
+type apiTokenContextKey struct{}
+
+func (s *Server) validateAPIToken(raw string) (*protocol.APIToken, error) {
+	if s.validateAPITokenFn != nil {
+		return s.validateAPITokenFn(raw)
+	}
+	return s.core.ValidateAPIToken(raw)
+}
+
 func (s *Server) requireReadScope(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw, hasBearer := extractBearerToken(r)
@@ -63,7 +72,7 @@ func (s *Server) requireReadScope(scope string, next http.HandlerFunc) http.Hand
 			writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
 			return
 		}
-		tok, err := s.core.ValidateAPIToken(raw)
+		tok, err := s.validateAPIToken(raw)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 			return
@@ -76,7 +85,8 @@ func (s *Server) requireReadScope(scope string, next http.HandlerFunc) http.Hand
 			writeErr(w, http.StatusForbidden, protocol.ErrForbidden, fmt.Sprintf("API Token 缺少所需作用域: %s", scope))
 			return
 		}
-		next(w, r)
+		ctx := context.WithValue(r.Context(), apiTokenContextKey{}, tok)
+		next(w, r.WithContext(ctx))
 	}
 }
 
@@ -90,12 +100,24 @@ func (s *Server) requireAuthOrReadScope(scope string, next http.HandlerFunc) htt
 	}
 }
 
+func (s *Server) hasValidBearerToken(r *http.Request) bool {
+	raw, hasBearer := extractBearerToken(r)
+	if !hasBearer || raw == "" {
+		return false
+	}
+	tok, err := s.core.ValidateAPIToken(raw)
+	return err == nil && tok != nil
+}
+
 func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
+	if tok, ok := r.Context().Value(apiTokenContextKey{}).(*protocol.APIToken); ok && tok != nil {
+		return hasScope(tok.Scopes, scope)
+	}
 	raw, hasBearer := extractBearerToken(r)
 	if !hasBearer {
 		return false
 	}
-	tok, err := s.core.ValidateAPIToken(raw)
+	tok, err := s.validateAPIToken(raw)
 	if err != nil || tok == nil {
 		return false
 	}
@@ -156,7 +178,7 @@ func (s *Server) handleListThemes(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, s.themes.List())
 }
 
-const externalThemeCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const externalThemeCSP = "sandbox allow-scripts; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func applyExternalThemeHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)

@@ -304,6 +304,7 @@ func TestPasskeyOriginSchemeEnforcement_EndToEnd(t *testing.T) {
 		t.Fatalf("SetTrustedProxies: %v", err)
 	}
 	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
 
 	host := "127.0.0.1:8443"
 	rpID := "127.0.0.1"
@@ -335,6 +336,7 @@ func TestPasskeyOriginSchemeEnforcement_EndToEnd(t *testing.T) {
 		}
 		if withAuth {
 			req.Header.Set("X-Beacon-Request", "1")
+			req.Header.Set(csrfHeaderName, csrfTok)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
 		}
 		return req

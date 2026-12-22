@@ -11,6 +11,7 @@ export interface ApiError {
     | "TOO_MANY_REQUESTS"
     | "NOT_INITIALIZED"
     | "STEP_UP_REQUIRED"
+    | "CSRF_TOKEN_REQUIRED"
     | "INTERNAL_ERROR";
   message: string;
   field?: string;
@@ -174,6 +175,7 @@ export interface SetupResult {
   username: string;
   enroll_token: string;
   site: SiteSettings;
+  csrf_token?: string;
 }
 
 export interface NICStat {

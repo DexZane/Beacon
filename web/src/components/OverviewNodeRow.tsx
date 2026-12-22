@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { isInteractiveTarget } from "@/lib/utils";
 import type { NodeItem } from "../types/contract";
 import { formatBytes, trafficTypeLabel } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
@@ -48,7 +49,10 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
 
   return (
     <TableRow
-      onClick={() => onSelect(n.id)}
+      onClick={(e) => {
+        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+        onSelect(n.id);
+      }}
       onMouseEnter={() => onHover(n.id)}
       onMouseLeave={() => onHover(null)}
       className={`group cursor-pointer transition-colors ${
@@ -57,14 +61,23 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
     >
       <TableCell className="max-w-[210px] py-2.5 pl-4">
         <div className="flex items-center gap-1.5">
-          <span
-            className={`size-2 shrink-0 rounded-full ${sp.dot}`}
-            aria-hidden="true"
-          />
-          <RegionFlag region={n.region} size="sm" />
-          <span className="truncate font-medium text-foreground">
-            {n.name}
-          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(n.id);
+            }}
+            onFocus={() => onHover(n.id)}
+            onBlur={() => onHover(null)}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <span
+              className={`size-2 shrink-0 rounded-full ${sp.dot}`}
+              aria-hidden="true"
+            />
+            <RegionFlag region={n.region} size="sm" />
+            <span className="truncate">{n.name}</span>
+          </button>
           <span className="hidden shrink-0 2xl:inline-flex">
             <AgentVersionBadge
               agentVersion={n.agent_version}

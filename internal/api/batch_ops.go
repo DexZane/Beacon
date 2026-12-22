@@ -41,6 +41,11 @@ func (s *Server) handleNodesBatchOps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, err.Error())
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(body.Action), "service_restart") {
+		if !s.checkStepUp(w, r) {
+			return
+		}
+	}
 	timeoutSec := body.TimeoutSec
 	if timeoutSec <= 0 || timeoutSec > 25 {
 		timeoutSec = 12

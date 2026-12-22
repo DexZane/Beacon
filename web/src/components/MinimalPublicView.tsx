@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/empty";
 import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
+import { isInteractiveTarget } from "@/lib/utils";
 import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
 import { useI18n } from "../i18n";
@@ -158,13 +159,21 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
   const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
 
+  const hasUptimeDays = Boolean(uptime && uptime.days && uptime.days.length > 0);
+
   return (
     <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24}>
       <Card
-        onClick={() => onSelectNode(n.id)}
-        className="m3-outlined-card cursor-pointer py-0 transition-colors duration-150 hover:border-primary/45"
+        className="m3-outlined-card gap-0 py-0 transition-colors duration-150 hover:border-primary/45"
       >
-        <CardContent className={compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5 sm:p-4"}>
+        <button
+          type="button"
+          onClick={() => onSelectNode(n.id)}
+          aria-label={`${n.name} · ${statusLabel}`}
+          className={`w-full cursor-pointer rounded-xl text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
+            compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5 sm:p-4"
+          }${hasUptimeDays ? (compact ? " pb-2" : " pb-2.5") : ""}`}
+        >
           {/* Compact Editorial Header */}
           <div className={`flex items-center justify-between gap-2 border-b border-border/80 ${compact ? "pb-2" : "pb-2.5"}`}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -339,9 +348,14 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </div>
           )}
 
-          {/* 30-Day Uptime Bar (Unchanged) */}
-          <PublicUptimeBar uptime={uptime} />
-        </CardContent>
+        </button>
+
+        {/* 30-Day Uptime Bar (sibling of node button to avoid nested interactive controls) */}
+        {hasUptimeDays && (
+          <div className={compact ? "px-3 pb-3" : "px-3.5 pb-3.5 sm:px-4 sm:pb-4"}>
+            <PublicUptimeBar uptime={uptime} />
+          </div>
+        )}
       </Card>
     </BlurFade>
   );
@@ -642,19 +656,30 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 <Fragment key={group}>
                   {showGroupHeaders && (
                     <tr
-                      onClick={() => toggleGroup(group)}
+                      onClick={(e) => {
+                        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+                        toggleGroup(group);
+                      }}
                       className="cursor-pointer bg-surface/60 transition-colors hover:bg-surface"
                     >
                       <td colSpan={colSpan} className="py-2 pl-4 pr-4 font-sans">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          <button
+                            type="button"
+                            aria-expanded={!collapsed}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleGroup(group);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          >
                             {collapsed ? (
                               <ChevronRight className="size-3.5 text-muted-foreground" />
                             ) : (
                               <ChevronDown className="size-3.5 text-muted-foreground" />
                             )}
                             <span>{group}</span>
-                          </span>
+                          </button>
                           <span className="font-mono-num text-[11px] text-muted-foreground">
                             <strong className={online === items.length ? "text-success" : "text-warning"}>
                               {online}
@@ -695,16 +720,28 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                       return (
                         <tr
                           key={n.id}
-                          onClick={() => onSelectNode(n.id)}
+                          onClick={(e) => {
+                            if (isInteractiveTarget(e.target, e.currentTarget)) return;
+                            onSelectNode(n.id);
+                          }}
                           className="cursor-pointer transition-colors hover:bg-surface/70"
                         >
                           <td className="py-2 pl-4 pr-3 font-sans">
                             <div className="flex min-w-0 items-center gap-2">
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
-                              <RegionFlag region={n.region} size="sm" />
-                              <span className="truncate text-sm font-semibold text-foreground">
-                                {n.name}
-                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectNode(n.id);
+                                }}
+                                className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                              >
+                                <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+                                <RegionFlag region={n.region} size="sm" />
+                                <span className="truncate text-sm font-semibold text-foreground">
+                                  {n.name}
+                                </span>
+                              </button>
                               {n.region && (
                                 <span className="hidden truncate text-[11px] text-muted-foreground xl:inline">
                                   {n.region}

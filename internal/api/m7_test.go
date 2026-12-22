@@ -60,6 +60,22 @@ func doAuthedJSON(t *testing.T, method, url string, cookies []*http.Cookie, orig
 	if origin != "" {
 		req.Header.Set("Origin", origin)
 		req.Header.Set("X-Beacon-Request", "1")
+		if isMutatingMethod(method) && len(cookies) > 0 {
+			csrfReq, _ := http.NewRequest(http.MethodGet, origin+"/api/v1/auth/csrf", nil)
+			for _, c := range cookies {
+				csrfReq.AddCookie(c)
+			}
+			if csrfResp, err := http.DefaultClient.Do(csrfReq); err == nil {
+				var csrfEnv protocol.ApiResponse[struct {
+					CSRFToken string `json:"csrf_token"`
+				}]
+				_ = json.NewDecoder(csrfResp.Body).Decode(&csrfEnv)
+				_ = csrfResp.Body.Close()
+				if csrfEnv.Data.CSRFToken != "" {
+					req.Header.Set(csrfHeaderName, csrfEnv.Data.CSRFToken)
+				}
+			}
+		}
 	}
 	for _, c := range cookies {
 		req.AddCookie(c)

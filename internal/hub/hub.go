@@ -25,6 +25,10 @@ type agentConn struct {
 	nodeID string
 	conn   *websocket.Conn
 	mu     sync.Mutex
+
+	cfgMu        sync.Mutex
+	pendingCfg   *protocol.ConfigSyncMessage
+	cfgScheduled bool
 }
 
 func (a *agentConn) sendJSON(v any) error {
@@ -32,6 +36,64 @@ func (a *agentConn) sendJSON(v any) error {
 	defer a.mu.Unlock()
 	_ = a.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return a.conn.WriteJSON(v)
+}
+
+const configSyncWorkerCount = 16
+
+type configSyncQueue struct {
+	mu    sync.Mutex
+	items []*agentConn
+	avail chan struct{}
+}
+
+func newConfigSyncQueue() *configSyncQueue {
+	return &configSyncQueue{
+		avail: make(chan struct{}, 1),
+	}
+}
+
+func (q *configSyncQueue) push(ac *agentConn) {
+	q.mu.Lock()
+	q.items = append(q.items, ac)
+	q.mu.Unlock()
+	select {
+	case q.avail <- struct{}{}:
+	default:
+	}
+}
+
+func (q *configSyncQueue) pop(stopCh <-chan struct{}) (*agentConn, bool) {
+	for {
+		select {
+		case <-stopCh:
+			return nil, false
+		default:
+		}
+
+		q.mu.Lock()
+		if len(q.items) > 0 {
+			ac := q.items[0]
+			q.items[0] = nil
+			q.items = q.items[1:]
+			if len(q.items) == 0 {
+				q.items = nil
+			} else {
+				select {
+				case q.avail <- struct{}{}:
+				default:
+				}
+			}
+			q.mu.Unlock()
+			return ac, true
+		}
+		q.mu.Unlock()
+
+		select {
+		case <-stopCh:
+			return nil, false
+		case <-q.avail:
+		}
+	}
 }
 
 const streamClientQueueCap = 4
@@ -140,8 +202,21 @@ type Hub struct {
 	nodesCache     []protocol.NodeItem
 	nodeByID       map[string]protocol.NodeItem
 	nodesLoaded    bool
+	nodesCacheGen  uint64
 	settingsCache  protocol.SiteSettings
 	settingsLoaded bool
+
+	syncMu          sync.Mutex
+	syncAllPending  bool
+	syncNodePending map[string]struct{}
+	syncTrigger     chan struct{}
+	syncQueue       *configSyncQueue
+	syncWorkers     int
+
+	// Optional test hooks (nil in production).
+	loadNodesFn  func() ([]protocol.NodeItem, error)
+	loadProbesFn func() ([]protocol.ProbeTask, error)
+	sendConfigFn func(ac *agentConn, msg protocol.ConfigSyncMessage) error
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -169,6 +244,9 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		ptySessions:       make(map[string]chan protocol.AgentPTYMessage),
 		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
+		syncTrigger:       make(chan struct{}, 1),
+		syncQueue:         newConfigSyncQueue(),
+		syncWorkers:       configSyncWorkerCount,
 		stopCh:            make(chan struct{}),
 	}
 	h.alerts = alert.NewEngine(c, func(ev protocol.AlertEvent) {
@@ -205,6 +283,7 @@ func (h *Hub) Close() {
 // InvalidateNodesCache clears the cached node metadata so subsequent reads reload from core.db.
 func (h *Hub) InvalidateNodesCache() {
 	h.cacheMu.Lock()
+	h.nodesCacheGen++
 	h.nodesLoaded = false
 	h.nodesCache = nil
 	h.nodeByID = make(map[string]protocol.NodeItem)
@@ -226,6 +305,7 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 		h.cacheMu.RUnlock()
 		return cp, nil
 	}
+	gen := h.nodesCacheGen
 	h.cacheMu.RUnlock()
 
 	nodes, err := h.core.ListNodes()
@@ -238,10 +318,12 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 	}
 
 	h.cacheMu.Lock()
-	h.nodesCache = make([]protocol.NodeItem, len(nodes))
-	copy(h.nodesCache, nodes)
-	h.nodeByID = byID
-	h.nodesLoaded = true
+	if h.nodesCacheGen == gen {
+		h.nodesCache = make([]protocol.NodeItem, len(nodes))
+		copy(h.nodesCache, nodes)
+		h.nodeByID = byID
+		h.nodesLoaded = true
+	}
 	h.cacheMu.Unlock()
 	return nodes, nil
 }
@@ -337,6 +419,24 @@ func (h *Hub) startLoop() {
 			}
 		}
 	}()
+
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.configSyncLoop()
+	}()
+
+	workers := h.syncWorkers
+	if workers <= 0 {
+		workers = configSyncWorkerCount
+	}
+	for i := 0; i < workers; i++ {
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			h.configSyncWorker()
+		}()
+	}
 }
 
 // RegisterAgent 注册在线 Agent 连接并立即下发一次 config.sync。
@@ -816,6 +916,38 @@ func (h *Hub) SyncTrafficResetDay(nodeID string, resetDay int) error {
 	return h.core.SaveTrafficLedger(nodeID, prev)
 }
 
+func filterEnabledProbes(probes []protocol.ProbeTask) []protocol.ProbeTask {
+	enabled := make([]protocol.ProbeTask, 0, len(probes))
+	for _, p := range probes {
+		if p.Enabled {
+			enabled = append(enabled, p)
+		}
+	}
+	return enabled
+}
+
+func buildConfigSyncMessage(node protocol.NodeItem, settings protocol.SiteSettings, enabledProbes []protocol.ProbeTask) protocol.ConfigSyncMessage {
+	specs := []protocol.AgentProbeSpec{}
+	for _, p := range enabledProbes {
+		if matcher.Matches(node.Group, node.Tags, p.Selector) {
+			specs = append(specs, protocol.AgentProbeSpec{
+				ID:          p.ID,
+				Kind:        p.Kind,
+				Target:      p.Target,
+				IPFamily:    p.IPFamily,
+				IntervalSec: p.IntervalSec,
+				TimeoutMs:   p.TimeoutMs,
+			})
+		}
+	}
+	return protocol.ConfigSyncMessage{
+		Type:             "config.sync",
+		ConfigVersion:    node.ConfigVersion,
+		ReportIntervalMs: settings.ReportIntervalMs,
+		Probes:           specs,
+	}
+}
+
 // PushConfigToNode 向指定在线 Agent 推送当前匹配的探测任务与上报频率。
 func (h *Hub) PushConfigToNode(nodeID string) error {
 	h.mu.RLock()
@@ -838,41 +970,194 @@ func (h *Hub) PushConfigToNode(nodeID string) error {
 		return err
 	}
 
-	specs := []protocol.AgentProbeSpec{}
-	for _, p := range probes {
-		if !p.Enabled {
-			continue
-		}
-		if matcher.Matches(node.Group, node.Tags, p.Selector) {
-			specs = append(specs, protocol.AgentProbeSpec{
-				ID:          p.ID,
-				Kind:        p.Kind,
-				Target:      p.Target,
-				IPFamily:    p.IPFamily,
-				IntervalSec: p.IntervalSec,
-				TimeoutMs:   p.TimeoutMs,
-			})
-		}
-	}
-
-	return ac.sendJSON(protocol.ConfigSyncMessage{
-		Type:             "config.sync",
-		ConfigVersion:    node.ConfigVersion,
-		ReportIntervalMs: settings.ReportIntervalMs,
-		Probes:           specs,
-	})
+	msg := buildConfigSyncMessage(*node, settings, filterEnabledProbes(probes))
+	return ac.sendJSON(msg)
 }
 
+// SyncAgents schedules an asynchronous batched config.sync for the specified node IDs.
+// Overlapping calls coalesce and dispatch writes concurrently through a bounded worker pool.
+func (h *Hub) SyncAgents(nodeIDs []string) {
+	if len(nodeIDs) == 0 {
+		return
+	}
+	h.syncMu.Lock()
+	if !h.syncAllPending {
+		if h.syncNodePending == nil {
+			h.syncNodePending = make(map[string]struct{}, len(nodeIDs))
+		}
+		for _, id := range nodeIDs {
+			if id != "" {
+				h.syncNodePending[id] = struct{}{}
+			}
+		}
+	}
+	h.syncMu.Unlock()
+	h.signalConfigSync()
+}
+
+// SyncAllAgents schedules an asynchronous batched config.sync for all currently online agents.
 func (h *Hub) SyncAllAgents() {
+	h.syncMu.Lock()
+	h.syncAllPending = true
+	h.syncNodePending = nil
+	h.syncMu.Unlock()
+	h.signalConfigSync()
+}
+
+func (h *Hub) signalConfigSync() {
+	select {
+	case h.syncTrigger <- struct{}{}:
+	default:
+	}
+}
+
+func (h *Hub) isStopped() bool {
+	select {
+	case <-h.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Hub) isCurrentAgent(ac *agentConn) bool {
 	h.mu.RLock()
-	ids := make([]string, 0, len(h.agents))
-	for id := range h.agents {
-		ids = append(ids, id)
+	cur, ok := h.agents[ac.nodeID]
+	h.mu.RUnlock()
+	return ok && cur == ac
+}
+
+func (h *Hub) configSyncLoop() {
+	for {
+		select {
+		case <-h.stopCh:
+			return
+		case <-h.syncTrigger:
+			if h.isStopped() {
+				return
+			}
+			h.syncMu.Lock()
+			all := h.syncAllPending
+			nodes := h.syncNodePending
+			h.syncAllPending = false
+			h.syncNodePending = nil
+			h.syncMu.Unlock()
+
+			if !all && len(nodes) == 0 {
+				continue
+			}
+			h.executeConfigSyncBatch(all, nodes)
+		}
+	}
+}
+
+func (h *Hub) executeConfigSyncBatch(all bool, nodeIDs map[string]struct{}) {
+	var targets []*agentConn
+	h.mu.RLock()
+	if all {
+		targets = make([]*agentConn, 0, len(h.agents))
+		for _, ac := range h.agents {
+			targets = append(targets, ac)
+		}
+	} else {
+		targets = make([]*agentConn, 0, len(nodeIDs))
+		for id := range nodeIDs {
+			if ac, ok := h.agents[id]; ok {
+				targets = append(targets, ac)
+			}
+		}
 	}
 	h.mu.RUnlock()
 
-	for _, id := range ids {
-		_ = h.PushConfigToNode(id)
+	if len(targets) == 0 {
+		return
+	}
+
+	loadNodes := h.getNodesCached
+	if h.loadNodesFn != nil {
+		loadNodes = h.loadNodesFn
+	}
+	nodes, err := loadNodes()
+	if err != nil {
+		return
+	}
+	settings, err := h.getSettingsCached()
+	if err != nil {
+		return
+	}
+	loadProbes := h.core.ListProbes
+	if h.loadProbesFn != nil {
+		loadProbes = h.loadProbesFn
+	}
+	probes, err := loadProbes()
+	if err != nil {
+		return
+	}
+
+	enabledProbes := filterEnabledProbes(probes)
+	nodeByID := make(map[string]protocol.NodeItem, len(nodes))
+	for _, n := range nodes {
+		nodeByID[n.ID] = n
+	}
+
+	for _, ac := range targets {
+		node, ok := nodeByID[ac.nodeID]
+		if !ok {
+			continue
+		}
+		msg := buildConfigSyncMessage(node, settings, enabledProbes)
+		ac.cfgMu.Lock()
+		ac.pendingCfg = &msg
+		shouldSchedule := !ac.cfgScheduled
+		if shouldSchedule {
+			ac.cfgScheduled = true
+		}
+		ac.cfgMu.Unlock()
+		if shouldSchedule {
+			h.syncQueue.push(ac)
+		}
+	}
+}
+
+func (h *Hub) configSyncWorker() {
+	for {
+		ac, ok := h.syncQueue.pop(h.stopCh)
+		if !ok {
+			return
+		}
+		for {
+			ac.cfgMu.Lock()
+			msg := ac.pendingCfg
+			if msg == nil {
+				ac.cfgScheduled = false
+				ac.cfgMu.Unlock()
+				break
+			}
+			ac.pendingCfg = nil
+			ac.cfgMu.Unlock()
+
+			if h.isStopped() || !h.isCurrentAgent(ac) {
+				ac.cfgMu.Lock()
+				ac.pendingCfg = nil
+				ac.cfgScheduled = false
+				ac.cfgMu.Unlock()
+				break
+			}
+
+			var err error
+			if h.sendConfigFn != nil {
+				err = h.sendConfigFn(ac, *msg)
+			} else {
+				err = ac.sendJSON(*msg)
+			}
+			if err != nil {
+				ac.cfgMu.Lock()
+				ac.pendingCfg = nil
+				ac.cfgScheduled = false
+				ac.cfgMu.Unlock()
+				break
+			}
+		}
 	}
 }
 

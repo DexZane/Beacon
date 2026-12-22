@@ -180,7 +180,7 @@ func (s *Server) handleListThemes(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, s.themes.List())
 }
 
-const externalThemeCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const externalThemeCSP = "sandbox allow-scripts; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func applyExternalThemeHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy", externalThemeCSP)

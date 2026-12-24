@@ -291,6 +291,8 @@ CREATE TABLE IF NOT EXISTS alert_events (
   resolved_at      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_alert_events_node_time ON alert_events(node_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_events_started ON alert_events(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_events_status_started ON alert_events(status, started_at ASC);
 
 CREATE TABLE IF NOT EXISTS notification_channels (
   id               TEXT PRIMARY KEY,
@@ -313,6 +315,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_target_type_id ON audit_logs(target_type, target_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS event_hooks (
   id          TEXT PRIMARY KEY,
@@ -2488,6 +2491,12 @@ func (s *Store) ListFiringAlertEvents() ([]protocol.AlertEvent, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) CountFiringAlertEvents() (int, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM alert_events WHERE status = 'firing'`).Scan(&count)
+	return count, err
 }
 
 func (s *Store) CreateAlertEvent(ev protocol.AlertEvent) error {

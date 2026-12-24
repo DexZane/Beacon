@@ -30,14 +30,15 @@ type GPUCollector struct {
 	mode     GPUMode
 	interval time.Duration
 
-	mu          sync.Mutex
-	probed      bool
-	smiPath     string
-	lastRunAt   time.Time
-	cached      []protocol.GPUStat
-	nowFn       func() time.Time
-	lookPathFn  func(file string) (string, error)
-	runCmdFn    func(ctx context.Context, bin string, args ...string) ([]byte, error)
+	runMu      sync.Mutex
+	mu         sync.Mutex
+	probed     bool
+	smiPath    string
+	lastRunAt  time.Time
+	cached     []protocol.GPUStat
+	nowFn      func() time.Time
+	lookPathFn func(file string) (string, error)
+	runCmdFn   func(ctx context.Context, bin string, args ...string) ([]byte, error)
 }
 
 func NewGPUCollector(mode string, interval time.Duration) *GPUCollector {
@@ -61,31 +62,78 @@ func NewGPUCollector(mode string, interval time.Duration) *GPUCollector {
 	}
 }
 
-func (g *GPUCollector) Collect(ctx context.Context) []protocol.GPUStat {
-	if g == nil || g.mode == GPUModeOff {
+func (g *GPUCollector) Enabled() bool {
+	return g != nil && g.mode != GPUModeOff
+}
+
+func (g *GPUCollector) Interval() time.Duration {
+	if g == nil || g.interval <= 0 {
+		return DefaultGPUInterval
+	}
+	return g.interval
+}
+
+func cloneGPUStats(src []protocol.GPUStat) []protocol.GPUStat {
+	if len(src) == 0 {
 		return nil
 	}
+	out := make([]protocol.GPUStat, len(src))
+	copy(out, src)
+	return out
+}
 
+// Cached returns a defensive clone of the last cached GPU stats without blocking on subprocesses.
+func (g *GPUCollector) Cached() []protocol.GPUStat {
+	if !g.Enabled() {
+		return nil
+	}
 	g.mu.Lock()
+	out := cloneGPUStats(g.cached)
+	g.mu.Unlock()
+	return out
+}
+
+// Refresh performs a single-flight nvidia-smi poll and updates the cache.
+// Returns false when GPU collection is disabled or nvidia-smi is unavailable.
+func (g *GPUCollector) Refresh(ctx context.Context) bool {
+	if !g.Enabled() {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return true
+	}
+
+	g.runMu.Lock()
+	defer g.runMu.Unlock()
+
+	if ctx.Err() != nil {
+		return true
+	}
+
+	bin := g.resolveBinary()
+	if bin == "" {
+		return false
+	}
+	g.pollAndStore(ctx, bin, g.nowFn())
+	return true
+}
+
+func (g *GPUCollector) resolveBinary() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if !g.probed {
 		g.probed = true
 		if bin, err := g.lookPathFn("nvidia-smi"); err == nil {
 			g.smiPath = bin
 		}
 	}
-	bin := g.smiPath
-	now := g.nowFn()
-	if bin == "" {
-		g.mu.Unlock()
-		return nil
-	}
-	if !g.lastRunAt.IsZero() && now.Sub(g.lastRunAt) < g.interval {
-		out := append([]protocol.GPUStat(nil), g.cached...)
-		g.mu.Unlock()
-		return out
-	}
-	g.mu.Unlock()
+	return g.smiPath
+}
 
+func (g *GPUCollector) pollAndStore(ctx context.Context, bin string, now time.Time) []protocol.GPUStat {
 	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	raw, err := g.runCmdFn(
 		qCtx,
@@ -98,14 +146,16 @@ func (g *GPUCollector) Collect(ctx context.Context) []protocol.GPUStat {
 		g.mu.Lock()
 		// Keep last known snapshot for a short grace window if nvidia-smi transiently fails,
 		// or return nil if never succeeded.
-		out := append([]protocol.GPUStat(nil), g.cached...)
-		g.lastRunAt = now
+		out := cloneGPUStats(g.cached)
+		if ctx.Err() == nil {
+			g.lastRunAt = now
+		}
 		g.mu.Unlock()
 		return out
 	}
 
 	gpus := parseNvidiaSMIGPUs(string(raw))
-	if len(gpus) > 0 {
+	if len(gpus) > 0 && ctx.Err() == nil {
 		pCtx, pCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		procRaw, procErr := g.runCmdFn(
 			pCtx,
@@ -124,12 +174,56 @@ func (g *GPUCollector) Collect(ctx context.Context) []protocol.GPUStat {
 		}
 	}
 
+	if ctx.Err() != nil {
+		g.mu.Lock()
+		out := cloneGPUStats(g.cached)
+		g.mu.Unlock()
+		return out
+	}
+
 	g.mu.Lock()
 	g.cached = gpus
 	g.lastRunAt = now
 	g.mu.Unlock()
 
-	return append([]protocol.GPUStat(nil), gpus...)
+	return cloneGPUStats(gpus)
+}
+
+func (g *GPUCollector) Collect(ctx context.Context) []protocol.GPUStat {
+	if !g.Enabled() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	bin := g.resolveBinary()
+	if bin == "" {
+		return nil
+	}
+
+	now := g.nowFn()
+	g.mu.Lock()
+	if !g.lastRunAt.IsZero() && now.Sub(g.lastRunAt) < g.interval {
+		out := cloneGPUStats(g.cached)
+		g.mu.Unlock()
+		return out
+	}
+	g.mu.Unlock()
+
+	g.runMu.Lock()
+	defer g.runMu.Unlock()
+
+	now = g.nowFn()
+	g.mu.Lock()
+	if !g.lastRunAt.IsZero() && now.Sub(g.lastRunAt) < g.interval {
+		out := cloneGPUStats(g.cached)
+		g.mu.Unlock()
+		return out
+	}
+	g.mu.Unlock()
+
+	return g.pollAndStore(ctx, bin, now)
 }
 
 func parseNvidiaSMIFloat(raw string) float64 {

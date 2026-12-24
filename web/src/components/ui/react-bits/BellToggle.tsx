@@ -6,7 +6,7 @@
  * lucide icons instead of @hugeicons, reduced-motion respect.
  */
 
-import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   animate,
   motion,
@@ -110,6 +110,8 @@ const BellToggle: React.FC<BellToggleProps> = ({
 }) => {
   const [inner, setInner] = useState(defaultPressed);
   const on = pressed ?? inner;
+  const descriptionId = useId();
+  const hasHint = Boolean(label);
   const reduce = useReducedMotion();
   const rootRef = useRef<HTMLSpanElement>(null);
   const glyphRef = useRef<HTMLSpanElement>(null);
@@ -244,7 +246,7 @@ const BellToggle: React.FC<BellToggleProps> = ({
         type="button"
         className="[margin:0_calc(var(--bt-clip)/2)] inline-flex cursor-pointer touch-manipulation items-center border-0 leading-none font-medium tracking-[-0.015em] whitespace-nowrap outline-none [-webkit-tap-highlight-color:transparent] [font-family:inherit] [grid-area:1/1] [gap:var(--bt-gap)] [height:var(--bt-h)] [padding:0_var(--bt-px)] [border-radius:var(--bt-radius)] [background:var(--bt-bg)] [color:var(--bt-color)] [font-size:var(--bt-fs)] overflow-hidden [box-shadow:inset_0_0_0_1px_light-dark(color-mix(in_srgb,currentColor_8%,transparent),transparent),inset_0_2px_1px_-1px_light-dark(#ffffff12,transparent),0_2px_4px_#00000012,0_5px_14px_#0000000a] focus-visible:outline-offset-[3px] focus-visible:[outline:1.5px_solid_color-mix(in_srgb,var(--bt-color)_45%,transparent)] [transition:background-color_var(--bt-fade)_ease,color_var(--bt-fade)_ease] disabled:cursor-default group-data-[on=true]:[background:var(--bt-on-bg)] group-data-[on=true]:[color:var(--bt-on-color)] [@media(hover:hover)_and_(pointer:fine)]:enabled:hover:[background:color-mix(in_srgb,var(--bt-color)_6%,var(--bt-bg))] [@media(hover:hover)_and_(pointer:fine)]:group-data-[on=true]:enabled:hover:[background:color-mix(in_srgb,var(--bt-on-color)_6%,var(--bt-on-bg))]"
         aria-pressed={on}
-        aria-label={label ?? offLabel}
+        aria-describedby={hasHint ? descriptionId : undefined}
         disabled={disabled}
         onPointerDown={press}
         onPointerUp={release}
@@ -323,22 +325,28 @@ const BellToggle: React.FC<BellToggleProps> = ({
         </span>
         <span
           className="inline-grid h-[18px] grid-cols-[max-content] [margin-inline-end:calc(-1*var(--bt-clip))] leading-[18px]"
-          aria-hidden="true"
         >
           <span
             ref={offRef}
+            aria-hidden={on}
             className="justify-self-start opacity-0 blur-[2px] [grid-area:1/1] [transition:opacity_var(--bt-fade)_ease,filter_var(--bt-fade)_ease,translate_var(--bt-fade)_cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-none! group-data-[on=false]:opacity-100 -translate-y-[3px] group-data-[on=false]:translate-y-0 group-data-[on=false]:blur-0 motion-reduce:blur-none! motion-reduce:[transition:opacity_var(--bt-fade)_ease]"
           >
             {offLabel}
           </span>
           <span
             ref={onRef}
+            aria-hidden={!on}
             className="justify-self-start opacity-0 blur-[2px] [grid-area:1/1] [transition:opacity_var(--bt-fade)_ease,filter_var(--bt-fade)_ease,translate_var(--bt-fade)_cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-none! group-data-[on=true]:opacity-100 translate-y-[3px] group-data-[on=true]:translate-y-0 group-data-[on=true]:blur-0 motion-reduce:blur-none! motion-reduce:[transition:opacity_var(--bt-fade)_ease]"
           >
             {onLabel}
           </span>
         </span>
       </button>
+      {hasHint ? (
+        <span id={descriptionId} className="sr-only">
+          {label}
+        </span>
+      ) : null}
     </motion.span>
   );
 };

@@ -2612,26 +2612,16 @@ func (s *Store) ListAuditLogs(limit int) ([]protocol.AuditLogItem, error) {
 }
 
 func (s *Store) ListAuditLogsByTarget(targetID, nodeName string, limit int) ([]protocol.AuditLogItem, error) {
+	_ = nodeName
 	if limit <= 0 {
 		limit = 50
 	}
-	var rows *sql.Rows
-	var err error
-	if strings.TrimSpace(nodeName) != "" {
-		rows, err = s.db.Query(`
-			SELECT id, actor, action, target_type, target_id, summary, created_at
-			FROM audit_logs
-			WHERE target_id = ? OR instr(summary, ?) > 0
-			ORDER BY id DESC LIMIT ?
-		`, targetID, nodeName, limit)
-	} else {
-		rows, err = s.db.Query(`
-			SELECT id, actor, action, target_type, target_id, summary, created_at
-			FROM audit_logs
-			WHERE target_id = ?
-			ORDER BY id DESC LIMIT ?
-		`, targetID, limit)
-	}
+	rows, err := s.db.Query(`
+		SELECT id, actor, action, target_type, target_id, summary, created_at
+		FROM audit_logs
+		WHERE target_type = 'node' AND target_id = ?
+		ORDER BY id DESC LIMIT ?
+	`, targetID, limit)
 	if err != nil {
 		return nil, err
 	}

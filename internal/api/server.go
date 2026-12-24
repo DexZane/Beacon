@@ -1160,7 +1160,12 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	events, _ := s.core.ListAlertEventsByNode(id, limit)
-	audits, _ := s.core.ListAuditLogsByTarget(id, node.Name, limit)
+	var audits []protocol.AuditLogItem
+	if _, hasBearer := extractBearerToken(r); !hasBearer {
+		if _, isAdmin := s.currentActor(r); isAdmin {
+			audits, _ = s.core.ListAuditLogsByTarget(id, node.Name, limit)
+		}
+	}
 
 	items := []protocol.TimelineItem{}
 	for _, ev := range events {

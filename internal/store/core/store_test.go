@@ -513,11 +513,13 @@ func TestProbesAlertRulesEventsAuditsAndBackup(t *testing.T) {
 
 	// M4 L1 & M6 F7: Audit logs by target + cursor pagination + filters
 	_, _ = st.AppendAudit("alice", "node.update", "node", "node-target", "updated target")
+	_, _ = st.AppendAudit("admin", "system.setup", "system", "bootstrap", "initialized target workspace")
+	_, _ = st.AppendAudit("charlie", "probe.update", "probe", "node-target", "updated probe with same target_id")
 	for i := 0; i < 60; i++ {
 		_, _ = st.AppendAudit("bob", "probe.patch", "probe", fmt.Sprintf("p-%d", i), "toggled probe")
 	}
 	targetAudits, err := st.ListAuditLogsByTarget("node-target", "target", 10)
-	if err != nil || len(targetAudits) != 1 || targetAudits[0].Actor != "alice" {
+	if err != nil || len(targetAudits) != 1 || targetAudits[0].Actor != "alice" || targetAudits[0].TargetType != "node" {
 		t.Fatalf("ListAuditLogsByTarget: %+v err=%v", targetAudits, err)
 	}
 

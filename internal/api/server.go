@@ -914,6 +914,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	actor, _ := s.currentActor(r)
+	ip := s.clientIP(r)
+	now := time.Now()
+	if allowed, retrySec := s.loginLimiter.allow(ip, now); !allowed {
+		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("验证尝试过于频繁，请 %d 秒后再试", retrySec))
+		return
+	}
 	var body struct {
 		OldPassword string `json:"old_password"`
 		NewPassword string `json:"new_password"`
@@ -932,12 +938,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.core.ChangePassword(actor, body.OldPassword, body.NewPassword, curSession); err != nil {
 		if errors.Is(err, core.ErrInvalidCredentials) {
+			s.loginLimiter.recordFailure(ip, now)
 			writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "当前密码不正确", "old_password")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.loginLimiter.reset(ip)
 	keepHash := ""
 	if curSession != "" {
 		keepHash = core.HashToken(curSession)

@@ -378,3 +378,149 @@ func TestCredentialRoutes_UnconditionalStepUpAndActiveTOTPGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestDisableTOTPRateLimitAndUnauthorizedStatus(t *testing.T) {
+	setupWithTOTP := func(t *testing.T) (*Server, http.Handler, string, string, string) {
+		t.Helper()
+		srv, _, sessTok := newTestHardeningServer(t)
+		handler := srv.Handler()
+		csrfTok := fetchTestCSRFToken(t, handler, sessTok)
+
+		doJSON := func(path string, body any) *httptest.ResponseRecorder {
+			b, _ := json.Marshal(body)
+			req := httptest.NewRequest(http.MethodPost, "http://beacon.local"+path, bytes.NewReader(b))
+			req.RemoteAddr = "198.51.100.20:12345"
+			req.Host = "beacon.local"
+			req.Header.Set("Origin", "http://beacon.local")
+			req.Header.Set("X-Beacon-Request", "1")
+			req.Header.Set(csrfHeaderName, csrfTok)
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			return rec
+		}
+
+		if rec := doJSON("/api/v1/auth/step-up", map[string]any{"password": "test-admin-pass-2026"}); rec.Code != http.StatusOK {
+			t.Fatalf("step-up failed: %d body=%s", rec.Code, rec.Body.String())
+		}
+		beginRec := doJSON("/api/v1/auth/totp/setup", map[string]any{})
+		if beginRec.Code != http.StatusOK {
+			t.Fatalf("totp/setup failed: %d body=%s", beginRec.Code, beginRec.Body.String())
+		}
+		var beginEnv protocol.ApiResponse[struct {
+			Secret string `json:"secret"`
+		}]
+		if err := json.Unmarshal(beginRec.Body.Bytes(), &beginEnv); err != nil || beginEnv.Data.Secret == "" {
+			t.Fatalf("decode totp secret: %v body=%s", err, beginRec.Body.String())
+		}
+		code, err := totp.GenerateCode(beginEnv.Data.Secret, time.Now())
+		if err != nil {
+			t.Fatalf("GenerateCode: %v", err)
+		}
+		if rec := doJSON("/api/v1/auth/totp/confirm", map[string]any{"code": code}); rec.Code != http.StatusOK {
+			t.Fatalf("totp/confirm failed: %d body=%s", rec.Code, rec.Body.String())
+		}
+		return srv, handler, sessTok, csrfTok, beginEnv.Data.Secret
+	}
+
+	doDisableRaw := func(handler http.Handler, sessTok, csrfTok, payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://beacon.local/api/v1/auth/totp/disable", strings.NewReader(payload))
+		req.RemoteAddr = "198.51.100.20:12345"
+		req.Host = "beacon.local"
+		req.Header.Set("Origin", "http://beacon.local")
+		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfTok)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	invalidCodeFor := func(t *testing.T, secret string) string {
+		t.Helper()
+		valid, err := totp.GenerateCode(secret, time.Now())
+		if err != nil {
+			t.Fatalf("GenerateCode: %v", err)
+		}
+		if valid == "000000" {
+			return "111111"
+		}
+		return "000000"
+	}
+
+	t.Run("invalid_code_returns_401_and_success_resets_counter", func(t *testing.T) {
+		srv, handler, sessTok, csrfTok, secret := setupWithTOTP(t)
+
+		// Malformed JSON returns 400 and does not record a credential failure.
+		if rec := doDisableRaw(handler, sessTok, csrfTok, "{bad-json"); rec.Code != http.StatusBadRequest {
+			t.Fatalf("malformed json: expected 400, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		if srv.loginLimiter.size() != 0 {
+			t.Fatalf("expected malformed json not to record failure, got size=%d", srv.loginLimiter.size())
+		}
+
+		// Invalid TOTP code must return 401 UNAUTHORIZED (uniform with invalid password).
+		badCode := invalidCodeFor(t, secret)
+		for i := 0; i < 2; i++ {
+			payload := fmt.Sprintf(`{"password":"test-admin-pass-2026","code":%q}`, badCode)
+			rec := doDisableRaw(handler, sessTok, csrfTok, payload)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+				t.Fatalf("invalid TOTP code attempt %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+			}
+		}
+
+		// Invalid password also returns 401 UNAUTHORIZED.
+		for i := 0; i < 2; i++ {
+			rec := doDisableRaw(handler, sessTok, csrfTok, `{"password":"wrong-password","code":"000000"}`)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+				t.Fatalf("invalid password attempt %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+			}
+		}
+
+		// Valid credentials on the 5th attempt succeed and reset the rate limiter counter.
+		validCode, err := totp.GenerateCode(secret, time.Now())
+		if err != nil {
+			t.Fatalf("GenerateCode: %v", err)
+		}
+		okRec := doDisableRaw(handler, sessTok, csrfTok, fmt.Sprintf(`{"password":"test-admin-pass-2026","code":%q}`, validCode))
+		if okRec.Code != http.StatusOK {
+			t.Fatalf("valid disable after 4 failures: expected 200, got %d body=%s", okRec.Code, okRec.Body.String())
+		}
+		if srv.loginLimiter.size() != 0 {
+			t.Fatalf("expected valid disable to reset rate limiter, got size=%d", srv.loginLimiter.size())
+		}
+	})
+
+	t.Run("lockout_after_five_failures", func(t *testing.T) {
+		_, handler, sessTok, csrfTok, secret := setupWithTOTP(t)
+		badCode := invalidCodeFor(t, secret)
+
+		// 3 invalid TOTP code failures + 2 invalid password failures = 5 failures total.
+		for i := 0; i < 3; i++ {
+			payload := fmt.Sprintf(`{"password":"test-admin-pass-2026","code":%q}`, badCode)
+			rec := doDisableRaw(handler, sessTok, csrfTok, payload)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+				t.Fatalf("bad code failure %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+			}
+		}
+		for i := 0; i < 2; i++ {
+			rec := doDisableRaw(handler, sessTok, csrfTok, `{"password":"wrong-password","code":"000000"}`)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+				t.Fatalf("bad password failure %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+			}
+		}
+
+		// 6th attempt must be rejected with 429 TOO_MANY_REQUESTS even with valid credentials.
+		validCode, err := totp.GenerateCode(secret, time.Now())
+		if err != nil {
+			t.Fatalf("GenerateCode: %v", err)
+		}
+		lockedRec := doDisableRaw(handler, sessTok, csrfTok, fmt.Sprintf(`{"password":"test-admin-pass-2026","code":%q}`, validCode))
+		if lockedRec.Code != http.StatusTooManyRequests || !strings.Contains(lockedRec.Body.String(), string(protocol.ErrTooManyRequests)) {
+			t.Fatalf("6th attempt after 5 failures: expected 429 TOO_MANY_REQUESTS, got %d body=%s", lockedRec.Code, lockedRec.Body.String())
+		}
+	})
+}
+

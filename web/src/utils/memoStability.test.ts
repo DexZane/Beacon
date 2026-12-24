@@ -145,3 +145,49 @@ test("regression: ProbesView memoizes sparkline inputs and ActivityRibbon is wra
     "ActivityRibbon must be wrapped in React.memo",
   );
 });
+
+test("regression: App groups/allTags, ProbesView match stats, and OverviewView billing are structurally gated", () => {
+  const appSrc = readSrc("App.tsx");
+  const probesSrc = readSrc("views/ProbesView.tsx");
+  const overviewSrc = readSrc("views/OverviewView.tsx");
+
+  assert.match(appSrc, /computeUniqueGroupsKey\(cp\.nodes\)/);
+  assert.match(appSrc, /computeUniqueTagsKey\(cp\.nodes\)/);
+  assert.doesNotMatch(appSrc, /Array\.from\(new Set\(cp\.nodes\.map/);
+  assert.doesNotMatch(appSrc, /Array\.from\(new Set\(cp\.nodes\.flatMap/);
+
+  assert.match(probesSrc, /computeProbeMatchNodesKey\(nodes\)/);
+  assert.match(probesSrc, /computeProbeMatchStats\(probes,\s*nodesRef\.current\)/);
+  assert.match(probesSrc, /computeActiveProbeMatchedNodes\(activeProbe,\s*nodesRef\.current\)/);
+
+  assert.match(overviewSrc, /computeStaticBillingKey\(nodes\)/);
+  assert.match(overviewSrc, /computeStaticBillingSummary\(nodesRef\.current\)/);
+  assert.match(overviewSrc, /computeTrafficQuotaKey\(nodes\)/);
+  assert.match(overviewSrc, /computeTrafficWarnings\(/);
+});
+
+test("regression: mobile cards and MinimalPublicCompactList rows are wrapped in React.memo with stable props", () => {
+  const fleetViewSrc = readSrc("views/FleetView.tsx");
+  const fleetMobileCardSrc = readSrc("components/FleetMobileNodeCard.tsx");
+  const overviewSrc = readSrc("views/OverviewView.tsx");
+  const overviewMobileCardSrc = readSrc("components/OverviewMobileNodeCard.tsx");
+  const minimalPublicSrc = readSrc("components/MinimalPublicView.tsx");
+
+  assert.match(fleetMobileCardSrc, /\bmemo\s*\(\s*function\s+FleetMobileNodeCard\b/);
+  assert.match(fleetMobileCardSrc, /\bisMuted:\s*boolean\b/);
+  assert.doesNotMatch(fleetMobileCardSrc, /\bnowUnix\b/);
+  const fleetMobileJsx = fleetViewSrc.match(/<FleetMobileNodeCard[\s\S]*?\/>/)?.[0] ?? "";
+  assert.ok(fleetMobileJsx.length > 0, "Expected <FleetMobileNodeCard ... /> in FleetView.tsx");
+  assert.match(fleetMobileJsx, /\bisMuted=\{/);
+  assert.doesNotMatch(fleetMobileJsx, /\bnowUnix=/);
+
+  assert.match(overviewMobileCardSrc, /\bmemo\s*\(\s*function\s+OverviewMobileNodeCard\b/);
+  const overviewMobileJsx = overviewSrc.match(/<OverviewMobileNodeCard[\s\S]*?\/>/)?.[0] ?? "";
+  assert.ok(overviewMobileJsx.length > 0, "Expected <OverviewMobileNodeCard ... /> in OverviewView.tsx");
+  assert.doesNotMatch(overviewMobileJsx, /onHoverLeave=\{\s*\(/);
+
+  assert.match(minimalPublicSrc, /\bmemo\s*\(\s*function\s+MinimalPublicCompactMobileRow\b/);
+  assert.match(minimalPublicSrc, /\bmemo\s*\(\s*function\s+MinimalPublicCompactDesktopRow\b/);
+  assert.match(minimalPublicSrc, /<MinimalPublicCompactMobileRow[\s\S]*?uptime=\{uptimeMap\[n\.id\]\}/);
+  assert.match(minimalPublicSrc, /<MinimalPublicCompactDesktopRow[\s\S]*?uptime=\{uptimeMap\[n\.id\]\}/);
+});

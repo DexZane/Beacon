@@ -11,7 +11,6 @@ import {
   Flame,
   GitCompareArrows,
   Loader2,
-  MapPin,
   Maximize2,
   MemoryStick,
   Microchip,
@@ -55,8 +54,8 @@ import {
 import { fetchNodeMetrics } from "../api/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
+import { OverviewMobileNodeCard } from "../components/OverviewMobileNodeCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
-import { RegionFlag } from "../components/RegionFlag";
 import { MEDIA_QUERY_MD, MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isInteractiveTarget } from "@/lib/utils";
@@ -71,7 +70,13 @@ import {
   startHistoricalSummarySync,
   type HistSummary,
 } from "../utils/historicalSummary";
-import { computeBillingSummary } from "../utils/forecast";
+import {
+  computeStaticBillingKey,
+  computeStaticBillingSummary,
+  computeTrafficQuotaKey,
+  computeTrafficWarnings,
+  type TrafficForecastCache,
+} from "../utils/forecast";
 import {
   currencySymbol,
   formatBytes,
@@ -138,6 +143,10 @@ export function OverviewView({
     setFlyToNodeId(null);
     requestAnimationFrame(() => setFlyToNodeId(nodeId));
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, []);
+
+  const handleHoverNodeLeave = useCallback((nodeId: string) => {
+    setHoveredNodeId((prev) => (prev === nodeId ? null : prev));
   }, []);
 
   const collapseMapHeaderAction = useMemo(
@@ -235,10 +244,33 @@ export function OverviewView({
     };
   }, [nodes, events, timeWindow, histByNode]);
 
-  const billingSummary = useMemo(() => computeBillingSummary(nodes), [nodes]);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const forecastCacheRef = useRef<TrafficForecastCache>(new Map());
+  const utcDay = Math.floor(Date.now() / 86_400_000);
+
+  const staticBillingKey = useMemo(() => computeStaticBillingKey(nodes), [nodes]);
+  const staticBilling = useMemo(
+    () => computeStaticBillingSummary(nodesRef.current),
+    [staticBillingKey, utcDay],
+  );
   const pricedOrExpiringNodes = useMemo(
-    () => nodes.filter((n) => (n.price ?? 0) > 0 || (n.expired_at ?? 0) > 0),
-    [nodes],
+    () => nodesRef.current.filter((n) => (n.price ?? 0) > 0 || (n.expired_at ?? 0) > 0),
+    [staticBillingKey],
+  );
+  const trafficQuotaKey = useMemo(() => computeTrafficQuotaKey(nodes), [nodes]);
+  const trafficWarnings = useMemo(
+    () =>
+      computeTrafficWarnings(
+        nodesRef.current,
+        Math.floor(Date.now() / 1000),
+        forecastCacheRef.current,
+      ),
+    [trafficQuotaKey],
+  );
+  const billingSummary = useMemo(
+    () => ({ ...staticBilling, trafficWarnings }),
+    [staticBilling, trafficWarnings],
   );
   const recentEvents = useMemo(() => events.slice(0, 30), [events]);
   const gpuSummary = useMemo(() => {
@@ -274,19 +306,6 @@ export function OverviewView({
       await onRenewNode(node);
     } finally {
       setRenewingId(null);
-    }
-  };
-
-  const statusPill = (status: NodeItem["status"]) => {
-    switch (status) {
-      case "online":
-        return { dot: "bg-success", label: "在线", tone: "text-success" };
-      case "grace":
-        return { dot: "bg-warning", label: "宽限", tone: "text-warning" };
-      case "muted":
-        return { dot: "bg-muted-foreground", label: "已静默", tone: "text-muted-foreground" };
-      default:
-        return { dot: "bg-error", label: "离线", tone: "text-error" };
     }
   };
 
@@ -644,123 +663,17 @@ export function OverviewView({
             ) : !isDesktop ? (
               /* Mobile Compact Node Snapshot Cards (natural scroll) */
               <div className="divide-y divide-border">
-                  {searchFilteredNodes.map((n) => {
-                    const sp = statusPill(n.status);
-                    const ramPct =
-                      n.mem_total > 0
-                        ? Math.min(100, (n.live.ram_used / n.mem_total) * 100)
-                        : 0;
-                    const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
-                    const unlimited = n.traffic_limit <= 0;
-                    const isMapHighlighted = mapHoveredSet.has(n.id);
-
-                    return (
-                      <div
-                        key={n.id}
-                        onClick={(e) => {
-                          if (isInteractiveTarget(e.target, e.currentTarget)) return;
-                          onSelectNode(n.id);
-                        }}
-                        onMouseEnter={() => setHoveredNodeId(n.id)}
-                        onMouseLeave={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
-                        className={`block w-full cursor-pointer space-y-2 p-3.5 text-left transition-colors ${
-                          isMapHighlighted ? "bg-primary/8 ring-1 ring-inset ring-primary/35" : "hover:bg-surface/70"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectNode(n.id);
-                            }}
-                            onFocus={() => setHoveredNodeId(n.id)}
-                            onBlur={() => setHoveredNodeId((prev) => (prev === n.id ? null : prev))}
-                            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                          >
-                            <RegionFlag region={n.region} size="sm" />
-                            <span className="truncate text-sm font-medium text-foreground">
-                              {n.name}
-                            </span>
-                          </button>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              title="在地图上定位"
-                              aria-label={`在地图上定位 ${n.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleLocateOnMap(n.id);
-                              }}
-                              className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-primary/10 hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                            >
-                              <MapPin className="size-3.5" />
-                            </button>
-                            <span
-                              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium ${sp.tone}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${sp.dot}`} />
-                              {sp.label}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
-                          <div>
-                            <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                              <Cpu className="size-3 text-metric-cpu" />
-                              <span>{n.live.cpu.toFixed(0)}%</span>
-                            </div>
-                            <Progress
-                              value={Math.min(100, n.live.cpu)}
-                              variant="cpu"
-                              aria-label={`${n.name} CPU`}
-                              className="mt-1 h-1"
-                            />
-                          </div>
-                          <div>
-                            <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                              <MemoryStick className="size-3 text-metric-ram" />
-                              <span>{ramPct.toFixed(0)}%</span>
-                            </div>
-                            <Progress
-                              value={ramPct}
-                              variant="ram"
-                              aria-label={`${n.name} 内存`}
-                              className="mt-1 h-1"
-                            />
-                          </div>
-                          <div className="space-y-0.5 text-right text-[11px]">
-                            <div className="flex items-center justify-end gap-1 text-foreground">
-                              <ArrowDown className="size-3 shrink-0 text-metric-net-in" />
-                              <span>{formatBytes(n.live.net_in_bps, true)}</span>
-                            </div>
-                            <div className="flex items-center justify-end gap-1 text-muted-foreground">
-                              <ArrowUp className="size-3 shrink-0 text-metric-net-out" />
-                              <span>{formatBytes(n.live.net_out_bps, true)}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
-                          <span>
-                            {n.region || "默认区"}
-                            {n.group ? ` · ${n.group}` : ""}
-                            {n.status !== "offline" &&
-                              (n.live.net_conns != null ||
-                                (n.live.tcp_conns ?? 0) > 0 ||
-                                (n.live.udp_conns ?? 0) > 0) &&
-                              ` · TCP ${n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} / UDP ${n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}`}
-                          </span>
-                          <span>
-                            {unlimited
-                              ? `月用 ${formatBytes(periodUsed)}`
-                              : `${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${n.quota_pct.toFixed(0)}%)`}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                {searchFilteredNodes.map((n) => (
+                  <OverviewMobileNodeCard
+                    key={n.id}
+                    node={n}
+                    isMapHighlighted={mapHoveredSet.has(n.id)}
+                    onSelect={onSelectNode}
+                    onHover={setHoveredNodeId}
+                    onHoverLeave={handleHoverNodeLeave}
+                    onLocate={handleLocateOnMap}
+                  />
+                ))}
               </div>
             ) : (
               /* Desktop Snapshot Table (natural canvas scroll + sticky header) */

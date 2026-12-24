@@ -3,6 +3,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import type { GPUStat } from "../types/contract";
+import { summarizeNodeGPUs } from "../utils/selectors";
+
+export { summarizeNodeGPUs };
 
 interface NodeGpuCardProps {
   gpus?: GPUStat[];
@@ -16,26 +19,6 @@ function tempBadgeClass(tempC: number): string {
   if (tempC >= 80) return "bg-error/10 text-error";
   if (tempC >= 65) return "bg-warning/10 text-warning";
   return "bg-success/10 text-success";
-}
-
-export function summarizeNodeGPUs(gpus?: GPUStat[]) {
-  if (!gpus || gpus.length === 0) return null;
-  let usedMB = 0;
-  let totalMB = 0;
-  let maxTemp = 0;
-  for (const g of gpus) {
-    usedMB += g.mem_used_mb;
-    totalMB += g.mem_total_mb;
-    if (g.temp_c > maxTemp) maxTemp = g.temp_c;
-  }
-  const vramPct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
-  return {
-    count: gpus.length,
-    usedMB,
-    totalMB,
-    vramPct,
-    maxTemp,
-  };
 }
 
 export function NodeGpuCard({ gpus }: NodeGpuCardProps) {

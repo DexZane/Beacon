@@ -101,25 +101,94 @@ export interface ForecastWarningItem {
   forecast: TrafficForecast;
 }
 
-export interface BillingSummary {
+export interface StaticBillingSummary {
   pricedNodeCount: number;
   monthlyCnyTotal: number;
   yearlyCnyTotal: number;
   byCurrency: CurrencyCostItem[];
   expiringSoon: ExpiringNodeItem[];
+}
+
+export interface BillingSummary extends StaticBillingSummary {
   trafficWarnings: ForecastWarningItem[];
 }
 
-export function computeBillingSummary(
-  nodes: NodeItem[],
+export interface ForecastCacheEntry {
+  quotaUsed: number;
+  trafficLimit: number;
+  trafficResetDay: number;
+  nowMs: number;
+  forecast: TrafficForecast;
+}
+
+export type TrafficForecastCache = Map<string, ForecastCacheEntry>;
+
+const FORECAST_CACHE_TTL_MS = 60_000;
+
+export function computeStaticBillingKey(nodes: readonly NodeItem[]): string {
+  let out = "";
+  for (const n of nodes) {
+    out += `${n.id}\x1f${n.name}\x1f${n.region}\x1f${n.price ?? ""}\x1f${n.currency ?? ""}\x1f${n.billing_cycle ?? ""}\x1f${n.expired_at ?? ""}\x1f${n.auto_renew ? 1 : 0}\x1e`;
+  }
+  return out;
+}
+
+export function computeTrafficQuotaKey(nodes: readonly NodeItem[]): string {
+  let out = "";
+  for (const n of nodes) {
+    if (n.traffic_limit > 0) {
+      out += `${n.id}\x1f${n.name}\x1f${n.quota_used}\x1f${n.quota_pct}\x1f${n.traffic_limit}\x1f${n.traffic_reset_day}\x1e`;
+    }
+  }
+  return out;
+}
+
+export function computeCachedTrafficForecast(
+  node: Pick<NodeItem, "id" | "quota_used" | "traffic_limit" | "traffic_reset_day">,
+  nowMs = Date.now(),
+  cache?: TrafficForecastCache,
+): TrafficForecast {
+  const resetDay = node.traffic_reset_day || 1;
+  if (cache) {
+    const cached = cache.get(node.id);
+    if (
+      cached &&
+      cached.quotaUsed === node.quota_used &&
+      cached.trafficLimit === node.traffic_limit &&
+      cached.trafficResetDay === resetDay &&
+      Math.abs(nowMs - cached.nowMs) < FORECAST_CACHE_TTL_MS &&
+      Math.floor(nowMs / 86_400_000) === Math.floor(cached.nowMs / 86_400_000)
+    ) {
+      return cached.forecast;
+    }
+  }
+  const forecast = computeTrafficForecast(
+    node.quota_used,
+    node.traffic_limit,
+    resetDay,
+    nowMs,
+  );
+  if (cache) {
+    cache.set(node.id, {
+      quotaUsed: node.quota_used,
+      trafficLimit: node.traffic_limit,
+      trafficResetDay: resetDay,
+      nowMs,
+      forecast,
+    });
+  }
+  return forecast;
+}
+
+export function computeStaticBillingSummary(
+  nodes: readonly NodeItem[],
   nowSec = Math.floor(Date.now() / 1000),
-): BillingSummary {
+): StaticBillingSummary {
   const currencyMap = new Map<string, { monthly: number; yearly: number }>();
   let pricedNodeCount = 0;
   let monthlyCnyTotal = 0;
   let yearlyCnyTotal = 0;
   const expiringSoon: ExpiringNodeItem[] = [];
-  const trafficWarnings: ForecastWarningItem[] = [];
 
   for (const node of nodes) {
     if (node.price && node.price > 0) {
@@ -146,22 +215,9 @@ export function computeBillingSummary(
         expiringSoon.push({ node, daysLeft, expired: daysLeft < 0 });
       }
     }
-
-    if (node.traffic_limit > 0) {
-      const fc = computeTrafficForecast(
-        node.quota_used,
-        node.traffic_limit,
-        node.traffic_reset_day || 1,
-        nowSec * 1000,
-      );
-      if (fc.willExceed || node.quota_pct >= 80) {
-        trafficWarnings.push({ node, forecast: fc });
-      }
-    }
   }
 
   expiringSoon.sort((a, b) => a.daysLeft - b.daysLeft);
-  trafficWarnings.sort((a, b) => b.forecast.projectedPct - a.forecast.projectedPct);
 
   const byCurrency: CurrencyCostItem[] = Array.from(currencyMap.entries())
     .map(([currency, v]) => ({
@@ -177,6 +233,47 @@ export function computeBillingSummary(
     yearlyCnyTotal: Math.round(yearlyCnyTotal * 100) / 100,
     byCurrency,
     expiringSoon,
+  };
+}
+
+export function computeTrafficWarnings(
+  nodes: readonly NodeItem[],
+  nowSec = Math.floor(Date.now() / 1000),
+  cache?: TrafficForecastCache,
+): ForecastWarningItem[] {
+  const nowMs = nowSec * 1000;
+  const trafficWarnings: ForecastWarningItem[] = [];
+  const activeIds = cache ? new Set<string>() : null;
+
+  for (const node of nodes) {
+    if (node.traffic_limit > 0) {
+      if (activeIds) activeIds.add(node.id);
+      const fc = computeCachedTrafficForecast(node, nowMs, cache);
+      if (fc.willExceed || node.quota_pct >= 80) {
+        trafficWarnings.push({ node, forecast: fc });
+      }
+    }
+  }
+
+  if (cache && activeIds) {
+    for (const id of cache.keys()) {
+      if (!activeIds.has(id)) cache.delete(id);
+    }
+  }
+
+  trafficWarnings.sort((a, b) => b.forecast.projectedPct - a.forecast.projectedPct);
+  return trafficWarnings;
+}
+
+export function computeBillingSummary(
+  nodes: readonly NodeItem[],
+  nowSec = Math.floor(Date.now() / 1000),
+  cache?: TrafficForecastCache,
+): BillingSummary {
+  const staticSummary = computeStaticBillingSummary(nodes, nowSec);
+  const trafficWarnings = computeTrafficWarnings(nodes, nowSec, cache);
+  return {
+    ...staticSummary,
     trafficWarnings,
   };
 }

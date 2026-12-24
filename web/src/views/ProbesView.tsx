@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -47,6 +47,11 @@ import type {
   SelectorRule,
 } from "../types/contract";
 import { matchesSelector } from "../utils/format";
+import {
+  computeActiveProbeMatchedNodes,
+  computeProbeMatchNodesKey,
+  computeProbeMatchStats,
+} from "../utils/selectors";
 import {
   buildProbeMatrixSeriesMap,
   EMPTY_ACTIVITY_SERIES,
@@ -142,25 +147,22 @@ export function ProbesView({
     [probes, selectedProbeId],
   );
 
-  const probeMatchStats = useMemo(() => {
-    const map = new Map<string, { matchedCount: number; syncedCount: number }>();
-    for (const p of probes) {
-      let matchedCount = 0;
-      let syncedCount = 0;
-      for (const n of nodes) {
-        if (matchesSelector(n, p.selector)) {
-          matchedCount++;
-          if (n.synced_version >= n.config_version) syncedCount++;
-        }
-      }
-      map.set(p.id, { matchedCount, syncedCount });
-    }
-    return map;
-  }, [probes, nodes]);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+
+  const probeMatchNodesKey = useMemo(
+    () => computeProbeMatchNodesKey(nodes),
+    [nodes],
+  );
+
+  const probeMatchStats = useMemo(
+    () => computeProbeMatchStats(probes, nodesRef.current),
+    [probes, probeMatchNodesKey],
+  );
 
   const activeProbeMatchedNodes = useMemo(
-    () => (activeProbe ? nodes.filter((n) => matchesSelector(n, activeProbe.selector)) : []),
-    [activeProbe, nodes],
+    () => computeActiveProbeMatchedNodes(activeProbe, nodesRef.current),
+    [activeProbe, probeMatchNodesKey],
   );
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);

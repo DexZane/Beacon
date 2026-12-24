@@ -2,8 +2,13 @@ package api
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +78,15 @@ func TestCSPHeaderAndTOTPLifecycle(t *testing.T) {
 	_ = statusResp.Body.Close()
 	if statusEnv.Data.Enabled || statusEnv.Data.RecoveryRemaining != 0 {
 		t.Fatalf("expected TOTP disabled initially, got %+v", statusEnv.Data)
+	}
+
+	// 2b. Complete Step-Up before enrolling TOTP
+	stepUpResp := doAuthJSON(http.MethodPost, "/api/v1/auth/step-up", map[string]any{
+		"password": "StrongPass2026!",
+	})
+	_ = stepUpResp.Body.Close()
+	if stepUpResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on step-up, got %d", stepUpResp.StatusCode)
 	}
 
 	// 3. Begin TOTP setup
@@ -209,5 +223,158 @@ func TestCSPHeaderAndTOTPLifecycle(t *testing.T) {
 	_ = revResp.Body.Close()
 	if revResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 revoking session %s, got %d", otherID, revResp.StatusCode)
+	}
+}
+
+func TestCredentialRoutes_UnconditionalStepUpAndActiveTOTPGuard(t *testing.T) {
+	for _, requireStepUpFlag := range []bool{false, true} {
+		t.Run(fmt.Sprintf("requireStepUp=%v", requireStepUpFlag), func(t *testing.T) {
+			srv, coreStore, sessTok := newTestHardeningServer(t)
+			srv.SetRequireStepUp(requireStepUpFlag)
+			handler := srv.Handler()
+			csrfTok := fetchTestCSRFToken(t, handler, sessTok)
+
+			doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+				var rdr *bytes.Reader
+				if body != nil {
+					b, _ := json.Marshal(body)
+					rdr = bytes.NewReader(b)
+				} else {
+					rdr = bytes.NewReader(nil)
+				}
+				req := httptest.NewRequest(method, "http://beacon.local"+path, rdr)
+				req.Host = "beacon.local"
+				req.Header.Set("Origin", "http://beacon.local")
+				req.Header.Set("X-Beacon-Request", "1")
+				req.Header.Set(csrfHeaderName, csrfTok)
+				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				return rec
+			}
+
+			// 1. All 5 credential-management routes must reject unverified sessions with 403 STEP_UP_REQUIRED.
+			routes := []struct {
+				method string
+				path   string
+				body   any
+			}{
+				{http.MethodPost, "/api/v1/auth/passkeys/register/begin", map[string]any{}},
+				{http.MethodPost, "/api/v1/auth/passkeys/register/finish", map[string]any{}},
+				{http.MethodDelete, "/api/v1/auth/passkeys/pk-missing", nil},
+				{http.MethodPost, "/api/v1/auth/totp/setup", map[string]any{}},
+				{http.MethodPost, "/api/v1/auth/totp/confirm", map[string]any{"code": "123456"}},
+			}
+			for _, rt := range routes {
+				rec := doReq(rt.method, rt.path, rt.body)
+				if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), errCodeStepUp) {
+					t.Fatalf("%s %s without Step-Up: expected 403 %s, got %d body=%s",
+						rt.method, rt.path, errCodeStepUp, rec.Code, rec.Body.String())
+				}
+			}
+
+			// 2. Complete Step-Up with password.
+			suRec := doReq(http.MethodPost, "/api/v1/auth/step-up", map[string]any{
+				"password": "test-admin-pass-2026",
+			})
+			if suRec.Code != http.StatusOK {
+				t.Fatalf("step-up failed: %d body=%s", suRec.Code, suRec.Body.String())
+			}
+
+			// 3. Passkey register begin -> finish -> delete succeeds after Step-Up.
+			pkBegin := doReq(http.MethodPost, "/api/v1/auth/passkeys/register/begin", map[string]any{})
+			if pkBegin.Code != http.StatusOK {
+				t.Fatalf("passkey register/begin after Step-Up: expected 200, got %d body=%s", pkBegin.Code, pkBegin.Body.String())
+			}
+			var pkBeginEnv protocol.ApiResponse[struct {
+				Challenge string `json:"challenge"`
+			}]
+			if err := json.Unmarshal(pkBegin.Body.Bytes(), &pkBeginEnv); err != nil || pkBeginEnv.Data.Challenge == "" {
+				t.Fatalf("decode passkey register challenge: %v body=%s", err, pkBegin.Body.String())
+			}
+
+			priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatalf("GenerateKey: %v", err)
+			}
+			cdJSON, attObj := testBuildRegistrationPayload(t, priv, []byte("stepup-guard-cred-01"), pkBeginEnv.Data.Challenge, "http://beacon.local", "beacon.local")
+			pkFinish := doReq(http.MethodPost, "/api/v1/auth/passkeys/register/finish", map[string]any{
+				"challenge":          pkBeginEnv.Data.Challenge,
+				"name":               "Guard Key",
+				"client_data_json":   cdJSON,
+				"attestation_object": attObj,
+			})
+			if pkFinish.Code != http.StatusCreated {
+				t.Fatalf("passkey register/finish after Step-Up: expected 201, got %d body=%s", pkFinish.Code, pkFinish.Body.String())
+			}
+			var pkSavedEnv protocol.ApiResponse[struct {
+				ID string `json:"id"`
+			}]
+			if err := json.Unmarshal(pkFinish.Body.Bytes(), &pkSavedEnv); err != nil || pkSavedEnv.Data.ID == "" {
+				t.Fatalf("decode saved passkey: %v body=%s", err, pkFinish.Body.String())
+			}
+			pkDel := doReq(http.MethodDelete, "/api/v1/auth/passkeys/"+pkSavedEnv.Data.ID, nil)
+			if pkDel.Code != http.StatusOK {
+				t.Fatalf("passkey delete after Step-Up: expected 200, got %d body=%s", pkDel.Code, pkDel.Body.String())
+			}
+
+			// 4. First-time TOTP setup & confirm succeeds after Step-Up.
+			totpBegin := doReq(http.MethodPost, "/api/v1/auth/totp/setup", map[string]any{})
+			if totpBegin.Code != http.StatusOK {
+				t.Fatalf("totp/setup after Step-Up: expected 200, got %d body=%s", totpBegin.Code, totpBegin.Body.String())
+			}
+			var totpBeginEnv protocol.ApiResponse[struct {
+				Secret string `json:"secret"`
+			}]
+			if err := json.Unmarshal(totpBegin.Body.Bytes(), &totpBeginEnv); err != nil || totpBeginEnv.Data.Secret == "" {
+				t.Fatalf("decode totp secret: %v body=%s", err, totpBegin.Body.String())
+			}
+			code1, err := totp.GenerateCode(totpBeginEnv.Data.Secret, time.Now())
+			if err != nil {
+				t.Fatalf("GenerateCode: %v", err)
+			}
+			totpConfirm := doReq(http.MethodPost, "/api/v1/auth/totp/confirm", map[string]any{"code": code1})
+			if totpConfirm.Code != http.StatusOK {
+				t.Fatalf("totp/confirm after Step-Up: expected 200, got %d body=%s", totpConfirm.Code, totpConfirm.Body.String())
+			}
+			var totpConfirmEnv protocol.ApiResponse[struct {
+				RecoveryCodes []string `json:"recovery_codes"`
+			}]
+			if err := json.Unmarshal(totpConfirm.Body.Bytes(), &totpConfirmEnv); err != nil || len(totpConfirmEnv.Data.RecoveryCodes) != 8 {
+				t.Fatalf("decode totp confirm: %v body=%s", err, totpConfirm.Body.String())
+			}
+
+			// 5. While TOTP is enabled, calling /totp/setup or /totp/confirm again (even with valid Step-Up) returns 409 Conflict.
+			totpBegin2 := doReq(http.MethodPost, "/api/v1/auth/totp/setup", map[string]any{})
+			if totpBegin2.Code != http.StatusConflict || !strings.Contains(totpBegin2.Body.String(), string(protocol.ErrConflict)) {
+				t.Fatalf("second totp/setup while active: expected 409 CONFLICT, got %d body=%s", totpBegin2.Code, totpBegin2.Body.String())
+			}
+			totpConfirm2 := doReq(http.MethodPost, "/api/v1/auth/totp/confirm", map[string]any{"code": code1})
+			if totpConfirm2.Code != http.StatusConflict || !strings.Contains(totpConfirm2.Body.String(), string(protocol.ErrConflict)) {
+				t.Fatalf("second totp/confirm while active: expected 409 CONFLICT, got %d body=%s", totpConfirm2.Code, totpConfirm2.Body.String())
+			}
+
+			// Active TOTP secret and recovery codes remain intact.
+			if _, ok, err := coreStore.VerifyTOTPOrRecovery("admin", code1, time.Now()); err != nil || !ok {
+				t.Fatalf("expected original TOTP secret to remain valid after rejected overwrite: ok=%v err=%v", ok, err)
+			}
+			if enabled, rem, err := coreStore.GetTOTPStatus("admin"); err != nil || !enabled || rem != 8 {
+				t.Fatalf("expected TOTP enabled with 8 recovery codes remaining, got enabled=%v rem=%d err=%v", enabled, rem, err)
+			}
+
+			// 6. Disabling TOTP via /api/v1/auth/totp/disable still works and permits re-enrollment.
+			disRec := doReq(http.MethodPost, "/api/v1/auth/totp/disable", map[string]any{
+				"password": "test-admin-pass-2026",
+				"code":     code1,
+			})
+			if disRec.Code != http.StatusOK {
+				t.Fatalf("totp/disable failed: expected 200, got %d body=%s", disRec.Code, disRec.Body.String())
+			}
+			totpBegin3 := doReq(http.MethodPost, "/api/v1/auth/totp/setup", map[string]any{})
+			if totpBegin3.Code != http.StatusOK {
+				t.Fatalf("totp/setup after disable: expected 200, got %d body=%s", totpBegin3.Code, totpBegin3.Body.String())
+			}
+		})
 	}
 }

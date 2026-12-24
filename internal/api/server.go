@@ -1123,10 +1123,12 @@ func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 	toTS := queryInt64(r, "to", now)
 	fromTS := queryInt64(r, "from", toTS-4*3600)
+	stepSec := queryInt64(r, "step", 0)
 	taskFilter := r.URL.Query().Get("task_id")
 
 	allProbes, _ := s.core.ListProbes()
-	series := []protocol.ProbeSeries{}
+	matchedProbes := make([]protocol.ProbeTask, 0, len(allProbes))
+	taskIDs := make([]string, 0, len(allProbes))
 	for _, p := range allProbes {
 		if taskFilter != "" && p.ID != taskFilter {
 			continue
@@ -1134,16 +1136,34 @@ func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 		if !matcher.Matches(node.Group, node.Tags, p.Selector) {
 			continue
 		}
-		pts, avg, loss, err := s.ts.QueryProbes(id, p.ID, fromTS, toTS)
-		if err != nil {
-			continue
+		matchedProbes = append(matchedProbes, p)
+		taskIDs = append(taskIDs, p.ID)
+	}
+
+	series := make([]protocol.ProbeSeries, 0, len(matchedProbes))
+	if len(taskIDs) == 0 {
+		writeOK(w, http.StatusOK, series)
+		return
+	}
+
+	byTask, err := s.ts.QueryNodeProbes(id, taskIDs, fromTS, toTS, stepSec)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+
+	for _, p := range matchedProbes {
+		st := byTask[p.ID]
+		pts := st.Points
+		if pts == nil {
+			pts = []protocol.ProbeSeriesPoint{}
 		}
 		series = append(series, protocol.ProbeSeries{
 			TaskID:       p.ID,
 			Name:         p.Name,
 			Kind:         p.Kind,
-			AvgMs:        avg,
-			LossPct:      loss,
+			AvgMs:        st.AvgMs,
+			LossPct:      st.LossPct,
 			CertDaysLeft: s.hub.CertDaysFor(id, p.ID),
 			Points:       pts,
 		})
@@ -1825,6 +1845,8 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 	toTS := queryInt64(r, "to", now)
 	fromTS := queryInt64(r, "from", toTS-4*3600)
+	stepSec := queryInt64(r, "step", 0)
+	isCSV := strings.EqualFold(r.URL.Query().Get("format"), "csv")
 
 	_, authed := s.currentActor(r)
 	site, _ := s.core.GetSettings()
@@ -1833,21 +1855,38 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	byNode, err := s.ts.QueryProbeTaskStats(id, fromTS, toTS)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
-		return
-	}
-
-	items := []protocol.ProbeMatrixItem{}
+	matchedNodes := make([]protocol.NodeItem, 0, len(nodes))
+	matchedNodeIDs := make([]string, 0, len(nodes))
 	for _, n := range nodes {
 		if !matcher.Matches(n.Group, n.Tags, probe.Selector) {
 			continue
 		}
+		matchedNodes = append(matchedNodes, n)
+		matchedNodeIDs = append(matchedNodeIDs, n.ID)
+	}
+
+	var byNode map[string]ts.ProbeTaskNodeSeries
+	if len(matchedNodeIDs) > 0 {
+		byNode, err = s.ts.QueryProbeTaskStatsWithOptions(id, fromTS, toTS, ts.ProbeTaskStatsOptions{
+			NodeIDs:       matchedNodeIDs,
+			StepSec:       stepSec,
+			IncludePoints: !isCSV,
+		})
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+	}
+
+	items := make([]protocol.ProbeMatrixItem, 0, len(matchedNodes))
+	for _, n := range matchedNodes {
 		st := byNode[n.ID]
-		pts := st.Points
-		if pts == nil {
-			pts = []protocol.ProbeSeriesPoint{}
+		var pts []protocol.ProbeSeriesPoint
+		if !isCSV {
+			pts = st.Points
+			if pts == nil {
+				pts = []protocol.ProbeSeriesPoint{}
+			}
 		}
 		items = append(items, protocol.ProbeMatrixItem{
 			NodeID:       n.ID,
@@ -1864,7 +1903,7 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 			Points:       pts,
 		})
 	}
-	if strings.EqualFold(r.URL.Query().Get("format"), "csv") {
+	if isCSV {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="probe-matrix-%s.csv"`, id))
 		w.WriteHeader(http.StatusOK)

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -259,7 +258,7 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, sessionHash, authed := s.currentActorSession(r)
-	tokenID, hasToken := s.validBearerTokenIDWithScope(r, scopeNodesRead)
+	tokenID, tokenExpiresAt, hasToken := s.validBearerTokenIDWithScope(r, scopeNodesRead)
 	applyMask := !authed && !hasToken
 	if applyMask {
 		ip := s.clientIP(r)
@@ -283,47 +282,33 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	site, _ := s.core.GetSettings()
-	interval := time.Duration(site.ReportIntervalMs) * time.Millisecond
-	if interval < time.Second {
-		interval = 2 * time.Second
-	} else if interval > 10*time.Second {
-		interval = 10 * time.Second
+	var expiryCh <-chan time.Time
+	if hasToken && !authed && tokenExpiresAt > 0 {
+		until := time.Until(time.Unix(tokenExpiresAt+1, 0))
+		if until <= 0 {
+			return
+		}
+		expiryTimer := time.NewTimer(until)
+		defer expiryTimer.Stop()
+		expiryCh = expiryTimer.C
 	}
+
+	sub, initialFrame, err := s.hub.RegisterSSESubscriber(!applyMask)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "snapshot unavailable")
+		return
+	}
+	defer s.hub.UnregisterSSESubscriber(sub)
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	sendSnapshot := func() bool {
-		curSite, _ := s.core.GetSettings()
-		nodes, err := s.hub.SnapshotNodes(applyMask, curSite.MaskIPOnPublic, curSite.MaskBillingOnPublic, curSite.MaskConnsOnPublic)
-		if err != nil {
-			return false
-		}
-		payload, err := json.Marshal(map[string]any{
-			"type":  "snapshot",
-			"ts":    time.Now().Unix(),
-			"nodes": nodes,
-		})
-		if err != nil {
-			return false
-		}
-		_, err = fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", payload)
-		if err != nil {
-			return false
-		}
-		flusher.Flush()
-		return true
-	}
-
-	if !sendSnapshot() {
+	if _, err := w.Write(initialFrame); err != nil {
 		return
 	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	flusher.Flush()
 
 	for {
 		select {
@@ -333,7 +318,11 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-revokedCh:
 			return
-		case <-ticker.C:
+		case <-expiryCh:
+			return
+		case <-sub.Done():
+			return
+		case frame := <-sub.C():
 			if revokedCh != nil {
 				select {
 				case <-revokedCh:
@@ -341,12 +330,13 @@ func (s *Server) handleStreamSSE(w http.ResponseWriter, r *http.Request) {
 				default:
 				}
 			}
-			if hasToken && !authed && !s.hasValidBearerScope(r, scopeNodesRead) {
+			if hasToken && !authed && tokenExpiresAt > 0 && time.Now().Unix() > tokenExpiresAt {
 				return
 			}
-			if !sendSnapshot() {
+			if _, err := w.Write(frame); err != nil {
 				return
 			}
+			flusher.Flush()
 		}
 	}
 }

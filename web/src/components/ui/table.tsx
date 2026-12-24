@@ -66,16 +66,77 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+function TableHead({
+  className,
+  scope = "col",
+  ...props
+}: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
+      scope={scope}
       className={cn(
         "h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className
       )}
       {...props}
     />
+  )
+}
+
+type SortDirection = "ascending" | "descending" | "none"
+
+interface SortableTableHeadProps
+  extends Omit<React.ComponentProps<typeof TableHead>, "onClick"> {
+  sortDirection: SortDirection
+  onSort: () => void
+  align?: "left" | "right"
+  buttonClassName?: string
+  icon?: React.ReactNode
+}
+
+function SortableTableHead({
+  className,
+  buttonClassName,
+  sortDirection,
+  onSort,
+  align = "left",
+  icon,
+  children,
+  ...props
+}: SortableTableHeadProps) {
+  const isSorted = sortDirection !== "none"
+  return (
+    <TableHead
+      aria-sort={sortDirection}
+      className={cn(align === "right" && "text-right", className)}
+      {...props}
+    >
+      <button
+        type="button"
+        onClick={onSort}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1 rounded-sm outline-none transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          align === "right" && "justify-end",
+          buttonClassName,
+          isSorted && "font-semibold text-primary"
+        )}
+      >
+        {icon ? (
+          <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+            {icon}
+          </span>
+        ) : null}
+        <span>
+          {children}
+          {sortDirection === "descending" ? (
+            <span aria-hidden="true"> ↓</span>
+          ) : sortDirection === "ascending" ? (
+            <span aria-hidden="true"> ↑</span>
+          ) : null}
+        </span>
+      </button>
+    </TableHead>
   )
 }
 
@@ -111,7 +172,10 @@ export {
   TableBody,
   TableFooter,
   TableHead,
+  SortableTableHead,
   TableRow,
   TableCell,
   TableCaption,
+  type SortDirection,
+  type SortableTableHeadProps,
 }

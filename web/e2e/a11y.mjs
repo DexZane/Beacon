@@ -22,6 +22,7 @@ const BASE_URL = (process.env.BEACON_URL || "http://127.0.0.1:18080").replace(/\
 const CAPTURE_SCREENSHOTS = process.env.CAPTURE_SCREENSHOTS === "1";
 
 const ADMIN_ROUTES = [
+  "/admin",
   "/admin/fleet",
   "/admin/system",
   "/admin/probes",
@@ -82,6 +83,142 @@ async function runAxeAudit(page, label) {
   }
   console.log(`[e2e-a11y] PASS axe (${REQUIRED_RULES.join(", ")}) on ${label}`);
   return [];
+}
+
+async function verifyTableHeadersHaveScope(page, label) {
+  const { total, missing } = await page.evaluate(() => {
+    const validScopes = new Set(["col", "row", "colgroup", "rowgroup"]);
+    const ths = Array.from(document.querySelectorAll("th"));
+    const bad = [];
+    for (const th of ths) {
+      const scope = th.getAttribute("scope");
+      if (!scope || !validScopes.has(scope)) {
+        bad.push({
+          text: (th.textContent || "").trim().slice(0, 40),
+          scope,
+        });
+      }
+    }
+    return { total: ths.length, missing: bad };
+  });
+
+  if (missing.length > 0) {
+    throw new Error(
+      `[e2e-a11y] ${label}: ${missing.length}/${total} <th> element(s) missing valid scope: ${JSON.stringify(missing)}`,
+    );
+  }
+  if (total > 0) {
+    console.log(`[e2e-a11y] PASS table header scope on ${label} (${total}/${total} <th> have valid scope)`);
+  }
+}
+
+async function verifyPublicTableSemantics(page) {
+  await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  // Switch to high-density table mode on /.
+  const tableModeBtn = page.locator('button[aria-label="高密度分组表格视图"]');
+  await tableModeBtn.waitFor({ state: "visible", timeout: 10000 });
+  await tableModeBtn.click();
+  await page.waitForTimeout(300);
+
+  const table = page.locator('table[data-slot="table"]').first();
+  await table.waitFor({ state: "visible", timeout: 10000 });
+
+  // Verify axe-core rules on / in table density mode.
+  const violations = await runAxeAudit(page, "/ (table density mode)");
+  if (violations.length > 0) {
+    throw new Error(`axe violations found on / (table density mode): ${violations.map((v) => v.id).join(", ")}`);
+  }
+
+  // Verify visually hidden accessible table caption.
+  const captionText = await table.locator("caption").first().textContent();
+  if (!captionText || captionText.trim().length === 0) {
+    throw new Error("Expected public node table on / to have a non-empty <caption> accessible name");
+  }
+  console.log(`[e2e-a11y] PASS public table accessible caption: "${captionText.trim()}"`);
+
+  // Verify every <th> on / has scope="col".
+  await verifyTableHeadersHaveScope(page, "/ (table density mode)");
+
+  if (CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: "/tmp/a11y-public-table.png", fullPage: false });
+  }
+
+  // Verify all five sortable column headers expose aria-sort transitions and hide decorative arrows.
+  const sortableHeaders = table.locator("thead th[aria-sort]");
+  const sortableCount = await sortableHeaders.count();
+  if (sortableCount !== 5) {
+    throw new Error(`Expected 5 sortable <th> headers with aria-sort on /, found ${sortableCount}`);
+  }
+
+  const initialStates = await sortableHeaders.evaluateAll((els) =>
+    els.map((el) => ({
+      label: (el.textContent || "").trim(),
+      ariaSort: el.getAttribute("aria-sort"),
+      scope: el.getAttribute("scope"),
+    })),
+  );
+  for (const h of initialStates) {
+    if (h.scope !== "col") {
+      throw new Error(`Expected sortable header "${h.label}" to have scope="col", got ${JSON.stringify(h.scope)}`);
+    }
+    if (h.ariaSort !== "none") {
+      throw new Error(`Expected initial aria-sort="none" on "${h.label}", got ${JSON.stringify(h.ariaSort)}`);
+    }
+  }
+
+  for (let i = 0; i < sortableCount; i++) {
+    const th = sortableHeaders.nth(i);
+    const btn = th.locator('button[type="button"]').first();
+    const label = ((await btn.textContent()) || "").trim();
+
+    // First click -> descending, all other sortable headers remain "none".
+    await btn.click();
+    await page.waitForTimeout(150);
+
+    const statesAfterClick = await sortableHeaders.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("aria-sort")),
+    );
+    if (statesAfterClick[i] !== "descending") {
+      throw new Error(
+        `Expected header #${i} ("${label}") aria-sort="descending" after click, got ${JSON.stringify(statesAfterClick[i])}`,
+      );
+    }
+    const descendingCount = statesAfterClick.filter((s) => s === "descending").length;
+    if (descendingCount !== 1) {
+      throw new Error(
+        `Expected exactly 1 header with aria-sort="descending" after clicking "${label}", got ${JSON.stringify(statesAfterClick)}`,
+      );
+    }
+
+    // Verify visual arrow glyph is hidden from assistive technology via aria-hidden="true".
+    const arrowHidden = await th.evaluate((el) => {
+      const hiddenSpans = Array.from(el.querySelectorAll('[aria-hidden="true"]'));
+      return hiddenSpans.some((s) => (s.textContent || "").includes("↓"));
+    });
+    if (!arrowHidden) {
+      throw new Error(`Expected visual "↓" sort glyph on "${label}" to be wrapped in aria-hidden="true"`);
+    }
+
+    if (CAPTURE_SCREENSHOTS && i === 0) {
+      await page.screenshot({ path: "/tmp/a11y-public-table-sorted.png", fullPage: false });
+    }
+
+    // Second click -> returns to "none".
+    await btn.click();
+    await page.waitForTimeout(150);
+    const stateAfterReset = await th.getAttribute("aria-sort");
+    if (stateAfterReset !== "none") {
+      throw new Error(
+        `Expected header #${i} ("${label}") aria-sort="none" after second click, got ${JSON.stringify(stateAfterReset)}`,
+      );
+    }
+  }
+
+  console.log(
+    `[e2e-a11y] PASS public table aria-sort transitions: verified ${sortableCount}/5 sortable headers (none -> descending -> none, arrow aria-hidden="true")`,
+  );
 }
 
 async function verifyTagMultiSelect(page) {
@@ -214,6 +351,7 @@ async function main() {
       if (violations.length > 0) {
         failures.push(`${route}: ${violations.map((v) => v.id).join(", ")}`);
       }
+      await verifyTableHeadersHaveScope(page, route);
 
       if (CAPTURE_SCREENSHOTS) {
         if (route === "/admin/fleet") {
@@ -252,6 +390,7 @@ async function main() {
       }
     }
 
+    await verifyPublicTableSemantics(page);
     await verifyTagMultiSelect(page);
     await verifySystemValidationError(page);
   } finally {

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -89,6 +90,12 @@ func (s *Server) handleConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 	actor, _ := s.currentActor(r)
+	ip := s.clientIP(r)
+	now := time.Now()
+	if allowed, retrySec := s.loginLimiter.allow(ip, now); !allowed {
+		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, fmt.Sprintf("验证尝试过于频繁，请 %d 秒后再试", retrySec))
+		return
+	}
 	var body struct {
 		Password string `json:"password"`
 		Code     string `json:"code"`
@@ -97,19 +104,22 @@ func (s *Server) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请求体 JSON 格式无效")
 		return
 	}
-	err := s.core.DisableTOTP(actor, body.Password, body.Code, time.Now())
+	err := s.core.DisableTOTP(actor, body.Password, body.Code, now)
 	if errors.Is(err, core.ErrInvalidCredentials) {
+		s.loginLimiter.recordFailure(ip, now)
 		writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "管理员密码不正确", "password")
 		return
 	}
 	if errors.Is(err, core.ErrInvalidTOTPCode) {
-		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "动态验证码或恢复码不正确", "code")
+		s.loginLimiter.recordFailure(ip, now)
+		writeErr(w, http.StatusUnauthorized, protocol.ErrUnauthorized, "动态验证码或恢复码不正确", "code")
 		return
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.loginLimiter.reset(ip)
 	s.recordAudit(actor, "auth.totp_disable", "auth", actor, "关闭管理员 TOTP 两步验证")
 	writeOK(w, http.StatusOK, map[string]any{
 		"enabled":            false,

@@ -22,6 +22,7 @@ const BASE_URL = (process.env.BEACON_URL || "http://127.0.0.1:18080").replace(/\
 const CAPTURE_SCREENSHOTS = process.env.CAPTURE_SCREENSHOTS === "1";
 
 const ADMIN_ROUTES = [
+  "/admin",
   "/admin/fleet",
   "/admin/system",
   "/admin/probes",
@@ -193,6 +194,228 @@ async function verifySystemValidationError(page) {
   );
 }
 
+async function assertMinTargetSize(locator, label, minPx = 24) {
+  const count = await locator.count();
+  if (count === 0) {
+    throw new Error(`Expected at least one button in ${label}, found 0`);
+  }
+  for (let i = 0; i < count; i++) {
+    const btn = locator.nth(i);
+    const box = await btn.boundingBox();
+    const name = (await btn.getAttribute("aria-label")) || `#${i}`;
+    if (!box || box.width < minPx - 0.5 || box.height < minPx - 0.5) {
+      throw new Error(
+        `Button "${name}" in ${label} has target size ${box ? `${box.width.toFixed(1)}x${box.height.toFixed(1)}` : "null"} (< ${minPx}x${minPx}px)`,
+      );
+    }
+  }
+}
+
+async function verifyWorldMapViewportControls(page) {
+  await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  const toolbar = page.getByRole("toolbar", { name: /地图视野导航工具栏|Map viewport navigation/ });
+  await toolbar.waitFor({ state: "visible", timeout: 10000 });
+  await assertMinTargetSize(toolbar.locator("button"), "WorldMapCard toolbar", 24);
+
+  const zoomInBtn = toolbar.getByRole("button", { name: /放大地图|Zoom in map/ });
+  const zoomOutBtn = toolbar.getByRole("button", { name: /缩小地图|Zoom out map/ });
+  const panLeftBtn = toolbar.getByRole("button", { name: /向左平移地图|Pan map left/ });
+  const panUpBtn = toolbar.getByRole("button", { name: /向上平移地图|Pan map up/ });
+  const panDownBtn = toolbar.getByRole("button", { name: /向下平移地图|Pan map down/ });
+  const panRightBtn = toolbar.getByRole("button", { name: /向右平移地图|Pan map right/ });
+  const resetBtn = toolbar.getByRole("button", { name: /重置地图视野|Reset map view/ });
+
+  // At scale === 1, pan, zoom-out, and reset buttons must be disabled.
+  for (const [name, btn] of [
+    ["zoomOut", zoomOutBtn],
+    ["panLeft", panLeftBtn],
+    ["panUp", panUpBtn],
+    ["panDown", panDownBtn],
+    ["panRight", panRightBtn],
+    ["reset", resetBtn],
+  ]) {
+    if (!(await btn.isDisabled())) {
+      throw new Error(`Expected WorldMapCard ${name} button to be disabled at scale 1`);
+    }
+  }
+
+  const mapSvg = page.locator('svg[role="group"][tabindex="0"]').first();
+  await mapSvg.waitFor({ state: "visible", timeout: 10000 });
+  const worldGroup = mapSvg.locator("g[transform]").first();
+  const initialTransform = await worldGroup.getAttribute("transform");
+
+  // Single-pointer zoom-in + pan-right + pan-down.
+  await zoomInBtn.click();
+  await page.waitForTimeout(150);
+  const zoomedTransform = await worldGroup.getAttribute("transform");
+  if (!zoomedTransform || zoomedTransform === initialTransform) {
+    throw new Error(`Expected WorldMapCard transform to change after zoom-in, got ${zoomedTransform}`);
+  }
+  if (await panRightBtn.isDisabled()) {
+    throw new Error("Expected WorldMapCard panRight button to be enabled after zooming in");
+  }
+
+  await panRightBtn.click();
+  await page.waitForTimeout(150);
+  const pannedTransform = await worldGroup.getAttribute("transform");
+  if (!pannedTransform || pannedTransform === zoomedTransform) {
+    throw new Error(`Expected WorldMapCard transform to change after pan-right, got ${pannedTransform}`);
+  }
+
+  if (CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: "/tmp/a11y-world-map-toolbar.png", fullPage: false });
+  }
+
+  // Verify polite live region updated after control activation.
+  const mapCard = mapSvg.locator("xpath=..");
+  const liveText = ((await mapCard.locator('[role="status"][aria-live="polite"]').textContent()) || "").trim();
+  if (!liveText) {
+    throw new Error("Expected WorldMapCard aria-live='polite' status region to announce viewport change");
+  }
+
+  // Reset via toolbar button.
+  await resetBtn.click();
+  await page.waitForTimeout(150);
+  if (!(await panRightBtn.isDisabled())) {
+    throw new Error("Expected WorldMapCard panRight button to be disabled after reset");
+  }
+
+  // Keyboard navigation on focused SVG (+, ArrowRight, -, 0).
+  await mapSvg.focus();
+  await page.keyboard.press("+");
+  await page.waitForTimeout(120);
+  const kbZoomedTransform = await worldGroup.getAttribute("transform");
+  if (!kbZoomedTransform || kbZoomedTransform === initialTransform) {
+    throw new Error(`Expected WorldMapCard '+' key to zoom map, got ${kbZoomedTransform}`);
+  }
+
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(120);
+  const kbPannedTransform = await worldGroup.getAttribute("transform");
+  if (!kbPannedTransform || kbPannedTransform === kbZoomedTransform) {
+    throw new Error(`Expected WorldMapCard ArrowRight key to pan map, got ${kbPannedTransform}`);
+  }
+
+  await page.keyboard.press("0");
+  await page.waitForTimeout(120);
+  const kbResetTransform = await worldGroup.getAttribute("transform");
+  if (kbResetTransform !== "translate(0, 0) scale(1)") {
+    throw new Error(`Expected WorldMapCard '0' key to reset map, got ${kbResetTransform}`);
+  }
+
+  // Verify focused cluster marker still responds to Enter/Escape without SVG keydown interference.
+  const clusterMarker = mapSvg.locator('g[role="button"][tabindex="0"]').first();
+  if ((await clusterMarker.count()) > 0) {
+    await clusterMarker.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(100);
+    const afterClusterArrow = await worldGroup.getAttribute("transform");
+    if (afterClusterArrow !== "translate(0, 0) scale(1)") {
+      throw new Error("Expected ArrowRight on focused cluster marker not to pan the map");
+    }
+  }
+
+  console.log("[e2e-a11y] PASS WorldMapCard: 2D toolbar (>=24px), single-pointer & keyboard zoom/pan/reset, aria-live OK");
+}
+
+async function verifyAreaChartViewportControls(page) {
+  await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  // Click the first visible node row/card button to open NodeDetailDrawer which renders AreaChart.
+  const firstNodeTrigger = page
+    .locator("table tbody tr button:visible, [data-slot='card'] button:visible")
+    .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|东京|法兰克福|新加坡|节点/i })
+    .first();
+  if ((await firstNodeTrigger.count()) > 0) {
+    await firstNodeTrigger.click();
+  } else {
+    // Fallback: click first visible table row in fleet view.
+    await page.locator("table tbody tr:visible").first().click();
+  }
+
+  const toolbar = page.getByRole("toolbar", { name: /图表视野导航工具栏|Chart viewport navigation/ }).first();
+  await toolbar.waitFor({ state: "visible", timeout: 15000 });
+  await assertMinTargetSize(toolbar.locator("button"), "AreaChart toolbar", 24);
+
+  const zoomInBtn = toolbar.getByRole("button", { name: /放大时间范围|Zoom in time range/ });
+  const zoomOutBtn = toolbar.getByRole("button", { name: /缩小时间范围|Zoom out time range/ });
+  const panEarlierBtn = toolbar.getByRole("button", { name: /向更早时间平移|Pan earlier in time/ });
+  const panLaterBtn = toolbar.getByRole("button", { name: /向更晚时间平移|Pan later in time/ });
+  const resetBtn = toolbar.getByRole("button", { name: /重置时间范围|Reset time range/ });
+
+  // Initially not zoomed: zoomOut, panEarlier, panLater, reset must be disabled.
+  for (const [name, btn] of [
+    ["zoomOut", zoomOutBtn],
+    ["panEarlier", panEarlierBtn],
+    ["panLater", panLaterBtn],
+    ["reset", resetBtn],
+  ]) {
+    if (!(await btn.isDisabled())) {
+      throw new Error(`Expected AreaChart ${name} button to be disabled initially`);
+    }
+  }
+
+  // Click zoom-in -> enables pan & reset buttons and updates zoom percentage.
+  await zoomInBtn.click();
+  await page.waitForTimeout(200);
+  if (await resetBtn.isDisabled()) {
+    throw new Error("Expected AreaChart reset button to be enabled after zoom-in");
+  }
+  if (await panEarlierBtn.isDisabled()) {
+    throw new Error("Expected AreaChart panEarlier button to be enabled after zoom-in");
+  }
+
+  await panEarlierBtn.click();
+  await page.waitForTimeout(150);
+  if (await panLaterBtn.isDisabled()) {
+    throw new Error("Expected AreaChart panLater button to be enabled after panning earlier");
+  }
+
+  if (CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: "/tmp/a11y-area-chart-toolbar.png", fullPage: false });
+  }
+
+  // Verify polite live region updated.
+  const chartHost = toolbar.locator("xpath=../..");
+  const liveText = ((await chartHost.locator('[role="status"][aria-live="polite"]').textContent()) || "").trim();
+  if (!liveText) {
+    throw new Error("Expected AreaChart aria-live='polite' status region to announce range change");
+  }
+
+  // Reset via button.
+  await resetBtn.click();
+  await page.waitForTimeout(150);
+  if (!(await resetBtn.isDisabled())) {
+    throw new Error("Expected AreaChart reset button to be disabled after reset");
+  }
+
+  // Keyboard zoom/pan/reset on focused chart wrapper.
+  const chartWrapper = chartHost.locator('[tabindex="0"][aria-roledescription]').first();
+  await chartWrapper.focus();
+  await page.keyboard.press("+");
+  await page.waitForTimeout(150);
+  if (await resetBtn.isDisabled()) {
+    throw new Error("Expected AreaChart '+' key to zoom in");
+  }
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("0");
+  await page.waitForTimeout(150);
+  if (!(await resetBtn.isDisabled())) {
+    throw new Error("Expected AreaChart '0' key to reset zoom");
+  }
+
+  const drawerViolations = await runAxeAudit(page, "NodeDetailDrawer (AreaChart toolbar)");
+  if (drawerViolations.length > 0) {
+    throw new Error("axe violations found in NodeDetailDrawer with AreaChart toolbar");
+  }
+
+  console.log("[e2e-a11y] PASS AreaChart: 1D toolbar (>=24px), single-pointer & keyboard zoom/pan/reset, aria-live OK");
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -254,6 +477,8 @@ async function main() {
 
     await verifyTagMultiSelect(page);
     await verifySystemValidationError(page);
+    await verifyWorldMapViewportControls(page);
+    await verifyAreaChartViewportControls(page);
   } finally {
     await browser.close();
   }

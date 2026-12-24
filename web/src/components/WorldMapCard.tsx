@@ -13,11 +13,8 @@ import {
   ChevronRight,
   Globe2,
   MapPin,
-  Minus,
   Pause,
   Play,
-  Plus,
-  RotateCcw,
   X,
 } from "lucide-react";
 import { feature } from "topojson-client";
@@ -26,9 +23,22 @@ import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 import { useI18n } from "../i18n";
 import type { NodeItem } from "../types/contract";
+import {
+  clampMapTransform,
+  getMapPanAvailability,
+  panMapTransform,
+  zoomMapTransform,
+  type MapViewTransform,
+} from "../utils/viewportNavigation";
+import { ViewportNavigationControls } from "./ViewportNavigationControls";
 
 interface WorldMapCardProps {
   nodes: NodeItem[];
@@ -223,27 +233,19 @@ const VIEW_W = 1000;
 const VIEW_H = 500;
 const MIN_SCALE = 1;
 const MAX_SCALE = 8;
+const MAP_BOUNDS = {
+  width: VIEW_W,
+  height: VIEW_H,
+  minScale: MIN_SCALE,
+  maxScale: MAX_SCALE,
+};
 // Merge markers within ~0.55 deg (~55km) so nearby suburbs in the same metro (e.g. LA / El Segundo / Pasadena) share one cluster
 const CLUSTER_DEG_THRESHOLD = 0.55;
 
-interface ViewTransform {
-  scale: number;
-  tx: number;
-  ty: number;
-}
+type ViewTransform = MapViewTransform;
 
 function clampTransform(scale: number, tx: number, ty: number): ViewTransform {
-  const s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
-  if (s <= 1.001) {
-    return { scale: 1, tx: 0, ty: 0 };
-  }
-  const minTx = VIEW_W * (1 - s);
-  const minTy = VIEW_H * (1 - s);
-  return {
-    scale: s,
-    tx: Math.max(minTx, Math.min(0, tx)),
-    ty: Math.max(minTy, Math.min(0, ty)),
-  };
+  return clampMapTransform(scale, tx, ty, MAP_BOUNDS);
 }
 
 interface CountryPathItem {
@@ -330,15 +332,19 @@ export const WorldMapCard = memo(function WorldMapCard({
 }: WorldMapCardProps) {
   const { t, locale } = useI18n();
   const mapTitleId = useId();
+  const mapInstructionsId = useId();
   const prefersReducedMotion = useReducedMotion();
   const [animationsPaused, setAnimationsPaused] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [transform, setTransform] = useState<ViewTransform>({ scale: 1, tx: 0, ty: 0 });
+  const [liveStatus, setLiveStatus] = useState("");
   const [dragging, setDragging] = useState(false);
   const shouldAnimatePulses = !prefersReducedMotion && !animationsPaused;
 
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
@@ -399,22 +405,96 @@ export const WorldMapCard = memo(function WorldMapCard({
   }, []);
 
   const zoomByFactor = useCallback(
-    (factor: number, anchorX = VIEW_W / 2, anchorY = VIEW_H / 2) => {
-      setTransform((prev) => {
-        const clampedScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * factor));
-        const worldX = (anchorX - prev.tx) / prev.scale;
-        const worldY = (anchorY - prev.ty) / prev.scale;
-        const nextTx = anchorX - worldX * clampedScale;
-        const nextTy = anchorY - worldY * clampedScale;
-        return clampTransform(clampedScale, nextTx, nextTy);
-      });
+    (factor: number, anchorX = VIEW_W / 2, anchorY = VIEW_H / 2, announce = false) => {
+      const prev = transformRef.current;
+      const next = zoomMapTransform(prev, factor, anchorX, anchorY, MAP_BOUNDS);
+      transformRef.current = next;
+      setTransform(next);
+      if (announce) {
+        const zoom = String(Math.round(next.scale * 100));
+        setLiveStatus(t("map.status.zoom").replace("{zoom}", zoom));
+      }
     },
-    [],
+    [t],
   );
 
-  const resetView = useCallback(() => {
-    setTransform({ scale: 1, tx: 0, ty: 0 });
-  }, []);
+  const panBy = useCallback(
+    (dx: number, dy: number, announce = false) => {
+      const prev = transformRef.current;
+      const next = panMapTransform(prev, dx, dy, MAP_BOUNDS);
+      if (next.tx === prev.tx && next.ty === prev.ty) return;
+      transformRef.current = next;
+      setTransform(next);
+      if (announce) {
+        const zoom = String(Math.round(next.scale * 100));
+        const key =
+          dy > 0
+            ? "map.status.panUp"
+            : dy < 0
+              ? "map.status.panDown"
+              : dx > 0
+                ? "map.status.panLeft"
+                : "map.status.panRight";
+        setLiveStatus(t(key).replace("{zoom}", zoom));
+      }
+    },
+    [t],
+  );
+
+  const resetView = useCallback(
+    (announce = false) => {
+      const next = { scale: 1, tx: 0, ty: 0 };
+      transformRef.current = next;
+      setTransform(next);
+      if (announce) {
+        setLiveStatus(t("map.status.reset"));
+      }
+    },
+    [t],
+  );
+
+  const handleSvgKeyDown = useCallback(
+    (e: React.KeyboardEvent<SVGSVGElement>) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      switch (e.key) {
+        case "+":
+        case "=":
+          e.preventDefault();
+          zoomByFactor(1.4, VIEW_W / 2, VIEW_H / 2, true);
+          break;
+        case "-":
+        case "_":
+          e.preventDefault();
+          zoomByFactor(1 / 1.4, VIEW_W / 2, VIEW_H / 2, true);
+          break;
+        case "0":
+          e.preventDefault();
+          resetView(true);
+          break;
+        case "ArrowUp":
+          e.preventDefault();
+          panBy(0, 1, true);
+          break;
+        case "ArrowDown":
+          e.preventDefault();
+          panBy(0, -1, true);
+          break;
+        case "ArrowLeft":
+          e.preventDefault();
+          panBy(1, 0, true);
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          panBy(-1, 0, true);
+          break;
+        default:
+          break;
+      }
+    },
+    [panBy, resetView, zoomByFactor],
+  );
 
   // Attach non-passive wheel listener for smooth cursor-centered zoom
   useEffect(() => {
@@ -657,9 +737,15 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   if (clusters.length === 0) return null;
 
-  const isZoomed = transform.scale > 1.01;
+  const navState = getMapPanAvailability(transform, MAP_BOUNDS);
+  const { isZoomed } = navState;
   // Counter-scale markers so dots, halos, and badges stay crisp while nearby cities spread apart
   const invMarkerScale = 1 / Math.pow(transform.scale, 0.88);
+  const animationControlLabel = prefersReducedMotion
+    ? t("map.reducedMotionActive")
+    : animationsPaused
+      ? t("map.resumeAnimation")
+      : t("map.pauseAnimation");
 
   return (
     <Card className="m3-outlined-card overflow-hidden py-0">
@@ -709,7 +795,7 @@ export const WorldMapCard = memo(function WorldMapCard({
 
         {/* Cartographic SVG Viewport (Natural Earth 110m Mercator with Zoom & Pan) */}
         <div
-          className="relative overflow-hidden bg-[#f1f5f9] dark:bg-[#0c1018]"
+          className="relative overflow-hidden bg-[#f1f5f9] has-[>svg:focus-visible]:ring-[3px] has-[>svg:focus-visible]:ring-ring/50 has-[>svg:focus-visible]:ring-inset dark:bg-[#0c1018]"
           onClick={() => {
             if (suppressNextClickRef.current) {
               suppressNextClickRef.current = false;
@@ -718,6 +804,13 @@ export const WorldMapCard = memo(function WorldMapCard({
             if (selectedClusterId) setSelectedClusterId(null);
           }}
         >
+          <p id={mapInstructionsId} className="sr-only">
+            {t("map.instructions")}
+          </p>
+          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {liveStatus}
+          </div>
+
           {/* Subtle atmospheric radial glow matching dark cartography aesthetic */}
           <div
             aria-hidden="true"
@@ -728,81 +821,65 @@ export const WorldMapCard = memo(function WorldMapCard({
             }}
           />
 
-          {/* Top-right Zoom, Motion & Reset Controls */}
-          <div
-            className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-full border border-border/80 bg-card/85 p-1 shadow-md backdrop-blur-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => setAnimationsPaused((p) => !p)}
-              disabled={prefersReducedMotion}
-              aria-pressed={animationsPaused || prefersReducedMotion}
-              title={
-                prefersReducedMotion
-                  ? t("map.reducedMotionActive")
-                  : animationsPaused
-                    ? t("map.resumeAnimation")
-                    : t("map.pauseAnimation")
-              }
-              aria-label={
-                prefersReducedMotion
-                  ? t("map.reducedMotionActive")
-                  : animationsPaused
-                    ? t("map.resumeAnimation")
-                    : t("map.pauseAnimation")
-              }
-              className="text-foreground hover:bg-surface"
-            >
-              {animationsPaused || prefersReducedMotion ? (
-                <Play className="size-3" aria-hidden="true" />
-              ) : (
-                <Pause className="size-3" aria-hidden="true" />
-              )}
-            </Button>
-            <span className="h-3.5 w-px bg-border/70" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={() => zoomByFactor(1.4)}
-              disabled={transform.scale >= MAX_SCALE - 0.01}
-              className="flex size-6 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40"
-              title="放大地图（支持滚轮缩放 / 双击放大）"
-              aria-label="放大地图"
-            >
-              <Plus className="size-3.5" />
-            </button>
-            <span className="min-w-[2.5rem] text-center font-mono-num text-[10px] font-medium text-muted-foreground select-none">
-              {Math.round(transform.scale * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => zoomByFactor(1 / 1.4)}
-              disabled={!isZoomed}
-              className="flex size-6 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-40"
-              title="缩小地图"
-              aria-label="缩小地图"
-            >
-              <Minus className="size-3.5" />
-            </button>
-            {isZoomed && (
-              <button
-                type="button"
-                onClick={resetView}
-                className="flex size-6 items-center justify-center rounded-full border-l border-border/60 pl-0.5 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
-                title="重置视野"
-                aria-label="重置地图缩放与位置"
-              >
-                <RotateCcw className="size-3" />
-              </button>
-            )}
-          </div>
+          {/* Top-right Zoom, Pan, Motion & Reset Controls */}
+          <ViewportNavigationControls
+            mode="2d"
+            className="absolute right-3 top-3 z-20 shadow-md"
+            labels={{
+              toolbar: t("map.toolbar.label"),
+              zoomIn: t("map.zoomIn"),
+              zoomOut: t("map.zoomOut"),
+              panUp: t("map.panUp"),
+              panDown: t("map.panDown"),
+              panLeft: t("map.panLeft"),
+              panRight: t("map.panRight"),
+              reset: t("map.resetView"),
+            }}
+            zoomLabel={`${Math.round(transform.scale * 100)}%`}
+            onZoomIn={() => zoomByFactor(1.4, VIEW_W / 2, VIEW_H / 2, true)}
+            onZoomOut={() => zoomByFactor(1 / 1.4, VIEW_W / 2, VIEW_H / 2, true)}
+            onPanUp={() => panBy(0, 1, true)}
+            onPanDown={() => panBy(0, -1, true)}
+            onPanLeft={() => panBy(1, 0, true)}
+            onPanRight={() => panBy(-1, 0, true)}
+            onReset={() => resetView(true)}
+            canZoomIn={navState.canZoomIn}
+            canZoomOut={navState.canZoomOut}
+            canPanUp={navState.canPanUp}
+            canPanDown={navState.canPanDown}
+            canPanLeft={navState.canPanLeft}
+            canPanRight={navState.canPanRight}
+            canReset={navState.canReset}
+            leadingControls={
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setAnimationsPaused((p) => !p)}
+                    disabled={prefersReducedMotion}
+                    aria-pressed={animationsPaused || prefersReducedMotion}
+                    aria-label={animationControlLabel}
+                    className="text-foreground hover:bg-surface disabled:opacity-40"
+                  >
+                    {animationsPaused || prefersReducedMotion ? (
+                      <Play className="size-3" aria-hidden="true" />
+                    ) : (
+                      <Pause className="size-3" aria-hidden="true" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{animationControlLabel}</TooltipContent>
+              </Tooltip>
+            }
+          />
 
           <svg
             ref={svgRef}
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            className={`relative z-10 block w-full select-none ${
+            tabIndex={0}
+            className={`relative z-10 block w-full select-none outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset ${
               compact
                 ? "h-[210px] sm:h-[235px] lg:h-[250px]"
                 : "h-[240px] sm:h-[300px] lg:h-[340px]"
@@ -816,7 +893,10 @@ export const WorldMapCard = memo(function WorldMapCard({
                   : "cursor-default"
             }`}
             role="group"
+            aria-roledescription={t("map.roleDescription")}
             aria-labelledby={mapTitleId}
+            aria-describedby={mapInstructionsId}
+            onKeyDown={handleSvgKeyDown}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUpOrCancel}

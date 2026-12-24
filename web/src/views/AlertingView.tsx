@@ -43,6 +43,7 @@ import {
 } from "../api/client";
 import { AlertEventsTable } from "../components/AlertEventsTable";
 import { SelectorEditor } from "../components/SelectorEditor";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 
 const AlertRuleEditModal = lazy(() =>
   import("../components/AlertRuleEditModal").then((m) => ({ default: m.AlertRuleEditModal })),
@@ -104,6 +105,7 @@ export function AlertingView({
   onSelectNode,
   onToggleMute,
 }: AlertingViewProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const [activeTab, setActiveTab] = useState("events");
   const [newRuleName, setNewRuleName] = useState("");
   const [newRuleMetricMode, setNewRuleMetricMode] = useState<BuiltinAlertMetric | "ext">("cpu");
@@ -523,8 +525,9 @@ export function AlertingView({
               </span>
             </CardHeader>
 
-            {/* Mobile Card List */}
-            <div className="max-h-[480px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
+            {!isDesktop ? (
+              /* Mobile Card List */
+              <div className="max-h-[480px] divide-y divide-border overflow-y-auto beacon-scroll">
               {rules.length === 0 && (
                 <div className="py-10 text-center text-xs text-muted-foreground">
                   暂无告警规则，请在上方创建阈值规则
@@ -611,10 +614,10 @@ export function AlertingView({
                   </div>
                 </div>
               ))}
-            </div>
-
-            {/* Desktop Table */}
-            <div className="hidden md:block">
+              </div>
+            ) : (
+              /* Desktop Table */
+              <div>
               <Table containerClassName="max-h-[500px] overflow-auto beacon-scroll">
                 <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                   <TableRow className="bg-surface/80 hover:bg-surface/80">
@@ -730,7 +733,8 @@ export function AlertingView({
                   ))}
                 </TableBody>
               </Table>
-            </div>
+              </div>
+            )}
           </Card>
         </TabsContent>
 

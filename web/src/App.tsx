@@ -48,6 +48,11 @@ import {
   loadSavedFontRoundness,
   type FontFamilyId,
 } from "./utils/typography";
+import {
+  computeUniqueGroupsKey,
+  computeUniqueTagsKey,
+  parseUniqueListKey,
+} from "./utils/selectors";
 import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
@@ -511,13 +516,21 @@ export default function App() {
     () => cp.nodes.find((n) => n.id === editingNodeId) ?? null,
     [cp.nodes, editingNodeId],
   );
+  const groupsKey = useMemo(
+    () => computeUniqueGroupsKey(cp.nodes),
+    [cp.nodes],
+  );
   const groups = useMemo(
-    () => Array.from(new Set(cp.nodes.map((n) => n.group))),
+    () => parseUniqueListKey(groupsKey),
+    [groupsKey],
+  );
+  const allTagsKey = useMemo(
+    () => computeUniqueTagsKey(cp.nodes),
     [cp.nodes],
   );
   const allTags = useMemo(
-    () => Array.from(new Set(cp.nodes.flatMap((n) => n.tags))),
-    [cp.nodes],
+    () => parseUniqueListKey(allTagsKey),
+    [allTagsKey],
   );
   const normalizedQuery = searchQuery.trim().toLowerCase();
 

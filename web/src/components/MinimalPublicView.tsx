@@ -407,6 +407,285 @@ interface MinimalPublicCompactListProps {
   t: (key: string) => string;
 }
 
+export interface MinimalPublicCompactMobileRowProps {
+  node: NodeItem;
+  uptime?: NodeUptimeSummary;
+  maskConns: boolean;
+  onSelectNode: (id: string) => void;
+}
+
+export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactMobileRow({
+  node: n,
+  uptime: up,
+  maskConns,
+  onSelectNode,
+}: MinimalPublicCompactMobileRowProps) {
+  const ramPct =
+    n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
+  const diskPct =
+    n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
+  const statusDot =
+    n.status === "online"
+      ? "bg-success"
+      : n.status === "grace"
+        ? "bg-warning"
+        : n.status === "muted"
+          ? "bg-muted-foreground"
+          : "bg-error";
+  const upPct = up && up.uptime_30d > 0 ? `${up.uptime_30d.toFixed(1)}%` : null;
+  const showConns =
+    !maskConns &&
+    n.status !== "offline" &&
+    (n.live.net_conns != null ||
+      (n.live.tcp_conns ?? 0) > 0 ||
+      (n.live.udp_conns ?? 0) > 0);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelectNode(n.id)}
+      className="flex w-full flex-col gap-1.5 px-3.5 py-2.5 text-left transition-colors active:bg-surface/80"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+          <RegionFlag region={n.region} size="sm" />
+          <span className="truncate text-sm font-semibold text-foreground">
+            {n.name}
+          </span>
+        </div>
+        <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
+          {upPct ? (
+            <span
+              className={
+                up!.uptime_30d >= 99
+                  ? "text-success"
+                  : up!.uptime_30d >= 95
+                    ? "text-warning"
+                    : "text-error"
+              }
+            >
+              {upPct}
+            </span>
+          ) : (
+            formatUptime(n.live.uptime)
+          )}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono-num text-[11px]">
+        <div className="flex items-center gap-2.5">
+          <span className="text-metric-cpu">
+            CPU <strong className="text-foreground">{n.live.cpu.toFixed(0)}%</strong>
+          </span>
+          <span className="text-metric-ram">
+            MEM <strong className="text-foreground">{ramPct.toFixed(0)}%</strong>
+          </span>
+          <span className="text-metric-disk">
+            DSK <strong className="text-foreground">{diskPct.toFixed(0)}%</strong>
+          </span>
+        </div>
+        <div className="flex items-center gap-2 text-foreground">
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowDown className="size-3 text-metric-net-in" />
+            <span>{formatBytes(n.live.net_in_bps, true)}</span>
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowUp className="size-3 text-metric-net-out" />
+            <span>{formatBytes(n.live.net_out_bps, true)}</span>
+          </span>
+          {showConns && (
+            <span className="text-metric-conns">
+              {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}/
+              {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+});
+
+export interface MinimalPublicCompactDesktopRowProps {
+  node: NodeItem;
+  uptime?: NodeUptimeSummary;
+  maskConns: boolean;
+  onSelectNode: (id: string) => void;
+  cpuLabel: string;
+  ramLabel: string;
+  diskLabel: string;
+}
+
+export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompactDesktopRow({
+  node: n,
+  uptime: up,
+  maskConns,
+  onSelectNode,
+  cpuLabel,
+  ramLabel,
+  diskLabel,
+}: MinimalPublicCompactDesktopRowProps) {
+  const ramPct =
+    n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
+  const diskPct =
+    n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
+  const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
+  const unlimited = n.traffic_limit <= 0;
+  const statusDot =
+    n.status === "online"
+      ? "bg-success"
+      : n.status === "grace"
+        ? "bg-warning"
+        : n.status === "muted"
+          ? "bg-muted-foreground"
+          : "bg-error";
+  const showConns =
+    !maskConns &&
+    n.status !== "offline" &&
+    (n.live.net_conns != null ||
+      (n.live.tcp_conns ?? 0) > 0 ||
+      (n.live.udp_conns ?? 0) > 0);
+  const ctMax = n.live.net_conns?.conntrack_max ?? 0;
+  const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
+  const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
+
+  return (
+    <tr
+      onClick={(e) => {
+        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+        onSelectNode(n.id);
+      }}
+      className="cursor-pointer transition-colors hover:bg-surface/70"
+    >
+      <td className="py-2 pl-4 pr-3 font-sans">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectNode(n.id);
+            }}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
+            <RegionFlag region={n.region} size="sm" />
+            <span className="truncate text-sm font-semibold text-foreground">
+              {n.name}
+            </span>
+          </button>
+          {n.region && (
+            <span className="hidden truncate text-[11px] text-muted-foreground xl:inline">
+              {n.region}
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
+          <Progress
+            value={Math.min(100, n.live.cpu)}
+            variant="cpu"
+            aria-label={`${n.name} ${cpuLabel}`}
+            className="h-1.5 flex-1"
+          />
+          <span className="w-8 text-right font-semibold text-foreground">
+            {n.live.cpu.toFixed(0)}%
+          </span>
+        </div>
+      </td>
+      <td className="px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
+          <Progress
+            value={ramPct}
+            variant="ram"
+            aria-label={`${n.name} ${ramLabel}`}
+            className="h-1.5 flex-1"
+          />
+          <span className="w-8 text-right font-semibold text-foreground">
+            {ramPct.toFixed(0)}%
+          </span>
+        </div>
+      </td>
+      <td className="px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
+          <Progress
+            value={diskPct}
+            variant="disk"
+            aria-label={`${n.name} ${diskLabel}`}
+            className="h-1.5 flex-1"
+          />
+          <span className="w-8 text-right font-semibold text-foreground">
+            {diskPct.toFixed(0)}%
+          </span>
+        </div>
+      </td>
+      <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
+        <span className="inline-flex items-center justify-end gap-2">
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowDown className="size-3 text-metric-net-in" />
+            <span>{formatBytes(n.live.net_in_bps, true)}</span>
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <ArrowUp className="size-3 text-metric-net-out" />
+            <span>{formatBytes(n.live.net_out_bps, true)}</span>
+          </span>
+        </span>
+      </td>
+      {!maskConns && (
+        <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
+          {showConns ? (
+            <span className="inline-flex items-center justify-end gap-1">
+              <span>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</span>
+              <span className="text-muted-foreground">/</span>
+              <span>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</span>
+              {ctMax > 0 && ctPct >= 80 && (
+                <span
+                  className={`ml-0.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
+                    ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
+                  }`}
+                >
+                  {ctPct}%
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">--</span>
+          )}
+        </td>
+      )}
+      <td className="px-2.5 py-2 text-right whitespace-nowrap">
+        {unlimited ? (
+          <span className="text-foreground">{formatBytes(periodUsed)}</span>
+        ) : (
+          <span className="inline-flex items-center justify-end gap-1.5">
+            <span className="text-foreground">{formatBytes(n.quota_used)}</span>
+            <span className="text-muted-foreground">/ {formatBytes(n.traffic_limit)}</span>
+            <span className="text-[11px] font-semibold text-metric-traffic">
+              ({n.quota_pct.toFixed(0)}%)
+            </span>
+          </span>
+        )}
+      </td>
+      <td className="py-2 pl-2.5 pr-4 text-right whitespace-nowrap">
+        {up && up.uptime_30d > 0 ? (
+          <span
+            className={`font-semibold ${
+              up.uptime_30d >= 99
+                ? "text-success"
+                : up.uptime_30d >= 95
+                  ? "text-warning"
+                  : "text-error"
+            }`}
+          >
+            {up.uptime_30d.toFixed(2)}%
+          </span>
+        ) : (
+          <span className="text-muted-foreground">--</span>
+        )}
+      </td>
+    </tr>
+  );
+});
+
 const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   nodes,
   uptimeMap,
@@ -454,6 +733,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   };
 
   const colSpan = maskConns ? 7 : 8;
+  const cpuLabel = t("public.cpu");
+  const ramLabel = t("public.ram");
+  const diskLabel = t("public.disk");
 
   return (
     <Card className="m3-outlined-card overflow-hidden py-0">
@@ -499,93 +781,15 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 </button>
               )}
               {!collapsed &&
-                items.map((n) => {
-                  const ramPct =
-                    n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
-                  const diskPct =
-                    n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
-                  const statusDot =
-                    n.status === "online"
-                      ? "bg-success"
-                      : n.status === "grace"
-                        ? "bg-warning"
-                        : n.status === "muted"
-                          ? "bg-muted-foreground"
-                          : "bg-error";
-                  const up = uptimeMap[n.id];
-                  const upPct = up && up.uptime_30d > 0 ? `${up.uptime_30d.toFixed(1)}%` : null;
-                  const showConns =
-                    !maskConns &&
-                    n.status !== "offline" &&
-                    (n.live.net_conns != null ||
-                      (n.live.tcp_conns ?? 0) > 0 ||
-                      (n.live.udp_conns ?? 0) > 0);
-
-                  return (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => onSelectNode(n.id)}
-                      className="flex w-full flex-col gap-1.5 px-3.5 py-2.5 text-left transition-colors active:bg-surface/80"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
-                          <RegionFlag region={n.region} size="sm" />
-                          <span className="truncate text-sm font-semibold text-foreground">
-                            {n.name}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
-                          {upPct ? (
-                            <span
-                              className={
-                                up!.uptime_30d >= 99
-                                  ? "text-success"
-                                  : up!.uptime_30d >= 95
-                                    ? "text-warning"
-                                    : "text-error"
-                              }
-                            >
-                              {upPct}
-                            </span>
-                          ) : (
-                            formatUptime(n.live.uptime)
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono-num text-[11px]">
-                        <div className="flex items-center gap-2.5">
-                          <span className="text-metric-cpu">
-                            CPU <strong className="text-foreground">{n.live.cpu.toFixed(0)}%</strong>
-                          </span>
-                          <span className="text-metric-ram">
-                            MEM <strong className="text-foreground">{ramPct.toFixed(0)}%</strong>
-                          </span>
-                          <span className="text-metric-disk">
-                            DSK <strong className="text-foreground">{diskPct.toFixed(0)}%</strong>
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 text-foreground">
-                          <span className="inline-flex items-center gap-0.5">
-                            <ArrowDown className="size-3 text-metric-net-in" />
-                            <span>{formatBytes(n.live.net_in_bps, true)}</span>
-                          </span>
-                          <span className="inline-flex items-center gap-0.5">
-                            <ArrowUp className="size-3 text-metric-net-out" />
-                            <span>{formatBytes(n.live.net_out_bps, true)}</span>
-                          </span>
-                          {showConns && (
-                            <span className="text-metric-conns">
-                              {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}/
-                              {n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                items.map((n) => (
+                  <MinimalPublicCompactMobileRow
+                    key={n.id}
+                    node={n}
+                    uptime={uptimeMap[n.id]}
+                    maskConns={maskConns}
+                    onSelectNode={onSelectNode}
+                  />
+                ))}
             </Fragment>
           );
         })}
@@ -703,170 +907,18 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                     </tr>
                   )}
                   {!collapsed &&
-                    items.map((n) => {
-                      const ramPct =
-                        n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
-                      const diskPct =
-                        n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
-                      const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
-                      const unlimited = n.traffic_limit <= 0;
-                      const statusDot =
-                        n.status === "online"
-                          ? "bg-success"
-                          : n.status === "grace"
-                            ? "bg-warning"
-                            : n.status === "muted"
-                              ? "bg-muted-foreground"
-                              : "bg-error";
-                      const showConns =
-                        !maskConns &&
-                        n.status !== "offline" &&
-                        (n.live.net_conns != null ||
-                          (n.live.tcp_conns ?? 0) > 0 ||
-                          (n.live.udp_conns ?? 0) > 0);
-                      const ctMax = n.live.net_conns?.conntrack_max ?? 0;
-                      const ctUsed = n.live.net_conns?.conntrack_used ?? 0;
-                      const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
-                      const up = uptimeMap[n.id];
-
-                      return (
-                        <tr
-                          key={n.id}
-                          onClick={(e) => {
-                            if (isInteractiveTarget(e.target, e.currentTarget)) return;
-                            onSelectNode(n.id);
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-surface/70"
-                        >
-                          <td className="py-2 pl-4 pr-3 font-sans">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSelectNode(n.id);
-                                }}
-                                className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                              >
-                                <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
-                                <RegionFlag region={n.region} size="sm" />
-                                <span className="truncate text-sm font-semibold text-foreground">
-                                  {n.name}
-                                </span>
-                              </button>
-                              {n.region && (
-                                <span className="hidden truncate text-[11px] text-muted-foreground xl:inline">
-                                  {n.region}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2">
-                            <div className="flex items-center gap-1.5">
-                              <Progress
-                                value={Math.min(100, n.live.cpu)}
-                                variant="cpu"
-                                aria-label={`${n.name} ${t("public.cpu")}`}
-                                className="h-1.5 flex-1"
-                              />
-                              <span className="w-8 text-right font-semibold text-foreground">
-                                {n.live.cpu.toFixed(0)}%
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2">
-                            <div className="flex items-center gap-1.5">
-                              <Progress
-                                value={ramPct}
-                                variant="ram"
-                                aria-label={`${n.name} ${t("public.ram")}`}
-                                className="h-1.5 flex-1"
-                              />
-                              <span className="w-8 text-right font-semibold text-foreground">
-                                {ramPct.toFixed(0)}%
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2">
-                            <div className="flex items-center gap-1.5">
-                              <Progress
-                                value={diskPct}
-                                variant="disk"
-                                aria-label={`${n.name} ${t("public.disk")}`}
-                                className="h-1.5 flex-1"
-                              />
-                              <span className="w-8 text-right font-semibold text-foreground">
-                                {diskPct.toFixed(0)}%
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
-                            <span className="inline-flex items-center justify-end gap-2">
-                              <span className="inline-flex items-center gap-0.5">
-                                <ArrowDown className="size-3 text-metric-net-in" />
-                                <span>{formatBytes(n.live.net_in_bps, true)}</span>
-                              </span>
-                              <span className="inline-flex items-center gap-0.5">
-                                <ArrowUp className="size-3 text-metric-net-out" />
-                                <span>{formatBytes(n.live.net_out_bps, true)}</span>
-                              </span>
-                            </span>
-                          </td>
-                          {!maskConns && (
-                            <td className="px-2.5 py-2 text-right whitespace-nowrap text-foreground">
-                              {showConns ? (
-                                <span className="inline-flex items-center justify-end gap-1">
-                                  <span>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</span>
-                                  <span className="text-muted-foreground">/</span>
-                                  <span>{n.live.net_conns?.udp_active ?? n.live.udp_conns ?? 0}</span>
-                                  {ctMax > 0 && ctPct >= 80 && (
-                                    <span
-                                      className={`ml-0.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
-                                        ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
-                                      }`}
-                                    >
-                                      {ctPct}%
-                                    </span>
-                                  )}
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground">--</span>
-                              )}
-                            </td>
-                          )}
-                          <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                            {unlimited ? (
-                              <span className="text-foreground">{formatBytes(periodUsed)}</span>
-                            ) : (
-                              <span className="inline-flex items-center justify-end gap-1.5">
-                                <span className="text-foreground">{formatBytes(n.quota_used)}</span>
-                                <span className="text-muted-foreground">/ {formatBytes(n.traffic_limit)}</span>
-                                <span className="text-[11px] font-semibold text-metric-traffic">
-                                  ({n.quota_pct.toFixed(0)}%)
-                                </span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 pl-2.5 pr-4 text-right whitespace-nowrap">
-                            {up && up.uptime_30d > 0 ? (
-                              <span
-                                className={`font-semibold ${
-                                  up.uptime_30d >= 99
-                                    ? "text-success"
-                                    : up.uptime_30d >= 95
-                                      ? "text-warning"
-                                      : "text-error"
-                                }`}
-                              >
-                                {up.uptime_30d.toFixed(2)}%
-                              </span>
-                            ) : (
-                              <span className="text-muted-foreground">--</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    items.map((n) => (
+                      <MinimalPublicCompactDesktopRow
+                        key={n.id}
+                        node={n}
+                        uptime={uptimeMap[n.id]}
+                        maskConns={maskConns}
+                        onSelectNode={onSelectNode}
+                        cpuLabel={cpuLabel}
+                        ramLabel={ramLabel}
+                        diskLabel={diskLabel}
+                      />
+                    ))}
                 </Fragment>
               );
             })}

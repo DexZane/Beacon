@@ -17,6 +17,53 @@ type EventHookRecord struct {
 
 // ---------- Event Hooks (X4) ----------
 
+const (
+	hookDeliveryRetentionLimit = 200
+	hookDeliveryPruneEvery     = 25
+)
+
+// EventHooksVersion returns a monotonically increasing version that increments
+// whenever event_hooks rows are created, updated, or deleted.
+func (s *Store) EventHooksVersion() uint64 {
+	return s.eventHooksVersion.Load()
+}
+
+// OnEventHooksChanged registers a callback invoked after CreateEventHook,
+// UpdateEventHook, or DeleteEventHook succeeds. removed is true when the hook
+// was deleted or disabled. Returns an unsubscribe function.
+func (s *Store) OnEventHooksChanged(fn func(hookID string, removed bool)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.hookChangeMu.Lock()
+	s.hookChangeNextID++
+	id := s.hookChangeNextID
+	if s.hookChangeListeners == nil {
+		s.hookChangeListeners = make(map[uint64]func(hookID string, removed bool))
+	}
+	s.hookChangeListeners[id] = fn
+	s.hookChangeMu.Unlock()
+
+	return func() {
+		s.hookChangeMu.Lock()
+		delete(s.hookChangeListeners, id)
+		s.hookChangeMu.Unlock()
+	}
+}
+
+func (s *Store) notifyEventHooksChanged(hookID string, removed bool) {
+	s.eventHooksVersion.Add(1)
+	s.hookChangeMu.RLock()
+	listeners := make([]func(string, bool), 0, len(s.hookChangeListeners))
+	for _, fn := range s.hookChangeListeners {
+		listeners = append(listeners, fn)
+	}
+	s.hookChangeMu.RUnlock()
+	for _, fn := range listeners {
+		fn(hookID, removed)
+	}
+}
+
 func (s *Store) CreateEventHook(name, rawURL string, events []string, secret string, enabled bool) (protocol.EventHook, error) {
 	now := time.Now().Unix()
 	id := "hook-" + RandomHex(5)
@@ -42,6 +89,7 @@ func (s *Store) CreateEventHook(name, rawURL string, events []string, secret str
 	if err != nil {
 		return protocol.EventHook{}, err
 	}
+	s.notifyEventHooksChanged(id, !enabled)
 	return protocol.EventHook{
 		ID:        id,
 		Name:      name,
@@ -166,16 +214,39 @@ func (s *Store) UpdateEventHook(id, name, rawURL string, events []string, secret
 	if err != nil {
 		return nil, err
 	}
+	s.notifyEventHooksChanged(id, !existing.Enabled)
 	h := existing.EventHook
 	return &h, nil
 }
 
 func (s *Store) DeleteEventHook(id string) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, _ = s.db.Exec(`DELETE FROM hook_deliveries WHERE hook_id = ?`, id)
 	_, err := s.db.Exec(`DELETE FROM event_hooks WHERE id = ?`, id)
-	return err
+	delete(s.hookDeliveryInserts, id)
+	s.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.notifyEventHooksChanged(id, true)
+	return nil
+}
+
+func (s *Store) maybePruneHookDeliveriesLocked(execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}, hookID string, inserted int) {
+	if s.hookDeliveryInserts == nil {
+		s.hookDeliveryInserts = make(map[string]int)
+	}
+	s.hookDeliveryInserts[hookID] += inserted
+	if s.hookDeliveryInserts[hookID] < hookDeliveryPruneEvery {
+		return
+	}
+	s.hookDeliveryInserts[hookID] = 0
+	s.hookDeliveryPrunes.Add(1)
+	_, _ = execer.Exec(`DELETE FROM hook_deliveries WHERE hook_id = ? AND id NOT IN (
+		SELECT id FROM hook_deliveries WHERE hook_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+	)`, hookID, hookID, hookDeliveryRetentionLimit)
 }
 
 func (s *Store) RecordHookDelivery(d protocol.HookDelivery) error {
@@ -192,17 +263,66 @@ func (s *Store) RecordHookDelivery(d protocol.HookDelivery) error {
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	s.hookDeliveryWrites.Add(1)
 	_, err := s.db.Exec(`INSERT INTO hook_deliveries(id, hook_id, event, status_code, success, attempts, error, duration_ms, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.HookID, d.Event, d.StatusCode, succInt, d.Attempts, d.Error, d.DurationMs, d.CreatedAt)
 	if err != nil {
 		return err
 	}
-	// Keep at most 200 recent deliveries per hook
-	_, _ = s.db.Exec(`DELETE FROM hook_deliveries WHERE hook_id = ? AND id NOT IN (
-		SELECT id FROM hook_deliveries WHERE hook_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200
-	)`, d.HookID, d.HookID)
+	s.maybePruneHookDeliveriesLocked(s.db, d.HookID, 1)
 	return nil
+}
+
+// RecordHookDeliveries inserts a batch of hook deliveries under a single Store.writeMu
+// acquisition and SQLite transaction, applying throttled 200-row retention pruning per hook.
+func (s *Store) RecordHookDeliveries(deliveries []protocol.HookDelivery) error {
+	if len(deliveries) == 0 {
+		return nil
+	}
+	if len(deliveries) == 1 {
+		return s.RecordHookDelivery(deliveries[0])
+	}
+
+	now := time.Now().Unix()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.hookDeliveryWrites.Add(1)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare(`INSERT INTO hook_deliveries(id, hook_id, event, status_code, success, attempts, error, duration_ms, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	perHookCounts := make(map[string]int)
+	for _, d := range deliveries {
+		if d.ID == "" {
+			d.ID = "dlv-" + RandomHex(6)
+		}
+		if d.CreatedAt == 0 {
+			d.CreatedAt = now
+		}
+		succInt := 0
+		if d.Success {
+			succInt = 1
+		}
+		if _, err := stmt.Exec(d.ID, d.HookID, d.Event, d.StatusCode, succInt, d.Attempts, d.Error, d.DurationMs, d.CreatedAt); err != nil {
+			return err
+		}
+		perHookCounts[d.HookID]++
+	}
+	for hookID, count := range perHookCounts {
+		s.maybePruneHookDeliveriesLocked(tx, hookID, count)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ListHookDeliveries(hookID string, limit int) ([]protocol.HookDelivery, error) {

@@ -181,3 +181,86 @@ func TestValidateAPITokenThrottleLastUsedAt(t *testing.T) {
 		t.Fatalf("expected DB last_used_at=%d after throttle window, got %d", v3.LastUsedAt, got)
 	}
 }
+
+func TestHookDeliveryBatchingAndThrottledPrune(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "core.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	h, err := store.CreateEventHook("batch-hook", "https://example.com/hook", []string{"alert.firing"}, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const totalBatched = 250
+	const batchSize = 50
+	baseTime := time.Now().Unix() - 1000
+	for start := 0; start < totalBatched; start += batchSize {
+		batch := make([]protocol.HookDelivery, 0, batchSize)
+		for i := 0; i < batchSize; i++ {
+			seq := start + i
+			batch = append(batch, protocol.HookDelivery{
+				HookID:     h.ID,
+				Event:      "alert.firing",
+				StatusCode: 200,
+				Success:    true,
+				Attempts:   1,
+				DurationMs: int64(seq),
+				CreatedAt:  baseTime + int64(seq),
+			})
+		}
+		if err := store.RecordHookDeliveries(batch); err != nil {
+			t.Fatalf("RecordHookDeliveries failed: %v", err)
+		}
+	}
+
+	// Verify DB row count is capped at 200 after the 250th insert triggered pruning.
+	var rowCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM hook_deliveries WHERE hook_id = ?`, h.ID).Scan(&rowCount); err != nil {
+		t.Fatal(err)
+	}
+	if rowCount != hookDeliveryRetentionLimit {
+		t.Fatalf("expected %d rows after throttled prune, got %d", hookDeliveryRetentionLimit, rowCount)
+	}
+
+	// Verify writeMu acquisitions and prune executions were drastically reduced.
+	writes := store.hookDeliveryWrites.Load()
+	if writes != totalBatched/batchSize {
+		t.Fatalf("expected %d batched writeMu acquisitions, got %d", totalBatched/batchSize, writes)
+	}
+	prunes := store.hookDeliveryPrunes.Load()
+	if prunes == 0 || prunes > totalBatched/hookDeliveryPruneEvery {
+		t.Fatalf("expected periodic prunes in (0, %d], got %d", totalBatched/hookDeliveryPruneEvery, prunes)
+	}
+
+	// Verify ListHookDeliveries returns the 200 newest deliveries in descending order.
+	dlvs, err := store.ListHookDeliveries(h.ID, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dlvs) != 200 {
+		t.Fatalf("expected 200 deliveries, got %d", len(dlvs))
+	}
+	if dlvs[0].DurationMs != totalBatched-1 {
+		t.Fatalf("expected newest delivery DurationMs=%d, got %d", totalBatched-1, dlvs[0].DurationMs)
+	}
+
+	// Single synchronous RecordHookDelivery (used by DeliverTest) still works and is immediately visible.
+	if err := store.RecordHookDelivery(protocol.HookDelivery{
+		HookID:     h.ID,
+		Event:      "hook.test",
+		StatusCode: 200,
+		Success:    true,
+		Attempts:   1,
+		DurationMs: 999,
+		CreatedAt:  baseTime + totalBatched + 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := store.ListHookDeliveries(h.ID, 1)
+	if err != nil || len(latest) != 1 || latest[0].Event != "hook.test" || latest[0].DurationMs != 999 {
+		t.Fatalf("expected latest delivery to be hook.test, got %+v (err=%v)", latest, err)
+	}
+}

@@ -44,11 +44,18 @@ type Store struct {
 	writeMu        sync.Mutex
 	secretKey      []byte
 	initialized    atomic.Bool
-	settingsMu     sync.RWMutex
-	settingsCache  protocol.SiteSettings
-	settingsLoaded bool
-	stopCh         chan struct{}
-	wg             sync.WaitGroup
+	settingsMu          sync.RWMutex
+	settingsCache       protocol.SiteSettings
+	settingsLoaded      bool
+	hookChangeMu        sync.RWMutex
+	hookChangeNextID    uint64
+	hookChangeListeners map[uint64]func(hookID string, removed bool)
+	eventHooksVersion   atomic.Uint64
+	hookDeliveryInserts map[string]int
+	hookDeliveryPrunes  atomic.Int64
+	hookDeliveryWrites  atomic.Int64
+	stopCh              chan struct{}
+	wg                  sync.WaitGroup
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -84,12 +91,15 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	db.SetMaxIdleConns(maxConns)
 
 	s := &Store{
-		db:        db,
-		dbPath:    dbPath,
-		dataDir:   filepath.Dir(dbPath),
-		secretKey: secretKey,
-		stopCh:    make(chan struct{}),
+		db:                  db,
+		dbPath:              dbPath,
+		dataDir:             filepath.Dir(dbPath),
+		secretKey:           secretKey,
+		hookChangeListeners: make(map[uint64]func(hookID string, removed bool)),
+		hookDeliveryInserts: make(map[string]int),
+		stopCh:              make(chan struct{}),
 	}
+	s.eventHooksVersion.Store(1)
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err

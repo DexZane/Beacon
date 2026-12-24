@@ -301,7 +301,7 @@ export function EventHooksCard() {
                 {HOOK_EVENTS.map((ev) => (
                   <label
                     key={ev.id}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs"
+                    className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-xs"
                   >
                     <Checkbox
                       aria-label={`订阅事件 ${ev.desc}`}

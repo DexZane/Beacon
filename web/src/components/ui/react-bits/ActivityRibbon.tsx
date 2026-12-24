@@ -6,6 +6,7 @@
  * lucide icons instead of @hugeicons, reduced-motion respect.
  */
 import {
+  memo,
   useState,
   useRef,
   useEffect,
@@ -235,7 +236,7 @@ function trace(data: ActivityPoint[], rounded: boolean) {
   return { d, fill, sampleY, top, timeouts };
 }
 
-export default function ActivityRibbon({
+const ActivityRibbon = memo(function ActivityRibbon({
   data = sample,
   label = '趋势',
   unit = '',
@@ -425,7 +426,7 @@ export default function ActivityRibbon({
           aria-valuemin={0}
           aria-valuemax={n - 1}
           tabIndex={0}
-          className="group relative flex-1 min-w-0 touch-pan-y cursor-crosshair [-webkit-tap-highlight-color:transparent] rounded-[4px] focus-visible:[outline:1px_solid_#8889] outline-offset-[5px]"
+          className="group relative flex-1 min-w-0 touch-pan-y cursor-crosshair [-webkit-tap-highlight-color:transparent] rounded-[4px] focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           style={{ height }}
           ref={plot}
           data-engaged={engaged}
@@ -570,4 +571,6 @@ export default function ActivityRibbon({
       </div>
     </div>
   );
-}
+});
+
+export default ActivityRibbon;

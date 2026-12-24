@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import type { ProbeMatrixItem } from "../types/contract.ts";
+import {
+  buildProbeMatrixSeriesMap,
+  EMPTY_ACTIVITY_SERIES,
+  formatLatencyValue,
+} from "./probeSeries.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webSrcDir = path.resolve(__dirname, "..");
+
+function readSrc(relPath: string): string {
+  return fs.readFileSync(path.join(webSrcDir, relPath), "utf8");
+}
+
+test("probeSeries formats latency values and builds memoizable series maps", () => {
+  assert.equal(formatLatencyValue(12.4), "12");
+  assert.equal(formatLatencyValue(12.6), "13");
+  assert.equal(EMPTY_ACTIVITY_SERIES.length, 0);
+
+  const rows: ProbeMatrixItem[] = [
+    {
+      node_id: "n1",
+      node_name: "Tokyo",
+      avg_ms: 42,
+      loss_pct: 0,
+      points: [
+        { ts: 1_700_000_000, latency_ms: 40 },
+        { ts: 1_700_000_060, latency_ms: -1 },
+      ],
+    },
+  ];
+
+  const seriesMap = buildProbeMatrixSeriesMap(rows);
+  const series = seriesMap.get("n1");
+  assert.ok(series);
+  assert.equal(series.length, 2);
+  assert.equal(series[0].value, 40);
+  assert.equal(series[0].timeout, false);
+  assert.equal(series[1].value, -1);
+  assert.equal(series[1].timeout, true);
+  assert.equal(typeof series[0].label, "string");
+  assert.ok(series[0].label.length > 0);
+});
+
+test("regression: FleetNodeRow memoization boundary receives only stable props", () => {
+  const appSrc = readSrc("App.tsx");
+  const fleetViewSrc = readSrc("views/FleetView.tsx");
+  const fleetRowSrc = readSrc("components/FleetNodeRow.tsx");
+
+  // App.tsx must wrap handleOpenCompare in useCallback
+  assert.match(
+    appSrc,
+    /const\s+handleOpenCompare\s*=\s*useCallback\s*\(/,
+    "App.tsx handleOpenCompare must be wrapped in useCallback",
+  );
+
+  // FleetNodeRow must accept boolean isMuted, not numeric nowUnix
+  assert.match(fleetRowSrc, /\bisMuted:\s*boolean\b/);
+  assert.doesNotMatch(
+    fleetRowSrc,
+    /\bnowUnix\b/,
+    "FleetNodeRow must not accept nowUnix (defeats React.memo on every 2s tick)",
+  );
+
+  // FleetView must pass isMuted and must not pass nowUnix to FleetNodeRow
+  const fleetRowJsx = fleetViewSrc.match(/<FleetNodeRow[\s\S]*?\/>/)?.[0] ?? "";
+  assert.ok(fleetRowJsx.length > 0, "Expected <FleetNodeRow ... /> in FleetView.tsx");
+  assert.match(fleetRowJsx, /\bisMuted=\{/);
+  assert.doesNotMatch(fleetRowJsx, /\bnowUnix=/);
+
+  // FleetView handleRowUpgrade must not depend on nodes or upgradingBatch
+  const rowUpgradeBlock =
+    fleetViewSrc.match(/const\s+handleRowUpgrade\s*=\s*useCallback\([\s\S]*?\);/)?.[0] ?? "";
+  assert.ok(rowUpgradeBlock.length > 0);
+  assert.doesNotMatch(
+    rowUpgradeBlock,
+    /\[[^\]]*\b(nodes|upgradingBatch)\b[^\]]*\]/,
+    "handleRowUpgrade must stay stable across nodes/upgradingBatch updates via refs",
+  );
+});
+
+test("regression: WorldMapCard headerAction is memoized and flyToNodeId effect is decoupled from clusters", () => {
+  const overviewSrc = readSrc("views/OverviewView.tsx");
+  const worldMapSrc = readSrc("components/WorldMapCard.tsx");
+
+  // OverviewView must not pass inline JSX <Button to WorldMapCard headerAction
+  const worldMapJsxMatches = overviewSrc.match(/<WorldMapCard[\s\S]*?\/>/g) ?? [];
+  assert.equal(worldMapJsxMatches.length, 2, "Expected 2 WorldMapCard call sites in OverviewView.tsx");
+  for (const jsx of worldMapJsxMatches) {
+    assert.doesNotMatch(
+      jsx,
+      /headerAction=\{\s*<Button/,
+      "OverviewView must memoize headerAction instead of passing inline JSX to WorldMapCard",
+    );
+  }
+
+  // WorldMapCard must compute topologyClusters keyed only on [topologyKey]
+  assert.match(
+    worldMapSrc,
+    /buildTopologyClusters\([\s\S]*?\}\s*,\s*\[topologyKey\]\s*\)/,
+    "WorldMapCard topology clustering must depend only on [topologyKey]",
+  );
+
+  // WorldMapCard flyToNodeId effect must depend only on [flyToNodeId], not [flyToNodeId, clusters]
+  assert.doesNotMatch(
+    worldMapSrc,
+    /\[\s*flyToNodeId\s*,\s*clusters\s*\]/,
+    "WorldMapCard flyToNodeId useEffect must not depend on clusters",
+  );
+  assert.match(
+    worldMapSrc,
+    /useEffect\(\(\)\s*=>\s*\{\s*if\s*\(!flyToNodeId\)\s*return;[\s\S]*?\}\s*,\s*\[flyToNodeId\]\s*\)/,
+    "WorldMapCard flyToNodeId useEffect must depend only on [flyToNodeId]",
+  );
+});
+
+test("regression: ProbesView memoizes sparkline inputs and ActivityRibbon is wrapped in React.memo", () => {
+  const probesSrc = readSrc("views/ProbesView.tsx");
+  const ribbonSrc = readSrc("components/ui/react-bits/ActivityRibbon.tsx");
+
+  // ProbesView must memoize series on [matrixRows] and avoid inline formatValue arrow
+  assert.match(
+    probesSrc,
+    /useMemo\(\s*\(\)\s*=>\s*buildProbeMatrixSeriesMap\(matrixRows\)\s*,\s*\[matrixRows\]\s*,?\s*\)/,
+    "ProbesView must memoize probe matrix series with [matrixRows]",
+  );
+
+  const ribbonJsx = probesSrc.match(/<ActivityRibbon[\s\S]*?\/>/)?.[0] ?? "";
+  assert.ok(ribbonJsx.length > 0, "Expected <ActivityRibbon ... /> in ProbesView.tsx");
+  assert.doesNotMatch(
+    ribbonJsx,
+    /formatValue=\{\s*\(/,
+    "ProbesView must pass a hoisted formatValue constant to ActivityRibbon",
+  );
+
+  // ActivityRibbon must be wrapped in React.memo
+  assert.match(
+    ribbonSrc,
+    /\bmemo\s*\(\s*function\s+ActivityRibbon\b/,
+    "ActivityRibbon must be wrapped in React.memo",
+  );
+});

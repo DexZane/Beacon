@@ -416,6 +416,148 @@ async function verifyAreaChartViewportControls(page) {
   console.log("[e2e-a11y] PASS AreaChart: 1D toolbar (>=24px), single-pointer & keyboard zoom/pan/reset, aria-live OK");
 }
 
+async function verifyBorderBeamReducedMotion(browser) {
+  const reducedContext = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await reducedContext.newPage();
+
+    // Ensure at least one firing alert event exists so OverviewView mounts BorderBeam deterministically.
+    await page.route("**/api/v1/alerts/events*", async (route) => {
+      const response = await route.fetch();
+      let envelope = { ok: true, data: [] };
+      try {
+        const json = await response.json();
+        if (json && typeof json === "object" && Array.isArray(json.data)) {
+          envelope = json;
+        }
+      } catch {
+        envelope = { ok: true, data: [] };
+      }
+      if (!envelope.data.some((ev) => ev && ev.status === "firing")) {
+        envelope = {
+          ...envelope,
+          ok: true,
+          data: [
+            {
+              id: "a11y-reduced-motion-firing-event",
+              rule_id: "a11y-rule",
+              rule_name: "High CPU",
+              node_id: "demo-node-1",
+              node_name: "demo-node-1",
+              status: "firing",
+              value: 96.4,
+              message: "CPU usage exceeded threshold",
+              started_at: Math.floor(Date.now() / 1000) - 60,
+              resolved_at: 0,
+            },
+            ...envelope.data,
+          ],
+        };
+      }
+      await route.fulfill({
+        response,
+        contentType: "application/json",
+        body: JSON.stringify(envelope),
+      });
+    });
+
+    // Start on /admin/fleet and navigate to /admin (OverviewView with active alert KPI card).
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const beams = page.locator("[data-border-beam]");
+    await beams.first().waitFor({ state: "attached", timeout: 10000 });
+
+    const count = await beams.count();
+    if (count === 0) {
+      throw new Error("Expected at least one BorderBeam element on /admin");
+    }
+
+    const inspectBeams = async () =>
+      page.evaluate(() => {
+        const beamEls = Array.from(document.querySelectorAll("[data-border-beam]"));
+        const beamMeta = beamEls.map((el) => ({
+          mode: el.getAttribute("data-border-beam"),
+          ariaHidden: el.getAttribute("aria-hidden"),
+          childCount: el.children.length,
+        }));
+
+        const offsetValues = [];
+        for (const el of document.querySelectorAll("*")) {
+          const inlineOffset = el.style?.offsetDistance || "";
+          const computed = window.getComputedStyle(el);
+          const computedOffsetPath = computed.offsetPath || "";
+          const computedOffsetDistance = computed.offsetDistance || "";
+          if (
+            inlineOffset !== "" ||
+            (computedOffsetPath && computedOffsetPath !== "none")
+          ) {
+            offsetValues.push({
+              tag: el.tagName,
+              inlineOffset,
+              computedOffsetPath,
+              computedOffsetDistance,
+            });
+          }
+        }
+        return { beamMeta, offsetValues };
+      });
+
+    const firstSample = await inspectBeams();
+    await page.waitForTimeout(1000);
+    const secondSample = await inspectBeams();
+
+    for (const beam of firstSample.beamMeta) {
+      if (beam.ariaHidden !== "true") {
+        throw new Error(
+          `Expected BorderBeam wrapper aria-hidden="true", got ${JSON.stringify(beam.ariaHidden)}`,
+        );
+      }
+      if (beam.mode !== "static") {
+        throw new Error(
+          `Expected BorderBeam data-border-beam="static" under reduced motion, got ${JSON.stringify(beam.mode)}`,
+        );
+      }
+      if (beam.childCount !== 0) {
+        throw new Error(
+          `Expected static BorderBeam fallback to skip animated motion.div children, found ${beam.childCount}`,
+        );
+      }
+    }
+
+    if (
+      firstSample.offsetValues.length > 0 ||
+      secondSample.offsetValues.length > 0
+    ) {
+      const changed =
+        JSON.stringify(firstSample.offsetValues) !==
+        JSON.stringify(secondSample.offsetValues);
+      throw new Error(
+        `Expected no active offsetDistance/offsetPath elements under reduced motion (changed=${changed}): ${JSON.stringify(secondSample.offsetValues)}`,
+      );
+    }
+
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({
+        path: "/tmp/a11y-overview-reduced-motion.png",
+        fullPage: false,
+      });
+    }
+
+    console.log(
+      `[e2e-a11y] PASS BorderBeam reduced-motion: ${count} static fallback(s), aria-hidden="true", 0 animated offsetDistance elements`,
+    );
+  } finally {
+    await reducedContext.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -479,6 +621,7 @@ async function main() {
     await verifySystemValidationError(page);
     await verifyWorldMapViewportControls(page);
     await verifyAreaChartViewportControls(page);
+    await verifyBorderBeamReducedMotion(browser);
   } finally {
     await browser.close();
   }

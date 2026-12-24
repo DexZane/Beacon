@@ -1159,6 +1159,7 @@ html.dark .spatial-light-glass {
 button:focus-visible,
 a:focus-visible,
 [role="button"]:focus-visible,
+[role="slider"]:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {

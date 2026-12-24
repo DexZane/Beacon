@@ -119,7 +119,7 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
               onClick={() => void handleRun()}
             >
               {running ? (
-                <LatticeLoader label="并发执行中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} />
+                <LatticeLoader decorative label="并发执行中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} />
               ) : (
                 <>
                   <Play className="size-3.5" />

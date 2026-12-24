@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Table2 } from "lucide-react";
 import uPlot from "uplot";
 import {
@@ -22,7 +22,14 @@ import {
   getThresholdKey,
 } from "../utils/areaChart";
 import { formatShortTime } from "../utils/format";
+import {
+  getChartNavigationState,
+  panChartRange,
+  zoomChartRange,
+  type ChartXRange,
+} from "../utils/viewportNavigation";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { ViewportNavigationControls } from "./ViewportNavigationControls";
 
 export interface ChartSeries {
   id: string;
@@ -101,6 +108,7 @@ function AreaChartInner({
 }: AreaChartProps) {
   const { t, locale } = useI18n();
   const summaryId = useId();
+  const instructionsId = useId();
   const hostRef = useRef<HTMLDivElement>(null);
   const plotWrapRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -113,7 +121,8 @@ function AreaChartInner({
   onPinIndexRef.current = onPinIndex;
   const [themeTick, setThemeTick] = useState(0);
   const [isTouchMode, setIsTouchMode] = useState(false);
-  const [isZoomed, setIsZoomed] = useState(false);
+  const [xRange, setXRange] = useState<ChartXRange | null>(null);
+  const [liveStatus, setLiveStatus] = useState("");
   const [tableOpen, setTableOpen] = useState(false);
   const [hoverData, setHoverData] = useState<{
     ts: number;
@@ -260,7 +269,7 @@ function AreaChartInner({
 
     if (!hasData) {
       isZoomedRef.current = false;
-      setIsZoomed(false);
+      setXRange(null);
       setHoverData(null);
       lastAppliedAlignedRef.current = null;
       lastAppliedFmtValRef.current = null;
@@ -410,9 +419,9 @@ function AreaChartInner({
               typeof fullMin === "number" &&
               typeof fullMax === "number"
             ) {
-              const zoomed = xMin > fullMin + 1 || xMax < fullMax - 1;
+              const zoomed = xMin > fullMin + 0.5 || xMax < fullMax - 0.5;
               isZoomedRef.current = zoomed;
-              setIsZoomed(zoomed);
+              setXRange(zoomed ? { min: xMin, max: xMax } : null);
             }
           },
         ],
@@ -455,7 +464,7 @@ function AreaChartInner({
     };
 
     isZoomedRef.current = false;
-    setIsZoomed(false);
+    setXRange(null);
 
     const plot = new uPlot(opts, data, wrap);
     if (syncGroup) {
@@ -510,7 +519,7 @@ function AreaChartInner({
     } else {
       if (isZoomedRef.current) {
         isZoomedRef.current = false;
-        setIsZoomed(false);
+        setXRange(null);
       }
       plot.setData(data, true);
     }
@@ -550,6 +559,119 @@ function AreaChartInner({
     plot.setCursor({ left, top: Number.isFinite(top) ? top : 0 });
     isExternalCursorRef.current = false;
   }, [activeIndex, aligned, height]);
+
+  const applyXScale = useCallback(
+    (min: number, max: number) => {
+      const plot = plotRef.current;
+      if (!plot) return;
+      if (syncKey) {
+        const group = uPlot.sync(syncKey);
+        if (group.plots.length > 0) {
+          for (const p of group.plots) {
+            p.setScale("x", { min, max });
+          }
+          return;
+        }
+      }
+      plot.setScale("x", { min, max });
+    },
+    [syncKey],
+  );
+
+  const announceChartRange = useCallback(
+    (min: number, max: number, isReset: boolean) => {
+      const xs = alignedRef.current.xs;
+      if (xs.length < 2) return;
+      const fullMin = xs[0];
+      const fullMax = xs[xs.length - 1];
+      const start = formatShortTime(min);
+      const end = formatShortTime(max);
+      if (isReset) {
+        setLiveStatus(
+          t("chart.status.reset")
+            .replace("{start}", start)
+            .replace("{end}", end),
+        );
+        return;
+      }
+      const nav = getChartNavigationState({ min, max }, fullMin, fullMax, xs.length);
+      setLiveStatus(
+        t("chart.status.range")
+          .replace("{start}", start)
+          .replace("{end}", end)
+          .replace("{zoom}", String(nav.zoomPercent)),
+      );
+    },
+    [t],
+  );
+
+  const getCurrentXRange = useCallback((): ChartXRange | null => {
+    const xs = alignedRef.current.xs;
+    if (xs.length < 2) return null;
+    const fullMin = xs[0];
+    const fullMax = xs[xs.length - 1];
+    const plot = plotRef.current;
+    const curMin = plot?.scales.x.min;
+    const curMax = plot?.scales.x.max;
+    return {
+      min: typeof curMin === "number" && Number.isFinite(curMin) ? curMin : fullMin,
+      max: typeof curMax === "number" && Number.isFinite(curMax) ? curMax : fullMax,
+    };
+  }, []);
+
+  const zoomChart = useCallback(
+    (direction: "in" | "out") => {
+      const xs = alignedRef.current.xs;
+      const current = getCurrentXRange();
+      if (!current || xs.length < 2) return;
+      const fullMin = xs[0];
+      const fullMax = xs[xs.length - 1];
+      const next = zoomChartRange(current, direction, fullMin, fullMax, xs.length);
+      applyXScale(next.min, next.max);
+      const nextNav = getChartNavigationState(next, fullMin, fullMax, xs.length);
+      announceChartRange(next.min, next.max, !nextNav.isZoomed);
+    },
+    [announceChartRange, applyXScale, getCurrentXRange],
+  );
+
+  const panChart = useCallback(
+    (direction: -1 | 1) => {
+      const xs = alignedRef.current.xs;
+      const current = getCurrentXRange();
+      if (!current || xs.length < 2) return;
+      const fullMin = xs[0];
+      const fullMax = xs[xs.length - 1];
+      const next = panChartRange(current, direction, fullMin, fullMax);
+      if (Math.abs(next.min - current.min) < 0.01 && Math.abs(next.max - current.max) < 0.01) {
+        return;
+      }
+      applyXScale(next.min, next.max);
+      announceChartRange(next.min, next.max, false);
+    },
+    [announceChartRange, applyXScale, getCurrentXRange],
+  );
+
+  const resetChartZoom = useCallback(() => {
+    const xs = alignedRef.current.xs;
+    if (xs.length < 2) return;
+    const fullMin = xs[0];
+    const fullMax = xs[xs.length - 1];
+    applyXScale(fullMin, fullMax);
+    isZoomedRef.current = false;
+    setXRange(null);
+    announceChartRange(fullMin, fullMax, true);
+  }, [announceChartRange, applyXScale]);
+
+  const navState = useMemo(
+    () =>
+      getChartNavigationState(
+        xRange,
+        aligned.xs[0],
+        aligned.xs[aligned.xs.length - 1],
+        aligned.xs.length,
+      ),
+    [aligned.xs, xRange],
+  );
 
   return (
     <div ref={hostRef} className="relative w-full overflow-hidden select-none">
@@ -593,6 +715,12 @@ function AreaChartInner({
       <p id={summaryId} className="sr-only">
         {computedSummary}
       </p>
+      <p id={instructionsId} className="sr-only">
+        {onPinIndex ? t("chart.instructionsPin") : t("chart.instructions")}
+      </p>
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveStatus}
+      </div>
 
       {aligned.xs.length === 0 || !aligned.hasAnyValue ? (
         <div
@@ -605,108 +733,134 @@ function AreaChartInner({
           {t("chart.noData")}
         </div>
       ) : (
-        <div
-          ref={plotWrapRef}
-          role={onPinIndex ? "button" : "img"}
-          tabIndex={onPinIndex ? 0 : undefined}
-          aria-label={
-            onPinIndex
-              ? locale === "en-US"
-                ? `${computedAriaLabel}. Use left or right arrow keys to select a time point, Enter or Space to pin`
-                : `${computedAriaLabel}（按左右方向键选择时间点，按回车或空格固定读数）`
-              : computedAriaLabel
-          }
-          aria-describedby={summaryId}
-          className={`relative w-full touch-pan-y ${
-            onPinIndex
-              ? "cursor-pointer rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
-              : ""
-          }`}
-          style={{ minHeight: height }}
-          onPointerDown={(e) => {
-            if (e.pointerType === "touch") setIsTouchMode(true);
-            else if (e.pointerType === "mouse") setIsTouchMode(false);
-          }}
-          onClick={
-            onPinIndex
-              ? () => {
-                  if (lastCursorIdxRef.current !== null) {
-                    onPinIndexRef.current?.(lastCursorIdxRef.current);
+        <>
+          <div className="mb-1 flex items-center justify-end">
+            <ViewportNavigationControls
+              mode="1d"
+              labels={{
+                toolbar: t("chart.toolbar.label"),
+                zoomIn: t("chart.zoomIn"),
+                zoomOut: t("chart.zoomOut"),
+                panLeft: t("chart.panEarlier"),
+                panRight: t("chart.panLater"),
+                reset: t("chart.resetZoom"),
+              }}
+              zoomLabel={`${navState.zoomPercent}%`}
+              onZoomIn={() => zoomChart("in")}
+              onZoomOut={() => zoomChart("out")}
+              onPanLeft={() => panChart(-1)}
+              onPanRight={() => panChart(1)}
+              onReset={resetChartZoom}
+              canZoomIn={navState.canZoomIn}
+              canZoomOut={navState.canZoomOut}
+              canPanLeft={navState.canPanEarlier}
+              canPanRight={navState.canPanLater}
+              canReset={navState.canReset}
+            />
+          </div>
+          <div
+            ref={plotWrapRef}
+            role={onPinIndex ? "button" : "group"}
+            tabIndex={0}
+            aria-roledescription={t("chart.roleDescription")}
+            aria-label={
+              onPinIndex
+                ? locale === "en-US"
+                  ? `${computedAriaLabel}. Use left or right arrow keys to select a time point, Enter or Space to pin`
+                  : `${computedAriaLabel}（按左右方向键选择时间点，按回车或空格固定读数）`
+                : computedAriaLabel
+            }
+            aria-describedby={`${summaryId} ${instructionsId}`}
+            className={`relative w-full touch-pan-y rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset ${
+              onPinIndex ? "cursor-pointer" : ""
+            }`}
+            style={{ minHeight: height }}
+            onPointerDown={(e) => {
+              if (e.pointerType === "touch") setIsTouchMode(true);
+              else if (e.pointerType === "mouse") setIsTouchMode(false);
+            }}
+            onClick={
+              onPinIndex
+                ? () => {
+                    if (lastCursorIdxRef.current !== null) {
+                      onPinIndexRef.current?.(lastCursorIdxRef.current);
+                    }
                   }
+                : undefined
+            }
+            onKeyDown={(e) => {
+              if (e.metaKey || e.ctrlKey || e.altKey) return;
+              const len = aligned.xs.length;
+              if (len === 0) return;
+
+              if (e.key === "+" || e.key === "=") {
+                e.preventDefault();
+                zoomChart("in");
+                return;
+              }
+              if (e.key === "-" || e.key === "_") {
+                e.preventDefault();
+                zoomChart("out");
+                return;
+              }
+              if (e.key === "0") {
+                e.preventDefault();
+                resetChartZoom();
+                return;
+              }
+
+              if (onPinIndex) {
+                if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+                  e.preventDefault();
+                  panChart(e.key === "ArrowLeft" ? -1 : 1);
+                  return;
                 }
-              : undefined
-          }
-          onKeyDown={
-            onPinIndex
-              ? (e) => {
-                  const len = aligned.xs.length;
-                  if (len === 0) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    const idx = lastCursorIdxRef.current ?? len - 1;
-                    lastCursorIdxRef.current = idx;
-                    onPinIndexRef.current?.(idx);
-                    return;
-                  }
-                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                    e.preventDefault();
-                    const current = lastCursorIdxRef.current ?? len - 1;
-                    const next =
-                      e.key === "ArrowLeft"
-                        ? Math.max(0, current - 1)
-                        : Math.min(len - 1, current + 1);
-                    lastCursorIdxRef.current = next;
-                    onActiveIndexChangeRef.current?.(next);
-                    const plot = plotRef.current;
-                    if (plot) {
-                      const left = plot.valToPos(aligned.xs[next], "x");
-                      const yVal = aligned.ys[0]?.[next];
-                      const top =
-                        typeof yVal === "number"
-                          ? plot.valToPos(yVal, "y")
-                          : Math.round(height / 2);
-                      if (Number.isFinite(left)) {
-                        plot.setCursor({ left, top: Number.isFinite(top) ? top : 0 });
-                      }
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  const idx = lastCursorIdxRef.current ?? len - 1;
+                  lastCursorIdxRef.current = idx;
+                  onPinIndexRef.current?.(idx);
+                  return;
+                }
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const current = lastCursorIdxRef.current ?? len - 1;
+                  const next =
+                    e.key === "ArrowLeft"
+                      ? Math.max(0, current - 1)
+                      : Math.min(len - 1, current + 1);
+                  lastCursorIdxRef.current = next;
+                  onActiveIndexChangeRef.current?.(next);
+                  const plot = plotRef.current;
+                  if (plot) {
+                    const left = plot.valToPos(aligned.xs[next], "x");
+                    const yVal = aligned.ys[0]?.[next];
+                    const top =
+                      typeof yVal === "number"
+                        ? plot.valToPos(yVal, "y")
+                        : Math.round(height / 2);
+                    if (Number.isFinite(left)) {
+                      plot.setCursor({ left, top: Number.isFinite(top) ? top : 0 });
                     }
                   }
                 }
-              : undefined
-          }
-          onDoubleClick={() => {
-            if (plotRef.current && aligned.xs.length > 0) {
-              plotRef.current.setScale("x", {
-                min: aligned.xs[0],
-                max: aligned.xs[aligned.xs.length - 1],
-              });
-              isZoomedRef.current = false;
-              setIsZoomed(false);
-            }
-          }}
-          onMouseLeave={() => {
-            setHoverData(null);
-            onActiveIndexChangeRef.current?.(null);
-          }}
-        />
-      )}
+                return;
+              }
 
-      {isZoomed && (
-        <button
-          type="button"
-          onClick={() => {
-            if (plotRef.current && aligned.xs.length > 0) {
-              plotRef.current.setScale("x", {
-                min: aligned.xs[0],
-                max: aligned.xs[aligned.xs.length - 1],
-              });
-              isZoomedRef.current = false;
-              setIsZoomed(false);
-            }
-          }}
-          className="absolute top-1.5 right-2 z-10 rounded-full border border-border bg-card/90 px-2 py-0.5 text-[11px] font-medium text-primary shadow-xs backdrop-blur-sm transition-colors hover:bg-surface"
-        >
-          重置缩放
-        </button>
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                panChart(e.key === "ArrowLeft" ? -1 : 1);
+              }
+            }}
+            onDoubleClick={() => {
+              resetChartZoom();
+            }}
+            onMouseLeave={() => {
+              setHoverData(null);
+              onActiveIndexChangeRef.current?.(null);
+            }}
+          />
+        </>
       )}
 
       {/* Desktop floating tooltip */}

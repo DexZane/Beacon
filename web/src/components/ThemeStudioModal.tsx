@@ -226,7 +226,13 @@ export function ThemeStudioModal({
                       }`}
                     >
                       <span className="text-xs font-semibold">{item.label}</span>
-                      <span className="mt-0.5 text-[10px] opacity-75">{item.sub}</span>
+                      <span
+                        className={`mt-0.5 text-[10px] ${
+                          active ? "text-primary" : "text-muted-foreground"
+                        }`}
+                      >
+                        {item.sub}
+                      </span>
                     </button>
                   );
                 })}

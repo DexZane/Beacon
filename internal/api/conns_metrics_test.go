@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -227,5 +229,111 @@ func TestPublicHistoricalMetricsConnsMasking(t *testing.T) {
 	unmaskedPublicPts := queryMetrics(t, nil)
 	if unmaskedPublicPts[0].TCPConns != 42 || unmaskedPublicPts[0].UDPConns != 9 {
 		t.Fatalf("expected unmasked conns (42,9) when MaskConnsOnPublic=false, got tcp=%d udp=%d", unmaskedPublicPts[0].TCPConns, unmaskedPublicPts[0].UDPConns)
+	}
+}
+
+func TestHandleNodeMetricsParamNormalizationAndStepClamping(t *testing.T) {
+	dir := t.TempDir()
+	cs, err := core.Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatalf("open core db: %v", err)
+	}
+	defer cs.Close()
+
+	tsStore, err := ts.Open(filepath.Join(dir, "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts db: %v", err)
+	}
+	defer tsStore.Close()
+
+	if _, _, _, err := cs.SetupInitialSystem(protocol.SetupRequest{
+		Username:       "admin",
+		Password:       "password123",
+		SiteName:       "Beacon Test",
+		PublicViewMode: "minimal",
+	}, time.Hour); err != nil {
+		t.Fatalf("setup initial system: %v", err)
+	}
+
+	h := hub.New(cs, tsStore)
+	defer h.Close()
+
+	node, _, err := cs.EnrollNode(protocol.AgentHello{
+		Type:  "agent.hello",
+		Name:  "metrics-norm-01",
+		Group: "prod",
+		OS:    "linux",
+		Arch:  "amd64",
+	}, "203.0.113.20")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	toTS := (time.Now().Unix() / 3600) * 3600
+	const daySec = int64(86400)
+
+	// Seed a point older than 90 days (should be excluded by 90d span cap),
+	// a point inside 90 days, and dense 24h points (every 30s = 2,880 points).
+	tsStore.EnqueueMetric(ts.MetricRow{
+		NodeID: node.ID, TS: toTS - 100*daySec, CPU: 99.0, TCPConns: 10, UDPConns: 5,
+	})
+	tsStore.EnqueueMetric(ts.MetricRow{
+		NodeID: node.ID, TS: toTS - 80*daySec, CPU: 15.0, TCPConns: 11, UDPConns: 6,
+	})
+	for off := int64(0); off < daySec; off += 30 {
+		tsStore.EnqueueMetric(ts.MetricRow{
+			NodeID: node.ID, TS: toTS - daySec + off, CPU: 25.0, TCPConns: 12, UDPConns: 7,
+		})
+	}
+	if err := tsStore.Flush(); err != nil {
+		t.Fatalf("flush ts store: %v", err)
+	}
+
+	srv := NewServer(cs, tsStore, h, "")
+	defer srv.Close()
+
+	callMetrics := func(query string) ([]protocol.MetricPoint, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/"+node.ID+"/metrics?"+query, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET metrics (%s): status=%d body=%s", query, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Data []protocol.MetricPoint `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response (%s): %v", query, err)
+		}
+		return resp.Data, rec.Body.String()
+	}
+
+	// 1. from > to returns 200 with empty JSON array [].
+	emptyPts, rawBody := callMetrics(fmt.Sprintf("from=%d&to=%d", toTS+100, toTS))
+	if len(emptyPts) != 0 {
+		t.Fatalf("expected 0 points for from > to, got %d", len(emptyPts))
+	}
+	if !strings.Contains(rawBody, `"data":[]`) {
+		t.Fatalf("expected JSON empty array for from > to, got: %s", rawBody)
+	}
+
+	// 2. Span > 90 days is capped to 90 days before toTS (excludes the 100d-old point).
+	cappedPts, _ := callMetrics(fmt.Sprintf("from=%d&to=%d", toTS-180*daySec, toTS))
+	if len(cappedPts) == 0 {
+		t.Fatalf("expected points within 90d window")
+	}
+	minAllowedTS := ((toTS - 90*daySec) / 31104) * 31104
+	for _, pt := range cappedPts {
+		if pt.TS < minAllowedTS {
+			t.Fatalf("expected 100d-old point to be excluded by 90d cap, got ts=%d < %d", pt.TS, minAllowedTS)
+		}
+	}
+
+	// 3. Explicit step=1 over dense 24h window is clamped to <= 1000 points.
+	clampedPts, _ := callMetrics(fmt.Sprintf("from=%d&to=%d&step=1", toTS-daySec, toTS))
+	if len(clampedPts) == 0 || len(clampedPts) > 1000 {
+		t.Fatalf("expected 1..1000 clamped points for 24h step=1, got %d", len(clampedPts))
 	}
 }

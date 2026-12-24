@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -1101,6 +1102,15 @@ func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	toTS := queryInt64(r, "to", now)
 	fromTS := queryInt64(r, "from", toTS-4*3600)
 	stepSec := queryInt64(r, "step", 0)
+
+	if fromTS > toTS {
+		writeOK(w, http.StatusOK, []protocol.MetricPoint{})
+		return
+	}
+	const maxMetricsWindowSec = 90 * 24 * 3600
+	if toTS > math.MinInt64+maxMetricsWindowSec && fromTS < toTS-maxMetricsWindowSec {
+		fromTS = toTS - maxMetricsWindowSec
+	}
 
 	pts, err := s.ts.QueryMetrics(id, node.MemTotal, node.DiskTotal, fromTS, toTS, stepSec)
 	if err != nil {

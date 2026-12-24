@@ -1,6 +1,7 @@
 package ts
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -50,26 +51,97 @@ func BenchmarkQueryMetrics(b *testing.B) {
 	}
 	defer s.Close()
 
-	base := time.Now().Unix() - 3600
-	for i := 0; i < 600; i++ {
-		s.EnqueueMetric(MetricRow{
-			NodeID:    "bench-node",
-			TS:        base + int64(i*6),
-			CPU:       float64(i % 100),
-			RAMUsed:   1 << 30,
-			DiskUsed:  20 << 30,
-			NetInBps:  int64(i * 100),
-			NetOutBps: int64(i * 50),
-		})
-	}
-	s.Flush()
+	const (
+		nodeID    = "bench-node"
+		memTotal  = int64(4 << 30)
+		diskTotal = int64(100 << 30)
+		daySec    = int64(86400)
+	)
+	toTS := int64(1_700_000_000)
+	toTS = (toTS / 3600) * 3600
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		pts, err := s.QueryMetrics("bench-node", base, base+3600, 60, 4<<30, 100<<30)
-		if err != nil || len(pts) == 0 {
-			b.Fatalf("query metrics failed: len=%d err=%v", len(pts), err)
+	// Seed a single-node 90-day 3-tier dataset:
+	//   - metric_points:    77,760 rows (last 24h at 2s = 43,200 + prior 6d at 15s = 34,560)
+	//   - metric_points_5m:  6,624 rows (days 7..30 at 300s)
+	//   - metric_points_1h:  1,440 rows (days 30..90 at 3600s)
+	tx, err := s.db.Begin()
+	if err != nil {
+		b.Fatalf("begin tx: %v", err)
+	}
+	seedTable := func(table string, startTS, endTS, interval int64) {
+		stmt, err := tx.Prepare(`
+			INSERT INTO ` + table + `(
+				node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+				net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`)
+		if err != nil {
+			b.Fatalf("prepare %s: %v", table, err)
 		}
+		defer stmt.Close()
+		for ts := startTS; ts < endTS; ts += interval {
+			i := (ts - startTS) / interval
+			if _, err := stmt.Exec(
+				nodeID, ts,
+				float64(10+(i%80)),
+				int64(1<<30)+int64(i%500)*(1<<20),
+				int64(20<<30)+int64(i%100)*(1<<20),
+				int64(1000+(i%500)*10),
+				int64(500+(i%300)*10),
+				int64(100000+i*100),
+				int64(50000+i*50),
+				0.2+float64(i%20)*0.1,
+				int64(100000+i),
+				int(20+(i%50)),
+				int(5+(i%15)),
+			); err != nil {
+				b.Fatalf("insert %s: %v", table, err)
+			}
+		}
+	}
+	seedTable("metric_points", toTS-daySec, toTS, 2)
+	seedTable("metric_points", toTS-7*daySec, toTS-daySec, 15)
+	seedTable("metric_points_5m", toTS-30*daySec, toTS-7*daySec, 300)
+	seedTable("metric_points_1h", toTS-90*daySec, toTS-30*daySec, 3600)
+	if err := tx.Commit(); err != nil {
+		b.Fatalf("commit seed: %v", err)
+	}
+
+	cases := []struct {
+		name    string
+		spanSec int64
+		stepSec int64
+	}{
+		{name: "1h_step0", spanSec: 3600, stepSec: 0},
+		{name: "24h_step0", spanSec: daySec, stepSec: 0},
+		{name: "24h_step1", spanSec: daySec, stepSec: 1},
+		{name: "7d_step0", spanSec: 7 * daySec, stepSec: 0},
+		{name: "30d_step0", spanSec: 30 * daySec, stepSec: 0},
+		{name: "90d_step0", spanSec: 90 * daySec, stepSec: 0},
+	}
+
+	for _, tc := range cases {
+		fromTS := toTS - tc.spanSec
+		b.Run(tc.name, func(b *testing.B) {
+			var lastPoints int
+			var lastJSONBytes int
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				pts, err := s.QueryMetrics(nodeID, memTotal, diskTotal, fromTS, toTS, tc.stepSec)
+				if err != nil || len(pts) == 0 {
+					b.Fatalf("query metrics failed: len=%d err=%v", len(pts), err)
+				}
+				raw, err := json.Marshal(pts)
+				if err != nil {
+					b.Fatalf("marshal metrics: %v", err)
+				}
+				lastPoints = len(pts)
+				lastJSONBytes = len(raw)
+			}
+			b.ReportMetric(float64(lastPoints), "points/op")
+			b.ReportMetric(float64(lastJSONBytes), "json_bytes/op")
+		})
 	}
 }
 

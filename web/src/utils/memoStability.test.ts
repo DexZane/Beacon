@@ -119,6 +119,84 @@ test("regression: WorldMapCard headerAction is memoized and flyToNodeId effect i
   );
 });
 
+test("regression: WorldMapLandmasses stays memoized across zoom and avoids SVG blur filters and SMIL animate tags", () => {
+  const worldMapSrc = readSrc("components/WorldMapCard.tsx");
+  const cssSrc = readSrc("index.css");
+
+  // WorldMapLandmasses must take no props so React.memo holds across zoom updates
+  assert.match(
+    worldMapSrc,
+    /const\s+WorldMapLandmasses\s*=\s*memo\s*\(\s*function\s+WorldMapLandmasses\s*\(\s*\)\s*\{/,
+    "WorldMapLandmasses must be wrapped in React.memo with no props",
+  );
+  assert.match(
+    worldMapSrc,
+    /<WorldMapLandmasses\s*\/>/,
+    "WorldMapCard must render <WorldMapLandmasses /> without scale-dependent props",
+  );
+  assert.doesNotMatch(
+    worldMapSrc,
+    /<WorldMapLandmasses\s+[^>]*strokeWidth=/,
+    "WorldMapCard must not pass dynamic strokeWidth to WorldMapLandmasses",
+  );
+
+  // Landmass paths must use constant strokeWidth={0.6} and vectorEffect="non-scaling-stroke"
+  const landmassBlock =
+    worldMapSrc.match(/const\s+WorldMapLandmasses\s*=\s*memo\([\s\S]*?\n\}\);/)?.[0] ?? "";
+  assert.ok(landmassBlock.length > 0, "Expected WorldMapLandmasses definition");
+  assert.match(
+    landmassBlock,
+    /strokeWidth=\{0\.6\}/,
+    "WorldMapLandmasses paths must use constant strokeWidth={0.6}",
+  );
+  assert.match(
+    landmassBlock,
+    /vectorEffect="non-scaling-stroke"/,
+    'WorldMapLandmasses paths must use vectorEffect="non-scaling-stroke"',
+  );
+
+  // Must omit offscreen feGaussianBlur filter and use lightweight radialGradient sheen instead
+  assert.doesNotMatch(
+    worldMapSrc,
+    /<feGaussianBlur\b/,
+    "WorldMapCard must not use feGaussianBlur SVG filters",
+  );
+  assert.doesNotMatch(
+    worldMapSrc,
+    /beacon-dot-glow/,
+    "WorldMapCard must not reference removed #beacon-dot-glow filter",
+  );
+  assert.match(
+    worldMapSrc,
+    /<radialGradient\s+id="beacon-dot-sheen">/,
+    "WorldMapCard must define lightweight #beacon-dot-sheen radialGradient",
+  );
+
+  // Must omit SMIL <animate> tags and gate CSS pulse class on shouldAnimatePulses
+  assert.doesNotMatch(
+    worldMapSrc,
+    /<animate\b/,
+    "WorldMapCard must not mount SMIL <animate> elements",
+  );
+  assert.match(
+    worldMapSrc,
+    /shouldAnimatePulses[\s\S]*?beacon-map-pulse/,
+    "WorldMapCard must gate .beacon-map-pulse on shouldAnimatePulses",
+  );
+
+  // index.css must define .beacon-map-pulse with fill-box/center and reduced-motion override
+  assert.match(
+    cssSrc,
+    /\.beacon-map-pulse\s*\{[\s\S]*?transform-box:\s*fill-box;[\s\S]*?transform-origin:\s*center;/,
+    "index.css must define .beacon-map-pulse with transform-box: fill-box and transform-origin: center",
+  );
+  assert.match(
+    cssSrc,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.beacon-map-pulse/,
+    "index.css must disable .beacon-map-pulse under prefers-reduced-motion: reduce",
+  );
+});
+
 test("regression: ProbesView memoizes sparkline inputs and ActivityRibbon is wrapped in React.memo", () => {
   const probesSrc = readSrc("views/ProbesView.tsx");
   const ribbonSrc = readSrc("components/ui/react-bits/ActivityRibbon.tsx");

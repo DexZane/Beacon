@@ -86,7 +86,7 @@ export function NodeGroupTagsSection({
               key={t}
               asChild
               variant="secondary"
-              className="cursor-pointer gap-1 rounded-sm bg-primary/10 text-xs text-primary outline-none hover:bg-primary/20"
+              className="cursor-pointer gap-1 rounded-sm bg-primary-container text-xs text-on-primary-container outline-none hover:bg-primary-container/85"
             >
               <button
                 type="button"

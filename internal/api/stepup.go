@@ -80,8 +80,8 @@ func (s *Server) SetRequireStepUp(enabled bool) {
 	s.requireStepUpEnabled = enabled
 }
 
-func (s *Server) checkStepUp(w http.ResponseWriter, r *http.Request) bool {
-	if !s.requireStepUpEnabled || s.demoMode {
+func (s *Server) checkStepUpRequired(w http.ResponseWriter, r *http.Request) bool {
+	if s.demoMode {
 		return true
 	}
 	_, sessionHash, ok := s.currentActorSession(r)
@@ -96,9 +96,25 @@ func (s *Server) checkStepUp(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+func (s *Server) checkStepUp(w http.ResponseWriter, r *http.Request) bool {
+	if !s.requireStepUpEnabled {
+		return true
+	}
+	return s.checkStepUpRequired(w, r)
+}
+
 func (s *Server) requireStepUp(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkStepUp(w, r) {
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (s *Server) requireMandatoryStepUp(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkStepUpRequired(w, r) {
 			return
 		}
 		next(w, r)

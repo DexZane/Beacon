@@ -350,7 +350,7 @@ export function BackupExportCard({
             onClick={() => void handleBackup()}
           >
             {downloading ? (
-              <LatticeLoader label="正在生成快照" fontSize={12} cellSize={4} gap={1.5} />
+              <LatticeLoader decorative label="正在生成快照" fontSize={12} cellSize={4} gap={1.5} />
             ) : (
               <>
                 <DatabaseBackup className="size-3.5 text-primary" />
@@ -395,7 +395,7 @@ export function BackupExportCard({
             onClick={() => restoreInputRef.current?.click()}
           >
             {uploadingRestore ? (
-              <LatticeLoader label="校验恢复中" fontSize={12} cellSize={4} gap={1.5} />
+              <LatticeLoader decorative label="校验恢复中" fontSize={12} cellSize={4} gap={1.5} />
             ) : (
               <>
                 <RotateCcw className="size-3.5 text-warning" />
@@ -555,7 +555,7 @@ export function BackupExportCard({
                 disabled={importing || matchedCount === 0}
                 onClick={() => void handleConfirmImport()}
               >
-                {importing ? <LatticeLoader label="导入中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} /> : "确认覆盖导入"}
+                {importing ? <LatticeLoader decorative label="导入中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} /> : "确认覆盖导入"}
               </Button>
             </div>
           </div>
@@ -717,7 +717,7 @@ export function BackupExportCard({
               onClick={() => declarativeInputRef.current?.click()}
             >
               {importingDeclarative ? (
-                <LatticeLoader label="应用中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} />
+                <LatticeLoader decorative label="应用中" fontSize={12} cellSize={4} gap={1.5} showTimer={false} />
               ) : (
                 <>
                   <Upload className="size-3.5" />

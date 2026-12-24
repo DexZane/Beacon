@@ -309,6 +309,9 @@ func (s *Server) handleCreateHook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	if s.hub != nil && s.hub.Hooks() != nil {
+		s.hub.Hooks().InvalidateCache()
+	}
 	s.recordAudit(actor, "hook.create", "event_hook", h.ID, fmt.Sprintf("新增事件 Hook %s (%s)", h.Name, strings.Join(h.Events, ",")))
 	writeOK(w, http.StatusCreated, h)
 }
@@ -355,6 +358,9 @@ func (s *Server) handleUpdateHook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "事件 Hook 不存在")
 		return
 	}
+	if s.hub != nil && s.hub.Hooks() != nil {
+		s.hub.Hooks().InvalidateCache()
+	}
 	s.recordAudit(actor, "hook.update", "event_hook", id, fmt.Sprintf("更新事件 Hook %s", updated.Name))
 	writeOK(w, http.StatusOK, updated)
 }
@@ -365,6 +371,9 @@ func (s *Server) handleDeleteHook(w http.ResponseWriter, r *http.Request) {
 	if err := s.core.DeleteEventHook(id); err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
+	}
+	if s.hub != nil && s.hub.Hooks() != nil {
+		s.hub.Hooks().InvalidateCache()
 	}
 	s.recordAudit(actor, "hook.delete", "event_hook", id, fmt.Sprintf("删除事件 Hook %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})

@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	ErrTOTPNotPending  = errors.New("totp setup not initiated")
-	ErrInvalidTOTPCode = errors.New("invalid totp or recovery code")
+	ErrTOTPNotPending     = errors.New("totp setup not initiated")
+	ErrInvalidTOTPCode    = errors.New("invalid totp or recovery code")
+	ErrTOTPAlreadyEnabled = errors.New("totp already enabled")
 )
 
 const recoveryAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -112,25 +113,40 @@ func (s *Store) BeginTOTPSetup(username, secret string) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.db.Exec(`UPDATE auth_users SET totp_pending_enc = ? WHERE username = ?`, enc, username)
+	var enabled int
+	err = s.db.QueryRow(`SELECT totp_enabled FROM auth_users WHERE username = ?`, username).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("user not found")
+	}
+	if err != nil {
+		return err
+	}
+	if enabled == 1 {
+		return ErrTOTPAlreadyEnabled
+	}
+	res, err := s.db.Exec(`UPDATE auth_users SET totp_pending_enc = ? WHERE username = ? AND totp_enabled = 0`, enc, username)
 	if err != nil {
 		return err
 	}
 	if aff, _ := res.RowsAffected(); aff == 0 {
-		return fmt.Errorf("user not found")
+		return ErrTOTPAlreadyEnabled
 	}
 	return nil
 }
 
 // ConfirmTOTPSetup validates code against the pending secret, activates TOTP, and returns 8 one-time recovery codes.
 func (s *Store) ConfirmTOTPSetup(username, code string, now time.Time) ([]string, error) {
+	var enabled int
 	var pendingEnc string
 	err := s.db.QueryRow(
-		`SELECT totp_pending_enc FROM auth_users WHERE username = ?`,
+		`SELECT totp_enabled, totp_pending_enc FROM auth_users WHERE username = ?`,
 		username,
-	).Scan(&pendingEnc)
+	).Scan(&enabled, &pendingEnc)
 	if err != nil {
 		return nil, err
+	}
+	if enabled == 1 {
+		return nil, ErrTOTPAlreadyEnabled
 	}
 	if strings.TrimSpace(pendingEnc) == "" {
 		return nil, ErrTOTPNotPending
@@ -151,13 +167,16 @@ func (s *Store) ConfirmTOTPSetup(username, code string, now time.Time) ([]string
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err = s.db.Exec(`
+	res, err := s.db.Exec(`
 		UPDATE auth_users
 		SET totp_secret_enc = ?, totp_enabled = 1, totp_pending_enc = '', totp_recovery_hashes = ?
-		WHERE username = ?
+		WHERE username = ? AND totp_enabled = 0
 	`, pendingEnc, string(hashesJSON), username)
 	if err != nil {
 		return nil, err
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		return nil, ErrTOTPAlreadyEnabled
 	}
 	return plainCodes, nil
 }

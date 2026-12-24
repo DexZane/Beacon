@@ -360,6 +360,15 @@ func TestPasskeyOriginSchemeEnforcement_EndToEnd(t *testing.T) {
 		return env.Data.Challenge
 	}
 
+	// Grant Step-Up via POST /api/v1/auth/step-up before testing Passkey registration origin enforcement.
+	suRec := httptest.NewRecorder()
+	handler.ServeHTTP(suRec, newHTTPSReq(http.MethodPost, "/api/v1/auth/step-up", map[string]any{
+		"password": "test-admin-pass-2026",
+	}, httpsOrigin, true))
+	if suRec.Code != http.StatusOK {
+		t.Fatalf("step-up failed: status=%d body=%s", suRec.Code, suRec.Body.String())
+	}
+
 	// --- 1. register/finish ---
 	regCh1 := beginChallenge("/api/v1/auth/passkeys/register/begin", true)
 	cdHTTP, attObj := testBuildRegistrationPayload(t, priv, credIDRaw, regCh1, httpOrigin, rpID)

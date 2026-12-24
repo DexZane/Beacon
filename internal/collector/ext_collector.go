@@ -24,6 +24,7 @@ const (
 	DefaultExtInterval      = 10 * time.Second
 	DefaultExtScriptTimeout = 5 * time.Second
 	DefaultExtMaxBytes      = 64 * 1024
+	defaultExtScriptWorkers = 4
 	maxExtKeyLen            = 64
 	maxExtMetrics           = 256
 	maxExtStderrBytes       = 4096
@@ -36,6 +37,7 @@ type ExtCollector struct {
 	minInterval   time.Duration
 	scriptTimeout time.Duration
 	maxBytes      int64
+	maxWorkers    int
 	nowFn         func() time.Time
 	logf          func(format string, args ...any)
 
@@ -56,9 +58,61 @@ func NewExtCollector(dir string, minInterval time.Duration) *ExtCollector {
 		minInterval:   minInterval,
 		scriptTimeout: DefaultExtScriptTimeout,
 		maxBytes:      DefaultExtMaxBytes,
+		maxWorkers:    defaultExtScriptWorkers,
 		nowFn:         time.Now,
 		logf:          log.Printf,
 	}
+}
+
+// Interval returns the configured minimum refresh interval.
+func (e *ExtCollector) Interval() time.Duration {
+	if e == nil || e.minInterval <= 0 {
+		return DefaultExtInterval
+	}
+	return e.minInterval
+}
+
+// Cached returns a defensive clone of the last cached custom metrics map without blocking on I/O or subprocesses.
+func (e *ExtCollector) Cached() map[string]protocol.ExtMetric {
+	if e == nil || e.dir == "" {
+		return nil
+	}
+	e.mu.Lock()
+	out := cloneExtMap(e.cached)
+	e.mu.Unlock()
+	return out
+}
+
+// Refresh performs a single-flight directory scan and updates the cache,
+// retaining the last known valid cache on transient failure or cancellation.
+func (e *ExtCollector) Refresh(ctx context.Context) {
+	if e == nil || e.dir == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+
+	if ctx.Err() != nil {
+		return
+	}
+	merged, ok := e.scan(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+
+	e.mu.Lock()
+	if ok {
+		e.cached = merged
+	}
+	e.lastRun = e.nowFn()
+	e.mu.Unlock()
 }
 
 // Collect returns the latest custom metrics map, honoring minInterval between scans.
@@ -93,30 +147,45 @@ func (e *ExtCollector) Collect(ctx context.Context) map[string]protocol.ExtMetri
 	}
 	e.mu.Unlock()
 
-	merged := e.scan(ctx)
+	merged, ok := e.scan(ctx)
 
 	e.mu.Lock()
-	e.cached = merged
-	e.lastRun = e.nowFn()
+	if ok {
+		e.cached = merged
+	}
+	if ctx.Err() == nil {
+		e.lastRun = e.nowFn()
+	}
 	out := cloneExtMap(e.cached)
 	e.mu.Unlock()
 
 	return out
 }
 
-func (e *ExtCollector) scan(ctx context.Context) map[string]protocol.ExtMetric {
+type extScanTask struct {
+	name     string
+	fullPath string
+	isJSON   bool
+	metrics  map[string]protocol.ExtMetric
+	err      error
+}
+
+func (e *ExtCollector) scan(ctx context.Context) (map[string]protocol.ExtMetric, bool) {
 	entries, err := os.ReadDir(e.dir)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			e.warn("ext collector: read dir %s failed: %v", e.dir, err)
+			return nil, false
 		}
-		return nil
+		return nil, true
 	}
 
-	merged := make(map[string]protocol.ExtMetric)
+	tasks := make([]extScanTask, 0, len(entries))
+	scriptIndices := make([]int, 0, len(entries))
+
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			break
+			return nil, false
 		}
 		name := entry.Name()
 		if name == "" || strings.HasPrefix(name, ".") {
@@ -133,11 +202,13 @@ func (e *ExtCollector) scan(ctx context.Context) map[string]protocol.ExtMetric {
 		switch ext {
 		case ".json":
 			metrics, err := e.readJSONFile(fullPath)
-			if err != nil {
-				e.warn("ext collector: json file %s skipped: %v", name, err)
-				continue
-			}
-			mergeExtMetrics(merged, metrics)
+			tasks = append(tasks, extScanTask{
+				name:     name,
+				fullPath: fullPath,
+				isJSON:   true,
+				metrics:  metrics,
+				err:      err,
+			})
 		case ".md", ".txt", ".disabled":
 			continue
 		default:
@@ -148,19 +219,72 @@ func (e *ExtCollector) scan(ctx context.Context) map[string]protocol.ExtMetric {
 				e.warn("ext collector: script %s rejected by security check: %v", name, err)
 				continue
 			}
-			metrics, err := e.runScript(ctx, fullPath, name)
-			if err != nil {
-				e.warn("ext collector: script %s failed: %v", name, err)
-				continue
-			}
-			mergeExtMetrics(merged, metrics)
+			scriptIndices = append(scriptIndices, len(tasks))
+			tasks = append(tasks, extScanTask{
+				name:     name,
+				fullPath: fullPath,
+			})
 		}
 	}
 
-	if len(merged) == 0 {
-		return nil
+	if len(scriptIndices) > 0 {
+		workers := e.maxWorkers
+		if workers <= 0 {
+			workers = defaultExtScriptWorkers
+		}
+		if workers > len(scriptIndices) {
+			workers = len(scriptIndices)
+		}
+
+		jobs := make(chan int, len(scriptIndices))
+		for _, idx := range scriptIndices {
+			jobs <- idx
+		}
+		close(jobs)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					t := &tasks[idx]
+					t.metrics, t.err = e.runScript(ctx, t.fullPath, t.name)
+				}
+			}()
+		}
+		wg.Wait()
 	}
-	return merged
+
+	if ctx.Err() != nil {
+		return nil, false
+	}
+
+	merged := make(map[string]protocol.ExtMetric)
+	hadError := false
+	for _, t := range tasks {
+		if t.err != nil {
+			hadError = true
+			if t.isJSON {
+				e.warn("ext collector: json file %s skipped: %v", t.name, t.err)
+			} else {
+				e.warn("ext collector: script %s failed: %v", t.name, t.err)
+			}
+			continue
+		}
+		mergeExtMetrics(merged, t.metrics)
+	}
+
+	if len(merged) == 0 {
+		if hadError {
+			return nil, false
+		}
+		return nil, true
+	}
+	return merged, true
 }
 
 func (e *ExtCollector) readJSONFile(path string) (map[string]protocol.ExtMetric, error) {

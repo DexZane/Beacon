@@ -238,14 +238,19 @@ export function NodeDetailDrawer({
 
   useEffect(() => {
     if (!node || !onSelectNode || nodes.length < 2 || terminalOpen) return;
+    const interactiveRoleSelector =
+      '[role="tab"], [role="tablist"], [role="menu"], [role="menubar"], [role="slider"], [role="listbox"], [role="radiogroup"], [role="combobox"]';
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(target.closest(interactiveRoleSelector)))
       ) {
         return;
       }
@@ -602,7 +607,7 @@ export function NodeDetailDrawer({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      title={`上一节点: ${prevNode.name} (←)`}
+                      title={`上一节点: ${prevNode.name} (Alt+←)`}
                       aria-label={`上一节点: ${prevNode.name}`}
                       onClick={() => onSelectNode(prevNode.id)}
                     >
@@ -615,7 +620,7 @@ export function NodeDetailDrawer({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      title={`下一节点: ${nextNode.name} (→)`}
+                      title={`下一节点: ${nextNode.name} (Alt+→)`}
                       aria-label={`下一节点: ${nextNode.name}`}
                       onClick={() => onSelectNode(nextNode.id)}
                     >
@@ -688,7 +693,7 @@ export function NodeDetailDrawer({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      title={`上一节点: ${prevNode.name} (←)`}
+                      title={`上一节点: ${prevNode.name} (Alt+←)`}
                       aria-label={`上一节点: ${prevNode.name}`}
                       onClick={() => onSelectNode(prevNode.id)}
                       className="size-6"
@@ -702,7 +707,7 @@ export function NodeDetailDrawer({
                       type="button"
                       size="icon-xs"
                       variant="ghost"
-                      title={`下一节点: ${nextNode.name} (→)`}
+                      title={`下一节点: ${nextNode.name} (Alt+→)`}
                       aria-label={`下一节点: ${nextNode.name}`}
                       onClick={() => onSelectNode(nextNode.id)}
                       className="size-6"
@@ -1156,6 +1161,7 @@ export function NodeDetailDrawer({
                                 key={h}
                                 type="button"
                                 size="xs"
+                                aria-pressed={hours === h}
                                 variant={hours === h ? "outline" : "ghost"}
                                 onClick={() => setHours(h)}
                                 className={`font-mono-num ${
@@ -1197,6 +1203,7 @@ export function NodeDetailDrawer({
                               key={k}
                               type="button"
                               size="xs"
+                              aria-pressed={loadMetric === k}
                               variant={loadMetric === k ? "outline" : "ghost"}
                               onClick={() => setLoadMetric(k)}
                               className={`gap-1 ${
@@ -1221,6 +1228,7 @@ export function NodeDetailDrawer({
                                 key={h}
                                 type="button"
                                 size="xs"
+                                aria-pressed={hours === h}
                                 variant={hours === h ? "outline" : "ghost"}
                                 onClick={() => setHours(h)}
                                 className={`font-mono-num ${
@@ -1553,6 +1561,7 @@ export function NodeDetailDrawer({
                                 <button
                                   key={k}
                                   type="button"
+                                  aria-pressed={loadMetric === k}
                                   onClick={() => setLoadMetric(k)}
                                   className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
                                     loadMetric === k
@@ -1598,6 +1607,7 @@ export function NodeDetailDrawer({
                             key={h}
                             type="button"
                             size="xs"
+                            aria-pressed={hours === h}
                             variant={hours === h ? "outline" : "ghost"}
                             onClick={() => setHours(h)}
                             className={`font-mono-num ${

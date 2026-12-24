@@ -329,7 +329,10 @@ export function CommandPalette({
       showCloseButton={false}
       className="max-w-xl"
     >
-      <CommandInput placeholder="输入节点名称、IP、页面或快捷命令…" />
+      <CommandInput
+        aria-label="搜索节点、页面或快捷命令"
+        placeholder="输入节点名称、IP、页面或快捷命令…"
+      />
       <CommandList className="max-h-96 p-1">
         <CommandEmpty className="flex flex-col items-center justify-center gap-1.5 py-10 text-center text-xs text-muted-foreground">
           <Search className="size-4 opacity-60" />

@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -1032,4 +1033,303 @@ func TestAgentWSPreAuthGlobalLimitWithTrustedProxy(t *testing.T) {
 		t.Fatalf("expected ip3 conn1 to succeed after releasing a slot: %v", err)
 	}
 	_ = c4.Close()
+}
+
+func setupAdminSessionForTest(t *testing.T, httpURL string) ([]*http.Cookie, string) {
+	t.Helper()
+	setupBody, _ := json.Marshal(protocol.SetupRequest{
+		Username:       "admin",
+		Password:       "StrongPass2026!",
+		SiteName:       "Beacon Probe Test",
+		PublicViewMode: "spatial",
+	})
+	req, _ := http.NewRequest(http.MethodPost, httpURL+"/api/v1/setup", bytes.NewReader(setupBody))
+	req.Header.Set("Origin", httpURL)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("setup req: %v", err)
+	}
+	var setupEnv protocol.ApiResponse[struct {
+		CSRFToken string `json:"csrf_token"`
+	}]
+	_ = json.NewDecoder(resp.Body).Decode(&setupEnv)
+	cookies := resp.Cookies()
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || len(cookies) == 0 {
+		t.Fatalf("setup failed: status=%d cookies=%d", resp.StatusCode, len(cookies))
+	}
+	return cookies, setupEnv.Data.CSRFToken
+}
+
+func TestHandleNodeProbesBatchingAndQueryCountRegression(t *testing.T) {
+	apiSrv, httpSrv, cleanup := newTestControlPlane(t)
+	defer cleanup()
+
+	cookies, csrfToken := setupAdminSessionForTest(t, httpSrv.URL)
+	doAuth := func(method, path string, body any) *http.Response {
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, httpSrv.URL+path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", httpSrv.URL)
+		req.Header.Set("X-Beacon-Request", "1")
+		if isMutatingMethod(method) {
+			req.Header.Set(csrfHeaderName, csrfToken)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Enroll node in group "prod"
+	nodeItem, _, err := apiSrv.core.EnrollNode(protocol.AgentHello{
+		Name:  "node-batch",
+		Group: "prod",
+		Tags:  []string{"ap"},
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	apiSrv.hub.InvalidateNodesCache()
+	nodeID := nodeItem.ID
+
+	baseTS := (time.Now().Unix() / 300) * 300
+	fromTS := baseTS - 3600
+	toTS := baseTS + 300
+
+	// Helper to create a probe task
+	createProbe := func(name, group string) string {
+		resp := doAuth(http.MethodPost, "/api/v1/probes", map[string]any{
+			"name": name, "kind": "tcp", "target": "1.1.1.1:443", "interval_sec": 30, "timeout_ms": 2000,
+			"selector": map[string]any{"groups": []string{group}, "tags": []string{}},
+		})
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST /api/v1/probes status=%d", resp.StatusCode)
+		}
+		var env protocol.ApiResponse[protocol.ProbeTask]
+		_ = json.NewDecoder(resp.Body).Decode(&env)
+		_ = resp.Body.Close()
+		return env.Data.ID
+	}
+
+	// Clear default seeded probes so we can test 0 -> 1 -> 20 matching tasks cleanly.
+	if existingProbes, err := apiSrv.core.ListProbes(); err == nil {
+		for _, p := range existingProbes {
+			_ = apiSrv.core.DeleteProbe(p.ID)
+		}
+	}
+
+	// 0) With 0 matching probes, no SQLite query is issued.
+	before0 := apiSrv.ts.ProbeQueryCount()
+	resp0 := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/nodes/%s/probes?from=%d&to=%d&step=60", nodeID, fromTS, toTS), nil)
+	var env0 protocol.ApiResponse[[]protocol.ProbeSeries]
+	_ = json.NewDecoder(resp0.Body).Decode(&env0)
+	_ = resp0.Body.Close()
+	if got := apiSrv.ts.ProbeQueryCount() - before0; got != 0 || len(env0.Data) != 0 {
+		t.Fatalf("expected 0 queries and 0 series when no probes match, got queries=%d len=%d", got, len(env0.Data))
+	}
+
+	// 1) Start with 1 matching probe + 1 non-matching probe
+	task1 := createProbe("Task-01", "prod")
+	_ = createProbe("Other-Group", "staging")
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: nodeID, TaskID: task1, TS: baseTS + 10, LatencyMs: 20.0})
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: nodeID, TaskID: task1, TS: baseTS + 20, LatencyMs: -1})
+	if err := apiSrv.ts.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	before1 := apiSrv.ts.ProbeQueryCount()
+	resp1 := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/nodes/%s/probes?from=%d&to=%d&step=60", nodeID, fromTS, toTS), nil)
+	var env1 protocol.ApiResponse[[]protocol.ProbeSeries]
+	_ = json.NewDecoder(resp1.Body).Decode(&env1)
+	_ = resp1.Body.Close()
+	if got := apiSrv.ts.ProbeQueryCount() - before1; got != 1 {
+		t.Fatalf("expected 1 SQLite query for 1 matching task, got %d", got)
+	}
+	if len(env1.Data) != 1 || env1.Data[0].TaskID != task1 || env1.Data[0].AvgMs != 20.0 || env1.Data[0].LossPct != 50.0 {
+		t.Fatalf("unexpected 1-task response: %+v", env1.Data)
+	}
+
+	// 2) Grow to 20 matching probes and verify SQLite query count stays constant at 1
+	taskIDs := []string{task1}
+	for i := 2; i <= 20; i++ {
+		tid := createProbe(fmt.Sprintf("Task-%02d", i), "prod")
+		taskIDs = append(taskIDs, tid)
+		apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: nodeID, TaskID: tid, TS: baseTS + 10, LatencyMs: float64(10 * i)})
+		apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: nodeID, TaskID: tid, TS: baseTS + 70, LatencyMs: -1})
+	}
+	if err := apiSrv.ts.Flush(); err != nil {
+		t.Fatalf("Flush 20 tasks: %v", err)
+	}
+
+	// Determine expected ordering from core.ListProbes()
+	allProbes, err := apiSrv.core.ListProbes()
+	if err != nil {
+		t.Fatalf("ListProbes: %v", err)
+	}
+	wantOrder := make([]string, 0, 20)
+	for _, p := range allProbes {
+		if len(p.Selector.Groups) == 1 && p.Selector.Groups[0] == "prod" {
+			wantOrder = append(wantOrder, p.ID)
+		}
+	}
+
+	before20 := apiSrv.ts.ProbeQueryCount()
+	resp20 := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/nodes/%s/probes?from=%d&to=%d&step=60", nodeID, fromTS, toTS), nil)
+	var env20 protocol.ApiResponse[[]protocol.ProbeSeries]
+	_ = json.NewDecoder(resp20.Body).Decode(&env20)
+	_ = resp20.Body.Close()
+	if got := apiSrv.ts.ProbeQueryCount() - before20; got != 1 {
+		t.Fatalf("regression: expected constant 1 SQLite query for 20 matching tasks, got %d", got)
+	}
+	if len(env20.Data) != 20 {
+		t.Fatalf("expected 20 matching probe series, got %d", len(env20.Data))
+	}
+	// Verify task order matches ListProbes() and stats match
+	for i, s := range env20.Data {
+		if s.TaskID != wantOrder[i] {
+			t.Fatalf("order mismatch at %d: got %s want %s", i, s.TaskID, wantOrder[i])
+		}
+		if s.LossPct != 50.0 {
+			t.Fatalf("task %s loss_pct=%.1f want 50.0", s.TaskID, s.LossPct)
+		}
+	}
+
+	// 3) Verify task_id filter still returns only the requested task in 1 query
+	beforeFilter := apiSrv.ts.ProbeQueryCount()
+	respFilter := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/nodes/%s/probes?from=%d&to=%d&task_id=%s", nodeID, fromTS, toTS, taskIDs[5]), nil)
+	var envFilter protocol.ApiResponse[[]protocol.ProbeSeries]
+	_ = json.NewDecoder(respFilter.Body).Decode(&envFilter)
+	_ = respFilter.Body.Close()
+	if got := apiSrv.ts.ProbeQueryCount() - beforeFilter; got != 1 {
+		t.Fatalf("expected 1 SQLite query for filtered task, got %d", got)
+	}
+	if len(envFilter.Data) != 1 || envFilter.Data[0].TaskID != taskIDs[5] {
+		t.Fatalf("unexpected filtered task response: %+v", envFilter.Data)
+	}
+}
+
+func TestHandleProbeMatrixJSONAndCSVParity(t *testing.T) {
+	apiSrv, httpSrv, cleanup := newTestControlPlane(t)
+	defer cleanup()
+
+	cookies, csrfToken := setupAdminSessionForTest(t, httpSrv.URL)
+	doAuth := func(method, path string, body any) *http.Response {
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, httpSrv.URL+path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", httpSrv.URL)
+		req.Header.Set("X-Beacon-Request", "1")
+		if isMutatingMethod(method) {
+			req.Header.Set(csrfHeaderName, csrfToken)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	enrollNode := func(name, group string) string {
+		n, _, err := apiSrv.core.EnrollNode(protocol.AgentHello{
+			Name:  name,
+			Group: group,
+		}, "127.0.0.1")
+		if err != nil {
+			t.Fatalf("EnrollNode %s: %v", name, err)
+		}
+		return n.ID
+	}
+
+	n1 := enrollNode("node-a", "prod")
+	n2 := enrollNode("node-b", "prod")
+	_ = enrollNode("node-other", "staging")
+	apiSrv.hub.InvalidateNodesCache()
+
+	probeResp := doAuth(http.MethodPost, "/api/v1/probes", map[string]any{
+		"name": "Matrix TCP", "kind": "tcp", "target": "1.1.1.1:443", "interval_sec": 30, "timeout_ms": 2000,
+		"selector": map[string]any{"groups": []string{"prod"}, "tags": []string{}},
+	})
+	if probeResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/v1/probes status=%d", probeResp.StatusCode)
+	}
+	var probeEnv protocol.ApiResponse[protocol.ProbeTask]
+	_ = json.NewDecoder(probeResp.Body).Decode(&probeEnv)
+	_ = probeResp.Body.Close()
+	probeID := probeEnv.Data.ID
+
+	baseTS := (time.Now().Unix() / 60) * 60
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: n1, TaskID: probeID, TS: baseTS + 5, LatencyMs: 10})
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: n1, TaskID: probeID, TS: baseTS + 25, LatencyMs: 30})
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: n1, TaskID: probeID, TS: baseTS + 65, LatencyMs: -1})
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: n2, TaskID: probeID, TS: baseTS + 10, LatencyMs: 25})
+	if err := apiSrv.ts.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	// Unflushed buffered point for n1
+	apiSrv.ts.EnqueueProbe(ts.ProbeRow{NodeID: n1, TaskID: probeID, TS: baseTS + 125, LatencyMs: 50})
+
+	fromTS := baseTS
+	toTS := baseTS + 180
+
+	// JSON mode with step=60
+	jsonResp := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/probes/%s/matrix?from=%d&to=%d&step=60", probeID, fromTS, toTS), nil)
+	var jsonEnv protocol.ApiResponse[[]protocol.ProbeMatrixItem]
+	_ = json.NewDecoder(jsonResp.Body).Decode(&jsonEnv)
+	_ = jsonResp.Body.Close()
+	if len(jsonEnv.Data) != 2 {
+		t.Fatalf("expected 2 matrix items, got %d", len(jsonEnv.Data))
+	}
+	byID := make(map[string]protocol.ProbeMatrixItem, len(jsonEnv.Data))
+	for _, it := range jsonEnv.Data {
+		byID[it.NodeID] = it
+	}
+	it1 := byID[n1]
+	// n1 ok=[10,30,50] -> avg=30.0, jitter=(20+20)/2=20.0, p95=50.0, p99=50.0, loss=1/4=25.0, sample_count=4
+	if it1.AvgMs != 30.0 || it1.JitterMs != 20.0 || it1.P95Ms != 50.0 || it1.P99Ms != 50.0 || it1.LossPct != 25.0 || it1.SampleCount != 4 {
+		t.Fatalf("unexpected n1 JSON matrix stats: %+v", it1)
+	}
+	if len(it1.Points) != 3 || it1.Points[0].LatencyMs != 20.0 || it1.Points[1].LatencyMs != -1 || it1.Points[2].LatencyMs != 50.0 {
+		t.Fatalf("unexpected n1 JSON downsampled points: %+v", it1.Points)
+	}
+
+	// CSV mode
+	csvResp := doAuth(http.MethodGet, fmt.Sprintf("/api/v1/probes/%s/matrix?from=%d&to=%d&format=csv", probeID, fromTS, toTS), nil)
+	records, err := csv.NewReader(csvResp.Body).ReadAll()
+	_ = csvResp.Body.Close()
+	if err != nil {
+		t.Fatalf("parse CSV: %v", err)
+	}
+	wantHeader := []string{"node_id", "node_name", "group", "status", "avg_ms", "p95_ms", "p99_ms", "jitter_ms", "loss_pct", "sample_count"}
+	if len(records) != 3 || strings.Join(records[0], ",") != strings.Join(wantHeader, ",") {
+		t.Fatalf("unexpected CSV records: %+v", records)
+	}
+	csvByID := make(map[string][]string)
+	for _, rec := range records[1:] {
+		csvByID[rec[0]] = rec
+	}
+	rec1 := csvByID[n1]
+	if rec1[4] != "30.0" || rec1[5] != "50.0" || rec1[6] != "50.0" || rec1[7] != "20.0" || rec1[8] != "25.0" || rec1[9] != "4" {
+		t.Fatalf("unexpected n1 CSV stats row: %+v", rec1)
+	}
 }

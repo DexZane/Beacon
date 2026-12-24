@@ -1,8 +1,10 @@
 import * as React from "react";
+import { type VariantProps } from "class-variance-authority";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import HoldButton from "@/components/ui/react-bits/HoldButton";
 
 function AlertDialog({
   ...props
@@ -106,11 +108,14 @@ function AlertDialogDescription({
 
 function AlertDialogAction({
   className,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Action> & {
+  variant?: VariantProps<typeof buttonVariants>["variant"];
+}) {
   return (
     <AlertDialogPrimitive.Action
-      className={cn(buttonVariants({ size: "sm" }), className)}
+      className={cn(buttonVariants({ variant, size: "sm" }), className)}
       {...props}
     />
   );
@@ -149,28 +154,57 @@ function ConfirmDialog({
   destructive = false,
   onConfirm,
 }: ConfirmDialogProps) {
+  const [acknowledged, setAcknowledged] = React.useState(false);
+  const checkboxId = React.useId();
+
+  React.useEffect(() => {
+    setAcknowledged(false);
+  }, [open]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setAcknowledged(false);
+    }
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {destructive && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-border bg-surface/60 px-3 py-2.5">
+            <Checkbox
+              id={checkboxId}
+              checked={acknowledged}
+              onCheckedChange={(checked) => setAcknowledged(checked === true)}
+              className="mt-0.5"
+            />
+            <Label
+              htmlFor={checkboxId}
+              className="cursor-pointer text-xs leading-snug font-medium text-foreground"
+            >
+              我已了解此操作的影响，确认执行「{confirmLabel}」
+            </Label>
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
           {destructive ? (
-            <HoldButton
-              size="sm"
-              radius={999}
-              holdTime={1200}
-              doneLabel="已确认"
-              onHold={() => {
-                onOpenChange(false);
+            <AlertDialogAction
+              variant="destructive"
+              disabled={!acknowledged}
+              onClick={() => {
+                if (!acknowledged) return;
+                setAcknowledged(false);
                 void onConfirm();
               }}
             >
-              {`按住${confirmLabel}`}
-            </HoldButton>
+              {confirmLabel}
+            </AlertDialogAction>
           ) : (
             <AlertDialogAction onClick={() => void onConfirm()}>
               {confirmLabel}

@@ -14,6 +14,9 @@ const (
 
 	defaultWSMaxPerIP  = 8
 	defaultWSMaxGlobal = 256
+
+	defaultAgentPreAuthMaxPerIP  = 8
+	defaultAgentPreAuthMaxGlobal = 128
 )
 
 type tokenBucket struct {

@@ -46,9 +46,10 @@ import (
 )
 
 const (
-	sessionCookieName      = "beacon_admin_session"
-	sessionTTL             = 30 * 24 * time.Hour
-	defaultMaxLoginEntries = 10000
+	sessionCookieName        = "beacon_admin_session"
+	sessionTTL               = 30 * 24 * time.Hour
+	defaultMaxLoginEntries   = 10000
+	agentPreAuthReadDeadline = 5 * time.Second
 )
 
 var agentWSUpgrader = websocket.Upgrader{
@@ -174,6 +175,7 @@ type Server struct {
 	loginLimiter         *loginRateLimiter
 	publicLimiter        *publicRateLimiter
 	wsTracker            *wsConnTracker
+	agentPreAuthTracker  *wsConnTracker
 	sseStreams           *sseStreamRegistry
 	stepUp               *stepUpStore
 	csrf                 *csrfStore
@@ -214,9 +216,10 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 		webDir:            webDir,
 		embeddedWeb:       emb,
 		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
-		publicLimiter:     newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
-		wsTracker:         newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
-		sseStreams:        newSSEStreamRegistry(),
+		publicLimiter:       newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
+		wsTracker:           newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
+		agentPreAuthTracker: newWSConnTracker(defaultAgentPreAuthMaxPerIP, defaultAgentPreAuthMaxGlobal),
+		sseStreams:          newSSEStreamRegistry(),
 		stepUp:            newStepUpStore(),
 		csrf:              newCSRFStore(),
 		terminalTickets:   newTerminalTicketStore(),
@@ -2561,6 +2564,19 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "control plane not initialized", http.StatusServiceUnavailable)
 		return
 	}
+	remoteIP := s.clientIP(r)
+	if ok, msg := s.agentPreAuthTracker.acquire(remoteIP); !ok {
+		writeErr(w, http.StatusTooManyRequests, protocol.ErrTooManyRequests, msg)
+		return
+	}
+	var releasePreAuthOnce sync.Once
+	releasePreAuth := func() {
+		releasePreAuthOnce.Do(func() {
+			s.agentPreAuthTracker.release(remoteIP)
+		})
+	}
+	defer releasePreAuth()
+
 	conn, err := agentWSUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -2568,18 +2584,18 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	conn.SetReadLimit(1 << 20)
 
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(agentPreAuthReadDeadline))
 	var hello protocol.AgentHello
 	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "agent.hello" {
 		return
 	}
 
-	remoteIP := s.clientIP(r)
 	var nodeID string
 	var issuedToken string
 
 	if hello.NodeToken != "" {
 		if n, err := s.core.FindNodeByToken(hello.NodeToken); err == nil && n != nil {
+			releasePreAuth()
 			nodeID = n.ID
 			_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
 			s.hub.InvalidateNodesCache()
@@ -2589,6 +2605,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		if !s.core.ConsumeEnrollToken(hello.EnrollToken) {
 			return
 		}
+		releasePreAuth()
 		n, rawToken, err := s.core.EnrollNode(hello, remoteIP)
 		if err != nil {
 			return

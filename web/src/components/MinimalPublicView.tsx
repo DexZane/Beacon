@@ -43,6 +43,15 @@ import {
 } from "@/components/ui/empty";
 import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
+import {
+  SortableTableHead,
+  Table,
+  TableBody,
+  TableCaption,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { isInteractiveTarget } from "@/lib/utils";
 import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
@@ -583,88 +592,76 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
         </div>
       ) : (
         /* Desktop High-Density Terminal Table with Collapsible Groups */
-        <div className="overflow-x-auto beacon-scroll">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground">
-              <th className="py-2.5 pl-4 pr-3 whitespace-nowrap">节点</th>
-              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
-                <button
-                  type="button"
-                  onClick={() => toggleColSort("cpu")}
-                  className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${
-                    sortBy === "cpu" ? "font-semibold text-primary" : "text-metric-cpu"
-                  }`}
-                >
-                  <Cpu className="size-3" />
-                  <span>
-                    {t("public.cpu")}
-                    {sortBy === "cpu" ? " ↓" : ""}
-                  </span>
-                </button>
-              </th>
-              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
-                <button
-                  type="button"
-                  onClick={() => toggleColSort("ram")}
-                  className={`inline-flex items-center gap-1 transition-colors hover:text-foreground ${
-                    sortBy === "ram" ? "font-semibold text-primary" : "text-metric-ram"
-                  }`}
-                >
-                  <MemoryStick className="size-3" />
-                  <span>
-                    {t("public.ram")}
-                    {sortBy === "ram" ? " ↓" : ""}
-                  </span>
-                </button>
-              </th>
-              <th className="w-[96px] px-2.5 py-2.5 whitespace-nowrap">
+        <Table
+          containerClassName="beacon-scroll"
+          className="border-collapse text-left text-xs"
+        >
+          <TableCaption className="sr-only">
+            {t("public.tableCaption")}
+          </TableCaption>
+          <TableHeader className="[&_tr]:border-border">
+            <TableRow className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground hover:bg-surface/80">
+              <TableHead className="h-auto py-2.5 pl-4 pr-3 text-muted-foreground">节点</TableHead>
+              <SortableTableHead
+                className="h-auto w-[96px] px-2.5 py-2.5 text-muted-foreground"
+                sortDirection={sortBy === "cpu" ? "descending" : "none"}
+                onSort={() => toggleColSort("cpu")}
+                icon={<Cpu className="size-3" aria-hidden="true" />}
+                buttonClassName={sortBy === "cpu" ? undefined : "text-metric-cpu"}
+              >
+                {t("public.cpu")}
+              </SortableTableHead>
+              <SortableTableHead
+                className="h-auto w-[96px] px-2.5 py-2.5 text-muted-foreground"
+                sortDirection={sortBy === "ram" ? "descending" : "none"}
+                onSort={() => toggleColSort("ram")}
+                icon={<MemoryStick className="size-3" aria-hidden="true" />}
+                buttonClassName={sortBy === "ram" ? undefined : "text-metric-ram"}
+              >
+                {t("public.ram")}
+              </SortableTableHead>
+              <TableHead className="h-auto w-[96px] px-2.5 py-2.5 text-muted-foreground">
                 <span className="inline-flex items-center gap-1 text-metric-disk">
-                  <HardDrive className="size-3" />
+                  <HardDrive className="size-3" aria-hidden="true" />
                   <span>{t("public.disk")}</span>
                 </span>
-              </th>
-              <th className="px-2.5 py-2.5 text-right whitespace-nowrap">实时速率</th>
+              </TableHead>
+              <TableHead className="h-auto px-2.5 py-2.5 text-right text-muted-foreground">
+                实时速率
+              </TableHead>
               {!maskConns && (
-                <th className="px-2.5 py-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => toggleColSort("conns")}
-                    className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
-                      sortBy === "conns" ? "font-semibold text-primary" : "text-metric-conns"
-                    }`}
-                  >
-                    <Cable className="size-3" />
-                    <span>活跃连接{sortBy === "conns" ? " ↓" : ""}</span>
-                  </button>
-                </th>
+                <SortableTableHead
+                  className="h-auto px-2.5 py-2.5 text-muted-foreground"
+                  align="right"
+                  sortDirection={sortBy === "conns" ? "descending" : "none"}
+                  onSort={() => toggleColSort("conns")}
+                  icon={<Cable className="size-3" aria-hidden="true" />}
+                  buttonClassName={sortBy === "conns" ? undefined : "text-metric-conns"}
+                >
+                  活跃连接
+                </SortableTableHead>
               )}
-              <th className="px-2.5 py-2.5 text-right whitespace-nowrap">
-                <button
-                  type="button"
-                  onClick={() => toggleColSort("traffic")}
-                  className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
-                    sortBy === "traffic" ? "font-semibold text-primary" : "text-metric-traffic"
-                  }`}
-                >
-                  <Network className="size-3" />
-                  <span>月度配额{sortBy === "traffic" ? " ↓" : ""}</span>
-                </button>
-              </th>
-              <th className="py-2.5 pl-2.5 pr-4 text-right whitespace-nowrap">
-                <button
-                  type="button"
-                  onClick={() => toggleColSort("uptime")}
-                  className={`inline-flex items-center justify-end gap-1 transition-colors hover:text-foreground ${
-                    sortBy === "uptime" ? "font-semibold text-primary" : ""
-                  }`}
-                >
-                  <span>30日可用{sortBy === "uptime" ? " ↓" : ""}</span>
-                </button>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/80 font-mono-num">
+              <SortableTableHead
+                className="h-auto px-2.5 py-2.5 text-muted-foreground"
+                align="right"
+                sortDirection={sortBy === "traffic" ? "descending" : "none"}
+                onSort={() => toggleColSort("traffic")}
+                icon={<Network className="size-3" aria-hidden="true" />}
+                buttonClassName={sortBy === "traffic" ? undefined : "text-metric-traffic"}
+              >
+                月度配额
+              </SortableTableHead>
+              <SortableTableHead
+                className="h-auto py-2.5 pl-2.5 pr-4 text-muted-foreground"
+                align="right"
+                sortDirection={sortBy === "uptime" ? "descending" : "none"}
+                onSort={() => toggleColSort("uptime")}
+              >
+                30日可用
+              </SortableTableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody className="divide-y divide-border/80 font-mono-num">
             {groupedNodes.map(({ group, items, online }) => {
               const collapsed = Boolean(collapsedGroups[group]);
               return (
@@ -873,9 +870,8 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 </Fragment>
               );
             })}
-          </tbody>
-        </table>
-        </div>
+          </TableBody>
+        </Table>
       )}
     </Card>
   );

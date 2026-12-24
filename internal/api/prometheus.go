@@ -25,13 +25,7 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	events, _ := s.core.ListAlertEvents(200)
-	firingCount := 0
-	for _, ev := range events {
-		if ev.Status == "firing" {
-			firingCount++
-		}
-	}
+	firingCount, _ := s.core.CountFiringAlertEvents()
 
 	var b strings.Builder
 	b.WriteString("# HELP beacon_node_up Node online status (1 = online/grace/muted, 0 = offline)\n")

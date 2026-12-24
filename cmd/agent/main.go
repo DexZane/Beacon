@@ -192,6 +192,8 @@ func main() {
 			EnableThermal: *enableThermal,
 		},
 	})
+	col.Start(ctx)
+	defer col.Close()
 
 	effectiveAllowPTY := *allowPTY && !*disablePTY && strings.TrimSpace(os.Getenv("BEACON_DISABLE_PTY")) != "1"
 	sessCfg := sessionConfig{

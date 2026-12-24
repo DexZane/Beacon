@@ -225,13 +225,29 @@ const textPairs = [
   ["--on-primary", "--primary"],
   ["--md-sys-color-on-primary", "--md-sys-color-primary"],
   ["--md-sys-color-on-primary-container", "--md-sys-color-primary-container"],
+  ["--on-error", "--error"],
   ["--accent-fg", "--accent"],
+  ["--primary", "--bg"],
+  ["--primary", "--card"],
+  ["--primary", "--popover"],
+  ["--primary", "--surface"],
+  ["--primary", "--muted"],
+  ["--primary", "--surface-container"],
+  ["--primary", "--md-sys-color-surface-container-high"],
   ["--success", "--bg"],
   ["--success", "--card"],
   ["--warning", "--bg"],
   ["--warning", "--card"],
   ["--error", "--bg"],
   ["--error", "--card"],
+];
+
+// Alpha-composited tinted badge / chip text pairs in :root and html.dark
+// (e.g. bg-primary/10 text-primary, bg-warning/10 text-warning)
+const tintedBadgeThemes = new Set(["swiss-light (:root)", "swiss-dark (html.dark)"]);
+const tintedBadgeChecks = [
+  { fgToken: "--primary", tintToken: "--primary", alpha: 0.1, surfaces: ["--bg", "--card", "--surface"] },
+  { fgToken: "--warning", tintToken: "--warning", alpha: 0.1, surfaces: ["--bg", "--card", "--surface"] },
 ];
 
 // Additional surface-container text pairs for recalibrated Rainbow and Apple themes
@@ -311,6 +327,57 @@ for (const theme of themes) {
     runPairs(themeExtraTextPairs[theme.name], TEXT_MIN_RATIO, "text");
   }
   runPairs(uiControlPairs, UI_MIN_RATIO, "ui-control");
+
+  if (tintedBadgeThemes.has(theme.name)) {
+    for (const check of tintedBadgeChecks) {
+      const fgRaw = resolveToken(theme.tokens, check.fgToken);
+      const tintRaw = resolveToken(theme.tokens, check.tintToken);
+      const fgParsed = parseColor(fgRaw);
+      const tintParsed = parseColor(tintRaw);
+      if (!fgParsed || !tintParsed) {
+        failures.push(
+          `[${theme.name}] Unable to parse tinted badge pair ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} (${tintRaw})`,
+        );
+        continue;
+      }
+      for (const surfaceToken of check.surfaces) {
+        const surfRaw = resolveToken(theme.tokens, surfaceToken);
+        const surfParsed = parseColor(surfRaw);
+        if (!surfParsed) {
+          failures.push(`[${theme.name}] Unable to parse surface ${surfaceToken} (${surfRaw})`);
+          continue;
+        }
+        const effectiveSurface = surfParsed.a < 1 ? compositeOver(surfParsed, baseBg) : surfParsed;
+        const tintedBg = compositeOver({ ...tintParsed, a: check.alpha }, effectiveSurface);
+        const effectiveFg = fgParsed.a < 1 ? compositeOver(fgParsed, tintedBg) : fgParsed;
+        const ratio = contrastRatio(effectiveFg, tintedBg);
+        totalChecks++;
+        if (ratio < TEXT_MIN_RATIO) {
+          failures.push(
+            `[${theme.name}] tinted-badge FAIL: ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} over ${surfaceToken} (${formatRgb(tintedBg)}) = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
+          );
+        }
+      }
+    }
+  }
+
+  // Verify rainbow CTA gradient stops maintain >= 4.5:1 with #ffffff text
+  const gradRaw = resolveToken(theme.tokens, "--rainbow-cta-grad");
+  if (gradRaw) {
+    const white = parseColor("#ffffff");
+    const stops = [...gradRaw.matchAll(/#[0-9a-fA-F]{3,6}/g)].map((m) => m[0]);
+    for (const stop of stops) {
+      const stopRgb = parseColor(stop);
+      if (!stopRgb) continue;
+      const ratio = contrastRatio(white, stopRgb);
+      totalChecks++;
+      if (ratio < TEXT_MIN_RATIO) {
+        failures.push(
+          `[${theme.name}] rainbow-cta-grad FAIL: #ffffff on stop ${stop} = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
+        );
+      }
+    }
+  }
 }
 
 if (failures.length > 0) {

@@ -10,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import type { AlertEvent } from "../types/contract";
 import { formatDateTime } from "../utils/format";
 
@@ -26,6 +27,8 @@ export function AlertEventsTable({
   onToggleMute,
   onResolveEvent,
 }: AlertEventsTableProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
+
   return (
     <Card className="apple-card gap-0 overflow-hidden border-0 py-0">
       <CardHeader className="flex-row items-center justify-between border-b border-border px-4 py-3">
@@ -38,8 +41,9 @@ export function AlertEventsTable({
         <span className="hidden text-xs text-muted-foreground sm:inline">按触发时间倒序排列</span>
       </CardHeader>
 
-      {/* Mobile Card List */}
-      <div className="max-h-[520px] divide-y divide-border overflow-y-auto beacon-scroll md:hidden">
+      {!isDesktop ? (
+        /* Mobile Card List */
+        <div className="max-h-[520px] divide-y divide-border overflow-y-auto beacon-scroll">
         {events.map((ev) => (
           <div key={ev.id} className="space-y-2 p-3.5 text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -51,7 +55,7 @@ export function AlertEventsTable({
                     : "bg-success/10 text-success"
                 }`}
               >
-                <StatusMark status={ev.status === "firing" ? "running" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
+                <StatusMark status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                 {ev.status === "firing" ? "告警中" : "已恢复"}
               </Badge>
               <span className="font-mono-num text-text-muted">
@@ -94,10 +98,10 @@ export function AlertEventsTable({
             )}
           </div>
         ))}
-      </div>
-
-      {/* Desktop Table */}
-      <div className="hidden md:block">
+        </div>
+      ) : (
+        /* Desktop Table */
+        <div>
         <Table containerClassName="max-h-[540px] overflow-auto beacon-scroll">
         <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
           <TableRow className="bg-surface hover:bg-surface">
@@ -121,7 +125,7 @@ export function AlertEventsTable({
                       : "bg-success/10 text-success"
                   }`}
                 >
-                  <StatusMark status={ev.status === "firing" ? "running" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
+                  <StatusMark status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                   {ev.status === "firing" ? "告警中" : "已恢复"}
                 </Badge>
               </TableCell>
@@ -170,7 +174,8 @@ export function AlertEventsTable({
           ))}
         </TableBody>
         </Table>
-      </div>
+        </div>
+      )}
     </Card>
   );
 }

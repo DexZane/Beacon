@@ -26,6 +26,15 @@ var (
 	svcMgrOnce sync.Once
 	svcMgrKind string
 	svcMgrBin  string
+
+	dockerClientsMu sync.Mutex
+	dockerClients   = make(map[string]*http.Client)
+
+	// Injectable hooks for deterministic unit tests.
+	resolveServiceManagerFn = resolveServiceManager
+	runServiceCmdFn         = func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, bin, args...).Output()
+	}
 )
 
 // NativeOptions 控制 Agent 原生扩展观测开关（Docker / 系统服务 / 硬件温度）。
@@ -99,22 +108,49 @@ func parseDockerContainersJSON(raw []byte) map[string]protocol.ExtMetric {
 	return out
 }
 
-func collectDockerMetrics(ctx context.Context, sockPath string) map[string]protocol.ExtMetric {
-	if strings.TrimSpace(sockPath) == "" {
-		sockPath = "/var/run/docker.sock"
-	}
-	if _, err := os.Stat(sockPath); err != nil {
-		return nil
+func getDockerHTTPClient(sockPath string) *http.Client {
+	dockerClientsMu.Lock()
+	defer dockerClientsMu.Unlock()
+	if client, ok := dockerClients[sockPath]; ok {
+		return client
 	}
 	transport := &http.Transport{
 		DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(dctx, "unix", sockPath)
 		},
+		MaxIdleConns:        2,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     60 * time.Second,
 	}
-	defer transport.CloseIdleConnections()
-
 	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	dockerClients[sockPath] = client
+	return client
+}
+
+func closeDockerHTTPClientIdle(sockPath string) {
+	sockPath = strings.TrimSpace(sockPath)
+	if sockPath == "" {
+		sockPath = "/var/run/docker.sock"
+	}
+	dockerClientsMu.Lock()
+	client, ok := dockerClients[sockPath]
+	dockerClientsMu.Unlock()
+	if ok && client != nil {
+		client.CloseIdleConnections()
+	}
+}
+
+func collectDockerMetrics(ctx context.Context, sockPath string) map[string]protocol.ExtMetric {
+	sockPath = strings.TrimSpace(sockPath)
+	if sockPath == "" {
+		sockPath = "/var/run/docker.sock"
+	}
+	if _, err := os.Stat(sockPath); err != nil {
+		return nil
+	}
+
+	client := getDockerHTTPClient(sockPath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://unix/containers/json?all=1", nil)
 	if err != nil {
 		return nil
@@ -123,7 +159,10 @@ func collectDockerMetrics(ctx context.Context, sockPath string) map[string]proto
 	if err != nil {
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -149,20 +188,54 @@ func resolveServiceManager() (kind, bin string) {
 	return svcMgrKind, svcMgrBin
 }
 
-func checkServiceActive(ctx context.Context, svc string) (bool, bool) {
-	kind, bin := resolveServiceManager()
+func checkServicesActive(ctx context.Context, services []string) ([]bool, bool) {
+	if len(services) == 0 {
+		return nil, false
+	}
+	kind, bin := resolveServiceManagerFn()
 	if kind == "" {
-		return false, false
+		return nil, false
 	}
-	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	if kind == "systemd" {
-		out, err := exec.CommandContext(cctx, bin, "is-active", svc).Output()
-		active := err == nil && strings.TrimSpace(string(out)) == "active"
-		return active, true
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		args := make([]string, 0, len(services)+1)
+		args = append(args, "is-active")
+		for _, svc := range services {
+			args = append(args, strings.TrimSpace(svc))
+		}
+		out, err := runServiceCmdFn(cctx, bin, args...)
+		if cctx.Err() != nil {
+			return nil, false
+		}
+		// systemctl is-active exits non-zero (e.g. code 3) when any service is inactive,
+		// while still emitting one status line per service in input order.
+		if err != nil && len(out) == 0 {
+			return nil, false
+		}
+		lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+		states := make([]bool, len(services))
+		for i := range services {
+			if i < len(lines) && strings.TrimSpace(lines[i]) == "active" {
+				states[i] = true
+			}
+		}
+		return states, true
 	}
-	err := exec.CommandContext(cctx, bin, svc, "status").Run()
-	return err == nil, true
+
+	states := make([]bool, len(services))
+	for i, svc := range services {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err := runServiceCmdFn(cctx, bin, strings.TrimSpace(svc), "status")
+		cancel()
+		if err == nil {
+			states[i] = true
+		}
+	}
+	return states, true
 }
 
 func parseThermalRaw(raw string) (float64, bool) {
@@ -216,28 +289,34 @@ func CollectNativeExt(ctx context.Context, opts NativeOptions) map[string]protoc
 	if !opts.EnableDocker && len(opts.Services) == 0 && !opts.EnableThermal {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	out := make(map[string]protocol.ExtMetric)
 	if opts.EnableDocker {
 		for k, v := range collectDockerMetrics(ctx, opts.DockerSocket) {
 			out[k] = v
 		}
 	}
-	for _, svc := range opts.Services {
-		if !isValidServiceName(svc) {
-			continue
+	if len(opts.Services) > 0 {
+		validServices := make([]string, 0, len(opts.Services))
+		for _, svc := range opts.Services {
+			if isValidServiceName(svc) {
+				validServices = append(validServices, svc)
+			}
 		}
-		active, supported := checkServiceActive(ctx, svc)
-		if !supported {
-			break
-		}
-		val := 0.0
-		if active {
-			val = 1.0
-		}
-		out["service."+sanitizeMetricKey(svc)] = protocol.ExtMetric{
-			Value: val,
-			Label: svc,
-			Group: "service",
+		if states, supported := checkServicesActive(ctx, validServices); supported {
+			for i, svc := range validServices {
+				val := 0.0
+				if i < len(states) && states[i] {
+					val = 1.0
+				}
+				out["service."+sanitizeMetricKey(svc)] = protocol.ExtMetric{
+					Value: val,
+					Label: svc,
+					Group: "service",
+				}
+			}
 		}
 	}
 	if opts.EnableThermal {

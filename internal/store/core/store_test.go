@@ -513,11 +513,13 @@ func TestProbesAlertRulesEventsAuditsAndBackup(t *testing.T) {
 
 	// M4 L1 & M6 F7: Audit logs by target + cursor pagination + filters
 	_, _ = st.AppendAudit("alice", "node.update", "node", "node-target", "updated target")
+	_, _ = st.AppendAudit("admin", "system.setup", "system", "bootstrap", "initialized target workspace")
+	_, _ = st.AppendAudit("charlie", "probe.update", "probe", "node-target", "updated probe with same target_id")
 	for i := 0; i < 60; i++ {
 		_, _ = st.AppendAudit("bob", "probe.patch", "probe", fmt.Sprintf("p-%d", i), "toggled probe")
 	}
 	targetAudits, err := st.ListAuditLogsByTarget("node-target", "target", 10)
-	if err != nil || len(targetAudits) != 1 || targetAudits[0].Actor != "alice" {
+	if err != nil || len(targetAudits) != 1 || targetAudits[0].Actor != "alice" || targetAudits[0].TargetType != "node" {
 		t.Fatalf("ListAuditLogsByTarget: %+v err=%v", targetAudits, err)
 	}
 
@@ -622,4 +624,269 @@ func TestBatchPersistAlertEvents(t *testing.T) {
 	if err != nil || len(firing) != 2 {
 		t.Fatalf("rollback failed: expected 2 firing events intact, got %+v err=%v", firing, err)
 	}
+}
+
+func TestCountFiringAlertEventsBeyond200(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	cnt, err := st.CountFiringAlertEvents()
+	if err != nil || cnt != 0 {
+		t.Fatalf("initial CountFiringAlertEvents: got %d err=%v", cnt, err)
+	}
+
+	baseTS := time.Now().Unix() - 1000
+	var batch []protocol.AlertEvent
+	// 5 older firing alerts (older than the 200 most recent events)
+	for i := 0; i < 5; i++ {
+		batch = append(batch, protocol.AlertEvent{
+			ID: fmt.Sprintf("evt-old-fire-%d", i), RuleID: "r1", RuleName: "CPU",
+			NodeID: fmt.Sprintf("node-%d", i), NodeName: fmt.Sprintf("Node %d", i),
+			Status: "firing", Value: 95, Message: "high cpu", StartedAt: baseTS + int64(i),
+		})
+	}
+	// 250 newer resolved alerts
+	for i := 0; i < 250; i++ {
+		batch = append(batch, protocol.AlertEvent{
+			ID: fmt.Sprintf("evt-resolved-%d", i), RuleID: "r1", RuleName: "CPU",
+			NodeID: "node-other", NodeName: "Other",
+			Status: "resolved", Value: 80, Message: "recovered", StartedAt: baseTS + 100 + int64(i), ResolvedAt: baseTS + 150 + int64(i),
+		})
+	}
+	// 2 recent firing alerts
+	for i := 0; i < 2; i++ {
+		batch = append(batch, protocol.AlertEvent{
+			ID: fmt.Sprintf("evt-new-fire-%d", i), RuleID: "r2", RuleName: "RAM",
+			NodeID: fmt.Sprintf("node-new-%d", i), NodeName: fmt.Sprintf("New %d", i),
+			Status: "firing", Value: 92, Message: "high ram", StartedAt: baseTS + 500 + int64(i),
+		})
+	}
+	if err := st.BatchPersistAlertEvents(batch, nil, baseTS+500); err != nil {
+		t.Fatalf("BatchPersistAlertEvents: %v", err)
+	}
+
+	cnt, err = st.CountFiringAlertEvents()
+	if err != nil {
+		t.Fatalf("CountFiringAlertEvents: %v", err)
+	}
+	if cnt != 7 {
+		t.Fatalf("expected 7 firing alerts (including 5 older than top 200), got %d", cnt)
+	}
+
+	if err := st.ResolveAlertEvent("evt-old-fire-0"); err != nil {
+		t.Fatalf("ResolveAlertEvent: %v", err)
+	}
+	cnt, err = st.CountFiringAlertEvents()
+	if err != nil || cnt != 6 {
+		t.Fatalf("expected 6 firing alerts after resolving one, got %d err=%v", cnt, err)
+	}
+}
+
+func explainQueryPlan(t *testing.T, st *Store, query string, args ...any) string {
+	t.Helper()
+	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN %q: %v", query, err)
+	}
+	defer rows.Close()
+	var details []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan EXPLAIN QUERY PLAN: %v", err)
+		}
+		details = append(details, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows.Err EXPLAIN QUERY PLAN: %v", err)
+	}
+	return strings.Join(details, " | ")
+}
+
+func TestAlertAndAuditQueryPlansUseIndexes(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	// Seed representative rows so SQLite statistics reflect real table distribution.
+	baseTS := time.Now().Unix() - 10000
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin seed tx: %v", err)
+	}
+	evStmt, err := tx.Prepare(`INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare alert_events: %v", err)
+	}
+	for i := 0; i < 1000; i++ {
+		status := "resolved"
+		resolvedAt := baseTS + int64(i) + 60
+		if i < 5 {
+			status = "firing"
+			resolvedAt = 0
+		}
+		if _, err := evStmt.Exec(fmt.Sprintf("ev-%d", i), "r1", "CPU", fmt.Sprintf("node-%d", i%50), "Node", status, 90.0, "msg", baseTS+int64(i), resolvedAt); err != nil {
+			t.Fatalf("insert alert_event: %v", err)
+		}
+	}
+	_ = evStmt.Close()
+
+	auStmt, err := tx.Prepare(`INSERT INTO audit_logs(actor, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare audit_logs: %v", err)
+	}
+	for i := 0; i < 1000; i++ {
+		ttype := "node"
+		if i%3 == 0 {
+			ttype = "probe"
+		}
+		if _, err := auStmt.Exec("admin", "node.update", ttype, fmt.Sprintf("node-%d", i%50), "updated", baseTS+int64(i)); err != nil {
+			t.Fatalf("insert audit_log: %v", err)
+		}
+	}
+	_ = auStmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit seed tx: %v", err)
+	}
+
+	cases := []struct {
+		name           string
+		query          string
+		args           []any
+		wantIndex      string
+		forbidAnyScan  bool
+	}{
+		{
+			name:          "ListAlertEvents",
+			query:         `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events ORDER BY started_at DESC LIMIT ?`,
+			args:          []any{200},
+			wantIndex:     "USING INDEX idx_alert_events_started",
+			forbidAnyScan: false, // ORDER BY without WHERE uses ordered index scan (SCAN ... USING INDEX)
+		},
+		{
+			name:          "ListFiringAlertEvents",
+			query:         `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events WHERE status = 'firing' ORDER BY started_at ASC`,
+			args:          nil,
+			wantIndex:     "USING INDEX idx_alert_events_status_started",
+			forbidAnyScan: true,
+		},
+		{
+			name:          "CountFiringAlertEvents",
+			query:         `SELECT COUNT(*) FROM alert_events WHERE status = 'firing'`,
+			args:          nil,
+			wantIndex:     "USING COVERING INDEX idx_alert_events_status_started",
+			forbidAnyScan: true,
+		},
+		{
+			name:          "ListAuditLogsByTarget",
+			query:         `SELECT id, actor, action, target_type, target_id, summary, created_at FROM audit_logs WHERE target_type = 'node' AND target_id = ? ORDER BY id DESC LIMIT ?`,
+			args:          []any{"node-1", 50},
+			wantIndex:     "USING INDEX idx_audit_target_type_id",
+			forbidAnyScan: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := explainQueryPlan(t, st, tc.query, tc.args...)
+			if strings.Contains(plan, "USE TEMP B-TREE") {
+				t.Fatalf("%s regressed to temp B-tree sort: %s", tc.name, plan)
+			}
+			if !strings.Contains(plan, tc.wantIndex) {
+				t.Fatalf("%s did not use expected index %q: %s", tc.name, tc.wantIndex, plan)
+			}
+			if tc.forbidAnyScan && strings.Contains(plan, "SCAN ") {
+				t.Fatalf("%s regressed to SCAN: %s", tc.name, plan)
+			}
+		})
+	}
+}
+
+func seedBenchmarkAlertAndAuditStore(b *testing.B, rows int) *Store {
+	b.Helper()
+	dir := b.TempDir()
+	st, err := Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		b.Fatalf("Open: %v", err)
+	}
+	b.Cleanup(func() { _ = st.Close() })
+
+	baseTS := time.Now().Unix() - int64(rows) - 100
+	tx, err := st.db.Begin()
+	if err != nil {
+		b.Fatalf("begin: %v", err)
+	}
+	evStmt, err := tx.Prepare(`INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		b.Fatalf("prepare alert_events: %v", err)
+	}
+	for i := 0; i < rows; i++ {
+		status := "resolved"
+		resolvedAt := baseTS + int64(i) + 30
+		if i < 20 {
+			status = "firing"
+			resolvedAt = 0
+		}
+		if _, err := evStmt.Exec(fmt.Sprintf("ev-%d", i), "r1", "CPU High", fmt.Sprintf("node-%03d", i%100), fmt.Sprintf("Node %03d", i%100), status, 95.5, "CPU above 90%", baseTS+int64(i), resolvedAt); err != nil {
+			b.Fatalf("insert alert_event: %v", err)
+		}
+	}
+	_ = evStmt.Close()
+
+	auStmt, err := tx.Prepare(`INSERT INTO audit_logs(actor, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		b.Fatalf("prepare audit_logs: %v", err)
+	}
+	for i := 0; i < rows; i++ {
+		ttype := "node"
+		if i%4 == 0 {
+			ttype = "probe"
+		}
+		if _, err := auStmt.Exec("admin", "node.update", ttype, fmt.Sprintf("node-%03d", i%100), fmt.Sprintf("updated Node %03d", i%100), baseTS+int64(i)); err != nil {
+			b.Fatalf("insert audit_log: %v", err)
+		}
+	}
+	_ = auStmt.Close()
+	if err := tx.Commit(); err != nil {
+		b.Fatalf("commit: %v", err)
+	}
+	return st
+}
+
+func BenchmarkAlertAndAuditQueries50k(b *testing.B) {
+	st := seedBenchmarkAlertAndAuditStore(b, 50000)
+
+	b.Run("ListAlertEvents_200", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			evs, err := st.ListAlertEvents(200)
+			if err != nil || len(evs) != 200 {
+				b.Fatalf("ListAlertEvents(200): len=%d err=%v", len(evs), err)
+			}
+		}
+	})
+
+	b.Run("ListFiringAlertEvents", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			evs, err := st.ListFiringAlertEvents()
+			if err != nil || len(evs) != 20 {
+				b.Fatalf("ListFiringAlertEvents: len=%d err=%v", len(evs), err)
+			}
+		}
+	})
+
+	b.Run("CountFiringAlertEvents", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			cnt, err := st.CountFiringAlertEvents()
+			if err != nil || cnt != 20 {
+				b.Fatalf("CountFiringAlertEvents: cnt=%d err=%v", cnt, err)
+			}
+		}
+	})
+
+	b.Run("ListAuditLogsByTarget", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			logs, err := st.ListAuditLogsByTarget("node-001", "Node 001", 50)
+			if err != nil || len(logs) != 50 {
+				b.Fatalf("ListAuditLogsByTarget: len=%d err=%v", len(logs), err)
+			}
+		}
+	})
 }

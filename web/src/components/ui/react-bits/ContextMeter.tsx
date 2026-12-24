@@ -79,6 +79,7 @@ export default function ContextMeter({
   const [pinned, setPinned] = useState(-1);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const descriptionId = `${id}-description`;
   const max = Math.max(1, amount(limit));
   const count = Math.max(16, Math.min(96, amount(segments)));
   const data = items.map((item, i) => ({
@@ -124,6 +125,9 @@ export default function ContextMeter({
   const headline = chosen?.label ?? title;
   const fmtVal = formatValue ?? format;
   const caption = chosen ? fmtVal(chosen.tokens) : unlimited ? `累计 ${fmtVal(total)}` : `${fmtVal(total)} / ${fmtVal(max)}`;
+  const descriptionText = unlimited
+    ? `${title}，累计 ${fmtVal(total)}，无上限`
+    : `${title}，已用 ${fmtVal(total)} / ${fmtVal(max)}${over ? '，超出上限' : ''}`;
   return (
     <div
       className={`[--cm-muted:color-mix(in_srgb,var(--cm-ink)_68%,transparent)] [--cm-empty:color-mix(in_srgb,var(--cm-ink)_14%,transparent)] [--cm-alert:var(--error)] [--cm-inner:max(4px,calc(var(--cm-radius)_-_6px))] max-w-full flex justify-center [container-type:inline-size] [font-family:inherit] [color:var(--cm-ink)] tabular-nums ${className}`}
@@ -147,11 +151,11 @@ export default function ContextMeter({
         <button
           ref={button}
           type="button"
-          className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex gap-[12px] items-center [padding:6px_9px_6px_6px] [color:inherit] bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]"
+          className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex gap-[12px] items-center [padding:6px_9px_6px_6px] [color:inherit] bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           aria-expanded={open}
           aria-controls={id}
+          aria-describedby={descriptionId}
           onClick={toggle}
-          aria-label={unlimited ? `${title}，累计 ${fmtVal(total)}，无上限` : `${title}，已用 ${fmtVal(total)} / ${fmtVal(max)}${over ? '，超出上限' : ''}`}
         >
           <motion.span
             className="relative grid place-items-center shrink-0"
@@ -196,6 +200,7 @@ export default function ContextMeter({
           <span className="relative grid items-center min-w-0 flex-1 tabular-nums">
             <motion.span
               className="absolute block [width:calc(100cqw_-_136px)]"
+              aria-hidden={!open}
               initial={false}
               animate={{ opacity: open ? 1 : 0 }}
               transition={{ duration: time * 0.36, delay: open ? time * 0.26 : 0 }}
@@ -210,6 +215,7 @@ export default function ContextMeter({
             <motion.span
               className="block font-[570] text-[14px] tracking-[-.025em] whitespace-nowrap leading-[20px] overflow-hidden text-ellipsis absolute max-w-full"
               style={{ color: over ? 'var(--cm-alert)' : undefined }}
+              aria-hidden={open}
               initial={false}
               animate={{ opacity: open ? 0 : 1 }}
               transition={{ duration: time * 0.24, delay: open ? 0 : time * 0.32 }}
@@ -226,6 +232,9 @@ export default function ContextMeter({
             <ChevronDown size={17} strokeWidth={1.85} aria-hidden="true" />
           </motion.span>
         </button>
+        <span id={descriptionId} className="sr-only">
+          {descriptionText}
+        </span>
         <motion.div
           className="grid [grid-template-columns:minmax(0,1fr)] overflow-hidden"
           aria-hidden={!open}
@@ -244,7 +253,7 @@ export default function ContextMeter({
                 <button
                   key={i}
                   type="button"
-                  className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] flex items-center gap-[9px] [padding:0_10px] min-w-0 h-[36px] [border-radius:max(3px,calc(var(--cm-inner)_-_5px))] [color:inherit] bg-transparent tracking-[-.01em] text-[13px] text-left tabular-nums motion-safe:[transition:background_160ms_ease] data-[active]:[background:color-mix(in_srgb,var(--cm-ink)_7%,transparent)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]"
+                  className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] flex items-center gap-[9px] [padding:0_10px] min-w-0 h-[36px] [border-radius:max(3px,calc(var(--cm-inner)_-_5px))] [color:inherit] bg-transparent tracking-[-.01em] text-[13px] text-left tabular-nums motion-safe:[transition:background_160ms_ease] data-[active]:[background:color-mix(in_srgb,var(--cm-ink)_7%,transparent)] focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                   data-active={current === i ? '' : undefined}
                   aria-pressed={pinned === i}
                   onPointerMove={e => {

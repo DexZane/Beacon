@@ -1156,6 +1156,7 @@ export function NodeDetailDrawer({
                                 key={h}
                                 type="button"
                                 size="xs"
+                                aria-pressed={hours === h}
                                 variant={hours === h ? "outline" : "ghost"}
                                 onClick={() => setHours(h)}
                                 className={`font-mono-num ${
@@ -1197,6 +1198,7 @@ export function NodeDetailDrawer({
                               key={k}
                               type="button"
                               size="xs"
+                              aria-pressed={loadMetric === k}
                               variant={loadMetric === k ? "outline" : "ghost"}
                               onClick={() => setLoadMetric(k)}
                               className={`gap-1 ${
@@ -1221,6 +1223,7 @@ export function NodeDetailDrawer({
                                 key={h}
                                 type="button"
                                 size="xs"
+                                aria-pressed={hours === h}
                                 variant={hours === h ? "outline" : "ghost"}
                                 onClick={() => setHours(h)}
                                 className={`font-mono-num ${
@@ -1553,6 +1556,7 @@ export function NodeDetailDrawer({
                                 <button
                                   key={k}
                                   type="button"
+                                  aria-pressed={loadMetric === k}
                                   onClick={() => setLoadMetric(k)}
                                   className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
                                     loadMetric === k
@@ -1598,6 +1602,7 @@ export function NodeDetailDrawer({
                             key={h}
                             type="button"
                             size="xs"
+                            aria-pressed={hours === h}
                             variant={hours === h ? "outline" : "ghost"}
                             onClick={() => setHours(h)}
                             className={`font-mono-num ${

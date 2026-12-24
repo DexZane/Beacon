@@ -46,6 +46,7 @@ import { Progress } from "@/components/ui/progress";
 import { isInteractiveTarget } from "@/lib/utils";
 import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import { useI18n } from "../i18n";
 import type {
   AlertEvent,
@@ -164,23 +165,35 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   return (
     <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24}>
       <Card
-        className="m3-outlined-card gap-0 py-0 transition-colors duration-150 hover:border-primary/45"
+        onClick={(e) => {
+          if (isInteractiveTarget(e.target, e.currentTarget)) return;
+          onSelectNode(n.id);
+        }}
+        className="m3-outlined-card cursor-pointer gap-0 py-0 transition-colors duration-150 hover:border-primary/45"
       >
-        <button
-          type="button"
-          onClick={() => onSelectNode(n.id)}
-          aria-label={`${n.name} · ${statusLabel}`}
-          className={`w-full cursor-pointer rounded-xl text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
+        <div
+          className={`w-full rounded-xl text-left ${
             compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5 sm:p-4"
           }${hasUptimeDays ? (compact ? " pb-2" : " pb-2.5") : ""}`}
         >
           {/* Compact Editorial Header */}
           <div className={`flex items-center justify-between gap-2 border-b border-border/80 ${compact ? "pb-2" : "pb-2.5"}`}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <RegionFlag region={n.region} size="sm" />
-              <span className={`truncate font-semibold leading-tight text-foreground ${compact ? "text-sm" : "text-base"}`}>
-                {n.name}
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectNode(n.id);
+                }}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <span aria-hidden="true" className="inline-flex shrink-0">
+                  <RegionFlag region={n.region} size="sm" />
+                </span>
+                <span className={`truncate font-semibold leading-tight text-foreground ${compact ? "text-sm" : "text-base"}`}>
+                  {n.name}
+                </span>
+              </button>
               <Badge
                 variant="outline"
                 className="shrink-0 gap-1 whitespace-nowrap rounded-full border-border bg-surface/70 px-2 py-0 text-[11px] font-medium"
@@ -348,9 +361,9 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </div>
           )}
 
-        </button>
+        </div>
 
-        {/* 30-Day Uptime Bar (sibling of node button to avoid nested interactive controls) */}
+        {/* 30-Day Uptime Bar (interactive slider ignored by card click delegation via isInteractiveTarget) */}
         {hasUptimeDays && (
           <div className={compact ? "px-3 pb-3" : "px-3.5 pb-3.5 sm:px-4 sm:pb-4"}>
             <PublicUptimeBar uptime={uptime} />
@@ -394,6 +407,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   onSelectNode,
   t,
 }: MinimalPublicCompactListProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const toggleColSort = (col: PublicSortMode) =>
     onSortChange(sortBy === col ? "default" : col);
@@ -449,8 +463,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
         </div>
       )}
 
-      {/* Mobile Ultra-Compact 2-Line List with Collapsible Groups */}
-      <div className="divide-y divide-border md:hidden">
+      {!isDesktop ? (
+        /* Mobile Ultra-Compact 2-Line List with Collapsible Groups */
+        <div className="divide-y divide-border">
         {groupedNodes.map(({ group, items, online }) => {
           const collapsed = Boolean(collapsedGroups[group]);
           return (
@@ -565,10 +580,10 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
             </Fragment>
           );
         })}
-      </div>
-
-      {/* Desktop High-Density Terminal Table with Collapsible Groups */}
-      <div className="hidden overflow-x-auto beacon-scroll md:block">
+        </div>
+      ) : (
+        /* Desktop High-Density Terminal Table with Collapsible Groups */
+        <div className="overflow-x-auto beacon-scroll">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground">
@@ -860,7 +875,8 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
             })}
           </tbody>
         </table>
-      </div>
+        </div>
+      )}
     </Card>
   );
 });

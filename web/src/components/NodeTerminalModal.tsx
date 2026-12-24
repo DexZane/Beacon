@@ -333,7 +333,10 @@ export function NodeTerminalModal({
         </DialogHeader>
 
         {errorMsg && (
-          <div className="flex items-center gap-2 border-b border-error/30 bg-error/10 px-4 py-2 text-xs text-error sm:px-5">
+          <div
+            role="alert"
+            className="flex items-center gap-2 border-b border-error/30 bg-error/10 px-4 py-2 text-xs text-error sm:px-5"
+          >
             <XCircle className="size-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </div>

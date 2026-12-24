@@ -1,5 +1,6 @@
 import { Globe2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -94,65 +95,72 @@ export function NodeBasicSection({
             className="h-8 bg-surface/60 text-xs"
           />
         </label>
-        <div className="space-y-1.5">
-          <span className="text-muted-foreground">地区代号</span>
-          <Select
-            value={selectVal}
-            onValueChange={(val) => {
-              if (val === "__local__") {
-                onCustomRegionModeChange(false);
-                onRegionChange("LOCAL");
-              } else if (val === "__custom__") {
-                onCustomRegionModeChange(true);
-              } else {
-                onCustomRegionModeChange(false);
-                onRegionChange(val);
-              }
-            }}
-          >
-            <SelectTrigger aria-label="国家或地区" size="sm" className="h-8 w-full bg-surface/60 text-xs">
-              <SelectValue placeholder="选择国家或地区" />
-            </SelectTrigger>
-            <SelectContent className="max-h-64">
-              <SelectItem value="__local__">
-                <span className="inline-flex items-center gap-2">
-                  <RegionFlag region="LOCAL" size="xs" />
-                  <span className="font-mono-num">LOCAL</span>
-                  <span className="text-muted-foreground">默认区 / 未指定</span>
-                </span>
-              </SelectItem>
-              {PRESET_REGIONS.map((r) => (
-                <SelectItem key={r.code} value={r.code}>
-                  <span className="inline-flex items-center gap-2">
-                    <RegionFlag region={r.code} size="xs" />
-                    <span className="font-mono-num font-medium">{r.code}</span>
-                    <span className="text-muted-foreground">{r.label}</span>
-                  </span>
-                </SelectItem>
-              ))}
-              <SelectItem value="__custom__">
-                <span className="inline-flex items-center gap-2 text-muted-foreground">
-                  <Globe2 className="size-3.5" />
-                  <span>自定义地区代号...</span>
-                </span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          {selectVal === "__custom__" && (
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
-                <RegionFlag region={region} size="sm" />
-              </div>
-              <Input
-                aria-label="自定义地区"
-                value={region}
-                onChange={(e) => onRegionChange(e.target.value)}
-                placeholder="输入自定义地区，如: Tokyo, JP"
-                className="h-8 bg-surface/60 font-mono-num text-xs"
-              />
-            </div>
+        <FormField
+          label="地区代号"
+          labelClassName="font-normal"
+          className="space-y-1.5"
+        >
+          {(field) => (
+            <>
+              <Select
+                value={selectVal}
+                onValueChange={(val) => {
+                  if (val === "__local__") {
+                    onCustomRegionModeChange(false);
+                    onRegionChange("LOCAL");
+                  } else if (val === "__custom__") {
+                    onCustomRegionModeChange(true);
+                  } else {
+                    onCustomRegionModeChange(false);
+                    onRegionChange(val);
+                  }
+                }}
+              >
+                <SelectTrigger id={field.id} size="sm" className="h-8 w-full bg-surface/60 text-xs">
+                  <SelectValue placeholder="选择国家或地区" />
+                </SelectTrigger>
+                <SelectContent className="max-h-64">
+                  <SelectItem value="__local__">
+                    <span className="inline-flex items-center gap-2">
+                      <RegionFlag region="LOCAL" size="xs" />
+                      <span className="font-mono-num">LOCAL</span>
+                      <span className="text-muted-foreground">默认区 / 未指定</span>
+                    </span>
+                  </SelectItem>
+                  {PRESET_REGIONS.map((r) => (
+                    <SelectItem key={r.code} value={r.code}>
+                      <span className="inline-flex items-center gap-2">
+                        <RegionFlag region={r.code} size="xs" />
+                        <span className="font-mono-num font-medium">{r.code}</span>
+                        <span className="text-muted-foreground">{r.label}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="__custom__">
+                    <span className="inline-flex items-center gap-2 text-muted-foreground">
+                      <Globe2 className="size-3.5" />
+                      <span>自定义地区代号...</span>
+                    </span>
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              {selectVal === "__custom__" && (
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface/60">
+                    <RegionFlag region={region} size="sm" />
+                  </div>
+                  <Input
+                    aria-label="自定义地区"
+                    value={region}
+                    onChange={(e) => onRegionChange(e.target.value)}
+                    placeholder="输入自定义地区，如: Tokyo, JP"
+                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  />
+                </div>
+              )}
+            </>
           )}
-        </div>
+        </FormField>
         <label className="space-y-1">
           <span className="text-muted-foreground">排序权重（越大越靠前）</span>
           <Input

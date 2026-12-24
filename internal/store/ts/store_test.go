@@ -286,6 +286,352 @@ func TestQueryRecentProbeStatsCoveringIndexAndMigration(t *testing.T) {
 	}
 }
 
+func TestQueryNodeProbesBatchingAndDownsampling(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	baseTS := int64(1_700_000_100) // divisible by 100, and aligned to 60s at 1_700_000_100 -> 1_700_000_040? Let's align to 60:
+	baseTS = (baseTS / 60) * 60
+
+	// Task t1 on n1:
+	// Bucket 0 [baseTS, baseTS+59]: 10.0, 20.0, -1 -> bucket avg = 15.0 (2 ok, 1 loss)
+	// Bucket 1 [baseTS+60, baseTS+119]: -1, -1 -> all-timeout bucket -> latency_ms = -1
+	// Bucket 2 [baseTS+120, baseTS+179]: 0.0 -> valid 0ms latency -> latency_ms = 0.0
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 5, LatencyMs: 10.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 15, LatencyMs: 20.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 25, LatencyMs: -1})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 65, LatencyMs: -1})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 75, LatencyMs: -1})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 125, LatencyMs: 0.0})
+
+	// Task t2 on n1: 30.0 flushed
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t2", TS: baseTS + 10, LatencyMs: 30.0})
+	// Distractor node n2
+	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t1", TS: baseTS + 10, LatencyMs: 999.0})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	// Unflushed buffered samples:
+	// - t2 same bucket (baseTS+20, 50.0) -> bucket avg (30+50)/2 = 40.0
+	// - t2 new bucket (baseTS+65, -1) -> all-timeout bucket = -1
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t2", TS: baseTS + 20, LatencyMs: 50.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t2", TS: baseTS + 65, LatencyMs: -1})
+
+	// Empty taskIDs should issue 0 queries
+	beforeEmpty := st.ProbeQueryCount()
+	emptyRes, err := st.QueryNodeProbes("n1", nil, baseTS, baseTS+180, 60)
+	if err != nil {
+		t.Fatalf("QueryNodeProbes empty: %v", err)
+	}
+	if len(emptyRes) != 0 || st.ProbeQueryCount() != beforeEmpty {
+		t.Fatalf("expected 0 results and 0 queries for empty taskIDs, got len=%d delta=%d", len(emptyRes), st.ProbeQueryCount()-beforeEmpty)
+	}
+
+	before := st.ProbeQueryCount()
+	res, err := st.QueryNodeProbes("n1", []string{"t1", "t2", "t3", "t1"}, baseTS, baseTS+180, 60)
+	if err != nil {
+		t.Fatalf("QueryNodeProbes: %v", err)
+	}
+	if got := st.ProbeQueryCount() - before; got != 1 {
+		t.Fatalf("expected exactly 1 SQLite query for batched tasks, got %d", got)
+	}
+
+	// Verify t1: ok samples = [10, 20, 0] -> avg = 10.0; total = 6, lost = 3 -> loss = 50.0
+	t1 := res["t1"]
+	if t1.AvgMs != 10.0 || t1.LossPct != 50.0 || t1.SampleCount != 6 {
+		t.Fatalf("unexpected t1 summary: %+v", t1)
+	}
+	if len(t1.Points) != 3 {
+		t.Fatalf("expected 3 buckets for t1, got %d: %+v", len(t1.Points), t1.Points)
+	}
+	if t1.Points[0].TS != baseTS || t1.Points[0].LatencyMs != 15.0 {
+		t.Fatalf("unexpected t1 bucket 0: %+v", t1.Points[0])
+	}
+	if t1.Points[1].TS != baseTS+60 || t1.Points[1].LatencyMs != -1 {
+		t.Fatalf("expected all-timeout bucket -1 at bucket 1, got %+v", t1.Points[1])
+	}
+	if t1.Points[2].TS != baseTS+120 || t1.Points[2].LatencyMs != 0.0 {
+		t.Fatalf("expected 0.0ms bucket at bucket 2, got %+v", t1.Points[2])
+	}
+
+	// Verify t2: ok samples = [30, 50] -> avg = 40.0; total = 3, lost = 1 -> loss = 33.3
+	t2 := res["t2"]
+	if t2.AvgMs != 40.0 || t2.LossPct != 33.3 || t2.SampleCount != 3 {
+		t.Fatalf("unexpected t2 summary: %+v", t2)
+	}
+	if len(t2.Points) != 2 || t2.Points[0].LatencyMs != 40.0 || t2.Points[1].LatencyMs != -1 {
+		t.Fatalf("unexpected t2 points: %+v", t2.Points)
+	}
+
+	// t3 had no samples
+	if _, exists := res["t3"]; exists {
+		t.Fatalf("expected t3 with no samples not to appear in map, got %+v", res["t3"])
+	}
+}
+
+func TestQueryNodeProbesAdaptiveStepAndDefensiveCap(t *testing.T) {
+	// Verify resolveProbeStep across standard windows
+	base := int64(1_700_000_000)
+	if got := resolveProbeStep(base, base+3600, 0); got != 15 {
+		t.Fatalf("1h auto step = %d, want 15", got)
+	}
+	if got := resolveProbeStep(base, base+4*3600, 0); got != 60 {
+		t.Fatalf("4h auto step = %d, want 60", got)
+	}
+	if got := resolveProbeStep(base, base+24*3600, 0); got != 300 {
+		t.Fatalf("24h auto step = %d, want 300", got)
+	}
+	step7d := resolveProbeStep(base, base+7*86400, 0)
+	if buckets := (7*86400)/step7d + 1; buckets < 200 || buckets > 300 {
+		t.Fatalf("7d auto step %d yields %d buckets, want 200..300", step7d, buckets)
+	}
+	step14d := resolveProbeStep(base, base+14*86400, 0)
+	if buckets := (14*86400)/step14d + 1; buckets < 200 || buckets > 300 {
+		t.Fatalf("14d auto step %d yields %d buckets, want 200..300", step14d, buckets)
+	}
+
+	// Verify defensive cap when caller passes step=1 over 7d and 14d
+	cap7d := resolveProbeStep(base, base+7*86400, 1)
+	if buckets := (7*86400)/cap7d + 2; buckets > maxProbeSeriesPoints {
+		t.Fatalf("7d step=1 cap %d yields %d buckets > %d", cap7d, buckets, maxProbeSeriesPoints)
+	}
+	cap14d := resolveProbeStep(base, base+14*86400, 1)
+	if buckets := (14*86400)/cap14d + 2; buckets > maxProbeSeriesPoints {
+		t.Fatalf("14d step=1 cap %d yields %d buckets > %d", cap14d, buckets, maxProbeSeriesPoints)
+	}
+
+	// Seed dense samples over 14 days (every 5 minutes = 4,032 points) and verify actual returned point counts
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO probe_points(node_id, task_id, ts, latency_ms) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	const span14d = 14 * 86400
+	for off := int64(0); off <= span14d; off += 300 {
+		lat := 20.0 + float64(off%10)
+		if off%3600 == 0 {
+			lat = -1
+		}
+		if _, err := stmt.Exec("n1", "t1", base+off, lat); err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// 7d default auto step
+	res7d, err := st.QueryNodeProbes("n1", []string{"t1"}, base+7*86400, base+span14d, 0)
+	if err != nil {
+		t.Fatalf("QueryNodeProbes 7d: %v", err)
+	}
+	if n := len(res7d["t1"].Points); n == 0 || n > 300 {
+		t.Fatalf("expected 1..300 auto-downsampled points for 7d, got %d", n)
+	}
+
+	// 14d with aggressive step=1 must be capped at <= maxProbeSeriesPoints
+	res14dCap, err := st.QueryNodeProbes("n1", []string{"t1"}, base, base+span14d, 1)
+	if err != nil {
+		t.Fatalf("QueryNodeProbes 14d step=1: %v", err)
+	}
+	if n := len(res14dCap["t1"].Points); n == 0 || n > maxProbeSeriesPoints {
+		t.Fatalf("expected 1..%d capped points for 14d step=1, got %d", maxProbeSeriesPoints, n)
+	}
+
+	// Matrix with aggressive step=1 over 14d must also be capped
+	mat14dCap, err := st.QueryProbeTaskStatsWithOptions("t1", base, base+span14d, ProbeTaskStatsOptions{
+		StepSec:       1,
+		IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions 14d step=1: %v", err)
+	}
+	if n := len(mat14dCap["n1"].Points); n == 0 || n > maxProbeSeriesPoints {
+		t.Fatalf("expected 1..%d capped matrix points for 14d step=1, got %d", maxProbeSeriesPoints, n)
+	}
+}
+
+func TestQueryProbeTaskStatsWithOptionsParityAndCSVNoPoints(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	baseTS := (int64(1_700_000_000) / 60) * 60
+	// n1: bucket 0 [10, 20, -1], bucket 1 [-1, -1], bucket 2 [30, 50] (+ unflushed 40 in bucket 2)
+	samples := []ProbeRow{
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 1, LatencyMs: 10},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 10, LatencyMs: 20},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 20, LatencyMs: -1},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 61, LatencyMs: -1},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 70, LatencyMs: -1},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 121, LatencyMs: 30},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 130, LatencyMs: 50},
+		{NodeID: "n2", TaskID: "t1", TS: baseTS + 5, LatencyMs: 15},
+		{NodeID: "n2", TaskID: "t1", TS: baseTS + 15, LatencyMs: 25},
+	}
+	for _, s := range samples {
+		st.EnqueueProbe(s)
+	}
+	if err := st.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	// Unflushed buffered point for n1
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 140, LatencyMs: 40})
+
+	raw, err := st.QueryProbeTaskStats("t1", baseTS, baseTS+180)
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStats: %v", err)
+	}
+	down, err := st.QueryProbeTaskStatsWithOptions("t1", baseTS, baseTS+180, ProbeTaskStatsOptions{
+		StepSec:       60,
+		IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions JSON: %v", err)
+	}
+	noPts, err := st.QueryProbeTaskStatsWithOptions("t1", baseTS, baseTS+180, ProbeTaskStatsOptions{
+		StepSec:       60,
+		IncludePoints: false,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions CSV: %v", err)
+	}
+
+	for _, nid := range []string{"n1", "n2"} {
+		r, d, c := raw[nid], down[nid], noPts[nid]
+		if d.AvgMs != r.AvgMs || d.P95Ms != r.P95Ms || d.P99Ms != r.P99Ms || d.JitterMs != r.JitterMs || d.LossPct != r.LossPct || d.SampleCount != r.SampleCount {
+			t.Fatalf("node %s downsampled stats mismatch: got %+v want %+v", nid, d, r)
+		}
+		if c.AvgMs != r.AvgMs || c.P95Ms != r.P95Ms || c.P99Ms != r.P99Ms || c.JitterMs != r.JitterMs || c.LossPct != r.LossPct || c.SampleCount != r.SampleCount {
+			t.Fatalf("node %s CSV stats mismatch: got %+v want %+v", nid, c, r)
+		}
+		if c.Points != nil {
+			t.Fatalf("node %s CSV mode expected nil Points slice, got len=%d", nid, len(c.Points))
+		}
+	}
+
+	// Verify n1 downsampled buckets: [15.0, -1, 40.0]
+	n1Pts := down["n1"].Points
+	if len(n1Pts) != 3 || n1Pts[0].LatencyMs != 15.0 || n1Pts[1].LatencyMs != -1 || n1Pts[2].LatencyMs != 40.0 {
+		t.Fatalf("unexpected n1 downsampled points: %+v", n1Pts)
+	}
+
+	// Add a buffer-only node n3 and test the NodeIDs PRIMARY KEY fast path (JSON + CSV)
+	st.EnqueueProbe(ProbeRow{NodeID: "n3", TaskID: "t1", TS: baseTS + 30, LatencyMs: 12.5})
+	byNodesJSON, err := st.QueryProbeTaskStatsWithOptions("t1", baseTS, baseTS+180, ProbeTaskStatsOptions{
+		NodeIDs:       []string{"n1", "n2", "n3", "n1"},
+		StepSec:       60,
+		IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions NodeIDs JSON: %v", err)
+	}
+	byNodesCSV, err := st.QueryProbeTaskStatsWithOptions("t1", baseTS, baseTS+180, ProbeTaskStatsOptions{
+		NodeIDs:       []string{"n1", "n2", "n3"},
+		StepSec:       60,
+		IncludePoints: false,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions NodeIDs CSV: %v", err)
+	}
+	for _, nid := range []string{"n1", "n2"} {
+		r, j, c := raw[nid], byNodesJSON[nid], byNodesCSV[nid]
+		if j.AvgMs != r.AvgMs || j.P95Ms != r.P95Ms || j.P99Ms != r.P99Ms || j.JitterMs != r.JitterMs || j.LossPct != r.LossPct || j.SampleCount != r.SampleCount {
+			t.Fatalf("node %s NodeIDs JSON stats mismatch: got %+v want %+v", nid, j, r)
+		}
+		if c.AvgMs != r.AvgMs || c.P95Ms != r.P95Ms || c.P99Ms != r.P99Ms || c.JitterMs != r.JitterMs || c.LossPct != r.LossPct || c.SampleCount != r.SampleCount {
+			t.Fatalf("node %s NodeIDs CSV stats mismatch: got %+v want %+v", nid, c, r)
+		}
+		if c.Points != nil {
+			t.Fatalf("node %s NodeIDs CSV expected nil Points, got len=%d", nid, len(c.Points))
+		}
+	}
+	if byNodesJSON["n3"].AvgMs != 12.5 || byNodesJSON["n3"].SampleCount != 1 || len(byNodesJSON["n3"].Points) != 1 {
+		t.Fatalf("unexpected buffer-only n3 JSON result: %+v", byNodesJSON["n3"])
+	}
+	if byNodesCSV["n3"].AvgMs != 12.5 || byNodesCSV["n3"].SampleCount != 1 || byNodesCSV["n3"].Points != nil {
+		t.Fatalf("unexpected buffer-only n3 CSV result: %+v", byNodesCSV["n3"])
+	}
+}
+
+func TestProbeBatchAndMatrixQueryPlans(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	explain := func(q string, args ...any) string {
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+q, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+		}
+		defer rows.Close()
+		var plans []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			plans = append(plans, detail)
+		}
+		return strings.Join(plans, " | ")
+	}
+
+	batchPlan := explain(`
+		SELECT
+			task_id,
+			CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
+			COUNT(*),
+			SUM(CASE WHEN latency_ms >= 0 THEN 1 ELSE 0 END),
+			COALESCE(SUM(CASE WHEN latency_ms >= 0 THEN latency_ms ELSE 0.0 END), 0.0)
+		FROM probe_points
+		WHERE node_id = ? AND task_id IN (?, ?, ?) AND ts >= ? AND ts <= ?
+		GROUP BY task_id, bucket_ts
+		ORDER BY task_id ASC, bucket_ts ASC
+	`, int64(300), int64(300), "n1", "t1", "t2", "t3", int64(1000), int64(2000))
+	if !strings.Contains(batchPlan, "PRIMARY KEY") {
+		t.Fatalf("expected QueryNodeProbes plan to use PRIMARY KEY, got: %s", batchPlan)
+	}
+
+	matrixPlan := explain(`
+		SELECT node_id, ts, latency_ms FROM probe_points
+		WHERE task_id = ? AND ts >= ? AND ts <= ?
+		ORDER BY ts ASC
+	`, "t1", int64(1000), int64(2000))
+	if !strings.Contains(matrixPlan, "idx_probe_points_task_ts") {
+		t.Fatalf("expected QueryProbeTaskStats plan to use idx_probe_points_task_ts, got: %s", matrixPlan)
+	}
+	if strings.Contains(matrixPlan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("expected QueryProbeTaskStats plan to avoid temp B-tree sort, got: %s", matrixPlan)
+	}
+	matrixPKPlan := explain(`
+		SELECT node_id, ts, latency_ms FROM probe_points
+		WHERE node_id IN (?, ?, ?) AND task_id = ? AND ts >= ? AND ts <= ?
+	`, "n1", "n2", "n3", "t1", int64(1000), int64(2000))
+	if !strings.Contains(matrixPKPlan, "PRIMARY KEY") || strings.Contains(matrixPKPlan, "USE TEMP B-TREE") {
+		t.Fatalf("expected NodeIDs matrix plan to use PRIMARY KEY without temp B-tree, got: %s", matrixPKPlan)
+	}
+	_ = fmt.Sprintf("verified plans: batch=%q matrix=%q matrixPK=%q", batchPlan, matrixPlan, matrixPKPlan)
+}
+
 func dumpMetricTable(t *testing.T, st *Store, table string) []MetricRow {
 	t.Helper()
 	rows, err := st.db.Query(fmt.Sprintf(`

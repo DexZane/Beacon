@@ -44,11 +44,18 @@ type Store struct {
 	writeMu        sync.Mutex
 	secretKey      []byte
 	initialized    atomic.Bool
-	settingsMu     sync.RWMutex
-	settingsCache  protocol.SiteSettings
-	settingsLoaded bool
-	stopCh         chan struct{}
-	wg             sync.WaitGroup
+	settingsMu          sync.RWMutex
+	settingsCache       protocol.SiteSettings
+	settingsLoaded      bool
+	hookChangeMu        sync.RWMutex
+	hookChangeNextID    uint64
+	hookChangeListeners map[uint64]func(hookID string, removed bool)
+	eventHooksVersion   atomic.Uint64
+	hookDeliveryInserts map[string]int
+	hookDeliveryPrunes  atomic.Int64
+	hookDeliveryWrites  atomic.Int64
+	stopCh              chan struct{}
+	wg                  sync.WaitGroup
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -84,12 +91,15 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	db.SetMaxIdleConns(maxConns)
 
 	s := &Store{
-		db:        db,
-		dbPath:    dbPath,
-		dataDir:   filepath.Dir(dbPath),
-		secretKey: secretKey,
-		stopCh:    make(chan struct{}),
+		db:                  db,
+		dbPath:              dbPath,
+		dataDir:             filepath.Dir(dbPath),
+		secretKey:           secretKey,
+		hookChangeListeners: make(map[uint64]func(hookID string, removed bool)),
+		hookDeliveryInserts: make(map[string]int),
+		stopCh:              make(chan struct{}),
 	}
+	s.eventHooksVersion.Store(1)
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -291,6 +301,8 @@ CREATE TABLE IF NOT EXISTS alert_events (
   resolved_at      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_alert_events_node_time ON alert_events(node_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_events_started ON alert_events(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_events_status_started ON alert_events(status, started_at ASC);
 
 CREATE TABLE IF NOT EXISTS notification_channels (
   id               TEXT PRIMARY KEY,
@@ -313,6 +325,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_target_type_id ON audit_logs(target_type, target_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS event_hooks (
   id          TEXT PRIMARY KEY,
@@ -2490,6 +2503,12 @@ func (s *Store) ListFiringAlertEvents() ([]protocol.AlertEvent, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) CountFiringAlertEvents() (int, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM alert_events WHERE status = 'firing'`).Scan(&count)
+	return count, err
+}
+
 func (s *Store) CreateAlertEvent(ev protocol.AlertEvent) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -2612,26 +2631,16 @@ func (s *Store) ListAuditLogs(limit int) ([]protocol.AuditLogItem, error) {
 }
 
 func (s *Store) ListAuditLogsByTarget(targetID, nodeName string, limit int) ([]protocol.AuditLogItem, error) {
+	_ = nodeName
 	if limit <= 0 {
 		limit = 50
 	}
-	var rows *sql.Rows
-	var err error
-	if strings.TrimSpace(nodeName) != "" {
-		rows, err = s.db.Query(`
-			SELECT id, actor, action, target_type, target_id, summary, created_at
-			FROM audit_logs
-			WHERE target_id = ? OR instr(summary, ?) > 0
-			ORDER BY id DESC LIMIT ?
-		`, targetID, nodeName, limit)
-	} else {
-		rows, err = s.db.Query(`
-			SELECT id, actor, action, target_type, target_id, summary, created_at
-			FROM audit_logs
-			WHERE target_id = ?
-			ORDER BY id DESC LIMIT ?
-		`, targetID, limit)
-	}
+	rows, err := s.db.Query(`
+		SELECT id, actor, action, target_type, target_id, summary, created_at
+		FROM audit_logs
+		WHERE target_type = 'node' AND target_id = ?
+		ORDER BY id DESC LIMIT ?
+	`, targetID, limit)
 	if err != nil {
 		return nil, err
 	}

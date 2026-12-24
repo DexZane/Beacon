@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -16,7 +18,9 @@ import (
 )
 
 const (
-	maxBufferPoints = 50000
+	maxBufferPoints         = 50000
+	targetProbeSeriesPoints = 250
+	maxProbeSeriesPoints    = 1000
 
 	rollup5mBucketSec    = 300
 	rollup5mWindowSec    = 300 // 5 minutes (1 x 300s bucket)
@@ -62,6 +66,19 @@ type NodeTaskKey struct {
 	TaskID string
 }
 
+type NodeProbeSeries struct {
+	AvgMs       float64
+	LossPct     float64
+	SampleCount int
+	Points      []protocol.ProbeSeriesPoint
+}
+
+type ProbeTaskStatsOptions struct {
+	NodeIDs       []string
+	StepSec       int64
+	IncludePoints bool
+}
+
 type ProbeTaskNodeSeries struct {
 	AvgMs       float64
 	P95Ms       float64
@@ -77,14 +94,15 @@ type Options struct {
 }
 
 type Store struct {
-	db      *sql.DB
-	dbPath  string
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	mBuf    []MetricRow
-	pBuf    []ProbeRow
-	stopCh  chan struct{}
-	wg      sync.WaitGroup
+	db           *sql.DB
+	dbPath       string
+	writeMu      sync.Mutex
+	mu           sync.Mutex
+	mBuf         []MetricRow
+	pBuf         []ProbeRow
+	stopCh       chan struct{}
+	wg           sync.WaitGroup
+	probeQueries atomic.Int64
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -729,7 +747,92 @@ func (s *Store) QueryMetrics(nodeID string, memTotal, diskTotal int64, fromTS, t
 	return out, rows.Err()
 }
 
+// ProbeQueryCount returns the total number of SQLite probe read queries executed by the store.
+func (s *Store) ProbeQueryCount() int64 {
+	return s.probeQueries.Load()
+}
+
+func resolveProbeStep(fromTS, toTS, stepSec int64) int64 {
+	span := toTS - fromTS
+	if span <= 0 {
+		if stepSec > 0 {
+			return stepSec
+		}
+		return 1
+	}
+	if stepSec <= 0 {
+		switch {
+		case span <= 3600:
+			stepSec = 15
+		case span <= 4*3600:
+			stepSec = 60
+		case span <= 24*3600:
+			stepSec = 300
+		default:
+			stepSec = (span + targetProbeSeriesPoints - 1) / targetProbeSeriesPoints
+		}
+	}
+	if maxBuckets := int64(maxProbeSeriesPoints - 2); span > maxBuckets {
+		minStep := span/maxBuckets + 1
+		if stepSec < minStep {
+			stepSec = minStep
+		}
+	}
+	if stepSec < 1 {
+		stepSec = 1
+	}
+	return stepSec
+}
+
+type probeBucketAcc struct {
+	ts       int64
+	okSum    float64
+	okCnt    int
+	totalCnt int
+}
+
+func addProbeBucketSample(buckets []probeBucketAcc, bucketTS int64, totalCnt, okCnt int, okSum float64) []probeBucketAcc {
+	n := len(buckets)
+	if n > 0 {
+		last := &buckets[n-1]
+		if last.ts == bucketTS {
+			last.totalCnt += totalCnt
+			last.okCnt += okCnt
+			last.okSum += okSum
+			return buckets
+		}
+		if bucketTS > last.ts {
+			return append(buckets, probeBucketAcc{ts: bucketTS, okSum: okSum, okCnt: okCnt, totalCnt: totalCnt})
+		}
+		idx := sort.Search(n, func(i int) bool { return buckets[i].ts >= bucketTS })
+		if idx < n && buckets[idx].ts == bucketTS {
+			buckets[idx].totalCnt += totalCnt
+			buckets[idx].okCnt += okCnt
+			buckets[idx].okSum += okSum
+			return buckets
+		}
+		buckets = append(buckets, probeBucketAcc{})
+		copy(buckets[idx+1:], buckets[idx:])
+		buckets[idx] = probeBucketAcc{ts: bucketTS, okSum: okSum, okCnt: okCnt, totalCnt: totalCnt}
+		return buckets
+	}
+	return append(buckets, probeBucketAcc{ts: bucketTS, okSum: okSum, okCnt: okCnt, totalCnt: totalCnt})
+}
+
+func finalizeProbeBuckets(buckets []probeBucketAcc) []protocol.ProbeSeriesPoint {
+	pts := make([]protocol.ProbeSeriesPoint, len(buckets))
+	for i, b := range buckets {
+		lat := -1.0
+		if b.okCnt > 0 {
+			lat = math.Round((b.okSum/float64(b.okCnt))*10) / 10
+		}
+		pts[i] = protocol.ProbeSeriesPoint{TS: b.ts, LatencyMs: lat}
+	}
+	return pts
+}
+
 func (s *Store) QueryProbes(nodeID, taskID string, fromTS, toTS int64) ([]protocol.ProbeSeriesPoint, float64, float64, error) {
+	s.probeQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT ts, latency_ms FROM probe_points
 		WHERE node_id = ? AND task_id = ? AND ts >= ? AND ts <= ?
@@ -764,6 +867,136 @@ func (s *Store) QueryProbes(nodeID, taskID string, fromTS, toTS int64) ([]protoc
 		lossPct = math.Round((float64(totalCnt-okCnt)/float64(totalCnt))*1000) / 10
 	}
 	return pts, avgMs, lossPct, rows.Err()
+}
+
+// QueryNodeProbes batches all requested probe tasks for a single node into one SQLite query,
+// downsampling returned points by stepSec (auto-selected and capped when <= 0 or too small)
+// while computing exact avg_ms and loss_pct over the full sample set (including unflushed pBuf).
+func (s *Store) QueryNodeProbes(nodeID string, taskIDs []string, fromTS, toTS, stepSec int64) (map[string]NodeProbeSeries, error) {
+	if len(taskIDs) == 0 {
+		return map[string]NodeProbeSeries{}, nil
+	}
+
+	taskSet := make(map[string]struct{}, len(taskIDs))
+	uniqueTasks := make([]string, 0, len(taskIDs))
+	for _, tid := range taskIDs {
+		if _, seen := taskSet[tid]; seen {
+			continue
+		}
+		taskSet[tid] = struct{}{}
+		uniqueTasks = append(uniqueTasks, tid)
+	}
+
+	effStep := resolveProbeStep(fromTS, toTS, stepSec)
+
+	placeholders := strings.Repeat("?,", len(uniqueTasks))
+	placeholders = placeholders[:len(placeholders)-1]
+	query := fmt.Sprintf(`
+		SELECT
+			task_id,
+			CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
+			COUNT(*),
+			SUM(CASE WHEN latency_ms >= 0 THEN 1 ELSE 0 END),
+			COALESCE(SUM(CASE WHEN latency_ms >= 0 THEN latency_ms ELSE 0.0 END), 0.0)
+		FROM probe_points
+		WHERE node_id = ? AND task_id IN (%s) AND ts >= ? AND ts <= ?
+		GROUP BY task_id, bucket_ts
+		ORDER BY task_id ASC, bucket_ts ASC
+	`, placeholders)
+
+	args := make([]any, 0, 5+len(uniqueTasks))
+	args = append(args, effStep, effStep, nodeID)
+	for _, tid := range uniqueTasks {
+		args = append(args, tid)
+	}
+	args = append(args, fromTS, toTS)
+
+	s.probeQueries.Add(1)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type taskAcc struct {
+		buckets  []probeBucketAcc
+		okSum    float64
+		okCnt    int
+		totalCnt int
+	}
+	byTask := make(map[string]*taskAcc, len(uniqueTasks))
+
+	var tidRaw sql.RawBytes
+	for rows.Next() {
+		var bucketTS int64
+		var totalCnt, okCnt int
+		var okSum float64
+		if err := rows.Scan(&tidRaw, &bucketTS, &totalCnt, &okCnt, &okSum); err != nil {
+			return nil, err
+		}
+		a := byTask[string(tidRaw)]
+		if a == nil {
+			tid := string(tidRaw)
+			a = &taskAcc{}
+			byTask[tid] = a
+		}
+		a.totalCnt += totalCnt
+		a.okCnt += okCnt
+		a.okSum += okSum
+		a.buckets = addProbeBucketSample(a.buckets, bucketTS, totalCnt, okCnt, okSum)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Merge unflushed buffered probe samples matching (nodeID, taskIDs, [fromTS, toTS]).
+	var matchedBuf []ProbeRow
+	s.mu.Lock()
+	for _, p := range s.pBuf {
+		if p.NodeID != nodeID || p.TS < fromTS || p.TS > toTS {
+			continue
+		}
+		if _, ok := taskSet[p.TaskID]; !ok {
+			continue
+		}
+		matchedBuf = append(matchedBuf, p)
+	}
+	s.mu.Unlock()
+
+	for _, p := range matchedBuf {
+		a := byTask[p.TaskID]
+		if a == nil {
+			a = &taskAcc{}
+			byTask[p.TaskID] = a
+		}
+		bucketTS := (p.TS / effStep) * effStep
+		a.totalCnt++
+		if p.LatencyMs >= 0 {
+			a.okCnt++
+			a.okSum += p.LatencyMs
+			a.buckets = addProbeBucketSample(a.buckets, bucketTS, 1, 1, p.LatencyMs)
+		} else {
+			a.buckets = addProbeBucketSample(a.buckets, bucketTS, 1, 0, 0)
+		}
+	}
+
+	out := make(map[string]NodeProbeSeries, len(byTask))
+	for tid, a := range byTask {
+		var avgMs, lossPct float64
+		if a.okCnt > 0 {
+			avgMs = math.Round((a.okSum/float64(a.okCnt))*10) / 10
+		}
+		if a.totalCnt > 0 {
+			lossPct = math.Round((float64(a.totalCnt-a.okCnt)/float64(a.totalCnt))*1000) / 10
+		}
+		out[tid] = NodeProbeSeries{
+			AvgMs:       avgMs,
+			LossPct:     lossPct,
+			SampleCount: a.totalCnt,
+			Points:      finalizeProbeBuckets(a.buckets),
+		}
+	}
+	return out, nil
 }
 
 // QueryRecentNodeProbeStats 汇总最近窗口内（已落库 + 尚未刷盘缓冲区）各节点的探测均值延迟与丢包率，供告警引擎评估 ping_ms / ping_loss。
@@ -877,92 +1110,299 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 
 // QueryProbeTaskStats returns per-node probe series and aggregates for a single probe task in one query.
 func (s *Store) QueryProbeTaskStats(taskID string, fromTS, toTS int64) (map[string]ProbeTaskNodeSeries, error) {
-	type acc struct {
-		pts   []protocol.ProbeSeriesPoint
-		sum   float64
-		okCnt int
-	}
-	byNode := make(map[string]*acc)
+	return s.QueryProbeTaskStatsWithOptions(taskID, fromTS, toTS, ProbeTaskStatsOptions{
+		StepSec:       1,
+		IncludePoints: true,
+	})
+}
 
+// QueryProbeTaskStatsWithOptions returns per-node probe aggregates (computed from the full sample set)
+// and optionally downsampled point series for a single probe task in one query.
+func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64, opts ProbeTaskStatsOptions) (map[string]ProbeTaskNodeSeries, error) {
+	if opts.NodeIDs != nil && len(opts.NodeIDs) == 0 {
+		return map[string]ProbeTaskNodeSeries{}, nil
+	}
+
+	var effStep int64
+	if opts.IncludePoints {
+		effStep = resolveProbeStep(fromTS, toTS, opts.StepSec)
+	}
+
+	// Fast path: when caller supplies matching node IDs, query via PRIMARY KEY (node_id, task_id, ts)
+	// so rows stream sequentially per node in ts order with zero secondary-index lookups and zero temp B-tree,
+	// allowing us to reuse a single okVals slice across all nodes.
+	if len(opts.NodeIDs) > 0 {
+		nodeSet := make(map[string]struct{}, len(opts.NodeIDs))
+		uniqueNodes := make([]string, 0, len(opts.NodeIDs))
+		for _, nid := range opts.NodeIDs {
+			if _, seen := nodeSet[nid]; seen {
+				continue
+			}
+			nodeSet[nid] = struct{}{}
+			uniqueNodes = append(uniqueNodes, nid)
+		}
+
+		// Snapshot matching unflushed buffer rows grouped by node_id up front.
+		var bufByNode map[string][]ProbeRow
+		s.mu.Lock()
+		for _, p := range s.pBuf {
+			if p.TaskID != taskID || p.TS < fromTS || p.TS > toTS {
+				continue
+			}
+			if _, ok := nodeSet[p.NodeID]; !ok {
+				continue
+			}
+			if bufByNode == nil {
+				bufByNode = make(map[string][]ProbeRow)
+			}
+			bufByNode[p.NodeID] = append(bufByNode[p.NodeID], p)
+		}
+		s.mu.Unlock()
+
+		placeholders := strings.Repeat("?,", len(uniqueNodes))
+		placeholders = placeholders[:len(placeholders)-1]
+		var query string
+		if opts.IncludePoints {
+			query = fmt.Sprintf(`
+				SELECT node_id, ts, latency_ms FROM probe_points
+				WHERE node_id IN (%s) AND task_id = ? AND ts >= ? AND ts <= ?
+			`, placeholders)
+		} else {
+			query = fmt.Sprintf(`
+				SELECT node_id, latency_ms FROM probe_points
+				WHERE node_id IN (%s) AND task_id = ? AND ts >= ? AND ts <= ?
+			`, placeholders)
+		}
+		args := make([]any, 0, len(uniqueNodes)+3)
+		for _, nid := range uniqueNodes {
+			args = append(args, nid)
+		}
+		args = append(args, taskID, fromTS, toTS)
+
+		s.probeQueries.Add(1)
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		out := make(map[string]ProbeTaskNodeSeries, len(uniqueNodes))
+		var curNode string
+		var hasNode bool
+		var sum, jitterSum, prevOK float64
+		var okCnt, totalCnt int
+		var hasPrev bool
+		var okVals []float64
+		var buckets []probeBucketAcc
+
+		addSample := func(ts int64, latencyMs float64) {
+			totalCnt++
+			if latencyMs >= 0 {
+				sum += latencyMs
+				okCnt++
+				okVals = append(okVals, latencyMs)
+				if hasPrev {
+					jitterSum += math.Abs(latencyMs - prevOK)
+				}
+				prevOK = latencyMs
+				hasPrev = true
+				if opts.IncludePoints {
+					buckets = addProbeBucketSample(buckets, (ts/effStep)*effStep, 1, 1, latencyMs)
+				}
+			} else if opts.IncludePoints {
+				buckets = addProbeBucketSample(buckets, (ts/effStep)*effStep, 1, 0, 0)
+			}
+		}
+
+		finalizeCurrent := func() {
+			if !hasNode {
+				return
+			}
+			if extra, ok := bufByNode[curNode]; ok {
+				for _, p := range extra {
+					addSample(p.TS, p.LatencyMs)
+				}
+				delete(bufByNode, curNode)
+			}
+			var avgMs, p95Ms, p99Ms, jitterMs, lossPct float64
+			if okCnt > 0 {
+				avgMs = math.Round((sum/float64(okCnt))*10) / 10
+				if len(okVals) >= 2 {
+					jitterMs = math.Round((jitterSum/float64(len(okVals)-1))*10) / 10
+				}
+				sort.Float64s(okVals)
+				p95Ms = math.Round(percentileSorted(okVals, 0.95)*10) / 10
+				p99Ms = math.Round(percentileSorted(okVals, 0.99)*10) / 10
+			}
+			if totalCnt > 0 {
+				lossPct = math.Round((float64(totalCnt-okCnt)/float64(totalCnt))*1000) / 10
+			}
+			var pts []protocol.ProbeSeriesPoint
+			if opts.IncludePoints {
+				pts = finalizeProbeBuckets(buckets)
+			}
+			out[curNode] = ProbeTaskNodeSeries{
+				AvgMs:       avgMs,
+				P95Ms:       p95Ms,
+				P99Ms:       p99Ms,
+				JitterMs:    jitterMs,
+				LossPct:     lossPct,
+				SampleCount: totalCnt,
+				Points:      pts,
+			}
+			// Reset accumulators and reuse backing slices for next node
+			sum, jitterSum, prevOK = 0, 0, 0
+			okCnt, totalCnt = 0, 0
+			hasPrev = false
+			okVals = okVals[:0]
+			buckets = buckets[:0]
+		}
+
+		var nidRaw sql.RawBytes
+		if opts.IncludePoints {
+			for rows.Next() {
+				var ts int64
+				var latencyMs float64
+				if err := rows.Scan(&nidRaw, &ts, &latencyMs); err != nil {
+					return nil, err
+				}
+				if !hasNode || string(nidRaw) != curNode {
+					finalizeCurrent()
+					curNode = string(nidRaw)
+					hasNode = true
+				}
+				addSample(ts, latencyMs)
+			}
+		} else {
+			for rows.Next() {
+				var latencyMs float64
+				if err := rows.Scan(&nidRaw, &latencyMs); err != nil {
+					return nil, err
+				}
+				if !hasNode || string(nidRaw) != curNode {
+					finalizeCurrent()
+					curNode = string(nidRaw)
+					hasNode = true
+				}
+				addSample(0, latencyMs)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		finalizeCurrent()
+
+		// Handle any nodes that only had unflushed buffered samples
+		for nid, extra := range bufByNode {
+			curNode = nid
+			hasNode = true
+			for _, p := range extra {
+				addSample(p.TS, p.LatencyMs)
+			}
+			delete(bufByNode, nid)
+			finalizeCurrent()
+		}
+		return out, nil
+	}
+
+	type nodeAcc struct {
+		buckets   []probeBucketAcc
+		okVals    []float64
+		sum       float64
+		okCnt     int
+		totalCnt  int
+		jitterSum float64
+		prevOK    float64
+		hasPrev   bool
+	}
+	byNode := make(map[string]*nodeAcc)
+
+	addSample := func(a *nodeAcc, ts int64, latencyMs float64) {
+		a.totalCnt++
+		if latencyMs >= 0 {
+			a.sum += latencyMs
+			a.okCnt++
+			a.okVals = append(a.okVals, latencyMs)
+			if a.hasPrev {
+				a.jitterSum += math.Abs(latencyMs - a.prevOK)
+			}
+			a.prevOK = latencyMs
+			a.hasPrev = true
+			if opts.IncludePoints {
+				a.buckets = addProbeBucketSample(a.buckets, (ts/effStep)*effStep, 1, 1, latencyMs)
+			}
+		} else if opts.IncludePoints {
+			a.buckets = addProbeBucketSample(a.buckets, (ts/effStep)*effStep, 1, 0, 0)
+		}
+	}
+
+	s.probeQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT node_id, ts, latency_ms FROM probe_points
 		WHERE task_id = ? AND ts >= ? AND ts <= ?
-		ORDER BY node_id ASC, ts ASC
+		ORDER BY ts ASC
 	`, taskID, fromTS, toTS)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	var nidRaw sql.RawBytes
 	for rows.Next() {
-		var nid string
-		var pt protocol.ProbeSeriesPoint
-		if err := rows.Scan(&nid, &pt.TS, &pt.LatencyMs); err != nil {
+		var ts int64
+		var latencyMs float64
+		if err := rows.Scan(&nidRaw, &ts, &latencyMs); err != nil {
 			return nil, err
 		}
-		a := byNode[nid]
+		a := byNode[string(nidRaw)]
 		if a == nil {
-			a = &acc{}
+			nid := string(nidRaw)
+			a = &nodeAcc{}
 			byNode[nid] = a
 		}
-		a.pts = append(a.pts, pt)
-		if pt.LatencyMs >= 0 {
-			a.sum += pt.LatencyMs
-			a.okCnt++
-		}
+		addSample(a, ts, latencyMs)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
+	var matchedBuf []ProbeRow
 	s.mu.Lock()
-	bufCopy := append([]ProbeRow(nil), s.pBuf...)
-	s.mu.Unlock()
-	for _, p := range bufCopy {
+	for _, p := range s.pBuf {
 		if p.TaskID != taskID || p.TS < fromTS || p.TS > toTS {
 			continue
 		}
+		matchedBuf = append(matchedBuf, p)
+	}
+	s.mu.Unlock()
+	for _, p := range matchedBuf {
 		a := byNode[p.NodeID]
 		if a == nil {
-			a = &acc{}
+			a = &nodeAcc{}
 			byNode[p.NodeID] = a
 		}
-		a.pts = append(a.pts, protocol.ProbeSeriesPoint{TS: p.TS, LatencyMs: p.LatencyMs})
-		if p.LatencyMs >= 0 {
-			a.sum += p.LatencyMs
-			a.okCnt++
-		}
+		addSample(a, p.TS, p.LatencyMs)
 	}
 
 	out := make(map[string]ProbeTaskNodeSeries, len(byNode))
 	for nid, a := range byNode {
-		total := len(a.pts)
+		total := a.totalCnt
 		var avgMs, p95Ms, p99Ms, jitterMs, lossPct float64
 		if a.okCnt > 0 {
 			avgMs = math.Round((a.sum/float64(a.okCnt))*10) / 10
-			okVals := make([]float64, 0, a.okCnt)
-			var jitterSum float64
-			var prevOK float64
-			hasPrev := false
-			for _, pt := range a.pts {
-				if pt.LatencyMs >= 0 {
-					okVals = append(okVals, pt.LatencyMs)
-					if hasPrev {
-						jitterSum += math.Abs(pt.LatencyMs - prevOK)
-					}
-					prevOK = pt.LatencyMs
-					hasPrev = true
-				}
+			if len(a.okVals) >= 2 {
+				jitterMs = math.Round((a.jitterSum/float64(len(a.okVals)-1))*10) / 10
 			}
-			if len(okVals) >= 2 {
-				jitterMs = math.Round((jitterSum/float64(len(okVals)-1))*10) / 10
-			}
-			sort.Float64s(okVals)
-			p95Ms = math.Round(percentileSorted(okVals, 0.95)*10) / 10
-			p99Ms = math.Round(percentileSorted(okVals, 0.99)*10) / 10
+			sort.Float64s(a.okVals)
+			p95Ms = math.Round(percentileSorted(a.okVals, 0.95)*10) / 10
+			p99Ms = math.Round(percentileSorted(a.okVals, 0.99)*10) / 10
 		}
 		if total > 0 {
 			lossPct = math.Round((float64(total-a.okCnt)/float64(total))*1000) / 10
+		}
+		var pts []protocol.ProbeSeriesPoint
+		if opts.IncludePoints {
+			pts = finalizeProbeBuckets(a.buckets)
 		}
 		out[nid] = ProbeTaskNodeSeries{
 			AvgMs:       avgMs,
@@ -971,7 +1411,7 @@ func (s *Store) QueryProbeTaskStats(taskID string, fromTS, toTS int64) (map[stri
 			JitterMs:    jitterMs,
 			LossPct:     lossPct,
 			SampleCount: total,
-			Points:      a.pts,
+			Points:      pts,
 		}
 	}
 	return out, nil

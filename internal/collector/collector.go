@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -73,19 +74,30 @@ type Collector struct {
 	lastDiskAt   time.Time
 	cachedDisks  []protocol.DiskStat
 	cachedRoot   int64
-	nativeMu       sync.Mutex
-	lastNativeAt   time.Time
-	cachedNative   map[string]protocol.ExtMetric
-	connsMu        sync.Mutex
-	lastConnsAt    time.Time
+	nativeRunMu  sync.Mutex
+	nativeMu     sync.Mutex
+	lastNativeAt time.Time
+	cachedNative map[string]protocol.ExtMetric
+	connsMu      sync.Mutex
+	lastConnsAt  time.Time
 	cachedNetConns *protocol.NetConnStat
 
+	// Background stale-while-revalidate refresh lifecycle (active after Start(ctx)).
+	bgMu           sync.Mutex
+	bgStarted      bool
+	bgActive       atomic.Bool
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWg           sync.WaitGroup
+	nativeInterval time.Duration
+
 	// Injectable hooks for deterministic unit tests.
-	nowFn          func() time.Time
-	readNICs       func() ([]gnet.IOCountersStat, error)
-	readAllNIC     func() ([]gnet.IOCountersStat, error)
-	readPartitions func() ([]disk.PartitionStat, error)
-	readDiskUsage  func(path string) (*disk.UsageStat, error)
+	nowFn            func() time.Time
+	readNICs         func() ([]gnet.IOCountersStat, error)
+	readAllNIC       func() ([]gnet.IOCountersStat, error)
+	readPartitions   func() ([]disk.PartitionStat, error)
+	readDiskUsage    func(path string) (*disk.UsageStat, error)
+	collectNativeExt func(ctx context.Context, opts NativeOptions) map[string]protocol.ExtMetric
 }
 
 func defaultDiskRoot() string {
@@ -133,10 +145,12 @@ func NewWithOptions(opts Options) *Collector {
 		nicInclude:   normalizePatterns(opts.NICInclude),
 		nicExclude:   normalizePatterns(opts.NICExclude),
 		diskExclude:  normalizePatterns(opts.DiskExclude),
-		gpuCollector: NewGPUCollector(opts.GPUMode, opts.GPUInterval),
-		nativeOpts:   opts.Native,
-		lastNICs:    make(map[string]nicCounter),
-		nowFn:       time.Now,
+		gpuCollector:     NewGPUCollector(opts.GPUMode, opts.GPUInterval),
+		nativeOpts:       opts.Native,
+		nativeInterval:   nativeCacheTTL,
+		lastNICs:         make(map[string]nicCounter),
+		nowFn:            time.Now,
+		collectNativeExt: CollectNativeExt,
 		readNICs: func() ([]gnet.IOCountersStat, error) {
 			return gnet.IOCounters(true)
 		},
@@ -155,6 +169,109 @@ func NewWithOptions(opts Options) *Collector {
 
 	c.primeNICs()
 	return c
+}
+
+// Start launches independent stale-while-revalidate background refresh loops for
+// enabled slow sub-collectors (extCollector, CollectNativeExt, gpuCollector),
+// performing a non-blocking warmup pass so SnapshotContext serves cached clones
+// without blocking on subprocesses or socket I/O.
+func (c *Collector) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	c.bgMu.Lock()
+	if c.bgStarted {
+		c.bgMu.Unlock()
+		return
+	}
+	bgCtx, bgCancel := context.WithCancel(ctx)
+	c.bgCtx = bgCtx
+	c.bgCancel = bgCancel
+	c.bgStarted = true
+	c.bgActive.Store(true)
+
+	if c.extCollector != nil && c.extCollector.dir != "" {
+		c.startRefreshLoop(c.extCollector.Interval(), func(rctx context.Context) bool {
+			c.extCollector.Refresh(rctx)
+			return true
+		})
+	}
+	if c.nativeEnabled() {
+		interval := c.nativeInterval
+		if interval <= 0 {
+			interval = nativeCacheTTL
+		}
+		c.startRefreshLoop(interval, func(rctx context.Context) bool {
+			c.refreshNativeExt(rctx)
+			return true
+		})
+	}
+	if c.gpuCollector != nil && c.gpuCollector.Enabled() {
+		c.startRefreshLoop(c.gpuCollector.Interval(), func(rctx context.Context) bool {
+			return c.gpuCollector.Refresh(rctx)
+		})
+	}
+	c.bgMu.Unlock()
+}
+
+// Close cancels all background refresh loops and in-flight subprocesses,
+// and waits for all background goroutines to exit cleanly.
+func (c *Collector) Close() {
+	c.bgMu.Lock()
+	cancel := c.bgCancel
+	started := c.bgStarted
+	c.bgStarted = false
+	c.bgCancel = nil
+	c.bgActive.Store(false)
+	c.bgMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if started {
+		c.bgWg.Wait()
+	}
+	if c.nativeOpts.EnableDocker {
+		closeDockerHTTPClientIdle(c.nativeOpts.DockerSocket)
+	}
+}
+
+func (c *Collector) startRefreshLoop(interval time.Duration, refresh func(context.Context) bool) {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	bgCtx := c.bgCtx
+	c.bgWg.Add(1)
+	go func() {
+		defer c.bgWg.Done()
+		if bgCtx.Err() != nil {
+			return
+		}
+		if !refresh(bgCtx) {
+			return
+		}
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return
+			case <-ticker.C:
+				if bgCtx.Err() != nil {
+					return
+				}
+				if !refresh(bgCtx) {
+					return
+				}
+			}
+		}
+	}()
+}
+
+func (c *Collector) nativeEnabled() bool {
+	return c.nativeOpts.EnableDocker || len(c.nativeOpts.Services) > 0 || c.nativeOpts.EnableThermal
 }
 
 func (c *Collector) primeNICs() {
@@ -236,22 +353,36 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		uptimeSec = int64(up)
 	}
 
-	// 7. 自定义扩展指标、原生 GPU 与容器/服务/温度采集（原生扩展 10s 节流缓存，避免每 2s fork systemctl/请求 Docker）
+	// 7. 自定义扩展指标、原生 GPU 与容器/服务/温度采集（Start 后走异步后台刷新缓存，未 Start 时回退同步采集）
 	var ext map[string]protocol.ExtMetric
-	if c.extCollector != nil {
-		ext = c.extCollector.Collect(ctx)
+	var nativeExt map[string]protocol.ExtMetric
+	var gpus []protocol.GPUStat
+
+	if c.bgActive.Load() {
+		if c.extCollector != nil {
+			ext = c.extCollector.Cached()
+		}
+		nativeExt = c.cachedNativeExt()
+		if c.gpuCollector != nil {
+			gpus = c.gpuCollector.Cached()
+		}
+	} else {
+		if c.extCollector != nil {
+			ext = c.extCollector.Collect(ctx)
+		}
+		nativeExt = c.collectNativeExtCached(ctx, now)
+		if c.gpuCollector != nil {
+			gpus = c.gpuCollector.Collect(ctx)
+		}
 	}
-	if nativeExt := c.collectNativeExtCached(ctx, now); len(nativeExt) > 0 {
+
+	if len(nativeExt) > 0 {
 		if ext == nil {
 			ext = make(map[string]protocol.ExtMetric, len(nativeExt))
 		}
 		for k, v := range nativeExt {
 			ext[k] = v
 		}
-	}
-	var gpus []protocol.GPUStat
-	if c.gpuCollector != nil {
-		gpus = c.gpuCollector.Collect(ctx)
 	}
 	if gpuExt := BuildGPUExtMetrics(gpus); len(gpuExt) > 0 {
 		if ext == nil {
@@ -406,24 +537,95 @@ func (c *Collector) snapshotDisksCached(now time.Time) (int64, []protocol.DiskSt
 	return rootUsed, disks
 }
 
-func (c *Collector) collectNativeExtCached(ctx context.Context, now time.Time) map[string]protocol.ExtMetric {
-	if !c.nativeOpts.EnableDocker && len(c.nativeOpts.Services) == 0 && !c.nativeOpts.EnableThermal {
+func (c *Collector) cachedNativeExt() map[string]protocol.ExtMetric {
+	if !c.nativeEnabled() {
 		return nil
 	}
 	c.nativeMu.Lock()
-	if !c.lastNativeAt.IsZero() && now.Sub(c.lastNativeAt) < nativeCacheTTL {
-		out := c.cachedNative
+	out := cloneExtMap(c.cachedNative)
+	c.nativeMu.Unlock()
+	return out
+}
+
+func (c *Collector) refreshNativeExt(ctx context.Context) map[string]protocol.ExtMetric {
+	if !c.nativeEnabled() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return c.cachedNativeExt()
+	}
+
+	c.nativeRunMu.Lock()
+	defer c.nativeRunMu.Unlock()
+
+	if ctx.Err() != nil {
+		return c.cachedNativeExt()
+	}
+
+	fn := c.collectNativeExt
+	if fn == nil {
+		fn = CollectNativeExt
+	}
+	fresh := fn(ctx, c.nativeOpts)
+	if ctx.Err() != nil {
+		return c.cachedNativeExt()
+	}
+
+	c.nativeMu.Lock()
+	if len(fresh) > 0 {
+		c.cachedNative = fresh
+	}
+	c.lastNativeAt = c.nowFn()
+	out := cloneExtMap(c.cachedNative)
+	c.nativeMu.Unlock()
+	return out
+}
+
+func (c *Collector) collectNativeExtCached(ctx context.Context, now time.Time) map[string]protocol.ExtMetric {
+	if !c.nativeEnabled() {
+		return nil
+	}
+	ttl := c.nativeInterval
+	if ttl <= 0 {
+		ttl = nativeCacheTTL
+	}
+	c.nativeMu.Lock()
+	if !c.lastNativeAt.IsZero() && now.Sub(c.lastNativeAt) < ttl {
+		out := cloneExtMap(c.cachedNative)
 		c.nativeMu.Unlock()
 		return out
 	}
 	c.nativeMu.Unlock()
 
-	fresh := CollectNativeExt(ctx, c.nativeOpts)
+	c.nativeRunMu.Lock()
+	defer c.nativeRunMu.Unlock()
+
 	c.nativeMu.Lock()
-	c.cachedNative = fresh
-	c.lastNativeAt = now
+	if !c.lastNativeAt.IsZero() && now.Sub(c.lastNativeAt) < ttl {
+		out := cloneExtMap(c.cachedNative)
+		c.nativeMu.Unlock()
+		return out
+	}
 	c.nativeMu.Unlock()
-	return fresh
+
+	fn := c.collectNativeExt
+	if fn == nil {
+		fn = CollectNativeExt
+	}
+	fresh := fn(ctx, c.nativeOpts)
+	c.nativeMu.Lock()
+	if ctx.Err() == nil {
+		if len(fresh) > 0 {
+			c.cachedNative = fresh
+		}
+		c.lastNativeAt = now
+	}
+	out := cloneExtMap(c.cachedNative)
+	c.nativeMu.Unlock()
+	return out
 }
 
 func (c *Collector) snapshotDisks() []protocol.DiskStat {

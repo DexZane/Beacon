@@ -1,4 +1,9 @@
-import { motion, type MotionStyle, type Transition } from "motion/react"
+import {
+  motion,
+  useReducedMotion,
+  type MotionStyle,
+  type Transition,
+} from "motion/react"
 
 import { cn } from "@/lib/utils"
 
@@ -62,8 +67,33 @@ export const BorderBeam = ({
   initialOffset = 0,
   borderWidth = 1,
 }: BorderBeamProps) => {
+  const prefersReducedMotion = useReducedMotion()
+
+  if (prefersReducedMotion === true) {
+    return (
+      <div
+        aria-hidden="true"
+        data-border-beam="static"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-[inherit] border-solid border-(length:--border-beam-width)",
+          className
+        )}
+        style={
+          {
+            "--border-beam-width": `${borderWidth}px`,
+            borderColor: colorFrom,
+            opacity: 0.45,
+            ...style,
+          } as React.CSSProperties
+        }
+      />
+    )
+  }
+
   return (
     <div
+      aria-hidden="true"
+      data-border-beam="animated"
       className="pointer-events-none absolute inset-0 rounded-[inherit] border-(length:--border-beam-width) border-transparent mask-[linear-gradient(transparent,transparent),linear-gradient(#000,#000)] mask-intersect [mask-clip:padding-box,border-box]"
       style={
         {

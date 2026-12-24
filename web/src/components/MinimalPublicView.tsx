@@ -46,6 +46,7 @@ import { Progress } from "@/components/ui/progress";
 import { isInteractiveTarget } from "@/lib/utils";
 import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import { useI18n } from "../i18n";
 import type {
   AlertEvent,
@@ -394,6 +395,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   onSelectNode,
   t,
 }: MinimalPublicCompactListProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const toggleColSort = (col: PublicSortMode) =>
     onSortChange(sortBy === col ? "default" : col);
@@ -449,8 +451,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
         </div>
       )}
 
-      {/* Mobile Ultra-Compact 2-Line List with Collapsible Groups */}
-      <div className="divide-y divide-border md:hidden">
+      {!isDesktop ? (
+        /* Mobile Ultra-Compact 2-Line List with Collapsible Groups */
+        <div className="divide-y divide-border">
         {groupedNodes.map(({ group, items, online }) => {
           const collapsed = Boolean(collapsedGroups[group]);
           return (
@@ -565,10 +568,10 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
             </Fragment>
           );
         })}
-      </div>
-
-      {/* Desktop High-Density Terminal Table with Collapsible Groups */}
-      <div className="hidden overflow-x-auto beacon-scroll md:block">
+        </div>
+      ) : (
+        /* Desktop High-Density Terminal Table with Collapsible Groups */
+        <div className="overflow-x-auto beacon-scroll">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground">
@@ -860,7 +863,8 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
             })}
           </tbody>
         </table>
-      </div>
+        </div>
+      )}
     </Card>
   );
 });

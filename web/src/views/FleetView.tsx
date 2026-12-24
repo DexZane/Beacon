@@ -55,6 +55,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import {
   batchPatchNodes,
   fetchLatestRelease,
@@ -166,6 +167,7 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const initialPrefs = useMemo(() => loadFleetPrefs(), []);
   const [fleetGroup, setFleetGroup] = useState<string>(initialPrefs.group);
   const [fleetTag, setFleetTag] = useState<string>(initialPrefs.tag);
@@ -701,8 +703,9 @@ export function FleetView({
 
       {/* Node Fleet Table & Mobile Cards */}
       <Card className="m3-outlined-card overflow-hidden py-0">
-        {/* Mobile Card List (natural scroll, no nested scroll trap) */}
-        <div className="divide-y divide-border md:hidden">
+        {!isDesktop ? (
+          /* Mobile Card List (natural scroll, no nested scroll trap) */
+          <div className="divide-y divide-border">
           {filteredFleetNodes.length === 0 && (
             <Empty className="py-10">
               <EmptyHeader>
@@ -955,10 +958,10 @@ export function FleetView({
               </div>
             );
           })}
-        </div>
-
-        {/* Desktop Table (natural canvas scroll) */}
-        <div className="hidden md:block">
+          </div>
+        ) : (
+          /* Desktop Table (natural canvas scroll) */
+          <div>
           <Table containerClassName="overflow-x-auto beacon-scroll">
             <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
               <TableRow className="bg-surface/80 hover:bg-surface/80">
@@ -1049,7 +1052,8 @@ export function FleetView({
               ))}
             </TableBody>
           </Table>
-        </div>
+          </div>
+        )}
       </Card>
 
       <ConfirmDialog

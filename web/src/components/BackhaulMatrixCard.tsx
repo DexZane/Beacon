@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchNodesBackhaul, refreshNodesBackhaul } from "../api/client";
+import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import type { BackhaulOverviewResponse, BackhaulRouteEntry } from "../types/contract";
 import { formatDateTime } from "../utils/format";
 import { RegionFlag } from "./RegionFlag";
@@ -57,6 +58,7 @@ function CarrierCell({ entry }: { entry?: BackhaulRouteEntry }) {
 }
 
 export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardProps) {
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const [data, setData] = useState<BackhaulOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [triggering, setTriggering] = useState(false);
@@ -169,10 +171,9 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
         <CardContent className="py-8 text-center text-xs text-muted-foreground">
           暂无在线节点可供三网回程检测
         </CardContent>
-      ) : (
-        <>
-          {/* Mobile stacked list */}
-          <div className="divide-y divide-border md:hidden">
+      ) : !isDesktop ? (
+        /* Mobile stacked list */
+        <div className="divide-y divide-border">
             {items.map((item) => {
               const ct = findCarrier(item.routes, "ct");
               const cu = findCarrier(item.routes, "cu");
@@ -235,10 +236,10 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                 </div>
               );
             })}
-          </div>
-
-          {/* Desktop 3-carrier matrix table */}
-          <div className="hidden md:block">
+        </div>
+      ) : (
+        /* Desktop 3-carrier matrix table */
+        <div>
             <Table containerClassName="max-h-[420px] overflow-auto beacon-scroll">
               <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                 <TableRow className="bg-surface/80 hover:bg-surface/80">
@@ -312,8 +313,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                 })}
               </TableBody>
             </Table>
-          </div>
-        </>
+        </div>
       )}
     </Card>
   );

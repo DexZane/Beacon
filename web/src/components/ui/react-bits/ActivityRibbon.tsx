@@ -6,6 +6,7 @@
  * lucide icons instead of @hugeicons, reduced-motion respect.
  */
 import {
+  memo,
   useState,
   useRef,
   useEffect,
@@ -235,7 +236,7 @@ function trace(data: ActivityPoint[], rounded: boolean) {
   return { d, fill, sampleY, top, timeouts };
 }
 
-export default function ActivityRibbon({
+const ActivityRibbon = memo(function ActivityRibbon({
   data = sample,
   label = '趋势',
   unit = '',
@@ -570,4 +571,6 @@ export default function ActivityRibbon({
       </div>
     </div>
   );
-}
+});
+
+export default ActivityRibbon;

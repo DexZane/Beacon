@@ -47,6 +47,11 @@ import type {
   SelectorRule,
 } from "../types/contract";
 import { matchesSelector } from "../utils/format";
+import {
+  buildProbeMatrixSeriesMap,
+  EMPTY_ACTIVITY_SERIES,
+  formatLatencyValue,
+} from "../utils/probeSeries";
 
 interface ProbesViewProps {
   active: boolean;
@@ -112,6 +117,11 @@ export function ProbesView({
 
   const [matrixRows, setMatrixRows] = useState<ProbeMatrixItem[]>([]);
   const [matrixLoading, setMatrixLoading] = useState(false);
+
+  const seriesByNodeId = useMemo(
+    () => buildProbeMatrixSeriesMap(matrixRows),
+    [matrixRows],
+  );
 
   const effectiveQuery = (taskSearch.trim() || normalizedQuery).toLowerCase();
 
@@ -527,14 +537,7 @@ export function ProbesView({
                 matrixRows.map((row, idx) => {
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
-                  const series = (row.points ?? []).map((pt) => ({
-                    label: new Date(pt.ts * 1000).toLocaleTimeString("zh-CN", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    }),
-                    value: pt.latency_ms,
-                    timeout: pt.latency_ms < 0,
-                  }));
+                  const series = seriesByNodeId.get(row.node_id) ?? EMPTY_ACTIVITY_SERIES;
                   return (
                     <BlurFade
                       key={`${activeProbe.id}-${row.node_id}`}
@@ -598,7 +601,7 @@ export function ProbesView({
                               showGrid={false}
                               showDelta={false}
                               color={tier.stroke}
-                              formatValue={(v) => `${Math.round(v)}`}
+                              formatValue={formatLatencyValue}
                               className="shrink-0"
                             />
                           ) : (

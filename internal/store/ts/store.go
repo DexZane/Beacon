@@ -15,7 +15,18 @@ import (
 	"beacon/internal/protocol"
 )
 
-const maxBufferPoints = 50000
+const (
+	maxBufferPoints = 50000
+
+	rollup5mBucketSec    = 300
+	rollup5mWindowSec    = 300 // 5 minutes (1 x 300s bucket)
+	rollup1hBucketSec    = 3600
+	rollup1hWindowSec    = 6 * 3600 // 6 hours (6 x 3600s buckets)
+	pruneRawMetricWinSec = 900
+	prune5mMetricWinSec  = 12 * 3600
+	prune1hMetricWinSec  = 7 * 24 * 3600
+	pruneProbeWinSec     = 900
+)
 
 type MetricRow struct {
 	NodeID      string
@@ -229,24 +240,56 @@ CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts)
 	return nil
 }
 
+func (s *Store) isStopping() bool {
+	select {
+	case <-s.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+func alignBucketFloor(ts, bucketSec int64) int64 {
+	rem := ts % bucketSec
+	if rem < 0 {
+		rem += bucketSec
+	}
+	return ts - rem
+}
+
 func (s *Store) startBackground() {
-	s.wg.Add(1)
+	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()
 		flushTicker := time.NewTicker(5 * time.Second)
-		pruneTicker := time.NewTicker(1 * time.Hour)
 		defer flushTicker.Stop()
-		defer pruneTicker.Stop()
 		for {
 			select {
 			case <-flushTicker.C:
 				_ = s.Flush()
-			case <-pruneTicker.C:
-				_ = s.RollupMetrics(7 * 24 * time.Hour)
-				_ = s.RollupMetrics1h(30 * 24 * time.Hour)
-				_ = s.Prune(90*24*time.Hour, 14*24*time.Hour)
 			case <-s.stopCh:
 				_ = s.Flush()
+				return
+			}
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		pruneTicker := time.NewTicker(1 * time.Hour)
+		defer pruneTicker.Stop()
+		for {
+			select {
+			case <-pruneTicker.C:
+				_ = s.RollupMetrics(7 * 24 * time.Hour)
+				if s.isStopping() {
+					return
+				}
+				_ = s.RollupMetrics1h(30 * 24 * time.Hour)
+				if s.isStopping() {
+					return
+				}
+				_ = s.Prune(90*24*time.Hour, 14*24*time.Hour)
+			case <-s.stopCh:
 				return
 			}
 		}
@@ -371,6 +414,24 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 	return tx.Commit()
 }
 
+func (s *Store) minTSBefore(table string, cutoff int64) (int64, bool, error) {
+	var minTS sql.NullInt64
+	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(ts) FROM %s WHERE ts < ?`, table), cutoff).Scan(&minTS)
+	if err != nil {
+		return 0, false, err
+	}
+	return minTS.Int64, minTS.Valid, nil
+}
+
+func (s *Store) minTSInRange(table string, fromTS, cutoff int64) (int64, bool, error) {
+	var minTS sql.NullInt64
+	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(ts) FROM %s WHERE ts >= ? AND ts < ?`, table), fromTS, cutoff).Scan(&minTS)
+	if err != nil {
+		return 0, false, err
+	}
+	return minTS.Int64, minTS.Valid, nil
+}
+
 // RollupMetrics archives raw metric_points older than olderThan into 5-minute buckets in metric_points_5m.
 func (s *Store) RollupMetrics(olderThan time.Duration) error {
 	cutoff := time.Now().Unix() - int64(olderThan.Seconds())
@@ -379,6 +440,39 @@ func (s *Store) RollupMetrics(olderThan time.Duration) error {
 
 // RollupMetricsBefore archives raw metric_points with ts < cutoff into metric_points_5m.
 func (s *Store) RollupMetricsBefore(cutoff int64) error {
+	if s.isStopping() {
+		return nil
+	}
+	minTS, ok, err := s.minTSBefore("metric_points", cutoff)
+	if err != nil || !ok {
+		return err
+	}
+
+	lo := alignBucketFloor(minTS, rollup5mBucketSec)
+	for lo < cutoff {
+		if s.isStopping() {
+			return nil
+		}
+		hi := lo + rollup5mWindowSec
+		if hi > cutoff || hi < lo {
+			hi = cutoff
+		}
+		if err := s.rollupMetrics5mChunk(lo, hi); err != nil {
+			return err
+		}
+		if hi >= cutoff {
+			break
+		}
+		nextMin, hasNext, err := s.minTSInRange("metric_points", hi, cutoff)
+		if err != nil || !hasNext {
+			return err
+		}
+		lo = alignBucketFloor(nextMin, rollup5mBucketSec)
+	}
+	return nil
+}
+
+func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -407,12 +501,12 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 		       MAX(tcp_conns),
 		       MAX(udp_conns)
 		FROM metric_points
-		WHERE ts < ?
-		GROUP BY node_id, bucket_ts
-	`, cutoff); err != nil {
+		WHERE ts >= ? AND ts < ?
+		GROUP BY +node_id, bucket_ts
+	`, lo, hi); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM metric_points WHERE ts < ?`, cutoff); err != nil {
+	if _, err := tx.Exec(`DELETE FROM metric_points WHERE ts >= ? AND ts < ?`, lo, hi); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -426,6 +520,39 @@ func (s *Store) RollupMetrics1h(olderThan time.Duration) error {
 
 // RollupMetrics1hBefore archives 5m metric_points_5m with ts < cutoff into metric_points_1h.
 func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
+	if s.isStopping() {
+		return nil
+	}
+	minTS, ok, err := s.minTSBefore("metric_points_5m", cutoff)
+	if err != nil || !ok {
+		return err
+	}
+
+	lo := alignBucketFloor(minTS, rollup1hBucketSec)
+	for lo < cutoff {
+		if s.isStopping() {
+			return nil
+		}
+		hi := lo + rollup1hWindowSec
+		if hi > cutoff || hi < lo {
+			hi = cutoff
+		}
+		if err := s.rollupMetrics1hChunk(lo, hi); err != nil {
+			return err
+		}
+		if hi >= cutoff {
+			break
+		}
+		nextMin, hasNext, err := s.minTSInRange("metric_points_5m", hi, cutoff)
+		if err != nil || !hasNext {
+			return err
+		}
+		lo = alignBucketFloor(nextMin, rollup1hBucketSec)
+	}
+	return nil
+}
+
+func (s *Store) rollupMetrics1hChunk(lo, hi int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -454,38 +581,83 @@ func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
 		       MAX(tcp_conns),
 		       MAX(udp_conns)
 		FROM metric_points_5m
-		WHERE ts < ?
-		GROUP BY node_id, bucket_ts
-	`, cutoff); err != nil {
+		WHERE ts >= ? AND ts < ?
+		GROUP BY +node_id, bucket_ts
+	`, lo, hi); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM metric_points_5m WHERE ts < ?`, cutoff); err != nil {
+	if _, err := tx.Exec(`DELETE FROM metric_points_5m WHERE ts >= ? AND ts < ?`, lo, hi); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+func (s *Store) deleteBeforeInChunks(table string, cutoff, windowSec int64) error {
+	if s.isStopping() {
+		return nil
+	}
+	lo, ok, err := s.minTSBefore(table, cutoff)
+	if err != nil || !ok {
+		return err
+	}
 
+	delSQL := fmt.Sprintf(`DELETE FROM %s WHERE ts >= ? AND ts < ?`, table)
+	for lo < cutoff {
+		if s.isStopping() {
+			return nil
+		}
+		hi := lo + windowSec
+		if hi > cutoff || hi < lo {
+			hi = cutoff
+		}
+		s.writeMu.Lock()
+		_, err := s.db.Exec(delSQL, lo, hi)
+		s.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		if hi >= cutoff {
+			break
+		}
+		nextMin, hasNext, err := s.minTSInRange(table, hi, cutoff)
+		if err != nil || !hasNext {
+			return err
+		}
+		lo = nextMin
+	}
+	return nil
+}
+
+func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	now := time.Now().Unix()
 	metricCutoff := now - int64(metricTTL.Seconds())
-	if _, err := s.db.Exec(`DELETE FROM metric_points WHERE ts < ?`, metricCutoff); err != nil {
+	probeCutoff := now - int64(probeTTL.Seconds())
+
+	if err := s.deleteBeforeInChunks("metric_points", metricCutoff, pruneRawMetricWinSec); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM metric_points_5m WHERE ts < ?`, metricCutoff); err != nil {
+	if err := s.deleteBeforeInChunks("metric_points_5m", metricCutoff, prune5mMetricWinSec); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM metric_points_1h WHERE ts < ?`, metricCutoff); err != nil {
+	if err := s.deleteBeforeInChunks("metric_points_1h", metricCutoff, prune1hMetricWinSec); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM probe_points WHERE ts < ?`, now-int64(probeTTL.Seconds())); err != nil {
+	if err := s.deleteBeforeInChunks("probe_points", probeCutoff, pruneProbeWinSec); err != nil {
 		return err
 	}
-	_, _ = s.db.Exec(`PRAGMA incremental_vacuum(200)`)
-	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-	_, _ = s.db.Exec(`PRAGMA optimize`)
+
+	for _, pragma := range []string{
+		`PRAGMA incremental_vacuum(200)`,
+		`PRAGMA wal_checkpoint(PASSIVE)`,
+		`PRAGMA optimize`,
+	} {
+		if s.isStopping() {
+			return nil
+		}
+		s.writeMu.Lock()
+		_, _ = s.db.Exec(pragma)
+		s.writeMu.Unlock()
+	}
 	return nil
 }
 

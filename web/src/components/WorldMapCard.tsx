@@ -340,6 +340,7 @@ export const WorldMapCard = memo(function WorldMapCard({
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [transform, setTransform] = useState<ViewTransform>({ scale: 1, tx: 0, ty: 0 });
   const [liveStatus, setLiveStatus] = useState("");
+  const [svgFitScale, setSvgFitScale] = useState(0.5);
   const [dragging, setDragging] = useState(false);
   const shouldAnimatePulses = !prefersReducedMotion && !animationsPaused;
 
@@ -495,6 +496,23 @@ export const WorldMapCard = memo(function WorldMapCard({
     },
     [panBy, resetView, zoomByFactor],
   );
+
+  // Track rendered SVG fit scale so hit-target circles stay >= 24x24 CSS px across viewports
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const updateFitScale = () => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setSvgFitScale(Math.min(rect.width / VIEW_W, rect.height / VIEW_H));
+      }
+    };
+    updateFitScale();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateFitScale);
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
 
   // Attach non-passive wheel listener for smooth cursor-centered zoom
   useEffect(() => {
@@ -741,6 +759,11 @@ export const WorldMapCard = memo(function WorldMapCard({
   const { isZoomed } = navState;
   // Counter-scale markers so dots, halos, and badges stay crisp while nearby cities spread apart
   const invMarkerScale = 1 / Math.pow(transform.scale, 0.88);
+  // Guarantee >= 24x24 CSS px hit target (26px nominal for subpixel safety) at any viewport/zoom
+  const hitTargetRadius = Math.max(
+    12,
+    13 / Math.max(0.1, invMarkerScale * transform.scale * svgFitScale),
+  );
   const animationControlLabel = prefersReducedMotion
     ? t("map.reducedMotionActive")
     : animationsPaused
@@ -1032,6 +1055,9 @@ export const WorldMapCard = memo(function WorldMapCard({
                       }
                     }}
                   >
+                    {/* Invisible >= 24x24 CSS px pointer hit target (WCAG 2.2 SC 2.5.8) */}
+                    <circle r={hitTargetRadius} fill="transparent" />
+
                     {/* Soft translucent outer glow halo */}
                     <circle r={haloRadius} fill={`url(#${haloId})`} />
 

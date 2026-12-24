@@ -57,6 +57,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { RegionFlag } from "../components/RegionFlag";
+import { MEDIA_QUERY_MD, MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isInteractiveTarget } from "@/lib/utils";
 
@@ -116,6 +117,8 @@ export function OverviewView({
   onNavigateDomain,
 }: OverviewViewProps) {
   const { t } = useI18n();
+  const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
+  const isSmUp = useMediaQuery(MEDIA_QUERY_SM);
   const [histByNode, setHistByNode] = useState<Record<string, HistSummary>>({});
   const [loadingHist, setLoadingHist] = useState(false);
   const [billingDialogOpen, setBillingDialogOpen] = useState(false);
@@ -616,10 +619,9 @@ export function OverviewView({
                   </Button>
                 )}
               </div>
-            ) : (
-              <>
-                {/* Mobile Compact Node Snapshot Cards (natural scroll) */}
-                <div className="divide-y divide-border md:hidden">
+            ) : !isDesktop ? (
+              /* Mobile Compact Node Snapshot Cards (natural scroll) */
+              <div className="divide-y divide-border">
                   {searchFilteredNodes.map((n) => {
                     const sp = statusPill(n.status);
                     const ramPct =
@@ -737,10 +739,10 @@ export function OverviewView({
                       </div>
                     );
                   })}
-                </div>
-
-                {/* Desktop Snapshot Table (natural canvas scroll + sticky header) */}
-                <div className="hidden md:block">
+              </div>
+            ) : (
+              /* Desktop Snapshot Table (natural canvas scroll + sticky header) */
+              <div>
                 <Table containerClassName="overflow-x-auto beacon-scroll">
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
@@ -786,7 +788,6 @@ export function OverviewView({
                   </TableBody>
                 </Table>
               </div>
-              </>
             )}
           </CardContent>
         </Card>
@@ -1043,10 +1044,9 @@ export function OverviewView({
                 <div className="rounded-xl border border-border bg-surface/40 px-4 py-6 text-center text-muted-foreground">
                   暂无已录入价格或到期时间的节点
                 </div>
-              ) : (
-                <>
-                  {/* Mobile stacked asset rows (zero horizontal overflow) */}
-                  <div className="divide-y divide-border overflow-hidden rounded-xl border border-border sm:hidden">
+              ) : !isSmUp ? (
+                /* Mobile stacked asset rows (zero horizontal overflow) */
+                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
                     {pricedOrExpiringNodes.map((n) => {
                       const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
                       const exp = formatExpiry(n.expired_at);
@@ -1084,9 +1084,10 @@ export function OverviewView({
                         </button>
                       );
                     })}
-                  </div>
-                  {/* Desktop asset table */}
-                  <div className="hidden overflow-x-auto rounded-xl border border-border sm:block">
+                </div>
+              ) : (
+                /* Desktop asset table */
+                <div className="overflow-x-auto rounded-xl border border-border">
                     <Table>
                     <TableHeader>
                       <TableRow className="bg-surface/60 hover:bg-surface/60">
@@ -1145,8 +1146,7 @@ export function OverviewView({
                       })}
                     </TableBody>
                     </Table>
-                  </div>
-                </>
+                </div>
               )}
             </div>
           </div>

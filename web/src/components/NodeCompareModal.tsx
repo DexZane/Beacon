@@ -218,6 +218,7 @@ export function NodeCompareModal({
                   <button
                     key={n.id}
                     type="button"
+                    aria-pressed={active}
                     disabled={!active && selectedIds.length >= 6}
                     onClick={() => toggleNode(n.id)}
                     className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-40 ${
@@ -254,6 +255,7 @@ export function NodeCompareModal({
                   key={k}
                   type="button"
                   size="xs"
+                  aria-pressed={metric === k}
                   variant={metric === k ? "outline" : "ghost"}
                   onClick={() => setMetric(k)}
                   className={`gap-1 ${metric === k ? "bg-card text-primary shadow-xs" : ""}`}
@@ -270,6 +272,7 @@ export function NodeCompareModal({
                   key={h}
                   type="button"
                   size="xs"
+                  aria-pressed={hours === h}
                   variant={hours === h ? "outline" : "ghost"}
                   onClick={() => setHours(h)}
                   className={`font-mono-num ${hours === h ? "bg-card text-primary shadow-xs" : ""}`}

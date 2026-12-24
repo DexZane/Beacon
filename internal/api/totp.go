@@ -33,6 +33,10 @@ func (s *Server) handleBeginTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.core.BeginTOTPSetup(actor, secret); err != nil {
+		if errors.Is(err, core.ErrTOTPAlreadyEnabled) {
+			writeErr(w, http.StatusConflict, protocol.ErrConflict, "两步验证已启用，请先关闭当前两步验证后再重新绑定")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
@@ -59,6 +63,10 @@ func (s *Server) handleConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	codes, err := s.core.ConfirmTOTPSetup(actor, body.Code, time.Now())
+	if errors.Is(err, core.ErrTOTPAlreadyEnabled) {
+		writeErr(w, http.StatusConflict, protocol.ErrConflict, "两步验证已启用，请先关闭当前两步验证后再重新绑定")
+		return
+	}
 	if errors.Is(err, core.ErrTOTPNotPending) {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "请先生成两步验证密钥再进行确认")
 		return

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -769,4 +770,266 @@ func TestEmailChannelValidationAndTestErrorSanitization(t *testing.T) {
 	if !strings.Contains(bannerBody, "SMTP 服务器拒绝请求") {
 		t.Fatalf("expected safe SMTP rejection category message, got: %s", bannerBody)
 	}
+}
+
+func waitForPreAuthTotal(t *testing.T, tracker *wsConnTracker, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tracker.mu.Lock()
+		got := tracker.total
+		tracker.mu.Unlock()
+		if got == want {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	tracker.mu.Lock()
+	got := tracker.total
+	tracker.mu.Unlock()
+	t.Fatalf("timed out waiting for agentPreAuthTracker.total=%d, got %d", want, got)
+}
+
+func setupTestServerForAgentWS(t *testing.T) (*Server, *httptest.Server, string, func()) {
+	t.Helper()
+	apiSrv, httpSrv, cleanup := newTestControlPlane(t)
+	setupBody, _ := json.Marshal(protocol.SetupRequest{
+		Username:       "admin",
+		Password:       "StrongPass2026!",
+		SiteName:       "Beacon PreAuth Test",
+		PublicViewMode: "spatial",
+	})
+	setupReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/setup", bytes.NewReader(setupBody))
+	setupReq.Header.Set("Origin", httpSrv.URL)
+	setupReq.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	setupResp, err := client.Do(setupReq)
+	if err != nil {
+		cleanup()
+		t.Fatalf("setup req: %v", err)
+	}
+	defer setupResp.Body.Close()
+	if setupResp.StatusCode != http.StatusCreated {
+		cleanup()
+		t.Fatalf("expected 201 on setup, got %d", setupResp.StatusCode)
+	}
+	var setupEnv protocol.ApiResponse[struct {
+		EnrollToken string `json:"enroll_token"`
+	}]
+	if err := json.NewDecoder(setupResp.Body).Decode(&setupEnv); err != nil || setupEnv.Data.EnrollToken == "" {
+		cleanup()
+		t.Fatalf("decode setup response: err=%v token=%q", err, setupEnv.Data.EnrollToken)
+	}
+	return apiSrv, httpSrv, setupEnv.Data.EnrollToken, cleanup
+}
+
+func TestAgentWSPreAuthRateLimitAndSlotRelease(t *testing.T) {
+	apiSrv, httpSrv, enrollToken, cleanup := setupTestServerForAgentWS(t)
+	defer cleanup()
+
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	// 1. Open defaultAgentPreAuthMaxPerIP idle unauthenticated /ws/agent connections.
+	idleConns := make([]*websocket.Conn, 0, defaultAgentPreAuthMaxPerIP)
+	for i := 0; i < defaultAgentPreAuthMaxPerIP; i++ {
+		c, resp, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+		if err != nil {
+			status := 0
+			if resp != nil {
+				status = resp.StatusCode
+			}
+			t.Fatalf("idle dial #%d failed (status=%d): %v", i+1, status, err)
+		}
+		idleConns = append(idleConns, c)
+	}
+	defer func() {
+		for _, c := range idleConns {
+			_ = c.Close()
+		}
+	}()
+
+	// Next connection from the same IP must be rejected with HTTP 429 before upgrade.
+	extraConn, extraResp, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+	if err == nil {
+		_ = extraConn.Close()
+		t.Fatalf("expected 429 when exceeding per-IP pre-auth limit (%d), but upgrade succeeded", defaultAgentPreAuthMaxPerIP)
+	}
+	if extraResp == nil || extraResp.StatusCode != http.StatusTooManyRequests {
+		gotStatus := 0
+		if extraResp != nil {
+			gotStatus = extraResp.StatusCode
+		}
+		t.Fatalf("expected HTTP 429, got %d (err=%v)", gotStatus, err)
+	}
+	var errEnv protocol.ApiResponse[any]
+	if decErr := json.NewDecoder(extraResp.Body).Decode(&errEnv); decErr != nil {
+		t.Fatalf("decode 429 response: %v", decErr)
+	}
+	_ = extraResp.Body.Close()
+	if errEnv.Error == nil || errEnv.Error.Code != protocol.ErrTooManyRequests {
+		t.Fatalf("expected error code %s, got %+v", protocol.ErrTooManyRequests, errEnv.Error)
+	}
+
+	// Saturating /ws/agent pre-auth slots must NOT starve /ws/stream (separate wsTracker).
+	streamConn, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/stream", http.Header{"Origin": []string{httpSrv.URL}})
+	if err != nil {
+		t.Fatalf("expected /ws/stream to succeed while /ws/agent pre-auth tracker is full: %v", err)
+	}
+	_ = streamConn.Close()
+
+	// 2. Closing one idle /ws/agent connection releases its pre-auth slot.
+	_ = idleConns[0].Close()
+	idleConns = idleConns[1:]
+	waitForPreAuthTotal(t, apiSrv.agentPreAuthTracker, defaultAgentPreAuthMaxPerIP-1)
+
+	replacement, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+	if err != nil {
+		t.Fatalf("expected new /ws/agent dial to succeed after closing one idle conn: %v", err)
+	}
+	idleConns = append(idleConns, replacement)
+
+	// Close all idle connections and verify tracker drains to 0.
+	for _, c := range idleConns {
+		_ = c.Close()
+	}
+	idleConns = nil
+	waitForPreAuthTotal(t, apiSrv.agentPreAuthTracker, 0)
+
+	// 3. Legitimate agents behind a shared IP release pre-auth slots immediately after
+	// enrollment (ConsumeEnrollToken) and reconnect (FindNodeByToken), so more than
+	// defaultAgentPreAuthMaxPerIP authenticated agents can stay connected concurrently.
+	agentCount := defaultAgentPreAuthMaxPerIP + 2
+	authedConns := make([]*websocket.Conn, 0, agentCount)
+	nodeTokens := make([]string, 0, agentCount)
+	for i := 0; i < agentCount; i++ {
+		c, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+		if err != nil {
+			t.Fatalf("enroll dial #%d failed: %v", i+1, err)
+		}
+		if err := c.WriteJSON(protocol.AgentHello{
+			Type:        "agent.hello",
+			EnrollToken: enrollToken,
+			Name:        fmt.Sprintf("nat-node-%02d", i+1),
+			Group:       "prod",
+			OS:          "linux",
+			Arch:        "amd64",
+		}); err != nil {
+			_ = c.Close()
+			t.Fatalf("write enroll hello #%d: %v", i+1, err)
+		}
+		var welcome protocol.AgentWelcome
+		if err := c.ReadJSON(&welcome); err != nil {
+			_ = c.Close()
+			t.Fatalf("read enroll welcome #%d: %v", i+1, err)
+		}
+		if welcome.NodeID == "" || welcome.NodeToken == "" {
+			_ = c.Close()
+			t.Fatalf("expected node_id & node_token on enroll #%d, got %+v", i+1, welcome)
+		}
+		authedConns = append(authedConns, c)
+		nodeTokens = append(nodeTokens, welcome.NodeToken)
+	}
+	// All enrolled agents are still connected, yet pre-auth slots must all be released.
+	waitForPreAuthTotal(t, apiSrv.agentPreAuthTracker, 0)
+
+	// Close all enrolled connections, then reconnect all with their NodeTokens concurrently held open.
+	for _, c := range authedConns {
+		_ = c.Close()
+	}
+	reconnected := make([]*websocket.Conn, 0, agentCount)
+	defer func() {
+		for _, c := range reconnected {
+			_ = c.Close()
+		}
+	}()
+	for i, tok := range nodeTokens {
+		c, _, err := websocket.DefaultDialer.Dial(wsBase+"/ws/agent", nil)
+		if err != nil {
+			t.Fatalf("reconnect dial #%d failed: %v", i+1, err)
+		}
+		if err := c.WriteJSON(protocol.AgentHello{
+			Type:      "agent.hello",
+			NodeToken: tok,
+			Name:      fmt.Sprintf("nat-node-%02d", i+1),
+			Group:     "prod",
+			OS:        "linux",
+			Arch:      "amd64",
+		}); err != nil {
+			_ = c.Close()
+			t.Fatalf("write reconnect hello #%d: %v", i+1, err)
+		}
+		var welcome protocol.AgentWelcome
+		if err := c.ReadJSON(&welcome); err != nil {
+			_ = c.Close()
+			t.Fatalf("read reconnect welcome #%d: %v", i+1, err)
+		}
+		if welcome.NodeID == "" {
+			_ = c.Close()
+			t.Fatalf("expected node_id on reconnect #%d, got %+v", i+1, welcome)
+		}
+		reconnected = append(reconnected, c)
+	}
+	waitForPreAuthTotal(t, apiSrv.agentPreAuthTracker, 0)
+}
+
+func TestAgentWSPreAuthGlobalLimitWithTrustedProxy(t *testing.T) {
+	apiSrv, httpSrv, _, cleanup := setupTestServerForAgentWS(t)
+	defer cleanup()
+
+	if err := apiSrv.SetTrustedProxies([]string{"127.0.0.1/32"}); err != nil {
+		t.Fatalf("SetTrustedProxies: %v", err)
+	}
+	apiSrv.agentPreAuthTracker = newWSConnTracker(2, 3)
+
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+	dialFromIP := func(ip string) (*websocket.Conn, *http.Response, error) {
+		return websocket.DefaultDialer.Dial(wsBase+"/ws/agent", http.Header{
+			"X-Forwarded-For": []string{ip},
+		})
+	}
+
+	c1, _, err := dialFromIP("198.51.100.1")
+	if err != nil {
+		t.Fatalf("ip1 conn1: %v", err)
+	}
+	defer c1.Close()
+
+	c2, _, err := dialFromIP("198.51.100.1")
+	if err != nil {
+		t.Fatalf("ip1 conn2: %v", err)
+	}
+	defer c2.Close()
+
+	// 3rd from same IP hits per-IP limit (2).
+	if c, resp, err := dialFromIP("198.51.100.1"); err == nil {
+		_ = c.Close()
+		t.Fatalf("expected per-IP 429 for 198.51.100.1")
+	} else if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for per-IP limit, got resp=%v err=%v", resp, err)
+	}
+
+	// 1st from second IP succeeds (global total = 3).
+	c3, _, err := dialFromIP("198.51.100.2")
+	if err != nil {
+		t.Fatalf("ip2 conn1: %v", err)
+	}
+	defer c3.Close()
+
+	// 1st from third IP hits global limit (3).
+	if c, resp, err := dialFromIP("198.51.100.3"); err == nil {
+		_ = c.Close()
+		t.Fatalf("expected global 429 for 198.51.100.3")
+	} else if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for global limit, got resp=%v err=%v", resp, err)
+	}
+
+	// Releasing one slot frees capacity for another IP.
+	_ = c1.Close()
+	waitForPreAuthTotal(t, apiSrv.agentPreAuthTracker, 2)
+
+	c4, _, err := dialFromIP("198.51.100.3")
+	if err != nil {
+		t.Fatalf("expected ip3 conn1 to succeed after releasing a slot: %v", err)
+	}
+	_ = c4.Close()
 }

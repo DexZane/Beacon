@@ -325,11 +325,82 @@ func TestM7X3X4X5ExtAlertHooksAndReadOnlyTokens(t *testing.T) {
 		t.Fatalf("expected unmasked node via nodes:read token, status=%d data=%+v", nResp.StatusCode, nodesEnv.Data)
 	}
 
-	// Allowed: GET /api/v1/nodes/{id}/timeline (events:read)
+	// Seed a node alert event, a node-scoped audit entry, and an unrelated system audit entry mentioning the node name
+	if err := apiSrv.core.CreateAlertEvent(protocol.AlertEvent{
+		ID:        "evt-m7-timeline-1",
+		RuleID:    "rule-m7",
+		RuleName:  "GPU High Temp",
+		NodeID:    node.ID,
+		NodeName:  node.Name,
+		Status:    "firing",
+		Value:     91,
+		Message:   "gpu temp high",
+		StartedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("seed alert event: %v", err)
+	}
+	if _, err := apiSrv.core.AppendAudit("admin", "node.update", "node", node.ID, "updated "+node.Name); err != nil {
+		t.Fatalf("seed node audit: %v", err)
+	}
+	if _, err := apiSrv.core.AppendAudit("admin", "system.setup", "system", "bootstrap", "bootstrap mentioned "+node.Name); err != nil {
+		t.Fatalf("seed system audit: %v", err)
+	}
+
+	// Allowed: GET /api/v1/nodes/{id}/timeline (events:read) -> returns alert events but zero audit entries
 	tlResp := callWithToken(http.MethodGet, "/api/v1/nodes/"+node.ID+"/timeline", "")
+	var tlEnv protocol.ApiResponse[[]protocol.TimelineItem]
+	_ = json.NewDecoder(tlResp.Body).Decode(&tlEnv)
 	_ = tlResp.Body.Close()
 	if tlResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on timeline with events:read token, got %d", tlResp.StatusCode)
+	}
+	var tokenAlertCount, tokenAuditCount int
+	for _, item := range tlEnv.Data {
+		switch item.Kind {
+		case "alert":
+			tokenAlertCount++
+		case "audit":
+			tokenAuditCount++
+		}
+	}
+	if tokenAuditCount != 0 {
+		t.Fatalf("expected 0 audit items for events:read token, got %d (%+v)", tokenAuditCount, tlEnv.Data)
+	}
+	if tokenAlertCount != 1 {
+		t.Fatalf("expected 1 alert item for events:read token, got %d (%+v)", tokenAlertCount, tlEnv.Data)
+	}
+
+	// Admin session still receives node-scoped audit entries (and excludes unrelated non-node audit entries)
+	admTlResp := doAuthedJSON(t, http.MethodGet, httpSrv.URL+"/api/v1/nodes/"+node.ID+"/timeline", cookies, "", nil)
+	var admTlEnv protocol.ApiResponse[[]protocol.TimelineItem]
+	_ = json.NewDecoder(admTlResp.Body).Decode(&admTlEnv)
+	_ = admTlResp.Body.Close()
+	if admTlResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on timeline with admin session, got %d", admTlResp.StatusCode)
+	}
+	var adminAlertCount, adminNodeAuditCount int
+	for _, item := range admTlEnv.Data {
+		switch item.Kind {
+		case "alert":
+			adminAlertCount++
+		case "audit":
+			if strings.Contains(item.Title, "system.setup") {
+				t.Fatalf("unexpected non-node audit entry leaked into node timeline: %+v", item)
+			}
+			if strings.Contains(item.Title, "node.update") {
+				adminNodeAuditCount++
+			}
+		}
+	}
+	if adminAlertCount != 1 || adminNodeAuditCount != 1 {
+		t.Fatalf("expected 1 alert and 1 node-scoped audit item for admin session, got alerts=%d audits=%d data=%+v", adminAlertCount, adminNodeAuditCount, admTlEnv.Data)
+	}
+
+	// Rejected (403): admin-only GET /api/v1/audit-logs with Bearer token
+	audTokResp := callWithToken(http.MethodGet, "/api/v1/audit-logs", "")
+	_ = audTokResp.Body.Close()
+	if audTokResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for admin-only GET /api/v1/audit-logs with Bearer token, got %d", audTokResp.StatusCode)
 	}
 
 	// Rejected (403): missing scope probes:read

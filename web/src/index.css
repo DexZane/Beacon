@@ -98,6 +98,15 @@
   --md-sys-color-outline: #646b7a;
   --md-sys-color-outline-variant: #c4cad6;
 
+  /* Shared WCAG 2.2 SC 2.4.11 (C43) focus scroll-padding tokens */
+  --beacon-scroll-buffer: 12px;
+  --beacon-scroll-top-offset: 0px;
+  --beacon-scroll-bottom-offset: 0px;
+  --beacon-sticky-subbar-offset: 0px;
+  --beacon-bottom-toolbar-offset: 0px;
+  --beacon-scroll-container-top-offset: 2.75rem;
+  --beacon-scroll-container-bottom-offset: 0.75rem;
+
   /* Material Design 3 Shape Corner Scale */
   --md-sys-shape-corner-none: 0px;
   --md-sys-shape-corner-extra-small: 4px;
@@ -891,6 +900,100 @@ html {
   font-size: 111%;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+  scroll-padding-top: calc(
+    var(--beacon-scroll-top-offset, 0px) +
+    var(--beacon-sticky-subbar-offset, 0px) +
+    var(--beacon-scroll-buffer, 12px)
+  );
+  scroll-padding-bottom: calc(
+    var(--beacon-scroll-bottom-offset, 0px) +
+    var(--beacon-bottom-toolbar-offset, 0px) +
+    var(--beacon-scroll-buffer, 12px)
+  );
+}
+
+/* Shared layout chrome offsets declared via PageShell (ConsoleLayout & MinimalPublicView) */
+html[data-beacon-chrome="console"],
+html:has([data-beacon-chrome="console"]) {
+  --beacon-scroll-top-offset: 3.625rem;
+  --beacon-scroll-bottom-offset: calc(4.5rem + env(safe-area-inset-bottom));
+}
+
+html[data-design="apple"][data-beacon-chrome="console"],
+html[data-design="apple"]:has([data-beacon-chrome="console"]) {
+  --beacon-scroll-top-offset: 4.375rem;
+  --beacon-scroll-bottom-offset: calc(5.25rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  html[data-design="apple"][data-beacon-chrome="console"],
+  html[data-design="apple"]:has([data-beacon-chrome="console"]) {
+    --beacon-scroll-top-offset: 4.625rem;
+  }
+}
+
+@media (min-width: 768px) {
+  html[data-beacon-chrome="console"],
+  html:has([data-beacon-chrome="console"]),
+  html[data-design="apple"][data-beacon-chrome="console"],
+  html[data-design="apple"]:has([data-beacon-chrome="console"]) {
+    --beacon-scroll-bottom-offset: 0px;
+  }
+}
+
+html[data-beacon-chrome="public"],
+html:has([data-beacon-chrome="public"]) {
+  --beacon-scroll-top-offset: 3.625rem;
+  --beacon-scroll-bottom-offset: calc(6rem + env(safe-area-inset-bottom));
+}
+
+html[data-design="apple"][data-beacon-chrome="public"],
+html[data-design="apple"]:has([data-beacon-chrome="public"]) {
+  --beacon-scroll-top-offset: 5.125rem;
+  --beacon-scroll-bottom-offset: calc(6rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  html[data-beacon-chrome="public"],
+  html:has([data-beacon-chrome="public"]),
+  html[data-design="apple"][data-beacon-chrome="public"],
+  html[data-design="apple"]:has([data-beacon-chrome="public"]) {
+    --beacon-scroll-bottom-offset: calc(8.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* Stacked sticky subbar (e.g. FleetView filter bar) */
+html[data-beacon-sticky-subbar="true"],
+html:has([data-beacon-sticky-subbar="true"]) {
+  --beacon-sticky-subbar-offset: 8.75rem;
+}
+
+@media (min-width: 768px) {
+  html[data-beacon-sticky-subbar="true"],
+  html:has([data-beacon-sticky-subbar="true"]) {
+    --beacon-sticky-subbar-offset: 3.5rem;
+  }
+}
+
+/* Fixed bottom toolbar (e.g. FleetBatchToolbar when checkedCount > 0) */
+html[data-beacon-bottom-toolbar="true"],
+html:has([data-beacon-bottom-toolbar="true"]) {
+  --beacon-bottom-toolbar-offset: 8.25rem;
+}
+
+@media (min-width: 768px) {
+  html[data-beacon-bottom-toolbar="true"],
+  html:has([data-beacon-bottom-toolbar="true"]) {
+    --beacon-bottom-toolbar-offset: 5.5rem;
+  }
+}
+
+[data-beacon-shell][data-beacon-bottom-toolbar="true"] > main {
+  padding-bottom: calc(
+    var(--beacon-scroll-bottom-offset, 0px) +
+    var(--beacon-bottom-toolbar-offset, 0px) +
+    1.75rem
+  );
 }
 
 .no-scrollbar {
@@ -1315,6 +1418,14 @@ html[data-design="apple"] .m3-switch-check {
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: rgba(115, 119, 133, 0.38) transparent;
+  scroll-padding-top: calc(
+    var(--beacon-scroll-container-top-offset, 2.75rem) +
+    var(--beacon-scroll-buffer, 12px)
+  );
+  scroll-padding-bottom: calc(
+    var(--beacon-scroll-container-bottom-offset, 0.75rem) +
+    var(--beacon-scroll-buffer, 12px)
+  );
 }
 
 .beacon-scroll::-webkit-scrollbar {

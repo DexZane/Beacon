@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { usePageShellScrollChrome } from "@/components/ui/page-shell";
 import {
   Popover,
   PopoverContent,
@@ -50,6 +51,8 @@ export function FleetBatchToolbar({
   onClearSelection,
   onRequestApply,
 }: FleetBatchToolbarProps) {
+  usePageShellScrollChrome({ bottomToolbar: checkedCount > 0 });
+
   if (checkedCount === 0) return null;
 
   const hasDraft = Boolean(

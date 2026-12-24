@@ -44,8 +44,6 @@ const TEXT: Record<StatusMarkStatus, string> = {
   cancelled: '已取消'
 };
 const IDLE_DASH = 0.3;
-const STYLE =
-  '@keyframes sm-settle{0%{transform:scale(1)}25%{transform:scale(.88)}60%{transform:scale(1.075)}100%{transform:scale(1)}}';
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -165,7 +163,6 @@ const StatusMark: React.FC<StatusMarkProps> = ({
         } as CSSProperties
       }
     >
-      <style>{STYLE}</style>
       <svg
         className="shrink-0 overflow-visible motion-safe:group-data-[status=done]:animate-[sm-settle_350ms_ease-out] motion-safe:group-data-[status=failed]:animate-[sm-settle_350ms_ease-out] [color:var(--sm-color)] [transition:color_200ms_ease] group-data-[status=done]:[color:var(--sm-done)] group-data-[status=failed]:[color:var(--sm-error)]"
         viewBox="0 0 24 24"

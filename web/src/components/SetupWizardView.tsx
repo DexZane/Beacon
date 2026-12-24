@@ -3,8 +3,7 @@ import { CheckCircle2, Moon, ShieldCheck, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { FormInputField } from "@/components/ui/form-field";
 import { PageShell } from "@/components/ui/page-shell";
 import { Spinner } from "@/components/ui/spinner";
 import type { PublicViewMode, SetupRequest } from "../types/contract";
@@ -29,7 +28,9 @@ export function SetupWizardView({
   const [password, setPassword] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
   const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<"username" | "password" | "confirm" | "form" | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const setupErrorId = "setup-wizard-error";
 
   const pwdStrength = useMemo(() => {
     if (!password) return { level: 0, label: "未输入" };
@@ -49,18 +50,22 @@ export function SetupWizardView({
     const u = username.trim();
     if (!u) {
       setError("管理员账号不能为空");
+      setErrorField("username");
       return;
     }
     if (password.length < 8) {
       setError("管理员密码长度至少需要 8 位");
+      setErrorField("password");
       return;
     }
     if (password !== confirmPwd) {
       setError("两次输入的密码不一致");
+      setErrorField("confirm");
       return;
     }
     setSubmitting(true);
     setError("");
+    setErrorField(null);
     const errMsg = await onSetup({
       username: u,
       password,
@@ -70,6 +75,7 @@ export function SetupWizardView({
     setSubmitting(false);
     if (errMsg) {
       setError(errMsg);
+      setErrorField("form");
     }
   };
 
@@ -105,18 +111,16 @@ export function SetupWizardView({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
-              <div className="space-y-1.5">
-                <Label htmlFor="setup-site-name" className="text-xs font-medium text-muted-foreground">
-                  观测台站点名称
-                </Label>
-                <Input
-                  id="setup-site-name"
-                  value={siteName}
-                  onChange={(e) => setSiteName(e.target.value)}
-                  placeholder="Beacon 观测台"
-                  className="bg-surface/70"
-                />
-              </div>
+              <FormInputField
+                id="setup-site-name"
+                label="观测台站点名称"
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+                placeholder="Beacon 观测台"
+                aria-invalid={error && errorField === "form" ? true : undefined}
+                aria-describedby={error && errorField === "form" ? setupErrorId : undefined}
+                className="bg-surface/70"
+              />
 
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-muted-foreground">
@@ -132,6 +136,7 @@ export function SetupWizardView({
                     <button
                       key={mode}
                       type="button"
+                      aria-pressed={publicViewMode === mode}
                       onClick={() => setPublicViewMode(mode)}
                       className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
                         publicViewMode === mode
@@ -140,60 +145,80 @@ export function SetupWizardView({
                       }`}
                     >
                       <span>{label}</span>
-                      {publicViewMode === mode && <CheckCircle2 className="size-3.5" />}
+                      {publicViewMode === mode && <CheckCircle2 className="size-3.5" aria-hidden="true" />}
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="setup-admin-username" className="text-xs font-medium text-muted-foreground">
-                  管理员账号
-                </Label>
-                <Input
-                  id="setup-admin-username"
-                  type="text"
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
+              <FormInputField
+                id="setup-admin-username"
+                label="管理员账号"
+                type="text"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="admin"
+                aria-invalid={
+                  error && (errorField === "username" || errorField === "form") ? true : undefined
+                }
+                aria-describedby={
+                  error && (errorField === "username" || errorField === "form")
+                    ? setupErrorId
+                    : undefined
+                }
+                className="bg-surface/70"
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <FormInputField
+                  id="setup-admin-password"
+                  label="管理员密码（至少 8 位）"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="输入高强度密码"
+                  aria-invalid={
+                    error &&
+                    (errorField === "password" || errorField === "confirm" || errorField === "form")
+                      ? true
+                      : undefined
+                  }
+                  aria-describedby={
+                    error &&
+                    (errorField === "password" || errorField === "confirm" || errorField === "form")
+                      ? setupErrorId
+                      : undefined
+                  }
+                  className="bg-surface/70"
+                />
+                <FormInputField
+                  id="setup-confirm-password"
+                  label="确认密码"
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  placeholder="再次输入密码"
+                  aria-invalid={
+                    error && (errorField === "confirm" || errorField === "form") ? true : undefined
+                  }
+                  aria-describedby={
+                    error && (errorField === "confirm" || errorField === "form")
+                      ? setupErrorId
+                      : undefined
+                  }
                   className="bg-surface/70"
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="setup-admin-password" className="text-xs font-medium text-muted-foreground">
-                    管理员密码（至少 8 位）
-                  </Label>
-                  <Input
-                    id="setup-admin-password"
-                    type="password"
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="输入高强度密码"
-                    className="bg-surface/70"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="setup-confirm-password" className="text-xs font-medium text-muted-foreground">
-                    确认密码
-                  </Label>
-                  <Input
-                    id="setup-confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    value={confirmPwd}
-                    onChange={(e) => setConfirmPwd(e.target.value)}
-                    placeholder="再次输入密码"
-                    className="bg-surface/70"
-                  />
-                </div>
-              </div>
-
               {password && (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
+                >
                   <div className="flex flex-1 gap-1">
                     {[1, 2, 3, 4].map((n) => (
                       <span
@@ -216,6 +241,7 @@ export function SetupWizardView({
 
               {error && (
                 <Alert
+                  id={setupErrorId}
                   variant="destructive"
                   className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
                 >

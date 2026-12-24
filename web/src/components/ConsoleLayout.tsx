@@ -1231,20 +1231,31 @@ export function ConsoleLayout({
           {latestRelease && (
             <div className="space-y-3 px-5 py-3 text-xs">
               {upgradePhase === "downloading" && (
-                <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-foreground">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-foreground"
+                >
                   <RefreshCw className="size-4 shrink-0 animate-spin text-primary" />
                   <span>正在自动下载并校验最新版二进制文件，请稍候…</span>
                 </div>
               )}
               {upgradePhase === "restarting" && (
-                <div className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2.5 text-foreground">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2.5 text-foreground"
+                >
                   <RefreshCw className="size-4 shrink-0 animate-spin text-success" />
                   <span>新版二进制已安装，服务端正在重启，即将自动刷新页面…</span>
                 </div>
               )}
               {upgradePhase === "error" && (
                 <>
-                  <div className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-error">
+                  <div
+                    role="alert"
+                    className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-error"
+                  >
                     自动升级失败：{upgradeError || "未知错误"}
                   </div>
                   <div className="text-muted-foreground">

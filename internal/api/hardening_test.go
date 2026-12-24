@@ -882,3 +882,63 @@ func TestHardening_SSEConcurrencyCap(t *testing.T) {
 	}
 }
 
+func TestHardening_ChangePasswordRateLimit(t *testing.T) {
+	srv, _, sessTok := newTestHardeningServer(t)
+	handler := srv.Handler()
+	csrfTok := fetchTestCSRFToken(t, handler, sessTok)
+
+	doChangePassword := func(payload string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", strings.NewReader(payload))
+		req.RemoteAddr = "198.51.100.10:12345"
+		req.Host = "beacon.local"
+		req.Header.Set("Origin", "http://beacon.local")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Beacon-Request", "1")
+		req.Header.Set(csrfHeaderName, csrfTok)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessTok})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Malformed JSON and short new_password must return 400 without recording rate-limit failures.
+	if rec := doChangePassword("{invalid-json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed json: expected 400, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doChangePassword(`{"old_password":"wrong","new_password":"short"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("short new_password: expected 400, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if srv.loginLimiter.size() != 0 {
+		t.Fatalf("expected 400 validation errors not to record rate-limit failures, got size=%d", srv.loginLimiter.size())
+	}
+
+	// 4 invalid password attempts return 401, then a valid password change succeeds and resets the counter.
+	for i := 0; i < 4; i++ {
+		rec := doChangePassword(`{"old_password":"wrong-password","new_password":"new-admin-pass-2026"}`)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+			t.Fatalf("attempt %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	okRec := doChangePassword(`{"old_password":"test-admin-pass-2026","new_password":"new-admin-pass-2026"}`)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("valid password change after 4 failures: expected 200, got %d body=%s", okRec.Code, okRec.Body.String())
+	}
+	if srv.loginLimiter.size() != 0 {
+		t.Fatalf("expected valid password change to reset rate limiter, got size=%d", srv.loginLimiter.size())
+	}
+
+	// 5 consecutive invalid attempts return 401, and the 6th attempt returns 429 even with valid credentials.
+	for i := 0; i < 5; i++ {
+		rec := doChangePassword(`{"old_password":"still-wrong","new_password":"another-admin-pass-2026"}`)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), string(protocol.ErrUnauthorized)) {
+			t.Fatalf("lockout attempt %d: expected 401 UNAUTHORIZED, got %d body=%s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	lockedRec := doChangePassword(`{"old_password":"new-admin-pass-2026","new_password":"another-admin-pass-2026"}`)
+	if lockedRec.Code != http.StatusTooManyRequests || !strings.Contains(lockedRec.Body.String(), string(protocol.ErrTooManyRequests)) {
+		t.Fatalf("6th attempt after 5 failures: expected 429 TOO_MANY_REQUESTS, got %d body=%s", lockedRec.Code, lockedRec.Body.String())
+	}
+}
+
+

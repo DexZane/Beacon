@@ -7,6 +7,7 @@
  */
 
 import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useI18n } from '@/i18n';
 
 export type LatticeStatus = 'working' | 'done' | 'error';
 export type LatticePatternName =
@@ -49,6 +50,11 @@ export interface LatticeLoaderProps {
   glowColor?: string;
   showTimer?: boolean;
   elapsed?: number;
+  /**
+   * When true, omits `role="status"` and the sr-only live announcement span while keeping
+   * the active visible label text readable so `<LatticeLoader>` can be nested inside `<Button>`.
+   */
+  decorative?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -111,15 +117,11 @@ const STYLE = `
 `;
 const fmt = (ds: number) =>
   ds < 600 ? `${(ds / 10).toFixed(1)}s` : `${Math.floor(ds / 600)}m ${((ds % 600) / 10).toFixed(1)}s`;
-const spoken = (ds: number) =>
-  ds < 600
-    ? `${(ds / 10).toFixed(1)} 秒`
-    : `${Math.floor(ds / 600)} 分 ${((ds % 600) / 10).toFixed(1)} 秒`;
 
 const LatticeLoader: React.FC<LatticeLoaderProps> = ({
-  label = '处理中',
-  doneLabel = '完成，用时',
-  errorLabel = '失败，用时',
+  label,
+  doneLabel,
+  errorLabel,
   status = 'working',
   pattern = 'orbit',
   grid = 3,
@@ -136,9 +138,23 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
   glowColor = '',
   showTimer = true,
   elapsed,
+  decorative = false,
   className = '',
   style
 }) => {
+  const { t, locale } = useI18n();
+  const resolvedLabel = label ?? t('lattice.working');
+  const resolvedDoneLabel = doneLabel ?? t('lattice.done');
+  const resolvedErrorLabel = errorLabel ?? t('lattice.error');
+
+  const formatSpoken = (ds: number) => {
+    const secUnit = t('lattice.unit.seconds');
+    const minUnit = t('lattice.unit.minutes');
+    return ds < 600
+      ? `${(ds / 10).toFixed(1)} ${secUnit}`
+      : `${Math.floor(ds / 600)} ${minUnit} ${((ds % 600) / 10).toFixed(1)} ${secUnit}`;
+  };
+
   const n: LatticeGrid = grid === 4 ? 4 : 3;
   const pat = resolvePattern(pattern, n);
   const marks = MARKS[n];
@@ -150,7 +166,7 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
   const markRef = useRef<'done' | 'error'>('done');
   const mark = status === 'working' ? markRef.current : status;
   markRef.current = mark;
-  const [announce, setAnnounce] = useState(`${label}, in progress`);
+  const [announce, setAnnounce] = useState(() => `${resolvedLabel}${t('lattice.inProgressSuffix')}`);
 
   const paint = (ds: number) => {
     dsRef.current = ds;
@@ -170,9 +186,15 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
   }, [status, elapsed]);
 
   useEffect(() => {
-    if (status === 'working') setAnnounce(`${label}, in progress`);
-    else setAnnounce(`${status === 'done' ? doneLabel : errorLabel}${showTimer ? ` ${spoken(dsRef.current)}` : ''}`);
-  }, [status, label, doneLabel, errorLabel, showTimer]);
+    if (status === 'working') {
+      setAnnounce(`${resolvedLabel}${t('lattice.inProgressSuffix')}`);
+    } else {
+      setAnnounce(
+        `${status === 'done' ? resolvedDoneLabel : resolvedErrorLabel}${showTimer ? ` ${formatSpoken(dsRef.current)}` : ''}`
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, resolvedLabel, resolvedDoneLabel, resolvedErrorLabel, showTimer, locale]);
 
   useLayoutEffect(() => {
     if (showTimer) paint(dsRef.current);
@@ -180,7 +202,7 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
 
   return (
     <span
-      role="status"
+      role={decorative ? undefined : 'status'}
       className={`ll-root group relative inline-flex items-center leading-none [font-family:inherit] [gap:calc(var(--ll-font)*0.625)] [font-size:var(--ll-font)] ${className}`}
       data-status={status}
       data-shape={shape}
@@ -231,24 +253,27 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
           ))}
         </span>
       </span>
-      <span className="inline-grid font-medium tracking-[-0.015em]" aria-hidden="true">
+      <span className="inline-grid font-medium tracking-[-0.015em]" aria-hidden={decorative ? undefined : true}>
         <span
           className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
           data-active={status === 'working' ? '' : undefined}
+          aria-hidden={decorative && status !== 'working' ? true : undefined}
         >
-          {label}
+          {resolvedLabel}
         </span>
         <span
           className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
           data-active={status === 'done' ? '' : undefined}
+          aria-hidden={decorative && status !== 'done' ? true : undefined}
         >
-          {doneLabel}
+          {resolvedDoneLabel}
         </span>
         <span
           className="ll-text [grid-area:1/1] self-center whitespace-nowrap opacity-0 [filter:blur(2px)] [transition:opacity_200ms_ease,filter_200ms_ease] data-[active]:opacity-100 data-[active]:[filter:blur(0)]"
           data-active={status === 'error' ? '' : undefined}
+          aria-hidden={decorative && status !== 'error' ? true : undefined}
         >
-          {errorLabel}
+          {resolvedErrorLabel}
         </span>
       </span>
       {showTimer ? (
@@ -260,7 +285,7 @@ const LatticeLoader: React.FC<LatticeLoaderProps> = ({
           0.0s
         </span>
       ) : null}
-      <span className="sr-only">{announce}</span>
+      {!decorative ? <span className="sr-only">{announce}</span> : null}
     </span>
   );
 };

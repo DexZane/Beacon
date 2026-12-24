@@ -8,6 +8,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { animate, useMotionValue, useReducedMotion } from 'motion/react';
+import { useI18n } from '@/i18n';
 
 export type StatusMarkStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -15,6 +16,17 @@ export interface StatusMarkProps {
   status?: StatusMarkStatus;
   progress?: number;
   label?: ReactNode;
+  /**
+   * When true (default), renders as a decorative icon hidden from assistive technology
+   * (`aria-hidden="true"`, no `role="status"`) so adjacent domain text serves as the
+   * single accessible label. Pass `decorative={false}` for standalone icon-only usages
+   * and provide an explicit `label` or rely on localized fallback status text.
+   */
+  decorative?: boolean;
+  /**
+   * Opt-in live region (`role="status"`). Only applied when `decorative={false}` and `live={true}`.
+   */
+  live?: boolean;
   color?: string;
   doneColor?: string;
   errorColor?: string;
@@ -36,13 +48,6 @@ const UI = { type: 'spring' as const, duration: 0.3, bounce: 0 };
 const MORPH = { duration: 0.3, ease: [0.77, 0, 0.175, 1] as [number, number, number, number] };
 const CHECK = 'M7.5 12.25 10.5 15.25 16.75 8.75';
 const CROSS = 'M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5';
-const TEXT: Record<StatusMarkStatus, string> = {
-  pending: '待处理',
-  running: '进行中',
-  done: '已完成',
-  failed: '失败',
-  cancelled: '已取消'
-};
 const IDLE_DASH = 0.3;
 const STYLE =
   '@keyframes sm-settle{0%{transform:scale(1)}25%{transform:scale(.88)}60%{transform:scale(1.075)}100%{transform:scale(1)}}';
@@ -53,6 +58,8 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   status = 'pending',
   progress,
   label,
+  decorative = true,
+  live = false,
   color = 'currentColor',
   doneColor = 'var(--success)',
   errorColor = 'var(--error)',
@@ -69,6 +76,7 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   className = '',
   style
 }) => {
+  const { t } = useI18n();
   const reduce = useReducedMotion();
   const r = 10 - strokeWidth / 2;
   const C = 2 * Math.PI * r;
@@ -139,13 +147,16 @@ const StatusMark: React.FC<StatusMarkProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, determinate, targetArc, reduce, C, P, spinDuration]);
 
-  const spoken = TEXT[status] + (determinate ? `, ${Math.round(clamp01(progress as number) * 100)}%` : '');
+  const spoken =
+    t(`statusMark.${status}`) + (determinate ? `, ${Math.round(clamp01(progress as number) * 100)}%` : '');
   const hasLabel = label !== undefined && label !== null;
+  const exposeLive = !decorative && live;
 
   return (
     <span
       className={`group relative inline-flex items-center align-middle leading-none [gap:calc(var(--sm-size)*0.42)] ${className}`}
-      role="status"
+      role={exposeLive ? 'status' : undefined}
+      aria-hidden={decorative && !hasLabel ? true : undefined}
       data-status={status}
       data-indeterminate={indeterminate ? '' : undefined}
       data-strike={strike ? '' : undefined}
@@ -171,9 +182,9 @@ const StatusMark: React.FC<StatusMarkProps> = ({
         viewBox="0 0 24 24"
         width={size}
         height={size}
-        role={hasLabel ? undefined : 'img'}
-        aria-label={hasLabel ? undefined : spoken}
-        aria-hidden={hasLabel || undefined}
+        role={!decorative && !hasLabel ? 'img' : undefined}
+        aria-label={!decorative && !hasLabel ? spoken : undefined}
+        aria-hidden={decorative || hasLabel || undefined}
       >
         <circle
           className="[fill:currentColor] [stroke:currentColor] [stroke-width:var(--sm-stroke)] [fill-opacity:0] [stroke-opacity:0] [transition:fill-opacity_180ms_ease,stroke-opacity_200ms_ease] group-data-[status=running]:[stroke-opacity:0.2] group-data-[status=done]:[fill-opacity:var(--sm-fill)] group-data-[status=failed]:[fill-opacity:var(--sm-fill)]"
@@ -201,7 +212,7 @@ const StatusMark: React.FC<StatusMarkProps> = ({
           pathLength="1"
         />
       </svg>
-      {hasLabel ? <span className="sr-only">{spoken}: </span> : null}
+      {!decorative && hasLabel ? <span className="sr-only">{spoken}: </span> : null}
       {hasLabel ? (
         <span className="relative font-medium leading-[1.25] tracking-[-0.012em] opacity-75 [color:var(--sm-color)] [font-size:var(--sm-font)] [transition:opacity_200ms_ease] group-data-[status=running]:opacity-100 group-data-[status=done]:opacity-70 group-data-[status=failed]:opacity-100 group-data-[status=cancelled]:opacity-[0.55]">
           {label}

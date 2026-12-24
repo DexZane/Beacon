@@ -5,6 +5,7 @@ interface PwaLaunchSplashProps {
   bootstrapping: boolean;
   siteName?: string;
   dark: boolean;
+  onActiveChange?: (active: boolean) => void;
 }
 
 /**
@@ -70,6 +71,7 @@ export function PwaLaunchSplash({
   bootstrapping,
   siteName,
   dark,
+  onActiveChange,
 }: PwaLaunchSplashProps) {
   const [phase, setPhase] = useState<"active" | "exiting" | "done">(() =>
     shouldShowLaunchSplash() ? "active" : "done",
@@ -104,6 +106,17 @@ export function PwaLaunchSplash({
       preSplash.remove();
     }
   }, []);
+
+  // 同步通知宿主容器开屏是否处于可见态（active / exiting），以便对底层内容应用 inert 并在退出或卸载时可靠恢复
+  useLayoutEffect(() => {
+    onActiveChange?.(phase !== "done");
+  }, [phase, onActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onActiveChange?.(false);
+    };
+  }, [onActiveChange]);
 
   // 退出阶段计时器：平滑缩放淡出后卸载 DOM
   useEffect(() => {
@@ -220,6 +233,7 @@ export function PwaLaunchSplash({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
+            aria-hidden="true"
             src={SPLASH_VIDEO_CONFIG.src}
             poster={SPLASH_VIDEO_CONFIG.poster}
             muted

@@ -147,7 +147,7 @@ export default function ContextMeter({
         <button
           ref={button}
           type="button"
-          className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex gap-[12px] items-center [padding:6px_9px_6px_6px] [color:inherit] bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]"
+          className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] w-full flex gap-[12px] items-center [padding:6px_9px_6px_6px] [color:inherit] bg-transparent text-left rounded-[var(--cm-inner)] focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}
@@ -244,7 +244,7 @@ export default function ContextMeter({
                 <button
                   key={i}
                   type="button"
-                  className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] flex items-center gap-[9px] [padding:0_10px] min-w-0 h-[36px] [border-radius:max(3px,calc(var(--cm-inner)_-_5px))] [color:inherit] bg-transparent tracking-[-.01em] text-[13px] text-left tabular-nums motion-safe:[transition:background_160ms_ease] data-[active]:[background:color-mix(in_srgb,var(--cm-ink)_7%,transparent)] focus-visible:[outline:2px_solid_color-mix(in_srgb,currentColor_40%,transparent)] focus-visible:[outline-offset:1px]"
+                  className="box-border cursor-pointer touch-manipulation [-webkit-tap-highlight-color:transparent] border-0 m-0 [font-family:inherit] flex items-center gap-[9px] [padding:0_10px] min-w-0 h-[36px] [border-radius:max(3px,calc(var(--cm-inner)_-_5px))] [color:inherit] bg-transparent tracking-[-.01em] text-[13px] text-left tabular-nums motion-safe:[transition:background_160ms_ease] data-[active]:[background:color-mix(in_srgb,var(--cm-ink)_7%,transparent)] focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                   data-active={current === i ? '' : undefined}
                   aria-pressed={pinned === i}
                   onPointerMove={e => {

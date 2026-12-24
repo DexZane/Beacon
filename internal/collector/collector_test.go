@@ -1,11 +1,19 @@
 package collector
 
 import (
+	"context"
+	"net"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
 	gnet "github.com/shirou/gopsutil/v4/net"
+
+	"beacon/internal/protocol"
 )
 
 func TestCollectorStaticAndSnapshot(t *testing.T) {
@@ -188,4 +196,215 @@ func TestCollectorExcludesVirtualNICsByDefault(t *testing.T) {
 	if expIn != 4000 || expOut != 5000 {
 		t.Fatalf("explicit nic-include failed: got in=%d out=%d, want 4000/5000", expIn, expOut)
 	}
+}
+
+func TestCollectorAsyncSnapshotNonBlockingWithSlowSubcollectors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX script + unix socket test skipped on windows")
+	}
+
+	origResolve := resolveServiceManagerFn
+	origRun := runServiceCmdFn
+	t.Cleanup(func() {
+		resolveServiceManagerFn = origResolve
+		runServiceCmdFn = origRun
+	})
+
+	// 1. 3 slow custom scripts (400ms each)
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "01-a.sh"), "#!/bin/sh\nsleep 0.4\necho '{\"ext_a\": 11, \"gpu.count\": 99, \"service.svc1\": 99}'\n", 0o755)
+	writeTestFile(t, filepath.Join(dir, "02-b.sh"), "#!/bin/sh\nsleep 0.4\necho '{\"ext_b\": 22}'\n", 0o755)
+	writeTestFile(t, filepath.Join(dir, "03-c.sh"), "#!/bin/sh\nsleep 0.4\necho '{\"ext_c\": 33}'\n", 0o755)
+
+	// 2. Slow mock Docker unix socket (250ms delay)
+	sockPath := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Names":["/api"],"State":"running"},{"Names":["/cache"],"State":"exited"}]`))
+		}),
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() {
+		closeDockerHTTPClientIdle(sockPath)
+		_ = srv.Close()
+	})
+
+	// 3. Slow mock systemctl (150ms delay for 5 services)
+	resolveServiceManagerFn = func() (string, string) {
+		return "systemd", "/usr/bin/systemctl"
+	}
+	runServiceCmdFn = func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+		return []byte("active\nactive\ninactive\nactive\nactive\n"), nil
+	}
+
+	c := NewWithOptions(Options{
+		CollectorsDir:      dir,
+		CollectorsInterval: 10 * time.Second,
+		GPUMode:            "on",
+		GPUInterval:        5 * time.Second,
+		Native: NativeOptions{
+			EnableDocker: true,
+			DockerSocket: sockPath,
+			Services:     []string{"svc1", "svc2", "svc3", "svc4", "svc5"},
+		},
+	})
+	c.extCollector.logf = nil
+	// 4. Slow mock nvidia-smi (300ms per query x 2 queries = 600ms)
+	c.gpuCollector.lookPathFn = func(string) (string, error) { return "/usr/bin/nvidia-smi", nil }
+	c.gpuCollector.runCmdFn = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		if len(args) > 0 && args[0] == "--query-gpu=index,name,uuid,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,power.limit" {
+			return []byte("0, NVIDIA RTX 4090, GPU-1111, 61, 75, 12288, 24576, 300.0, 450.0\n"), nil
+		}
+		return []byte("GPU-1111, 4242, /usr/bin/python3, 8192\n"), nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Prime disk and netconns caches before measuring SnapshotContext latency.
+	_, _ = c.snapshotDisksCached(time.Now())
+	_ = c.snapshotNetConnsCached(time.Now())
+
+	c.Start(ctx)
+	defer c.Close()
+
+	// Immediately while all slow collectors are running, SnapshotContext must return in <50ms.
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		_ = c.SnapshotContext(ctx)
+		if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
+			t.Fatalf("call %d: SnapshotContext stalled for %v (want <50ms)", i, elapsed)
+		}
+	}
+
+	// Wait for async warmup passes to populate all three sub-collectors.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := c.SnapshotContext(ctx)
+		if snap.Ext["ext_a"].Value == 11 &&
+			snap.Ext["docker.containers_total"].Value == 2 &&
+			len(snap.GPUs) == 1 {
+			// Verify merge precedence:
+			// extCollector ("ext_a", "gpu.count"=99) -> nativeExt overwrites ("service.svc1"=1) -> gpuExt fills missing only ("gpu.count" stays 99, "gpu.max_temp"=61)
+			if snap.Ext["service.svc1"].Value != 1 {
+				t.Fatalf("expected nativeExt to override extCollector for service.svc1, got %+v", snap.Ext["service.svc1"])
+			}
+			if snap.Ext["gpu.count"].Value != 99 {
+				t.Fatalf("expected gpuExt not to overwrite existing gpu.count=99, got %+v", snap.Ext["gpu.count"])
+			}
+			if snap.Ext["gpu.max_temp"].Value != 61 {
+				t.Fatalf("expected gpu.max_temp=61, got %+v", snap.Ext["gpu.max_temp"])
+			}
+			// Verify defensive cloning: mutating returned map/slice must not corrupt cache.
+			snap.Ext["ext_a"] = snap.Ext["ext_b"]
+			delete(snap.Ext, "ext_a")
+			snap.GPUs[0].TempC = 999
+
+			start := time.Now()
+			snap2 := c.SnapshotContext(ctx)
+			if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
+				t.Fatalf("warmed SnapshotContext stalled for %v (want <50ms)", elapsed)
+			}
+			if snap2.Ext["ext_a"].Value != 11 || snap2.GPUs[0].TempC != 61 {
+				t.Fatalf("cache was mutated by caller: ext_a=%+v gpu=%+v", snap2.Ext["ext_a"], snap2.GPUs[0])
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for background warmup to populate all sub-collectors")
+}
+
+func TestCollectorCloseStopsBackgroundGoroutinesCleanly(t *testing.T) {
+	// Let any prior test goroutines settle before recording baseline.
+	runtime.GC()
+	time.Sleep(20 * time.Millisecond)
+	before := runtime.NumGoroutine()
+
+	dir := t.TempDir()
+	c := NewWithOptions(Options{
+		CollectorsDir:      dir,
+		CollectorsInterval: 50 * time.Millisecond,
+		GPUMode:            "on",
+		GPUInterval:        50 * time.Millisecond,
+		Native: NativeOptions{
+			Services: []string{"nginx"},
+		},
+	})
+	c.nativeInterval = 50 * time.Millisecond
+
+	var started atomic.Int32
+	c.collectNativeExt = func(ctx context.Context, _ NativeOptions) map[string]protocol.ExtMetric {
+		started.Add(1)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(10 * time.Second):
+			return nil
+		}
+	}
+	c.gpuCollector.lookPathFn = func(string) (string, error) { return "/usr/bin/nvidia-smi", nil }
+	c.gpuCollector.runCmdFn = func(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+		started.Add(1)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, nil
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Start(ctx)
+	// Calling Start twice must be idempotent.
+	c.Start(ctx)
+
+	deadline := time.Now().Add(time.Second)
+	for started.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if started.Load() < 2 {
+		t.Fatalf("expected background refresh loops to start, started=%d", started.Load())
+	}
+
+	cancel()
+	closeStart := time.Now()
+	c.Close()
+	if elapsed := time.Since(closeStart); elapsed > 500*time.Millisecond {
+		t.Fatalf("Close() took too long after context cancel: %v", elapsed)
+	}
+	// Calling Close twice must be safe.
+	c.Close()
+
+	// Wait briefly for runtime to reap exited goroutines.
+	leakDeadline := time.Now().Add(time.Second)
+	for time.Now().Before(leakDeadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= before {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	after := runtime.NumGoroutine()
+	t.Fatalf("goroutine leak detected: before=%d after=%d", before, after)
 }

@@ -239,6 +239,63 @@ func TestExtCollectorMissingDirAndCollectorIntegration(t *testing.T) {
 	}
 }
 
+func TestExtCollectorConcurrentScriptsAndDeterministicMerge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test skipped on windows")
+	}
+
+	dir := t.TempDir()
+	for i := 1; i <= 6; i++ {
+		name := filepath.Join(dir, "0"+string(rune('0'+i))+"-slow.sh")
+		script := "#!/bin/sh\nsleep 0.12\necho '{\"s" + string(rune('0'+i)) + "\": " + string(rune('0'+i)) + ", \"shared\": " + string(rune('0'+i)) + "}'\n"
+		writeTestFile(t, name, script, 0o755)
+	}
+
+	ec := NewExtCollector(dir, time.Second)
+	ec.logf = nil
+
+	start := time.Now()
+	got := ec.Collect(context.Background())
+	elapsed := time.Since(start)
+
+	if len(got) != 7 {
+		t.Fatalf("len(got) = %d, want 7: %+v", len(got), got)
+	}
+	if got["shared"].Value != 6 {
+		t.Fatalf("expected deterministic sorted-order merge shared=6, got %v", got["shared"].Value)
+	}
+	// Sequential execution of 6 x 120ms = 720ms; with 4 workers expect ~240ms.
+	if elapsed >= 600*time.Millisecond {
+		t.Fatalf("expected concurrent bounded execution (<600ms), took %v", elapsed)
+	}
+}
+
+func TestExtCollectorRetainsCacheOnTransientFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test skipped on windows")
+	}
+
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "01-check.sh")
+	writeTestFile(t, scriptPath, "#!/bin/sh\necho '{\"stable\": 42}'\n", 0o755)
+
+	ec := NewExtCollector(dir, time.Second)
+	ec.scriptTimeout = 120 * time.Millisecond
+	ec.logf = nil
+
+	ec.Refresh(context.Background())
+	if got := ec.Cached(); got["stable"].Value != 42 {
+		t.Fatalf("expected cached stable=42 after initial refresh, got %+v", got)
+	}
+
+	// Simulate transient timeout on next refresh; last valid cache must be retained.
+	writeTestFile(t, scriptPath, "#!/bin/sh\nsleep 2\necho '{\"stable\": 99}'\n", 0o755)
+	ec.Refresh(context.Background())
+	if got := ec.Cached(); got["stable"].Value != 42 {
+		t.Fatalf("expected cached stable=42 retained on transient timeout, got %+v", got)
+	}
+}
+
 func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {

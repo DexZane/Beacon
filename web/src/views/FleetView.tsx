@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { usePageShellScrollChrome } from "@/components/ui/page-shell";
 import {
   Select,
   SelectContent,
@@ -167,6 +168,7 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
+  usePageShellScrollChrome({ stickySubbar: true });
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const initialPrefs = useMemo(() => loadFleetPrefs(), []);
   const [fleetGroup, setFleetGroup] = useState<string>(initialPrefs.group);

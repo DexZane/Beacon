@@ -764,6 +764,7 @@ export function ConsoleLayout({
 
       {/* Main Content Area */}
       <PageShell
+        scrollChrome="console"
         className="flex min-w-0 flex-1 flex-col"
         topBanner={topBanner}
         topBannerLabel={topBannerLabel}
@@ -978,7 +979,7 @@ export function ConsoleLayout({
         )}
           </>
         }
-        mainClassName="flex-1 scroll-mt-20 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6"
+        mainClassName="flex-1 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6"
         afterMain={
           <>
         {/* Mobile Bottom Navigation Bar (<768px) */}

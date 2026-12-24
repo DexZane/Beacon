@@ -129,6 +129,7 @@ export function TagMultiSelect({
           <CommandInput
             value={searchDraft}
             onValueChange={setSearchDraft}
+            aria-label="搜索或输入自定义标签"
             placeholder="搜索或输入自定义标签..."
             className="h-8 text-xs"
           />

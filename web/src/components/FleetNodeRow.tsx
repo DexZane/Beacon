@@ -43,7 +43,7 @@ import { RegionFlag } from "./RegionFlag";
 interface FleetNodeRowProps {
   node: NodeItem;
   serverVersion: string;
-  nowUnix: number;
+  isMuted: boolean;
   isChecked: boolean;
   canCompare: boolean;
   upgradingBatch: boolean;
@@ -57,7 +57,7 @@ interface FleetNodeRowProps {
 export const FleetNodeRow = memo(function FleetNodeRow({
   node: n,
   serverVersion,
-  nowUnix,
+  isMuted,
   isChecked,
   canCompare,
   upgradingBatch,
@@ -68,7 +68,6 @@ export const FleetNodeRow = memo(function FleetNodeRow({
   onUpgrade,
 }: FleetNodeRowProps) {
   const ramPct = n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
-  const isMuted = n.muted_until > nowUnix;
   const isSynced = n.synced_version >= n.config_version;
   const unlimited = n.traffic_limit <= 0;
   const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
@@ -640,10 +640,10 @@ export default function App() {
     }
   };
 
-  const handleOpenCompare = (initialIds?: string[]) => {
+  const handleOpenCompare = useCallback((initialIds?: string[]) => {
     setCompareInitialIds(initialIds);
     setCompareOpen(true);
-  };
+  }, []);
 
   const handleLogout = async () => {
     try {

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -202,17 +202,23 @@ export function FleetView({
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const [batchOpsOpen, setBatchOpsOpen] = useState(false);
   const [upgradingBatch, setUpgradingBatch] = useState(false);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const upgradingBatchRef = useRef(upgradingBatch);
+  upgradingBatchRef.current = upgradingBatch;
 
-  const handleBatchUpgrade = async (targetIds?: string[]) => {
-    if (upgradingBatch) return;
+  const handleBatchUpgrade = useCallback(async (targetIds?: string[]) => {
+    if (upgradingBatchRef.current) return;
+    const currentNodes = nodesRef.current;
     const candidates = (targetIds && targetIds.length > 0
-      ? nodes.filter((n) => targetIds.includes(n.id))
-      : nodes
+      ? currentNodes.filter((n) => targetIds.includes(n.id))
+      : currentNodes
     ).filter((n) => n.status === "online" || n.status === "muted");
     if (candidates.length === 0) {
       toast.warning("没有可升级的在线节点");
       return;
     }
+    upgradingBatchRef.current = true;
     setUpgradingBatch(true);
     try {
       const rel = await fetchLatestRelease(true);
@@ -253,9 +259,10 @@ export function FleetView({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "拉取最新 Release 失败");
     } finally {
+      upgradingBatchRef.current = false;
       setUpgradingBatch(false);
     }
-  };
+  }, []);
 
   const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodes]);
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
@@ -283,8 +290,7 @@ export function FleetView({
     (ids: string[]) => {
       void handleBatchUpgrade(ids);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, upgradingBatch],
+    [handleBatchUpgrade],
   );
 
   const handleRefreshNodes = async () => {
@@ -1036,7 +1042,7 @@ export function FleetView({
                   key={n.id}
                   node={n}
                   serverVersion={serverVersion}
-                  nowUnix={nowUnix}
+                  isMuted={n.muted_until > nowUnix}
                   isChecked={checkedSet.has(n.id)}
                   canCompare={nodes.length >= 2}
                   upgradingBatch={upgradingBatch}

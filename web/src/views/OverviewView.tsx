@@ -137,6 +137,39 @@ export function OverviewView({
     mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, []);
 
+  const collapseMapHeaderAction = useMemo(
+    () => (
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        onClick={() => setMapExpanded(false)}
+        className="h-6 gap-1 rounded-full px-2 text-[11px]"
+      >
+        <Minimize2 className="size-3" />
+        <span>收起至侧栏</span>
+      </Button>
+    ),
+    [],
+  );
+
+  const expandMapHeaderAction = useMemo(
+    () => (
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        onClick={() => setMapExpanded(true)}
+        className="h-6 gap-1 rounded-full px-2 text-[11px]"
+        title="展开全宽地图"
+      >
+        <Maximize2 className="size-3" />
+        <span>全宽</span>
+      </Button>
+    ),
+    [],
+  );
+
   const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
 
   useEffect(() => {
@@ -560,18 +593,7 @@ export function OverviewView({
                 highlightedNodeId={hoveredNodeId}
                 flyToNodeId={flyToNodeId}
                 onHoverClusterNodes={handleHoverClusterNodes}
-                headerAction={
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setMapExpanded(false)}
-                    className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                  >
-                    <Minimize2 className="size-3" />
-                    <span>收起至侧栏</span>
-                  </Button>
-                }
+                headerAction={collapseMapHeaderAction}
               />
             </Suspense>
           </ErrorBoundary>
@@ -812,19 +834,7 @@ export function OverviewView({
                     highlightedNodeId={hoveredNodeId}
                     flyToNodeId={flyToNodeId}
                     onHoverClusterNodes={handleHoverClusterNodes}
-                    headerAction={
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setMapExpanded(true)}
-                        className="h-6 gap-1 rounded-full px-2 text-[11px]"
-                        title="展开全宽地图"
-                      >
-                        <Maximize2 className="size-3" />
-                        <span>全宽</span>
-                      </Button>
-                    }
+                    headerAction={expandMapHeaderAction}
                   />
                 </Suspense>
               </ErrorBoundary>

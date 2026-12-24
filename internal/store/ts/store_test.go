@@ -2,12 +2,15 @@ package ts
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"beacon/internal/protocol"
 )
 
 func TestStoreMetricsDownsampleAndProbeWindow(t *testing.T) {
@@ -1102,4 +1105,311 @@ func TestClosePromptShutdownDuringMaintenanceAndFinalFlush(t *testing.T) {
 	if mCnt != 1 || pCnt != 1 {
 		t.Fatalf("expected buffered points flushed on Close, got metric=%d probe=%d", mCnt, pCnt)
 	}
+}
+
+func TestResolveMetricStep(t *testing.T) {
+	base := int64(1_700_000_000)
+	const day = int64(86400)
+
+	// Default auto steps up to 24h preserve 15s, 60s, and 300s cadences.
+	if got := resolveMetricStep(base, base+900, 0); got != 15 {
+		t.Fatalf("15m auto step = %d, want 15", got)
+	}
+	if got := resolveMetricStep(base, base+3600, 0); got != 15 {
+		t.Fatalf("1h auto step = %d, want 15", got)
+	}
+	if got := resolveMetricStep(base, base+4*3600, 0); got != 60 {
+		t.Fatalf("4h auto step = %d, want 60", got)
+	}
+	if got := resolveMetricStep(base, base+6*3600, 0); got != 300 {
+		t.Fatalf("6h auto step = %d, want 300", got)
+	}
+	if got := resolveMetricStep(base, base+24*3600, 0); got != 300 {
+		t.Fatalf("24h auto step = %d, want 300", got)
+	}
+
+	// Multi-day default windows scale toward ~250 points.
+	for _, days := range []int64{7, 30, 90} {
+		span := days * day
+		step := resolveMetricStep(base, base+span, 0)
+		buckets := span/step + 1
+		if buckets < 200 || buckets > 300 {
+			t.Fatalf("%dd auto step %d yields %d buckets, want 200..300", days, step, buckets)
+		}
+	}
+
+	// Explicit small steps are clamped to <= maxMetricSeriesPoints (1000).
+	for _, days := range []int64{1, 7, 30, 90} {
+		span := days * day
+		step := resolveMetricStep(base, base+span, 1)
+		if buckets := span/step + 2; buckets > maxMetricSeriesPoints {
+			t.Fatalf("%dd step=1 clamped to %d yields %d buckets > %d", days, step, buckets, maxMetricSeriesPoints)
+		}
+	}
+
+	// Explicit larger step is preserved.
+	if got := resolveMetricStep(base, base+day, 3600); got != 3600 {
+		t.Fatalf("24h explicit step=3600 = %d, want 3600", got)
+	}
+
+	// Edge cases: fromTS == toTS and fromTS > toTS.
+	if got := resolveMetricStep(base, base, 0); got != 1 {
+		t.Fatalf("zero span step=0 = %d, want 1", got)
+	}
+	if got := resolveMetricStep(base, base, 60); got != 60 {
+		t.Fatalf("zero span step=60 = %d, want 60", got)
+	}
+	if got := resolveMetricStep(base+10, base, 0); got != 1 {
+		t.Fatalf("negative span step=0 = %d, want 1", got)
+	}
+}
+
+func queryMetricsSQLReference(t *testing.T, st *Store, nodeID string, memTotal, diskTotal, fromTS, toTS, stepSec int64) []protocol.MetricPoint {
+	t.Helper()
+	if fromTS > toTS {
+		return []protocol.MetricPoint{}
+	}
+	stepSec = resolveMetricStep(fromTS, toTS, stepSec)
+	rows, err := st.db.Query(`
+		SELECT CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
+		       AVG(cpu), AVG(ram_used), AVG(disk_used),
+		       AVG(net_in_bps), AVG(net_out_bps), AVG(load1),
+		       MAX(tcp_conns), MAX(udp_conns)
+		FROM (
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
+			FROM metric_points
+			WHERE node_id = ? AND ts >= ? AND ts <= ?
+			UNION ALL
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
+			FROM metric_points_5m
+			WHERE node_id = ? AND ts >= ? AND ts <= ?
+			UNION ALL
+			SELECT ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, load1, tcp_conns, udp_conns
+			FROM metric_points_1h
+			WHERE node_id = ? AND ts >= ? AND ts <= ?
+		)
+		GROUP BY bucket_ts
+		ORDER BY bucket_ts ASC
+	`, stepSec, stepSec, nodeID, fromTS, toTS, nodeID, fromTS, toTS, nodeID, fromTS, toTS)
+	if err != nil {
+		t.Fatalf("reference QueryMetrics SQL: %v", err)
+	}
+	defer rows.Close()
+
+	out := []protocol.MetricPoint{}
+	for rows.Next() {
+		var ts int64
+		var cpu, ramUsed, diskUsed, netIn, netOut, load1, tcpConns, udpConns float64
+		if err := rows.Scan(&ts, &cpu, &ramUsed, &diskUsed, &netIn, &netOut, &load1, &tcpConns, &udpConns); err != nil {
+			t.Fatalf("reference scan: %v", err)
+		}
+		ramPct := 0.0
+		if memTotal > 0 {
+			ramPct = math.Round((ramUsed/float64(memTotal))*1000) / 10
+		}
+		diskPct := 0.0
+		if diskTotal > 0 {
+			diskPct = math.Round((diskUsed/float64(diskTotal))*1000) / 10
+		}
+		out = append(out, protocol.MetricPoint{
+			TS:        ts,
+			CPU:       math.Round(cpu*10) / 10,
+			RAMPct:    ramPct,
+			DiskPct:   diskPct,
+			NetInBps:  int64(netIn),
+			NetOutBps: int64(netOut),
+			Load1:     math.Round(load1*100) / 100,
+			TCPConns:  int(math.Round(tcpConns)),
+			UDPConns:  int(math.Round(udpConns)),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("reference rows err: %v", err)
+	}
+	return out
+}
+
+func TestQueryMetricsTierPruningAndExactParity(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	const (
+		nodeID    = "n1"
+		memTotal  = int64(4 << 30)
+		diskTotal = int64(100 << 30)
+		daySec    = int64(86400)
+	)
+	toTS := (int64(1_700_000_000) / 3600) * 3600
+
+	insertRow := func(table string, r MetricRow) {
+		t.Helper()
+		_, err := st.db.Exec(`
+			INSERT INTO `+table+`(
+				node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+				net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, r.NodeID, r.TS, r.CPU, r.RAMUsed, r.DiskUsed, r.NetInBps, r.NetOutBps,
+			r.NetTotalIn, r.NetTotalOut, r.Load1, r.Uptime, r.TCPConns, r.UDPConns)
+		if err != nil {
+			t.Fatalf("insert %s: %v", table, err)
+		}
+	}
+
+	// Raw rows in [toTS-24h, toTS] + boundary overlap with 5m at toTS-7d.
+	for off := int64(0); off < daySec; off += 60 {
+		insertRow("metric_points", MetricRow{
+			NodeID: nodeID, TS: toTS - daySec + off,
+			CPU: 20 + float64(off%30), RAMUsed: 1<<30 + off*1024, DiskUsed: 30<<30 + off*512,
+			NetInBps: 1000 + off, NetOutBps: 500 + off/2, Load1: 0.35 + float64(off%10)*0.05,
+			TCPConns: 10 + int(off%25), UDPConns: 3 + int(off%7),
+		})
+	}
+	// Uneven overlap bucket at toTS - 7*daySec: 3 raw rows + 1 5m row in the same bucket.
+	overlapBase := toTS - 7*daySec
+	insertRow("metric_points", MetricRow{NodeID: nodeID, TS: overlapBase + 10, CPU: 10, RAMUsed: 1 << 30, DiskUsed: 10 << 30, NetInBps: 100, NetOutBps: 200, Load1: 0.1, TCPConns: 5, UDPConns: 2})
+	insertRow("metric_points", MetricRow{NodeID: nodeID, TS: overlapBase + 20, CPU: 20, RAMUsed: 2 << 30, DiskUsed: 20 << 30, NetInBps: 200, NetOutBps: 300, Load1: 0.2, TCPConns: 15, UDPConns: 8})
+	insertRow("metric_points", MetricRow{NodeID: nodeID, TS: overlapBase + 30, CPU: 30, RAMUsed: 3 << 30, DiskUsed: 30 << 30, NetInBps: 300, NetOutBps: 400, Load1: 0.3, TCPConns: 12, UDPConns: 4})
+	insertRow("metric_points_5m", MetricRow{NodeID: nodeID, TS: overlapBase, CPU: 90, RAMUsed: 4 << 30, DiskUsed: 40 << 30, NetInBps: 900, NetOutBps: 1000, Load1: 0.9, TCPConns: 40, UDPConns: 1})
+
+	// 5m-only rows in [toTS-20d, toTS-10d].
+	for off := int64(0); off < 2*daySec; off += 300 {
+		insertRow("metric_points_5m", MetricRow{
+			NodeID: nodeID, TS: toTS - 15*daySec + off,
+			CPU: 45.5, RAMUsed: 2 << 30, DiskUsed: 40 << 30,
+			NetInBps: 2000, NetOutBps: 1500, Load1: 0.85,
+			TCPConns: 33, UDPConns: 11,
+		})
+	}
+	// 1h-only rows in [toTS-60d, toTS-40d].
+	for off := int64(0); off < 5*daySec; off += 3600 {
+		insertRow("metric_points_1h", MetricRow{
+			NodeID: nodeID, TS: toTS - 50*daySec + off,
+			CPU: 60.2, RAMUsed: 3 << 30, DiskUsed: 60 << 30,
+			NetInBps: 4000, NetOutBps: 3000, Load1: 1.25,
+			TCPConns: 55, UDPConns: 19,
+		})
+	}
+
+	cases := []struct {
+		name       string
+		fromTS     int64
+		toTS       int64
+		stepSec    int64
+		wantTables []string
+	}{
+		{name: "raw_only_1h", fromTS: toTS - 3600, toTS: toTS, stepSec: 0, wantTables: []string{"metric_points"}},
+		{name: "raw_only_24h_step0", fromTS: toTS - daySec, toTS: toTS, stepSec: 0, wantTables: []string{"metric_points"}},
+		{name: "raw_only_24h_step1_clamped", fromTS: toTS - daySec, toTS: toTS, stepSec: 1, wantTables: []string{"metric_points"}},
+		{name: "5m_only", fromTS: toTS - 15*daySec, toTS: toTS - 13*daySec, stepSec: 0, wantTables: []string{"metric_points_5m"}},
+		{name: "1h_only", fromTS: toTS - 50*daySec, toTS: toTS - 45*daySec, stepSec: 0, wantTables: []string{"metric_points_1h"}},
+		{name: "overlap_same_bucket_raw_5m", fromTS: overlapBase, toTS: overlapBase + 300, stepSec: 300, wantTables: []string{"metric_points", "metric_points_5m"}},
+		{name: "cross_tier_30d", fromTS: toTS - 30*daySec, toTS: toTS, stepSec: 0, wantTables: []string{"metric_points", "metric_points_5m"}},
+		{name: "cross_tier_90d", fromTS: toTS - 90*daySec, toTS: toTS, stepSec: 0, wantTables: []string{"metric_points", "metric_points_5m", "metric_points_1h"}},
+		{name: "empty_window", fromTS: toTS - 80*daySec, toTS: toTS - 70*daySec, stepSec: 0, wantTables: []string{}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spans, err := st.intersectingMetricTables(nodeID, tc.fromTS, tc.toTS)
+			if err != nil {
+				t.Fatalf("intersectingMetricTables: %v", err)
+			}
+			gotTables := make([]string, len(spans))
+			for i, sp := range spans {
+				gotTables[i] = sp.table
+			}
+			if !reflect.DeepEqual(gotTables, tc.wantTables) {
+				t.Fatalf("intersecting tables = %v, want %v", gotTables, tc.wantTables)
+			}
+
+			got, err := st.QueryMetrics(nodeID, memTotal, diskTotal, tc.fromTS, tc.toTS, tc.stepSec)
+			if err != nil {
+				t.Fatalf("QueryMetrics: %v", err)
+			}
+			want := queryMetricsSQLReference(t, st, nodeID, memTotal, diskTotal, tc.fromTS, tc.toTS, tc.stepSec)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("QueryMetrics mismatch (got %d pts, want %d pts):\ngot:  %+v\nwant: %+v", len(got), len(want), got[:min(3, len(got))], want[:min(3, len(want))])
+			}
+			if len(got) > maxMetricSeriesPoints {
+				t.Fatalf("returned %d points > max %d", len(got), maxMetricSeriesPoints)
+			}
+		})
+	}
+
+	// fromTS > toTS returns empty non-nil slice.
+	inv, err := st.QueryMetrics(nodeID, memTotal, diskTotal, toTS+10, toTS, 0)
+	if err != nil {
+		t.Fatalf("QueryMetrics inverted: %v", err)
+	}
+	if inv == nil || len(inv) != 0 {
+		t.Fatalf("expected empty non-nil slice for fromTS > toTS, got %#v", inv)
+	}
+}
+
+func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	const daySec = int64(86400)
+	toTS := (int64(1_700_000_000) / 3600) * 3600
+	st.EnqueueMetric(MetricRow{NodeID: "n1", TS: toTS - 60, CPU: 25})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	// Also populate rollup tables outside the 7d window.
+	if _, err := st.db.Exec(`INSERT INTO metric_points_5m(node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, net_total_in, net_total_out, load1, uptime) VALUES ('n1', ?, 30, 0, 0, 0, 0, 0, 0, 0, 0)`, toTS-10*daySec); err != nil {
+		t.Fatalf("insert 5m: %v", err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO metric_points_1h(node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps, net_total_in, net_total_out, load1, uptime) VALUES ('n1', ?, 40, 0, 0, 0, 0, 0, 0, 0, 0)`, toTS-40*daySec); err != nil {
+		t.Fatalf("insert 1h: %v", err)
+	}
+
+	// Verify 1h and 24h windows intersect ONLY metric_points.
+	for _, span := range []int64{3600, daySec} {
+		spans, err := st.intersectingMetricTables("n1", toTS-span, toTS)
+		if err != nil {
+			t.Fatalf("intersectingMetricTables(%ds): %v", span, err)
+		}
+		if len(spans) != 1 || spans[0].table != "metric_points" {
+			t.Fatalf("expected only metric_points for %ds window, got %+v", span, spans)
+		}
+	}
+
+	explain := func(name, query string, args ...any) {
+		t.Helper()
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("%s EXPLAIN QUERY PLAN: %v", name, err)
+		}
+		defer rows.Close()
+		var plans []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("%s scan plan: %v", name, err)
+			}
+			plans = append(plans, detail)
+		}
+		joined := strings.Join(plans, " | ")
+		if !strings.Contains(joined, "SEARCH metric_points USING PRIMARY KEY") {
+			t.Fatalf("%s: expected PRIMARY KEY search on metric_points, got: %s", name, joined)
+		}
+		for _, forbidden := range []string{"UNION ALL", "COMPOUND", "USE TEMP B-TREE FOR GROUP BY", "USE TEMP B-TREE FOR ORDER BY"} {
+			if strings.Contains(joined, forbidden) {
+				t.Fatalf("%s: forbidden %q in query plan: %s", name, forbidden, joined)
+			}
+		}
+	}
+
+	explain("minProbe", metricTableMinSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("maxProbe", metricTableMaxSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("bucketAgg", metricTableBucketAggSQL("metric_points"), "n1", toTS-300, toTS)
+	explain("tableScan", metricTableQuerySQL("metric_points"), "n1", toTS-daySec, toTS)
 }

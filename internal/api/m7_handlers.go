@@ -109,29 +109,29 @@ func (s *Server) hasValidBearerToken(r *http.Request) bool {
 	return err == nil && tok != nil
 }
 
-func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (string, bool) {
+func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (string, int64, bool) {
 	if tok, ok := r.Context().Value(apiTokenContextKey{}).(*protocol.APIToken); ok && tok != nil {
 		if !hasScope(tok.Scopes, scope) {
-			return "", false
+			return "", 0, false
 		}
-		return tok.ID, true
+		return tok.ID, tok.ExpiresAt, true
 	}
 	raw, hasBearer := extractBearerToken(r)
 	if !hasBearer {
-		return "", false
+		return "", 0, false
 	}
 	tok, err := s.validateAPIToken(raw)
 	if err != nil || tok == nil {
-		return "", false
+		return "", 0, false
 	}
 	if !hasScope(tok.Scopes, scope) {
-		return "", false
+		return "", 0, false
 	}
-	return tok.ID, true
+	return tok.ID, tok.ExpiresAt, true
 }
 
 func (s *Server) hasValidBearerScope(r *http.Request, scope string) bool {
-	_, ok := s.validBearerTokenIDWithScope(r, scope)
+	_, _, ok := s.validBearerTokenIDWithScope(r, scope)
 	return ok
 }
 

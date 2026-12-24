@@ -98,6 +98,69 @@ func (q *configSyncQueue) pop(stopCh <-chan struct{}) (*agentConn, bool) {
 
 const streamClientQueueCap = 4
 
+var (
+	sseSnapshotPrefix = []byte("event: snapshot\ndata: ")
+	sseSnapshotSuffix = []byte("\n\n")
+)
+
+func formatSSESnapshotFrame(raw []byte) []byte {
+	frame := make([]byte, len(sseSnapshotPrefix)+len(raw)+len(sseSnapshotSuffix))
+	n := copy(frame, sseSnapshotPrefix)
+	n += copy(frame[n:], raw)
+	copy(frame[n:], sseSnapshotSuffix)
+	return frame
+}
+
+// SSESubscriber receives pre-formatted SSE snapshot frames from Hub.BroadcastSnapshot
+// over a bounded non-blocking drop-oldest channel.
+type SSESubscriber struct {
+	authed    bool
+	send      chan []byte
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *SSESubscriber) C() <-chan []byte {
+	return c.send
+}
+
+func (c *SSESubscriber) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *SSESubscriber) closeDone() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+	})
+}
+
+// enqueue delivers an SSE frame asynchronously without blocking the hub broadcast loop.
+// When the subscriber queue is full, the oldest stale frame is evicted to make room.
+func (c *SSESubscriber) enqueue(data []byte) bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	select {
+	case c.send <- data:
+		return true
+	default:
+	}
+	select {
+	case <-c.send:
+	default:
+	}
+	select {
+	case c.send <- data:
+		return true
+	case <-c.done:
+		return false
+	default:
+		return false
+	}
+}
+
 type StreamClient struct {
 	conn        *websocket.Conn
 	authed      bool
@@ -191,6 +254,7 @@ type Hub struct {
 	dirtyLedgers      map[string]struct{}
 	agents            map[string]*agentConn
 	streams           map[*StreamClient]struct{}
+	sseStreams        map[*SSESubscriber]struct{}
 	prevStatus        map[string]string
 	prevQuotaExceeded map[string]bool
 	pendingDiag       map[string]chan protocol.AgentDiagResult
@@ -198,13 +262,15 @@ type Hub struct {
 	ptySessions       map[string]chan protocol.AgentPTYMessage
 	certDays          map[ts.NodeTaskKey]int
 
-	cacheMu        sync.RWMutex
-	nodesCache     []protocol.NodeItem
-	nodeByID       map[string]protocol.NodeItem
-	nodesLoaded    bool
-	nodesCacheGen  uint64
-	settingsCache  protocol.SiteSettings
-	settingsLoaded bool
+	cacheMu         sync.RWMutex
+	nodesCache      []protocol.NodeItem
+	nodeByID        map[string]protocol.NodeItem
+	nodesLoaded     bool
+	nodesCacheGen   uint64
+	settingsCache   protocol.SiteSettings
+	settingsLoaded  bool
+	latestSSEAuthed []byte
+	latestSSEPublic []byte
 
 	syncMu          sync.Mutex
 	syncAllPending  bool
@@ -237,6 +303,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		dirtyLedgers:      make(map[string]struct{}),
 		agents:            make(map[string]*agentConn),
 		streams:           make(map[*StreamClient]struct{}),
+		sseStreams:        make(map[*SSESubscriber]struct{}),
 		prevStatus:        make(map[string]string),
 		prevQuotaExceeded: make(map[string]bool),
 		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
@@ -287,6 +354,8 @@ func (h *Hub) InvalidateNodesCache() {
 	h.nodesLoaded = false
 	h.nodesCache = nil
 	h.nodeByID = make(map[string]protocol.NodeItem)
+	h.latestSSEAuthed = nil
+	h.latestSSEPublic = nil
 	h.cacheMu.Unlock()
 }
 
@@ -294,6 +363,8 @@ func (h *Hub) InvalidateNodesCache() {
 func (h *Hub) InvalidateSettingsCache() {
 	h.cacheMu.Lock()
 	h.settingsLoaded = false
+	h.latestSSEAuthed = nil
+	h.latestSSEPublic = nil
 	h.cacheMu.Unlock()
 }
 
@@ -1310,6 +1381,95 @@ func (h *Hub) UnregisterStream(sc *StreamClient) {
 	sc.closeDone()
 }
 
+func (h *Hub) clearSSESnapshotCache() {
+	h.cacheMu.RLock()
+	hasCache := len(h.latestSSEAuthed) > 0 || len(h.latestSSEPublic) > 0
+	h.cacheMu.RUnlock()
+	if !hasCache {
+		return
+	}
+	h.cacheMu.Lock()
+	h.latestSSEAuthed = nil
+	h.latestSSEPublic = nil
+	h.cacheMu.Unlock()
+}
+
+func (h *Hub) getCachedSSESnapshot(authed bool) []byte {
+	h.cacheMu.RLock()
+	defer h.cacheMu.RUnlock()
+	if authed {
+		return h.latestSSEAuthed
+	}
+	return h.latestSSEPublic
+}
+
+// RegisterSSESubscriber registers a channel-based SSE snapshot subscriber and returns
+// an immediate initial formatted SSE frame (from cache if available, or built on demand).
+func (h *Hub) RegisterSSESubscriber(authed bool) (*SSESubscriber, []byte, error) {
+	sub := &SSESubscriber{
+		authed: authed,
+		send:   make(chan []byte, streamClientQueueCap),
+		done:   make(chan struct{}),
+	}
+	h.mu.Lock()
+	h.sseStreams[sub] = struct{}{}
+	h.mu.Unlock()
+
+	if cached := h.getCachedSSESnapshot(authed); len(cached) > 0 {
+		return sub, cached, nil
+	}
+
+	site, _ := h.getSettingsCached()
+	nodes, err := h.SnapshotNodes(false, false, false)
+	if err != nil {
+		h.UnregisterSSESubscriber(sub)
+		return nil, nil, err
+	}
+	maskConns := !authed && site.MaskConnsOnPublic
+	raw, err := buildSnapshotPayload(nodes, maskConns, time.Now().Unix())
+	if err != nil {
+		h.UnregisterSSESubscriber(sub)
+		return nil, nil, err
+	}
+	frame := formatSSESnapshotFrame(raw)
+
+	h.cacheMu.Lock()
+	if !site.MaskConnsOnPublic {
+		if len(h.latestSSEAuthed) == 0 {
+			h.latestSSEAuthed = frame
+		}
+		if len(h.latestSSEPublic) == 0 {
+			h.latestSSEPublic = frame
+		}
+	} else if authed {
+		if len(h.latestSSEAuthed) == 0 {
+			h.latestSSEAuthed = frame
+		}
+	} else {
+		if len(h.latestSSEPublic) == 0 {
+			h.latestSSEPublic = frame
+		}
+	}
+	h.cacheMu.Unlock()
+
+	return sub, frame, nil
+}
+
+// UnregisterSSESubscriber removes an SSE subscriber and closes its done channel.
+func (h *Hub) UnregisterSSESubscriber(sub *SSESubscriber) {
+	if sub == nil {
+		return
+	}
+	h.mu.Lock()
+	delete(h.sseStreams, sub)
+	empty := len(h.sseStreams) == 0
+	h.mu.Unlock()
+	sub.closeDone()
+	if empty {
+		h.clearSSESnapshotCache()
+	}
+}
+
 // DisconnectStreamBySession closes all /ws/stream connections associated with sessionHash.
 func (h *Hub) DisconnectStreamBySession(sessionHash string) {
 	if sessionHash == "" {
@@ -1394,60 +1554,125 @@ func (h *Hub) broadcastFiltered(payload []byte, requireAuthed bool, dropOldest .
 	}
 }
 
+func buildSnapshotPayload(nodes []protocol.NodeItem, maskConns bool, nowTS int64) ([]byte, error) {
+	patches := make([]protocol.StreamNodePatch, 0, len(nodes))
+	for _, n := range nodes {
+		live := n.Live
+		if maskConns {
+			live.TCPConns = 0
+			live.UDPConns = 0
+			live.NetConns = nil
+		}
+		patches = append(patches, protocol.StreamNodePatch{
+			ID:            n.ID,
+			Status:        n.Status,
+			QuotaUsed:     n.QuotaUsed,
+			QuotaPct:      n.QuotaPct,
+			PeriodIn:      n.PeriodIn,
+			PeriodOut:     n.PeriodOut,
+			SyncedVersion: n.SyncedVersion,
+			LastSeenAt:    n.LastSeenAt,
+			Live:          live,
+		})
+	}
+	return json.Marshal(protocol.StreamMessage{
+		Type:  "snapshot",
+		TS:    nowTS,
+		Nodes: patches,
+	})
+}
+
+// BroadcastSnapshot marshals []protocol.StreamNodePatch once per active masking class
+// and fans out the shared payload to WebSocket streams and pre-formatted SSE frames to SSE subscribers.
+func (h *Hub) BroadcastSnapshot(nodes []protocol.NodeItem) {
+	h.broadcastSnapshot(nodes)
+}
+
 func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
-	if !h.hasStreams(false) {
+	h.mu.RLock()
+	wsCount := len(h.streams)
+	sseCount := len(h.sseStreams)
+	if wsCount == 0 && sseCount == 0 {
+		h.mu.RUnlock()
+		h.clearSSESnapshotCache()
 		return
 	}
+	var (
+		wsClients     []*StreamClient
+		sseClients    []*SSESubscriber
+		hasWSAuthed   bool
+		hasWSPublic   bool
+		hasSSEAuthed  bool
+		hasSSEPublic  bool
+	)
+	if wsCount > 0 {
+		wsClients = make([]*StreamClient, 0, wsCount)
+		for c := range h.streams {
+			wsClients = append(wsClients, c)
+			if c.authed {
+				hasWSAuthed = true
+			} else {
+				hasWSPublic = true
+			}
+		}
+	}
+	if sseCount > 0 {
+		sseClients = make([]*SSESubscriber, 0, sseCount)
+		for c := range h.sseStreams {
+			sseClients = append(sseClients, c)
+			if c.authed {
+				hasSSEAuthed = true
+			} else {
+				hasSSEPublic = true
+			}
+		}
+	}
+	h.mu.RUnlock()
+
 	site, _ := h.getSettingsCached()
 	nowTS := time.Now().Unix()
 
-	buildPayload := func(maskConns bool) ([]byte, error) {
-		patches := make([]protocol.StreamNodePatch, 0, len(nodes))
-		for _, n := range nodes {
-			live := n.Live
-			if maskConns {
-				live.TCPConns = 0
-				live.UDPConns = 0
-				live.NetConns = nil
-			}
-			patches = append(patches, protocol.StreamNodePatch{
-				ID:            n.ID,
-				Status:        n.Status,
-				QuotaUsed:     n.QuotaUsed,
-				QuotaPct:      n.QuotaPct,
-				PeriodIn:      n.PeriodIn,
-				PeriodOut:     n.PeriodOut,
-				SyncedVersion: n.SyncedVersion,
-				LastSeenAt:    n.LastSeenAt,
-				Live:          live,
-			})
-		}
-		return json.Marshal(protocol.StreamMessage{
-			Type:  "snapshot",
-			TS:    nowTS,
-			Nodes: patches,
-		})
-	}
-
 	if !site.MaskConnsOnPublic {
-		if raw, err := buildPayload(false); err == nil {
-			h.broadcastFiltered(raw, false, true)
+		raw, err := buildSnapshotPayload(nodes, false, nowTS)
+		if err != nil {
+			return
+		}
+		for _, c := range wsClients {
+			if !c.enqueue(raw, true) {
+				h.UnregisterStream(c)
+				if c.conn != nil {
+					_ = c.conn.Close()
+				}
+			}
+		}
+		if len(sseClients) > 0 {
+			sseFrame := formatSSESnapshotFrame(raw)
+			h.cacheMu.Lock()
+			h.latestSSEAuthed = sseFrame
+			h.latestSSEPublic = sseFrame
+			h.cacheMu.Unlock()
+			for _, c := range sseClients {
+				c.enqueue(sseFrame)
+			}
+		} else {
+			h.clearSSESnapshotCache()
 		}
 		return
 	}
 
-	authedRaw, err1 := buildPayload(false)
-	publicRaw, err2 := buildPayload(true)
+	var authedRaw, publicRaw []byte
+	var err1, err2 error
+	if hasWSAuthed || hasSSEAuthed {
+		authedRaw, err1 = buildSnapshotPayload(nodes, false, nowTS)
+	}
+	if hasWSPublic || hasSSEPublic {
+		publicRaw, err2 = buildSnapshotPayload(nodes, true, nowTS)
+	}
 	if err1 != nil && err2 != nil {
 		return
 	}
-	h.mu.RLock()
-	clients := make([]*StreamClient, 0, len(h.streams))
-	for c := range h.streams {
-		clients = append(clients, c)
-	}
-	h.mu.RUnlock()
-	for _, c := range clients {
+
+	for _, c := range wsClients {
 		payload := publicRaw
 		if c.authed {
 			payload = authedRaw
@@ -1461,6 +1686,32 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 				_ = c.conn.Close()
 			}
 		}
+	}
+
+	if len(sseClients) > 0 {
+		var authedSSE, publicSSE []byte
+		if hasSSEAuthed && len(authedRaw) > 0 {
+			authedSSE = formatSSESnapshotFrame(authedRaw)
+		}
+		if hasSSEPublic && len(publicRaw) > 0 {
+			publicSSE = formatSSESnapshotFrame(publicRaw)
+		}
+		h.cacheMu.Lock()
+		h.latestSSEAuthed = authedSSE
+		h.latestSSEPublic = publicSSE
+		h.cacheMu.Unlock()
+		for _, c := range sseClients {
+			frame := publicSSE
+			if c.authed {
+				frame = authedSSE
+			}
+			if len(frame) == 0 {
+				continue
+			}
+			c.enqueue(frame)
+		}
+	} else {
+		h.clearSSESnapshotCache()
 	}
 }
 

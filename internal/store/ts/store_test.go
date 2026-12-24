@@ -3,8 +3,11 @@ package ts
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStoreMetricsDownsampleAndProbeWindow(t *testing.T) {
@@ -629,3 +632,474 @@ func TestProbeBatchAndMatrixQueryPlans(t *testing.T) {
 	_ = fmt.Sprintf("verified plans: batch=%q matrix=%q matrixPK=%q", batchPlan, matrixPlan, matrixPKPlan)
 }
 
+func dumpMetricTable(t *testing.T, st *Store, table string) []MetricRow {
+	t.Helper()
+	rows, err := st.db.Query(fmt.Sprintf(`
+		SELECT node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+		       net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		FROM %s
+		ORDER BY node_id ASC, ts ASC
+	`, table))
+	if err != nil {
+		t.Fatalf("dump %s: %v", table, err)
+	}
+	defer rows.Close()
+	var out []MetricRow
+	for rows.Next() {
+		var r MetricRow
+		if err := rows.Scan(
+			&r.NodeID, &r.TS, &r.CPU, &r.RAMUsed, &r.DiskUsed,
+			&r.NetInBps, &r.NetOutBps, &r.NetTotalIn, &r.NetTotalOut,
+			&r.Load1, &r.Uptime, &r.TCPConns, &r.UDPConns,
+		); err != nil {
+			t.Fatalf("scan %s: %v", table, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows err %s: %v", table, err)
+	}
+	return out
+}
+
+func TestRollupChunkedEquivalenceMultiDayNonAlignedCutoff(t *testing.T) {
+	chunked, err := Open(filepath.Join(t.TempDir(), "chunked.db"))
+	if err != nil {
+		t.Fatalf("open chunked: %v", err)
+	}
+	defer chunked.Close()
+
+	ref, err := Open(filepath.Join(t.TempDir(), "ref.db"))
+	if err != nil {
+		t.Fatalf("open ref: %v", err)
+	}
+	defer ref.Close()
+
+	// Span multiple days with an interior 2-day gap and a non-bucket-aligned cutoff.
+	baseTS := int64(1_700_000_100) // aligned to 300s
+	nodes := []string{"n1", "n2", "n3"}
+	sampleOffsets := []int64{
+		15, 120, 295, // bucket 0
+		305, 450, 599, // bucket 1
+		3600 + 10, 3600 + 250, // +1h
+		86400 + 30, 86400 + 180, // +1d
+		3*86400 + 60, 3*86400 + 240, // +3d (2-day gap)
+		3*86400 + 300 + 10, 3*86400 + 300 + 100, // partial bucket before non-aligned cutoff
+		3*86400 + 300 + 137, // exact cutoff (must NOT be rolled up)
+		3*86400 + 300 + 200, // after cutoff (must NOT be rolled up)
+	}
+	for ni, nid := range nodes {
+		for si, off := range sampleOffsets {
+			row := MetricRow{
+				NodeID:      nid,
+				TS:          baseTS + off,
+				CPU:         float64(10 + ni*15 + (si % 7)),
+				RAMUsed:     int64(1000 + ni*500 + si*37),
+				DiskUsed:    int64(5000 + ni*1000 + si*19),
+				NetInBps:    int64(200 + si*13),
+				NetOutBps:   int64(100 + si*11),
+				NetTotalIn:  int64(10000 + si*1000 + ni*100),
+				NetTotalOut: int64(20000 + si*2000 + ni*200),
+				Load1:       0.25 * float64(si%5+1),
+				Uptime:      int64(100000 + off),
+				TCPConns:    5 + si,
+				UDPConns:    2 + (si % 4),
+			}
+			chunked.EnqueueMetric(row)
+			ref.EnqueueMetric(row)
+		}
+	}
+	if err := chunked.Flush(); err != nil {
+		t.Fatalf("flush chunked: %v", err)
+	}
+	if err := ref.Flush(); err != nil {
+		t.Fatalf("flush ref: %v", err)
+	}
+
+	// Non-aligned 5m cutoff: 137s inside a 300s bucket.
+	cutoff5m := baseTS + 3*86400 + 300 + 137
+	if err := chunked.RollupMetricsBefore(cutoff5m); err != nil {
+		t.Fatalf("chunked RollupMetricsBefore: %v", err)
+	}
+	if _, err := ref.db.Exec(`
+		INSERT OR REPLACE INTO metric_points_5m(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		)
+		SELECT node_id,
+		       CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
+		       AVG(cpu),
+		       CAST(AVG(ram_used) AS INTEGER),
+		       CAST(AVG(disk_used) AS INTEGER),
+		       CAST(AVG(net_in_bps) AS INTEGER),
+		       CAST(AVG(net_out_bps) AS INTEGER),
+		       MAX(net_total_in),
+		       MAX(net_total_out),
+		       AVG(load1),
+		       MAX(uptime),
+		       MAX(tcp_conns),
+		       MAX(udp_conns)
+		FROM metric_points
+		WHERE ts < ?
+		GROUP BY node_id, bucket_ts
+	`, cutoff5m); err != nil {
+		t.Fatalf("ref rollup 5m: %v", err)
+	}
+	if _, err := ref.db.Exec(`DELETE FROM metric_points WHERE ts < ?`, cutoff5m); err != nil {
+		t.Fatalf("ref delete raw: %v", err)
+	}
+
+	got5m := dumpMetricTable(t, chunked, "metric_points_5m")
+	want5m := dumpMetricTable(t, ref, "metric_points_5m")
+	if !reflect.DeepEqual(got5m, want5m) {
+		t.Fatalf("metric_points_5m mismatch:\ngot:  %+v\nwant: %+v", got5m, want5m)
+	}
+	gotRaw := dumpMetricTable(t, chunked, "metric_points")
+	wantRaw := dumpMetricTable(t, ref, "metric_points")
+	if !reflect.DeepEqual(gotRaw, wantRaw) {
+		t.Fatalf("remaining metric_points mismatch:\ngot:  %+v\nwant: %+v", gotRaw, wantRaw)
+	}
+
+	// Non-aligned 1h cutoff: middle of an hour bucket.
+	cutoff1h := ((baseTS + 3*86400) / 3600 * 3600) + 1500
+	if err := chunked.RollupMetrics1hBefore(cutoff1h); err != nil {
+		t.Fatalf("chunked RollupMetrics1hBefore: %v", err)
+	}
+	if _, err := ref.db.Exec(`
+		INSERT OR REPLACE INTO metric_points_1h(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		)
+		SELECT node_id,
+		       CAST(ts / 3600 AS INTEGER) * 3600 AS bucket_ts,
+		       AVG(cpu),
+		       CAST(AVG(ram_used) AS INTEGER),
+		       CAST(AVG(disk_used) AS INTEGER),
+		       CAST(AVG(net_in_bps) AS INTEGER),
+		       CAST(AVG(net_out_bps) AS INTEGER),
+		       MAX(net_total_in),
+		       MAX(net_total_out),
+		       AVG(load1),
+		       MAX(uptime),
+		       MAX(tcp_conns),
+		       MAX(udp_conns)
+		FROM metric_points_5m
+		WHERE ts < ?
+		GROUP BY node_id, bucket_ts
+	`, cutoff1h); err != nil {
+		t.Fatalf("ref rollup 1h: %v", err)
+	}
+	if _, err := ref.db.Exec(`DELETE FROM metric_points_5m WHERE ts < ?`, cutoff1h); err != nil {
+		t.Fatalf("ref delete 5m: %v", err)
+	}
+
+	got1h := dumpMetricTable(t, chunked, "metric_points_1h")
+	want1h := dumpMetricTable(t, ref, "metric_points_1h")
+	if !reflect.DeepEqual(got1h, want1h) {
+		t.Fatalf("metric_points_1h mismatch:\ngot:  %+v\nwant: %+v", got1h, want1h)
+	}
+	got5mRem := dumpMetricTable(t, chunked, "metric_points_5m")
+	want5mRem := dumpMetricTable(t, ref, "metric_points_5m")
+	if !reflect.DeepEqual(got5mRem, want5mRem) {
+		t.Fatalf("remaining metric_points_5m mismatch:\ngot:  %+v\nwant: %+v", got5mRem, want5mRem)
+	}
+
+	// Verify chunked Prune removes expired rows across all 4 tables while retaining recent rows.
+	now := time.Now().Unix()
+	chunked.EnqueueMetric(MetricRow{NodeID: "live", TS: now, CPU: 50})
+	chunked.EnqueueProbe(ProbeRow{NodeID: "old", TaskID: "t1", TS: now - 30*86400, LatencyMs: 12})
+	chunked.EnqueueProbe(ProbeRow{NodeID: "live", TaskID: "t1", TS: now, LatencyMs: 8})
+	if err := chunked.Flush(); err != nil {
+		t.Fatalf("flush prune fixtures: %v", err)
+	}
+	if err := chunked.Prune(90*24*time.Hour, 14*24*time.Hour); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	var rawCnt, m5Cnt, m1hCnt, probeCnt int
+	_ = chunked.db.QueryRow(`SELECT COUNT(*) FROM metric_points`).Scan(&rawCnt)
+	_ = chunked.db.QueryRow(`SELECT COUNT(*) FROM metric_points_5m`).Scan(&m5Cnt)
+	_ = chunked.db.QueryRow(`SELECT COUNT(*) FROM metric_points_1h`).Scan(&m1hCnt)
+	_ = chunked.db.QueryRow(`SELECT COUNT(*) FROM probe_points`).Scan(&probeCnt)
+	if rawCnt != 1 || m5Cnt != 0 || m1hCnt != 0 || probeCnt != 1 {
+		t.Fatalf("unexpected counts after Prune: raw=%d 5m=%d 1h=%d probe=%d", rawCnt, m5Cnt, m1hCnt, probeCnt)
+	}
+}
+
+func TestChunkedRollupExplainQueryPlan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	baseTS := int64(1_700_000_100)
+	for n := 0; n < 30; n++ {
+		nid := fmt.Sprintf("n%02d", n)
+		for i := 0; i < 20; i++ {
+			st.EnqueueMetric(MetricRow{NodeID: nid, TS: baseTS + int64(i*60), CPU: 10})
+		}
+	}
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	assertPlan := func(name, query string, args []any, wantIdx, forbidScan string) {
+		t.Helper()
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("%s EXPLAIN QUERY PLAN: %v", name, err)
+		}
+		defer rows.Close()
+		var plans []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("%s scan plan: %v", name, err)
+			}
+			plans = append(plans, detail)
+		}
+		joined := strings.Join(plans, " | ")
+		if !strings.Contains(joined, wantIdx) {
+			t.Fatalf("%s: expected %q in query plan, got: %s", name, wantIdx, joined)
+		}
+		if strings.Contains(joined, forbidScan) {
+			t.Fatalf("%s: unexpected full scan %q in query plan: %s", name, forbidScan, joined)
+		}
+	}
+
+	assertPlan(
+		"RollupMetricsBefore",
+		`SELECT node_id, CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts, AVG(cpu)
+		 FROM metric_points
+		 WHERE ts >= ? AND ts < ?
+		 GROUP BY +node_id, bucket_ts`,
+		[]any{baseTS, baseTS + rollup5mWindowSec},
+		"SEARCH metric_points USING INDEX idx_metric_points_ts",
+		"SCAN metric_points",
+	)
+
+	if err := st.RollupMetricsBefore(baseTS + 3600); err != nil {
+		t.Fatalf("RollupMetricsBefore: %v", err)
+	}
+
+	assertPlan(
+		"RollupMetrics1hBefore",
+		`SELECT node_id, CAST(ts / 3600 AS INTEGER) * 3600 AS bucket_ts, AVG(cpu)
+		 FROM metric_points_5m
+		 WHERE ts >= ? AND ts < ?
+		 GROUP BY +node_id, bucket_ts`,
+		[]any{baseTS, baseTS + rollup1hWindowSec},
+		"SEARCH metric_points_5m USING INDEX idx_metric_points_5m_ts",
+		"SCAN metric_points_5m",
+	)
+}
+
+func TestConcurrentFlushDuringRollupAndPrune(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Now().Unix()
+	baseTS := ((now - 100*86400) / 3600) * 3600
+
+	// Populate a multi-node dataset (5 nodes x 2h raw metrics + 5 nodes x 2h probes).
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	mStmt, err := tx.Prepare(`
+		INSERT INTO metric_points(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		t.Fatalf("prepare metric: %v", err)
+	}
+	for n := 0; n < 5; n++ {
+		nid := fmt.Sprintf("node-%02d", n)
+		for i := 0; i < 720; i++ { // 2h at 10s interval (24 x 300s chunks)
+			ts := baseTS + int64(i*10)
+			if _, err := mStmt.Exec(nid, ts, float64((n+i)%100), int64(1<<30), int64(10<<30), int64(100+i), int64(50+i), int64(1000+i), int64(500+i), 0.5, int64(i), 5, 2); err != nil {
+				t.Fatalf("insert metric: %v", err)
+			}
+		}
+	}
+	_ = mStmt.Close()
+
+	pStmt, err := tx.Prepare(`INSERT INTO probe_points(node_id, task_id, ts, latency_ms) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare probe: %v", err)
+	}
+	for n := 0; n < 5; n++ {
+		nid := fmt.Sprintf("node-%02d", n)
+		for i := 0; i < 600; i++ { // 2h at 12s interval (8 x 900s chunks)
+			ts := baseTS + int64(i*12)
+			if _, err := pStmt.Exec(nid, "task-1", ts, float64(10+(n+i)%30)); err != nil {
+				t.Fatalf("insert probe: %v", err)
+			}
+		}
+	}
+	_ = pStmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// Hold an active historical reader snapshot for 1.5s across RollupMetricsBefore and Prune.
+	readerStarted := make(chan struct{})
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		rows, err := st.db.Query(`SELECT ts FROM probe_points LIMIT 1`)
+		if err != nil {
+			close(readerStarted)
+			return
+		}
+		defer rows.Close()
+		rows.Next()
+		close(readerStarted)
+		time.Sleep(1500 * time.Millisecond)
+	}()
+	<-readerStarted
+
+	var stopFlush atomic.Bool
+	var maxFlushNs atomic.Int64
+	var flushCount atomic.Int64
+	flushDone := make(chan struct{})
+	go func() {
+		defer close(flushDone)
+		seq := int64(0)
+		for !stopFlush.Load() {
+			seq++
+			st.EnqueueMetric(MetricRow{NodeID: "live-node", TS: now + seq, CPU: 25.0})
+			fStart := time.Now()
+			if err := st.Flush(); err != nil {
+				t.Errorf("concurrent Flush error: %v", err)
+				return
+			}
+			d := time.Since(fStart).Nanoseconds()
+			for {
+				cur := maxFlushNs.Load()
+				if d <= cur || maxFlushNs.CompareAndSwap(cur, d) {
+					break
+				}
+			}
+			flushCount.Add(1)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	if err := st.RollupMetricsBefore(baseTS + 2*3600); err != nil {
+		stopFlush.Store(true)
+		<-flushDone
+		<-readerDone
+		t.Fatalf("RollupMetricsBefore: %v", err)
+	}
+	if err := st.Prune(90*24*time.Hour, 14*24*time.Hour); err != nil {
+		stopFlush.Store(true)
+		<-flushDone
+		<-readerDone
+		t.Fatalf("Prune: %v", err)
+	}
+
+	stopFlush.Store(true)
+	<-flushDone
+	<-readerDone
+
+	maxFlush := time.Duration(maxFlushNs.Load())
+	t.Logf("concurrent flushes=%d maxFlush=%v", flushCount.Load(), maxFlush)
+	if flushCount.Load() == 0 {
+		t.Fatalf("expected at least one concurrent flush during rollup/prune")
+	}
+	if maxFlush > 100*time.Millisecond {
+		t.Fatalf("concurrent Flush stalled for %v (limit 100ms)", maxFlush)
+	}
+}
+
+func TestClosePromptShutdownDuringMaintenanceAndFinalFlush(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "shutdown.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+
+	now := time.Now().Unix()
+	baseTS := ((now - 100*86400) / 3600) * 3600
+
+	// Populate 10 nodes x 2h so RollupMetricsBefore spans 24 chunks.
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`
+		INSERT INTO metric_points(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	for n := 0; n < 10; n++ {
+		nid := fmt.Sprintf("node-%02d", n)
+		for i := 0; i < 720; i++ {
+			if _, err := stmt.Exec(nid, baseTS+int64(i*10), 15.0, int64(1<<29), int64(5<<30), int64(100), int64(100), int64(1000), int64(1000), 0.2, int64(i), 1, 1); err != nil {
+				t.Fatalf("insert: %v", err)
+			}
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	// Track maintenance goroutine in st.wg just like the background maintenance loop.
+	maintStarted := make(chan struct{})
+	maintDone := make(chan error, 1)
+	st.wg.Add(1)
+	go func() {
+		defer st.wg.Done()
+		close(maintStarted)
+		maintDone <- st.RollupMetricsBefore(baseTS + 2*3600)
+	}()
+	<-maintStarted
+	time.Sleep(25 * time.Millisecond)
+
+	// Buffer live points that must be flushed during Close.
+	st.EnqueueMetric(MetricRow{NodeID: "shutdown-node", TS: now, CPU: 42.5, RAMUsed: 100, DiskUsed: 200})
+	st.EnqueueProbe(ProbeRow{NodeID: "shutdown-node", TaskID: "shutdown-task", TS: now, LatencyMs: 13.5})
+
+	closeStart := time.Now()
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	closeDur := time.Since(closeStart)
+	if err := <-maintDone; err != nil {
+		t.Fatalf("maintenance returned error on shutdown: %v", err)
+	}
+	t.Logf("Close completed in %v during active multi-chunk rollup", closeDur)
+	if closeDur > 1*time.Second {
+		t.Fatalf("Close took too long (%v) during active multi-chunk rollup", closeDur)
+	}
+
+	// Reopen and verify the buffered points were flushed on shutdown.
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen ts.db: %v", err)
+	}
+	defer st2.Close()
+
+	var mCnt, pCnt int
+	if err := st2.db.QueryRow(`SELECT COUNT(*) FROM metric_points WHERE node_id = 'shutdown-node'`).Scan(&mCnt); err != nil {
+		t.Fatalf("query metric_points: %v", err)
+	}
+	if err := st2.db.QueryRow(`SELECT COUNT(*) FROM probe_points WHERE node_id = 'shutdown-node' AND task_id = 'shutdown-task'`).Scan(&pCnt); err != nil {
+		t.Fatalf("query probe_points: %v", err)
+	}
+	if mCnt != 1 || pCnt != 1 {
+		t.Fatalf("expected buffered points flushed on Close, got metric=%d probe=%d", mCnt, pCnt)
+	}
+}

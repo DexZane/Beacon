@@ -114,18 +114,15 @@ const MAP_MODEL = (() => {
   return { projection, paths };
 })();
 
-const WorldMapLandmasses = memo(function WorldMapLandmasses({
-  strokeWidth,
-}: {
-  strokeWidth: number;
-}) {
+const WorldMapLandmasses = memo(function WorldMapLandmasses() {
   return (
     <g className="fill-slate-300/90 stroke-slate-100/70 dark:fill-[#434a59] dark:stroke-[#1d2330]/60">
       {MAP_MODEL.paths.map((item) => (
         <path
           key={item.id}
           d={item.d}
-          strokeWidth={strokeWidth}
+          strokeWidth={0.6}
+          vectorEffect="non-scaling-stroke"
           strokeLinejoin="round"
         />
       ))}
@@ -708,13 +705,11 @@ export const WorldMapCard = memo(function WorldMapCard({
                 <stop offset="100%" stopColor="#f43f5e" stopOpacity="0" />
               </radialGradient>
 
-              <filter id="beacon-dot-glow" x="-60%" y="-60%" width="220%" height="220%">
-                <feGaussianBlur stdDeviation="2.5" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
+              <radialGradient id="beacon-dot-sheen">
+                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.85" />
+                <stop offset="55%" stopColor="#ffffff" stopOpacity="0.45" />
+                <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+              </radialGradient>
             </defs>
 
             {/* Static viewport grid overlay */}
@@ -725,7 +720,7 @@ export const WorldMapCard = memo(function WorldMapCard({
               transform={`translate(${transform.tx}, ${transform.ty}) scale(${transform.scale})`}
             >
               {/* Natural Earth 110m landmasses */}
-              <WorldMapLandmasses strokeWidth={0.6 / transform.scale} />
+              <WorldMapLandmasses />
 
               {/* Glowing Beacon Node Markers (counter-scaled for razor-sharp rendering at any zoom) */}
               {clusters.map((c) => {
@@ -842,34 +837,25 @@ export const WorldMapCard = memo(function WorldMapCard({
                         r={isActive ? 12 : 9}
                         fill="none"
                         stroke="#60a5fa"
-                        strokeOpacity={isActive ? 0.55 : 0.3}
+                        strokeOpacity={shouldAnimatePulses ? 0.45 : isActive ? 0.55 : 0.3}
                         strokeWidth="1"
-                      >
-                        {shouldAnimatePulses && (
-                          <>
-                            <animate
-                              attributeName="r"
-                              values="6;18;6"
-                              dur="3.6s"
-                              repeatCount="indefinite"
-                            />
-                            <animate
-                              attributeName="stroke-opacity"
-                              values="0.45;0;0.45"
-                              dur="3.6s"
-                              repeatCount="indefinite"
-                            />
-                          </>
-                        )}
-                      </circle>
+                        className={
+                          shouldAnimatePulses
+                            ? "pointer-events-none beacon-map-pulse"
+                            : "pointer-events-none"
+                        }
+                      />
                     )}
 
-                    {/* Bright white ring + vivid core beacon dot */}
+                    {/* Soft white sheen backing (replaces offscreen feGaussianBlur filter) */}
                     <circle
-                      r={isActive ? 6.2 : 4.8}
-                      fill="#ffffff"
-                      filter="url(#beacon-dot-glow)"
+                      r={isActive ? 11 : 8.5}
+                      fill="url(#beacon-dot-sheen)"
+                      className="pointer-events-none"
                     />
+
+                    {/* Bright white ring + vivid core beacon dot */}
+                    <circle r={isActive ? 6.2 : 4.8} fill="#ffffff" />
                     <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
 
                     {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}

@@ -1236,6 +1236,24 @@ html.dark .spatial-light-glass {
   }
 }
 
+@keyframes beacon-map-pulse {
+  0%,
+  100% {
+    transform: scale(0.67);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
+.beacon-map-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: beacon-map-pulse 3.6s ease-in-out infinite;
+}
+
 .beacon-live-dot {
   position: relative;
 }
@@ -1769,6 +1787,7 @@ html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant=
 @media (prefers-reduced-motion: reduce) {
   .animate-beacon-enter,
   .beacon-live-dot::after,
+  .beacon-map-pulse,
   .m3-ripple-wave,
   html[data-palette="rainbow"]:root .m3-outlined-card:hover::before,
   html[data-palette="rainbow"]:root .apple-card:hover::before,

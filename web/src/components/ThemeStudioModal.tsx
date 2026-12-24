@@ -162,6 +162,7 @@ export function ThemeStudioModal({
           <div className="flex items-center gap-1 rounded-full border border-border bg-surface/80 p-1">
             <button
               type="button"
+              aria-pressed={!dark}
               onClick={() => {
                 if (dark) onToggleDark();
               }}
@@ -176,6 +177,7 @@ export function ThemeStudioModal({
             </button>
             <button
               type="button"
+              aria-pressed={dark}
               onClick={() => {
                 if (!dark) onToggleDark();
               }}
@@ -218,6 +220,7 @@ export function ThemeStudioModal({
                     <button
                       key={item.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectDesignPref(item.id)}
                       className={`flex flex-col items-center justify-center rounded-lg px-2 py-2 text-center transition-all ${
                         active
@@ -256,6 +259,7 @@ export function ThemeStudioModal({
                     <button
                       key={p.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectColorPalette(p.id)}
                       className={`group flex w-full flex-col gap-2 rounded-xl border p-3 text-left transition-all ${
                         active
@@ -323,6 +327,7 @@ export function ThemeStudioModal({
                     <button
                       key={f.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectFontFamily(f.id)}
                       className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
                         active
@@ -392,6 +397,7 @@ export function ThemeStudioModal({
                       <button
                         key={preset.value}
                         type="button"
+                        aria-pressed={fontRoundness === preset.value}
                         onClick={() => onChangeFontRoundness(preset.value)}
                         className={`flex-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
                           fontRoundness === preset.value

@@ -84,6 +84,7 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
               <button
                 key={op.action}
                 type="button"
+                aria-pressed={action === op.action}
                 onClick={() => setAction(op.action)}
                 className={`rounded-md border px-2.5 py-1.5 text-xs transition ${
                   action === op.action
@@ -173,7 +174,10 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
                       </span>
                     </div>
                     {item.error ? (
-                      <div className="rounded bg-error/10 px-2.5 py-1.5 font-mono text-[11px] text-error">
+                      <div
+                        role="alert"
+                        className="rounded bg-error/10 px-2.5 py-1.5 font-mono text-[11px] text-error"
+                      >
                         {item.error}
                       </div>
                     ) : (

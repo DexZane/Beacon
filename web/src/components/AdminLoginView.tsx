@@ -3,6 +3,7 @@ import { ArrowLeft, Fingerprint, KeyRound, Lock, Moon, ShieldCheck, Sun } from "
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { FormField, FormInputField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import {
   InputOTP,
@@ -10,7 +11,6 @@ import {
   InputOTPSeparator,
   InputOTPSlot,
 } from "@/components/ui/input-otp";
-import { Label } from "@/components/ui/label";
 import { PageShell } from "@/components/ui/page-shell";
 import { Spinner } from "@/components/ui/spinner";
 import { isWebAuthnSupported } from "../utils/webauthn";
@@ -54,6 +54,8 @@ export function AdminLoginView({
   const [submitting, setSubmitting] = useState(false);
   const [passkeySubmitting, setPasskeySubmitting] = useState(false);
   const canUsePasskey = Boolean(passkeyEnabled && onPasskeyLogin && isWebAuthnSupported());
+  const loginErrorId = "beacon-login-error";
+  const hasError = Boolean(error);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,99 +128,94 @@ export function AdminLoginView({
             <form onSubmit={handleSubmit} className="space-y-4">
               {!totpStep ? (
                 <>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="beacon-username"
-                      className="text-xs font-medium text-muted-foreground"
-                    >
-                      管理员账号
-                    </Label>
-                    <Input
-                      id="beacon-username"
-                      type="text"
-                      autoComplete="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="admin"
-                      className="bg-surface/70"
-                    />
-                  </div>
+                  <FormInputField
+                    id="beacon-username"
+                    label="管理员账号"
+                    type="text"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="admin"
+                    aria-invalid={hasError ? true : undefined}
+                    aria-describedby={hasError ? loginErrorId : undefined}
+                    className="bg-surface/70"
+                  />
 
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="beacon-password"
-                      className="text-xs font-medium text-muted-foreground"
-                    >
-                      访问密码
-                    </Label>
-                    <Input
-                      id="beacon-password"
-                      type="password"
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="输入管理员密码"
-                      className="bg-surface/70"
-                    />
-                  </div>
+                  <FormInputField
+                    id="beacon-password"
+                    label="访问密码"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="输入管理员密码"
+                    aria-invalid={hasError ? true : undefined}
+                    aria-describedby={hasError ? loginErrorId : undefined}
+                    className="bg-surface/70"
+                  />
                 </>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label
-                      htmlFor="beacon-totp"
-                      className="text-xs font-medium text-muted-foreground"
-                    >
-                      {useRecoveryCode ? "一次性恢复码" : "6 位动态验证码"}
-                    </Label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTotpStep(false);
-                        setTotpCode("");
-                        setUseRecoveryCode(false);
-                        setError("");
-                      }}
-                      className="text-xs text-primary hover:underline"
-                    >
-                      返回修改账号密码
-                    </button>
-                  </div>
-
-                  {!useRecoveryCode ? (
-                    <div className="flex justify-center py-1">
-                      <InputOTP
-                        id="beacon-totp"
-                        maxLength={6}
-                        autoFocus
-                        value={totpCode}
-                        onChange={(val) => setTotpCode(val.replace(/\D/g, ""))}
+                  <FormField
+                    id="beacon-totp"
+                    label={useRecoveryCode ? "一次性恢复码" : "6 位动态验证码"}
+                    labelExtra={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTotpStep(false);
+                          setTotpCode("");
+                          setUseRecoveryCode(false);
+                          setError("");
+                        }}
+                        className="text-xs text-primary hover:underline"
                       >
-                        <InputOTPGroup>
-                          <InputOTPSlot index={0} className="h-11 w-10 font-mono-num text-base" />
-                          <InputOTPSlot index={1} className="h-11 w-10 font-mono-num text-base" />
-                          <InputOTPSlot index={2} className="h-11 w-10 font-mono-num text-base" />
-                        </InputOTPGroup>
-                        <InputOTPSeparator />
-                        <InputOTPGroup>
-                          <InputOTPSlot index={3} className="h-11 w-10 font-mono-num text-base" />
-                          <InputOTPSlot index={4} className="h-11 w-10 font-mono-num text-base" />
-                          <InputOTPSlot index={5} className="h-11 w-10 font-mono-num text-base" />
-                        </InputOTPGroup>
-                      </InputOTP>
-                    </div>
-                  ) : (
-                    <Input
-                      id="beacon-totp"
-                      type="text"
-                      autoComplete="one-time-code"
-                      autoFocus
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      placeholder="例如 XXXX-XXXX"
-                      className="bg-surface/70 text-center font-mono-num text-base tracking-widest"
-                    />
-                  )}
+                        返回修改账号密码
+                      </button>
+                    }
+                    className="space-y-3"
+                  >
+                    {(field) =>
+                      !useRecoveryCode ? (
+                        <div className="flex justify-center py-1">
+                          <InputOTP
+                            id={field.id}
+                            maxLength={6}
+                            autoFocus
+                            value={totpCode}
+                            onChange={(val) => setTotpCode(val.replace(/\D/g, ""))}
+                            aria-invalid={hasError ? true : undefined}
+                            aria-describedby={hasError ? loginErrorId : undefined}
+                          >
+                            <InputOTPGroup>
+                              <InputOTPSlot index={0} className="h-11 w-10 font-mono-num text-base" />
+                              <InputOTPSlot index={1} className="h-11 w-10 font-mono-num text-base" />
+                              <InputOTPSlot index={2} className="h-11 w-10 font-mono-num text-base" />
+                            </InputOTPGroup>
+                            <InputOTPSeparator />
+                            <InputOTPGroup>
+                              <InputOTPSlot index={3} className="h-11 w-10 font-mono-num text-base" />
+                              <InputOTPSlot index={4} className="h-11 w-10 font-mono-num text-base" />
+                              <InputOTPSlot index={5} className="h-11 w-10 font-mono-num text-base" />
+                            </InputOTPGroup>
+                          </InputOTP>
+                        </div>
+                      ) : (
+                        <Input
+                          id={field.id}
+                          type="text"
+                          autoComplete="one-time-code"
+                          autoFocus
+                          value={totpCode}
+                          onChange={(e) => setTotpCode(e.target.value)}
+                          placeholder="例如 XXXX-XXXX"
+                          aria-invalid={hasError ? true : undefined}
+                          aria-describedby={hasError ? loginErrorId : undefined}
+                          className="bg-surface/70 text-center font-mono-num text-base tracking-widest"
+                        />
+                      )
+                    }
+                  </FormField>
 
                   <div className="text-center">
                     <button
@@ -238,6 +235,7 @@ export function AdminLoginView({
 
               {error && (
                 <Alert
+                  id={loginErrorId}
                   variant="destructive"
                   className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
                 >

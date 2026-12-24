@@ -1017,6 +1017,7 @@ export function MinimalPublicView({
 
   return (
     <PageShell
+      scrollChrome="public"
       className={`beacon-public-root relative min-h-dvh bg-background text-foreground ${hasMediaBg ? "has-media-bg" : ""}`}
       background={<PublicBackgroundLayer site={site} dark={dark} />}
       topBanner={topBanner}
@@ -1210,7 +1211,7 @@ export function MinimalPublicView({
         </div>
       </header>
       }
-      mainClassName="relative z-10 mx-auto max-w-7xl scroll-mt-20 space-y-4 px-4 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6"
+      mainClassName="relative z-10 mx-auto max-w-7xl space-y-4 px-4 pt-5 pb-[calc(var(--beacon-scroll-bottom-offset,6rem)+1rem)] sm:px-6"
       afterMain={
         <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
       }

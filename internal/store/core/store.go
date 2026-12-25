@@ -47,6 +47,12 @@ type Store struct {
 	settingsMu          sync.RWMutex
 	settingsCache       protocol.SiteSettings
 	settingsLoaded      bool
+	probesMu            sync.RWMutex
+	probesCache         []protocol.ProbeTask
+	probesLoaded        bool
+	probesCacheGen      uint64
+	listNodesQueries    atomic.Int64
+	listProbesQueries   atomic.Int64
 	hookChangeMu        sync.RWMutex
 	hookChangeNextID    uint64
 	hookChangeListeners map[uint64]func(hookID string, removed bool)
@@ -128,6 +134,16 @@ func (s *Store) DBStats() sql.DBStats {
 // against the sessions table by session validation and metadata touch methods.
 func (s *Store) SessionQueryCounts() (reads, writes int64) {
 	return s.sessionReads.Load(), s.sessionWrites.Load()
+}
+
+// NodeListQueryCount returns cumulative SELECT queries executed by ListNodes.
+func (s *Store) NodeListQueryCount() int64 {
+	return s.listNodesQueries.Load()
+}
+
+// ProbeListQueryCount returns cumulative SELECT queries executed by ListProbes.
+func (s *Store) ProbeListQueryCount() int64 {
+	return s.listProbesQueries.Load()
 }
 
 // DBSizeBytes returns the total on-disk size of core.db plus its WAL/SHM sidecar files.
@@ -1328,6 +1344,7 @@ const nodeSelectCols = `
 `
 
 func (s *Store) ListNodes() ([]protocol.NodeItem, error) {
+	s.listNodesQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT ` + nodeSelectCols + `
 		FROM nodes ORDER BY sort_order DESC, created_at ASC
@@ -1458,6 +1475,54 @@ func (s *Store) EnrollNode(hello protocol.AgentHello, remoteIP string) (protocol
 		return protocol.NodeItem{}, "", fmt.Errorf("reload enrolled node: %w", err)
 	}
 	return *n, rawToken, nil
+}
+
+// ApplyNodeHello applies the same metadata updates as UpdateNodeHello to an in-memory NodeItem.
+func ApplyNodeHello(n protocol.NodeItem, hello protocol.AgentHello, remoteIP string, now int64) protocol.NodeItem {
+	if hello.OS != "" {
+		n.OS = hello.OS
+	}
+	if hello.Arch != "" {
+		n.Arch = hello.Arch
+	}
+	if hello.CPUCores > 0 {
+		n.CPUCores = hello.CPUCores
+	}
+	if hello.MemTotal > 0 {
+		n.MemTotal = hello.MemTotal
+	}
+	if hello.DiskTotal > 0 {
+		n.DiskTotal = hello.DiskTotal
+	}
+	ipv4 := hello.IPv4
+	if ipv4 == "" {
+		ipv4 = remoteIP
+	}
+	if ipv4 != "" {
+		n.IPv4 = ipv4
+	}
+	if hello.IPv6 != "" {
+		n.IPv6 = hello.IPv6
+	}
+	if asn := strings.TrimSpace(hello.ASN); asn != "" {
+		n.ASN = asn
+	}
+	if isp := strings.TrimSpace(hello.ISP); isp != "" {
+		n.ISP = isp
+	}
+	if city := strings.TrimSpace(hello.GeoCity); city != "" {
+		n.GeoCity = city
+	}
+	hasCoords := (hello.GeoLat != 0 || hello.GeoLon != 0) && hello.GeoLat >= -90 && hello.GeoLat <= 90 && hello.GeoLon >= -180 && hello.GeoLon <= 180
+	if hasCoords {
+		n.GeoLat = hello.GeoLat
+		n.GeoLon = hello.GeoLon
+	}
+	if ver := strings.TrimSpace(hello.Version); ver != "" {
+		n.AgentVersion = ver
+	}
+	n.LastSeenAt = now
+	return n
 }
 
 func (s *Store) UpdateNodeHello(nodeID string, hello protocol.AgentHello, remoteIP string) error {
@@ -2064,7 +2129,47 @@ func normalizeProbeIPFamily(raw string) string {
 	}
 }
 
+func cloneProbeTasks(src []protocol.ProbeTask) []protocol.ProbeTask {
+	out := make([]protocol.ProbeTask, len(src))
+	for i, p := range src {
+		if p.Selector.Groups != nil {
+			groups := make([]string, len(p.Selector.Groups))
+			copy(groups, p.Selector.Groups)
+			p.Selector.Groups = groups
+		} else {
+			p.Selector.Groups = []string{}
+		}
+		if p.Selector.Tags != nil {
+			tags := make([]string, len(p.Selector.Tags))
+			copy(tags, p.Selector.Tags)
+			p.Selector.Tags = tags
+		} else {
+			p.Selector.Tags = []string{}
+		}
+		out[i] = p
+	}
+	return out
+}
+
+func (s *Store) invalidateProbesCache() {
+	s.probesMu.Lock()
+	s.probesCacheGen++
+	s.probesLoaded = false
+	s.probesCache = nil
+	s.probesMu.Unlock()
+}
+
 func (s *Store) ListProbes() ([]protocol.ProbeTask, error) {
+	s.probesMu.RLock()
+	if s.probesLoaded {
+		cp := cloneProbeTasks(s.probesCache)
+		s.probesMu.RUnlock()
+		return cp, nil
+	}
+	gen := s.probesCacheGen
+	s.probesMu.RUnlock()
+
+	s.listProbesQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at
 		FROM probe_tasks ORDER BY created_at DESC
@@ -2092,7 +2197,17 @@ func (s *Store) ListProbes() ([]protocol.ProbeTask, error) {
 		p.Enabled = enabled == 1
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	s.probesMu.Lock()
+	if s.probesCacheGen == gen {
+		s.probesCache = cloneProbeTasks(out)
+		s.probesLoaded = true
+	}
+	s.probesMu.Unlock()
+	return out, nil
 }
 
 func (s *Store) CreateProbe(p protocol.ProbeTask) error {
@@ -2120,6 +2235,9 @@ func (s *Store) CreateProbe(p protocol.ProbeTask) error {
 		INSERT INTO probe_tasks(id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, p.ID, p.Name, p.Kind, p.Target, p.IPFamily, p.IntervalSec, p.TimeoutMs, string(selJSON), boolInt(p.Enabled), p.CreatedAt, now)
+	if err == nil {
+		s.invalidateProbesCache()
+	}
 	return err
 }
 
@@ -2174,6 +2292,7 @@ func (s *Store) UpdateProbe(p protocol.ProbeTask) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.invalidateProbesCache()
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
 }
@@ -2182,6 +2301,9 @@ func (s *Store) SetProbeEnabled(id string, enabled bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`UPDATE probe_tasks SET enabled = ?, updated_at = ? WHERE id = ?`, boolInt(enabled), time.Now().Unix(), id)
+	if err == nil {
+		s.invalidateProbesCache()
+	}
 	return err
 }
 
@@ -2189,6 +2311,9 @@ func (s *Store) DeleteProbe(id string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM probe_tasks WHERE id = ?`, id)
+	if err == nil {
+		s.invalidateProbesCache()
+	}
 	return err
 }
 

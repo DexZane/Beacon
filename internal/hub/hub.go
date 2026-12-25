@@ -241,6 +241,12 @@ type hotNode struct {
 	lastSeenAt    int64
 }
 
+type nodesLoadCall struct {
+	done  chan struct{}
+	nodes []protocol.NodeItem
+	err   error
+}
+
 type Hub struct {
 	core   *core.Store
 	ts     *ts.Store
@@ -268,6 +274,7 @@ type Hub struct {
 	nodeIdxByID     map[string]int
 	nodesLoaded     bool
 	nodesCacheGen   uint64
+	nodesLoad       *nodesLoadCall
 	settingsCache   protocol.SiteSettings
 	settingsLoaded  bool
 	latestSSEAuthed []byte
@@ -281,6 +288,7 @@ type Hub struct {
 	syncWorkers     int
 
 	// Optional test hooks (nil in production).
+	listNodesFn  func() ([]protocol.NodeItem, error)
 	loadNodesFn  func() ([]protocol.NodeItem, error)
 	loadProbesFn func() ([]protocol.ProbeTask, error)
 	sendConfigFn func(ac *agentConn, msg protocol.ConfigSyncMessage) error
@@ -354,6 +362,7 @@ func (h *Hub) InvalidateNodesCache() {
 	h.cacheMu.Lock()
 	h.nodesCacheGen++
 	h.nodesLoaded = false
+	h.nodesLoad = nil
 	h.nodesCache = nil
 	h.nodeByID = make(map[string]protocol.NodeItem)
 	h.nodeIdxByID = make(map[string]int)
@@ -372,6 +381,7 @@ func (h *Hub) UpdateCachedNode(node protocol.NodeItem) {
 	h.latestSSEAuthed = nil
 	h.latestSSEPublic = nil
 	if !h.nodesLoaded {
+		h.nodesLoad = nil
 		return
 	}
 
@@ -384,6 +394,42 @@ func (h *Hub) UpdateCachedNode(node protocol.NodeItem) {
 	}
 
 	h.nodesLoaded = false
+	h.nodesLoad = nil
+	h.nodesCache = nil
+	h.nodeByID = make(map[string]protocol.NodeItem)
+	h.nodeIdxByID = make(map[string]int)
+}
+
+// UpsertCachedNode incrementally updates a known node in place (or appends a new node when order allows)
+// without incrementing nodesCacheGen or clearing nodesLoaded.
+func (h *Hub) UpsertCachedNode(node protocol.NodeItem) {
+	h.cacheMu.Lock()
+	defer h.cacheMu.Unlock()
+
+	h.latestSSEAuthed = nil
+	h.latestSSEPublic = nil
+	if !h.nodesLoaded {
+		return
+	}
+
+	existing, ok := h.nodeByID[node.ID]
+	idx, idxOK := h.nodeIdxByID[node.ID]
+	if ok && existing.SortOrder == node.SortOrder && idxOK && idx >= 0 && idx < len(h.nodesCache) && h.nodesCache[idx].ID == node.ID {
+		h.nodeByID[node.ID] = node
+		h.nodesCache[idx] = node
+		return
+	}
+	if !ok && (len(h.nodesCache) == 0 || h.nodesCache[len(h.nodesCache)-1].SortOrder >= node.SortOrder) {
+		newIdx := len(h.nodesCache)
+		h.nodesCache = append(h.nodesCache, node)
+		h.nodeByID[node.ID] = node
+		h.nodeIdxByID[node.ID] = newIdx
+		return
+	}
+
+	h.nodesCacheGen++
+	h.nodesLoaded = false
+	h.nodesLoad = nil
 	h.nodesCache = nil
 	h.nodeByID = make(map[string]protocol.NodeItem)
 	h.nodeIdxByID = make(map[string]int)
@@ -406,13 +452,46 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 		h.cacheMu.RUnlock()
 		return cp, nil
 	}
-	gen := h.nodesCacheGen
 	h.cacheMu.RUnlock()
 
-	nodes, err := h.core.ListNodes()
+	h.cacheMu.Lock()
+	if h.nodesLoaded {
+		cp := make([]protocol.NodeItem, len(h.nodesCache))
+		copy(cp, h.nodesCache)
+		h.cacheMu.Unlock()
+		return cp, nil
+	}
+	if call := h.nodesLoad; call != nil {
+		h.cacheMu.Unlock()
+		<-call.done
+		if call.err != nil {
+			return nil, call.err
+		}
+		cp := make([]protocol.NodeItem, len(call.nodes))
+		copy(cp, call.nodes)
+		return cp, nil
+	}
+	call := &nodesLoadCall{done: make(chan struct{})}
+	h.nodesLoad = call
+	gen := h.nodesCacheGen
+	listFn := h.listNodesFn
+	h.cacheMu.Unlock()
+
+	if listFn == nil {
+		listFn = h.core.ListNodes
+	}
+	nodes, err := listFn()
 	if err != nil {
+		call.err = err
+		h.cacheMu.Lock()
+		if h.nodesLoad == call {
+			h.nodesLoad = nil
+		}
+		h.cacheMu.Unlock()
+		close(call.done)
 		return nil, err
 	}
+
 	byID := make(map[string]protocol.NodeItem, len(nodes))
 	idxByID := make(map[string]int, len(nodes))
 	for i, n := range nodes {
@@ -428,8 +507,17 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 		h.nodeIdxByID = idxByID
 		h.nodesLoaded = true
 	}
+	if h.nodesLoad == call {
+		h.nodesLoad = nil
+	}
 	h.cacheMu.Unlock()
-	return nodes, nil
+
+	call.nodes = nodes
+	close(call.done)
+
+	cp := make([]protocol.NodeItem, len(nodes))
+	copy(cp, nodes)
+	return cp, nil
 }
 
 func (h *Hub) getNodeCached(nodeID string) (protocol.NodeItem, bool) {
@@ -547,7 +635,7 @@ func (h *Hub) startLoop() {
 	}
 }
 
-// RegisterAgent 注册在线 Agent 连接并立即下发一次 config.sync。
+// RegisterAgent 注册在线 Agent 连接并异步调度一次 config.sync。
 func (h *Hub) RegisterAgent(nodeID string, conn *websocket.Conn) {
 	ac := &agentConn{nodeID: nodeID, conn: conn}
 	h.mu.Lock()
@@ -562,7 +650,7 @@ func (h *Hub) RegisterAgent(nodeID string, conn *websocket.Conn) {
 	}
 	h.mu.Unlock()
 
-	_ = h.PushConfigToNode(nodeID)
+	h.SyncAgents([]string{nodeID})
 }
 
 func (h *Hub) UnregisterAgent(nodeID string, conn *websocket.Conn) {

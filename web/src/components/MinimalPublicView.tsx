@@ -23,7 +23,6 @@ import {
   Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -178,16 +177,23 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
 
   const hasUptimeDays = Boolean(uptime && uptime.days && uptime.days.length > 0);
+  const animateEntrance = idx < 12;
 
   return (
-    <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24}>
-      <Card
-        onClick={(e) => {
-          if (isInteractiveTarget(e.target, e.currentTarget)) return;
-          onSelectNode(n.id);
-        }}
-        className="m3-outlined-card cursor-pointer gap-0 py-0 transition-colors duration-150 hover:border-primary/45"
-      >
+    <Card
+      onClick={(e) => {
+        if (isInteractiveTarget(e.target, e.currentTarget)) return;
+        onSelectNode(n.id);
+      }}
+      className={`m3-outlined-card cursor-pointer gap-0 py-0 transition-colors duration-150 hover:border-primary/45${
+        animateEntrance ? " animate-beacon-enter" : ""
+      }`}
+      style={
+        animateEntrance
+          ? { animationDelay: `${Math.min(idx * 30, 240)}ms` }
+          : undefined
+      }
+    >
         <div
           className={`w-full rounded-xl text-left ${
             compact ? "space-y-2 p-3" : "space-y-2.5 p-3.5 sm:p-4"
@@ -386,8 +392,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             <PublicUptimeBar uptime={uptime} />
           </div>
         )}
-      </Card>
-    </BlurFade>
+    </Card>
   );
 });
 

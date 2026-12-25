@@ -3,7 +3,6 @@ import { Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -527,8 +526,11 @@ export function ProbesView({
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="grid max-h-[540px] grid-cols-1 gap-3 overflow-y-auto beacon-scroll p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-              {matrixLoading ? (
+            <CardContent
+              aria-busy={matrixLoading || undefined}
+              className="grid max-h-[540px] grid-cols-1 gap-3 overflow-y-auto beacon-scroll p-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2"
+            >
+              {matrixLoading && matrixRows.length === 0 ? (
                 <div className="col-span-full flex justify-center py-8 text-muted-foreground">
                   <LatticeLoader label="正在加载延迟矩阵" fontSize={12} cellSize={5} />
                 </div>
@@ -541,13 +543,19 @@ export function ProbesView({
                   const matchedNode = nodeMap.get(row.node_id);
                   const tier = latencyTier(row.avg_ms, row.loss_pct);
                   const series = seriesByNodeId.get(row.node_id) ?? EMPTY_ACTIVITY_SERIES;
+                  const animateEntrance = idx < 12;
                   return (
-                    <BlurFade
-                      key={`${activeProbe.id}-${row.node_id}`}
-                      delay={Math.min(idx * 0.03, 0.24)}
-                      duration={0.22}
+                    <div
+                      key={row.node_id}
+                      className={`w-full rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface${
+                        animateEntrance ? " animate-beacon-enter" : ""
+                      }`}
+                      style={
+                        animateEntrance
+                          ? { animationDelay: `${Math.min(idx * 30, 240)}ms` }
+                          : undefined
+                      }
                     >
-                      <div className="w-full rounded-xl border border-border bg-surface/60 p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface">
                         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                           <button
                             type="button"
@@ -613,8 +621,7 @@ export function ProbesView({
                             </span>
                           )}
                         </div>
-                      </div>
-                    </BlurFade>
+                    </div>
                   );
                 })
               )}

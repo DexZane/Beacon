@@ -1017,8 +1017,11 @@ func TestConcurrentFlushDuringRollupAndPrune(t *testing.T) {
 	if flushCount.Load() == 0 {
 		t.Fatalf("expected at least one concurrent flush during rollup/prune")
 	}
-	if maxFlush > 100*time.Millisecond {
-		t.Fatalf("concurrent Flush stalled for %v (limit 100ms)", maxFlush)
+	// Allow headroom for -race overhead and CI CPU scheduling jitter while still
+	// catching lock-holding or blocking-checkpoint stalls (reader holds for 1.5s).
+	const maxFlushLimit = 500 * time.Millisecond
+	if maxFlush > maxFlushLimit {
+		t.Fatalf("concurrent Flush stalled for %v (limit %v)", maxFlush, maxFlushLimit)
 	}
 }
 

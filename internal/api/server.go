@@ -2673,8 +2673,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		if n, err := s.core.FindNodeByToken(hello.NodeToken); err == nil && n != nil {
 			releasePreAuth()
 			nodeID = n.ID
-			_ = s.core.UpdateNodeHello(nodeID, hello, remoteIP)
-			s.hub.InvalidateNodesCache()
+			now := time.Now().Unix()
+			if err := s.core.UpdateNodeHello(nodeID, hello, remoteIP); err == nil {
+				s.hub.UpsertCachedNode(core.ApplyNodeHello(*n, hello, remoteIP, now))
+			}
 		}
 	}
 	if nodeID == "" {

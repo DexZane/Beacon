@@ -1,16 +1,19 @@
-import { Check, Palette, Sparkles } from "lucide-react";
+import { Palette, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   COLOR_PALETTES,
   getColorPaletteMeta,
+  isValidColorPalette,
   type ColorPaletteId,
 } from "../utils/colorPalette";
 
@@ -78,44 +81,52 @@ export function PaletteSwitcher({
           系统配色方案（含明暗双模）
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {COLOR_PALETTES.map((item) => {
-          const active = item.id === palette;
-          return (
-            <DropdownMenuItem
-              key={item.id}
-              onClick={() => onSelectPalette(item.id)}
-              className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-lg px-2.5 py-2 ${
-                active ? "bg-primary/10" : ""
-              }`}
-            >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className={`font-medium ${active ? "text-primary" : "text-foreground"}`}>
-                  {item.name}
-                </span>
-                <div className="flex items-center gap-1">
-                  {item.prismGradient ? (
-                    <span
-                      className="h-2.5 w-11 rounded-full ring-1 ring-black/10 dark:ring-white/20"
-                      style={{ background: item.prismGradient }}
-                    />
-                  ) : (
-                    item.swatches.map((hex, idx) => (
+        <DropdownMenuRadioGroup
+          value={palette}
+          onValueChange={(next) => {
+            if (isValidColorPalette(next)) {
+              onSelectPalette(next);
+            }
+          }}
+        >
+          {COLOR_PALETTES.map((item) => {
+            const active = item.id === palette;
+            return (
+              <DropdownMenuRadioItem
+                key={item.id}
+                value={item.id}
+                className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-lg py-2 pr-2.5 pl-8 [&>span:first-child]:top-2.5 [&>span:first-child]:text-primary ${
+                  active ? "bg-primary/10" : ""
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className={`font-medium ${active ? "text-primary" : "text-foreground"}`}>
+                    {item.name}
+                  </span>
+                  <div className="flex items-center gap-1" aria-hidden="true">
+                    {item.prismGradient ? (
                       <span
-                        key={idx}
-                        className="size-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/20"
-                        style={{ backgroundColor: hex }}
+                        className="h-2.5 w-11 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                        style={{ background: item.prismGradient }}
                       />
-                    ))
-                  )}
-                  {active && <Check className="ml-0.5 size-3.5 text-primary" />}
+                    ) : (
+                      item.swatches.map((hex, idx) => (
+                        <span
+                          key={idx}
+                          className="size-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
-              <span className="line-clamp-1 text-[11px] text-muted-foreground">
-                {item.description}
-              </span>
-            </DropdownMenuItem>
-          );
-        })}
+                <span className="line-clamp-1 text-[11px] text-muted-foreground">
+                  {item.description}
+                </span>
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
         {onOpenThemeStudio && (
           <>
             <DropdownMenuSeparator />

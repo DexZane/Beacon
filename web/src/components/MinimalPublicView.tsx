@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Cable,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -32,6 +31,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -69,7 +70,11 @@ import type {
   ThemeInfo,
 } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
-import { COLOR_PALETTES, type ColorPaletteId } from "../utils/colorPalette";
+import {
+  COLOR_PALETTES,
+  isValidColorPalette,
+  type ColorPaletteId,
+} from "../utils/colorPalette";
 import {
   formatBandwidth,
   formatBytes,
@@ -1260,33 +1265,37 @@ export function MinimalPublicView({
                   </DropdownMenuLabel>
                   {onSelectColorPalette && (
                     <>
-                      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
+                      <DropdownMenuRadioGroup
+                        value={colorPalette}
+                        onValueChange={(next) => {
+                          if (isValidColorPalette(next)) {
+                            onSelectColorPalette(next);
+                          }
+                        }}
+                      >
                         {COLOR_PALETTES.map((p) => {
                           const active = p.id === colorPalette;
                           return (
-                            <button
+                            <DropdownMenuRadioItem
                               key={p.id}
-                              type="button"
-                              onClick={() => onSelectColorPalette(p.id)}
+                              value={p.id}
                               title={p.name}
-                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
-                                active
-                                  ? "border-primary bg-primary/10 font-medium text-primary"
-                                  : "border-border bg-surface/60 text-muted-foreground"
+                              className={`cursor-pointer justify-between py-1.5 pr-2 pl-8 text-xs [&>span:first-child]:text-primary ${
+                                active ? "bg-primary/10 font-medium text-primary" : ""
                               }`}
                             >
+                              <span>{p.shortName}</span>
                               <span
-                                className="size-2 rounded-full"
+                                className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                                 style={{
                                   background: p.prismGradient || p.swatches[0],
                                 }}
+                                aria-hidden="true"
                               />
-                              <span>{p.shortName}</span>
-                              {active && <Check className="size-2.5" />}
-                            </button>
+                            </DropdownMenuRadioItem>
                           );
                         })}
-                      </div>
+                      </DropdownMenuRadioGroup>
                       <DropdownMenuSeparator />
                     </>
                   )}

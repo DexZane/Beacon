@@ -775,14 +775,16 @@ export const WorldMapCard = memo(function WorldMapCard({
                 const isActive =
                   isSelected || hoveredId === c.id || isFocused || isExternallyHighlighted;
                 const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
+                const visibleBadgeLabel = `${c.label} · ${c.nodes.length}`;
+                const countrySuffix = c.countryCode ? ` (${c.countryCode})` : "";
                 const clusterAriaLabel =
                   c.nodes.length === 1
                     ? locale === "en-US"
-                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
-                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
+                      ? `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
                     : locale === "en-US"
-                      ? `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}: ${c.onlineCount} of ${c.nodes.length} nodes online`
-                      : `${c.label}${c.countryCode ? ` (${c.countryCode})` : ""}，${c.onlineCount}/${c.nodes.length} 节点在线`;
+                      ? `${visibleBadgeLabel}${countrySuffix}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+                      : `${visibleBadgeLabel}${countrySuffix}，${c.onlineCount}/${c.nodes.length} 节点在线`;
 
                 return (
                   <g
@@ -944,7 +946,7 @@ export const WorldMapCard = memo(function WorldMapCard({
 
                     {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}
                     {c.nodes.length > 1 && !isActive && (
-                      <g transform="translate(8, -7)">
+                      <g transform="translate(8, -7)" aria-hidden="true">
                         <circle
                           r={6.5}
                           className="fill-slate-900/90 dark:fill-slate-950/95"

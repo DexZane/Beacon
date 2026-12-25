@@ -1204,15 +1204,6 @@ html.dark .spatial-light-glass {
   animation: beacon-status-flash-online 900ms ease-out both;
 }
 
-/* Subtle fade when a live numeric value ticks (rates etc.) */
-@keyframes beacon-value-tick {
-  from { opacity: 0.35; }
-  to { opacity: 1; }
-}
-.animate-value-tick {
-  animation: beacon-value-tick 240ms ease-out both;
-}
-
 /* StatusMark settle bounce when transitioning to done / failed */
 @keyframes sm-settle {
   0% { transform: scale(1); }

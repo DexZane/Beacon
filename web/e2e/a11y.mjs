@@ -1116,6 +1116,225 @@ async function verifyStatusIndicatorsAndMapPins(browser) {
   }
 }
 
+async function verifyMenuRadioAndAccessibleNames(browser) {
+  // 1. Mobile "/" appearance menu at 390x844: axe aria-required-children + ArrowDown roving focus + role=menuitemradio + aria-checked
+  const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const page = await mobileCtx.newPage();
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const appearanceBtn = page.getByRole("button", { name: "外观与语言" });
+    await appearanceBtn.waitFor({ state: "visible", timeout: 10000 });
+    await appearanceBtn.click();
+    await page.waitForTimeout(250);
+
+    const menu = page.locator('[role="menu"]').first();
+    await menu.waitFor({ state: "visible", timeout: 5000 });
+
+    const mobileMenuAxe = await new AxeBuilder({ page })
+      .withRules(["aria-required-children", "aria-required-parent", "aria-roles"])
+      .analyze();
+    if ((mobileMenuAxe.violations || []).length > 0) {
+      throw new Error(
+        `Mobile appearance menu axe violations: ${mobileMenuAxe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.failureSummary).join(" | ")}`).join("; ")}`,
+      );
+    }
+
+    // Verify ArrowDown reaches every menuitemradio entry with aria-checked
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(150);
+
+    const radioInfo = await page.evaluate(() => {
+      const menuEl = document.querySelector('[role="menu"]');
+      const radios = Array.from(menuEl?.querySelectorAll('[role="menuitemradio"]') || []);
+      const rawButtons = Array.from(menuEl?.querySelectorAll("button") || []);
+      const active = document.activeElement;
+      return {
+        rawButtonCount: rawButtons.length,
+        radios: radios.map((el) => ({
+          text: (el.textContent || "").trim(),
+          ariaChecked: el.getAttribute("aria-checked"),
+          isFocused: el === active,
+        })),
+      };
+    });
+
+    if (radioInfo.rawButtonCount !== 0) {
+      throw new Error(`Expected 0 raw <button> elements inside mobile role="menu", found ${radioInfo.rawButtonCount}`);
+    }
+    if (radioInfo.radios.length === 0) {
+      throw new Error("Expected at least 1 role='menuitemradio' inside mobile appearance menu");
+    }
+    if (!radioInfo.radios.some((r) => r.ariaChecked === "true")) {
+      throw new Error(`Expected an active aria-checked="true" radio item in mobile menu, got ${JSON.stringify(radioInfo.radios)}`);
+    }
+    if (!radioInfo.radios.some((r) => r.isFocused)) {
+      throw new Error(`Expected ArrowDown to focus a palette role="menuitemradio" in mobile menu, got ${JSON.stringify(radioInfo.radios)}`);
+    }
+
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-mobile-appearance-menu.png", fullPage: false });
+    }
+    console.log(
+      `[e2e-a11y] PASS mobile appearance menu (390x844): 0 aria-required-children violations, ${radioInfo.radios.length} menuitemradio(s), ArrowDown focus OK`,
+    );
+
+    // 2. Mobile NodeDetailDrawer actions button at 390x844: explicit DOM text accessible name ("操作") via CDP AXTree
+    const nodesResp = await page.request.get(`${BASE_URL}/api/v1/nodes`);
+    const nodesJson = await nodesResp.json();
+    const firstNodeId = nodesJson?.data?.[0]?.id;
+    if (!firstNodeId) {
+      throw new Error(`Expected at least one node from /api/v1/nodes, got ${JSON.stringify(nodesJson)}`);
+    }
+
+    await page.goto(`${BASE_URL}/admin?node=${encodeURIComponent(firstNodeId)}`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    await page.waitForTimeout(500);
+
+    const mobileActionsBtn = page.locator('button[title="更多节点操作"]').first();
+    await mobileActionsBtn.waitFor({ state: "visible", timeout: 10000 });
+    const cdpMobile = await mobileCtx.newCDPSession(page);
+    const mobileAx = await cdpMobile.send("Accessibility.getFullAXTree");
+    const mobileActionNode = (mobileAx.nodes || []).find(
+      (n) =>
+        n.role?.value === "button" &&
+        n.name?.value === "操作" &&
+        Array.isArray(n.name?.sources) &&
+        n.name.sources.some((s) => s.type === "contents" && s.value?.value === "操作"),
+    );
+    if (!mobileActionNode) {
+      const fallbackText = await mobileActionsBtn.innerText().catch(() => "");
+      const textContent = await mobileActionsBtn.textContent();
+      throw new Error(
+        `Expected mobile NodeDetailDrawer actions button to have CDP AX name "操作" from DOM contents (innerText=${JSON.stringify(fallbackText)}, textContent=${JSON.stringify(textContent)})`,
+      );
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-mobile-node-drawer.png", fullPage: false });
+    }
+    console.log('[e2e-a11y] PASS mobile NodeDetailDrawer (390x844): actions button AX name "操作" from DOM contents');
+  } finally {
+    await mobileCtx.close();
+  }
+
+  // 3. Desktop "/" PaletteSwitcher + "/admin" WorldMapCard label-in-name (zh-CN & en-US) + NodeDetailDrawer at 1440x900
+  const desktopCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await desktopCtx.newPage();
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const paletteTrigger = page.locator('button[aria-label*="切换配色方案"]').first();
+    await paletteTrigger.waitFor({ state: "visible", timeout: 10000 });
+    await paletteTrigger.click();
+    await page.waitForTimeout(250);
+
+    const desktopRadios = await page.locator('[role="menu"] [role="menuitemradio"]').evaluateAll((els) =>
+      els.map((el) => ({
+        text: (el.textContent || "").trim(),
+        ariaChecked: el.getAttribute("aria-checked"),
+      })),
+    );
+    if (desktopRadios.length === 0 || !desktopRadios.some((r) => r.ariaChecked === "true")) {
+      throw new Error(`Expected desktop PaletteSwitcher to expose menuitemradio with aria-checked="true", got ${JSON.stringify(desktopRadios)}`);
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-desktop-palette-switcher.png", fullPage: false });
+    }
+    await page.keyboard.press("Escape");
+    console.log(`[e2e-a11y] PASS desktop PaletteSwitcher (1440x900): ${desktopRadios.length} menuitemradio(s), aria-checked="true" OK`);
+
+    // WorldMapCard on /admin: verify label-content-name-mismatch & visible badge prefix in zh-CN and en-US
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    for (const localeLabel of ["zh-CN", "en-US"]) {
+      if (localeLabel === "en-US") {
+        await page.evaluate(() => {
+          window.localStorage.setItem("beacon_locale", "en-US");
+        });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await waitForAdminReady(page);
+      }
+
+      const docLang = await page.evaluate(() => document.documentElement.lang);
+      if (docLang !== localeLabel) {
+        throw new Error(`Expected document.documentElement.lang to be "${localeLabel}", got "${docLang}"`);
+      }
+
+      const pin = page.locator('svg[role="group"] g[role="button"][tabindex="0"]').first();
+      await pin.waitFor({ state: "visible", timeout: 10000 });
+      await pin.focus();
+      await page.waitForTimeout(200);
+
+      const pinCheck = await pin.evaluate((el) => {
+        const ariaLabel = (el.getAttribute("aria-label") || "").trim();
+        const visibleTexts = Array.from(el.querySelectorAll("text"))
+          .filter((t) => !t.closest('[aria-hidden="true"]'))
+          .map((t) => (t.textContent || "").trim())
+          .filter(Boolean);
+        return { ariaLabel, visibleTexts };
+      });
+      if (pinCheck.visibleTexts.length === 0) {
+        throw new Error(`Expected active WorldMapCard pin (${localeLabel}) to render visible badge text`);
+      }
+      if (!pinCheck.ariaLabel.startsWith(pinCheck.visibleTexts[0])) {
+        throw new Error(
+          `Expected WorldMapCard pin (${localeLabel}) aria-label "${pinCheck.ariaLabel}" to start with visible badge "${pinCheck.visibleTexts[0]}"`,
+        );
+      }
+      if (localeLabel === "en-US" && !pinCheck.ariaLabel.includes("nodes online")) {
+        throw new Error(`Expected en-US WorldMapCard pin aria-label to include "nodes online", got "${pinCheck.ariaLabel}"`);
+      }
+
+      const mapAxe = await new AxeBuilder({ page })
+        .withRules(["label-content-name-mismatch"])
+        .analyze();
+      if ((mapAxe.violations || []).length > 0) {
+        throw new Error(
+          `WorldMapCard (${localeLabel}) label-content-name-mismatch violations: ${mapAxe.violations.map((v) => v.nodes.map((n) => n.failureSummary).join(" | ")).join("; ")}`,
+        );
+      }
+
+      if (CAPTURE_SCREENSHOTS && localeLabel === "zh-CN") {
+        await page.screenshot({ path: "/tmp/a11y-world-map-active-pin.png", fullPage: false });
+      }
+      console.log(
+        `[e2e-a11y] PASS WorldMapCard (${localeLabel}): 0 label-content-name-mismatch violations, aria-label="${pinCheck.ariaLabel}"`,
+      );
+    }
+
+    await page.evaluate(() => {
+      window.localStorage.setItem("beacon_locale", "zh-CN");
+    });
+
+    // Desktop NodeDetailDrawer actions button at 1440x900
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    await page.locator("table tbody tr:visible").first().click();
+    await page.waitForTimeout(400);
+
+    const desktopActionsBtn = page.locator('button[title="更多节点操作"]').first();
+    await desktopActionsBtn.waitFor({ state: "visible", timeout: 10000 });
+    const cdpDesktop = await desktopCtx.newCDPSession(page);
+    const desktopAx = await cdpDesktop.send("Accessibility.getFullAXTree");
+    const desktopActionNode = (desktopAx.nodes || []).find(
+      (n) =>
+        n.role?.value === "button" &&
+        n.name?.value === "操作" &&
+        Array.isArray(n.name?.sources) &&
+        n.name.sources.some((s) => s.type === "contents" && s.value?.value === "操作"),
+    );
+    if (!desktopActionNode) {
+      throw new Error('Expected desktop NodeDetailDrawer actions button to have CDP AX name "操作" from DOM contents');
+    }
+    console.log('[e2e-a11y] PASS desktop NodeDetailDrawer (1440x900): actions button AX name "操作" from DOM contents');
+  } finally {
+    await desktopCtx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -1184,6 +1403,7 @@ async function main() {
     await verifyAreaChartViewportControls(page);
     await verifyBorderBeamReducedMotion(browser);
     await verifyStatusIndicatorsAndMapPins(browser);
+    await verifyMenuRadioAndAccessibleNames(browser);
   } finally {
     await browser.close();
   }

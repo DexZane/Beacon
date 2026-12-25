@@ -579,7 +579,7 @@ export function NodeDetailDrawer({
               title="更多节点操作"
             >
               <MoreHorizontal className="size-3.5" />
-              <span className="hidden sm:inline">操作</span>
+              <span className="sr-only sm:not-sr-only">操作</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44 text-xs">

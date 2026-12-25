@@ -43,6 +43,13 @@ func (s *Store) MigrateNodeHistory(sourceID, targetID string) error {
 	`, targetID, sourceID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`
+		INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts)
+		SELECT ?, bucket_ts
+		FROM uptime_buckets_5m WHERE node_id = ?
+	`, targetID, sourceID); err != nil {
+		return err
+	}
 
 	return tx.Commit()
 }

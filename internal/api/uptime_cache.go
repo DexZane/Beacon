@@ -23,18 +23,20 @@ func normalizeUptimeDays(days int) int {
 
 type uptimeCacheEntry struct {
 	payload   []byte
+	summary   map[string]protocol.NodeUptimeSummary
 	expiresAt time.Time
 }
 
 type uptimeFlight struct {
 	done    chan struct{}
 	payload []byte
+	summary map[string]protocol.NodeUptimeSummary
 	err     error
 	gen     uint64
 }
 
-// uptimeCache caches pre-serialized GET /api/v1/nodes/uptime JSON responses keyed by
-// normalized days (1..90) and coalesces concurrent in-flight misses per key.
+// uptimeCache caches GET /api/v1/nodes/uptime JSON responses and read-only summary maps
+// keyed by normalized days (1..90) and coalesces concurrent in-flight misses per key.
 type uptimeCache struct {
 	mu       sync.Mutex
 	ttl      time.Duration
@@ -68,14 +70,18 @@ func encodeUptimeResponse(res map[string]protocol.NodeUptimeSummary) ([]byte, er
 	return buf.Bytes(), nil
 }
 
-func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.NodeUptimeSummary, error)) ([]byte, error) {
+func (c *uptimeCache) getOrLoadEntry(days int, load func(int) (map[string]protocol.NodeUptimeSummary, error)) (uptimeCacheEntry, error) {
 	key := normalizeUptimeDays(days)
 	if c == nil {
 		res, err := load(key)
 		if err != nil {
-			return nil, err
+			return uptimeCacheEntry{}, err
 		}
-		return encodeUptimeResponse(res)
+		payload, err := encodeUptimeResponse(res)
+		if err != nil {
+			return uptimeCacheEntry{}, err
+		}
+		return uptimeCacheEntry{payload: payload, summary: res}, nil
 	}
 
 	now := c.now()
@@ -83,14 +89,14 @@ func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.No
 	if entry, ok := c.entries[key]; ok {
 		if now.Before(entry.expiresAt) {
 			c.mu.Unlock()
-			return entry.payload, nil
+			return entry, nil
 		}
 		delete(c.entries, key)
 	}
 	if flight, ok := c.inflight[key]; ok {
 		c.mu.Unlock()
 		<-flight.done
-		return flight.payload, flight.err
+		return uptimeCacheEntry{payload: flight.payload, summary: flight.summary}, flight.err
 	}
 
 	flight := &uptimeFlight{
@@ -120,6 +126,7 @@ func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.No
 
 	c.mu.Lock()
 	flight.payload = payload
+	flight.summary = res
 	flight.err = err
 	if c.inflight[key] == flight {
 		delete(c.inflight, key)
@@ -127,6 +134,7 @@ func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.No
 	if err == nil && flight.gen == c.gen {
 		c.entries[key] = uptimeCacheEntry{
 			payload:   payload,
+			summary:   res,
 			expiresAt: c.now().Add(c.ttl),
 		}
 	}
@@ -134,7 +142,28 @@ func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.No
 	close(flight.done)
 	c.mu.Unlock()
 
-	return payload, err
+	return uptimeCacheEntry{payload: payload, summary: res}, err
+}
+
+func (c *uptimeCache) getOrLoad(days int, load func(int) (map[string]protocol.NodeUptimeSummary, error)) ([]byte, error) {
+	entry, err := c.getOrLoadEntry(days, load)
+	if err != nil {
+		return nil, err
+	}
+	return entry.payload, nil
+}
+
+// getOrLoadSummary returns a cached read-only map of uptime summaries keyed by node ID.
+// Callers must not mutate the returned map or its day slices.
+func (c *uptimeCache) getOrLoadSummary(days int, load func(int) (map[string]protocol.NodeUptimeSummary, error)) (map[string]protocol.NodeUptimeSummary, error) {
+	if c == nil {
+		return load(normalizeUptimeDays(days))
+	}
+	entry, err := c.getOrLoadEntry(days, load)
+	if err != nil {
+		return nil, err
+	}
+	return entry.summary, nil
 }
 
 // Invalidate clears all cached uptime responses and bumps the generation so any

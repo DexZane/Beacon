@@ -1350,13 +1350,16 @@ func (s *Server) handleNodeDiag(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, http.StatusOK, res)
 }
 
+func (s *Server) uptimeLoader() func(int) (map[string]protocol.NodeUptimeSummary, error) {
+	if s.queryNodesUptime != nil {
+		return s.queryNodesUptime
+	}
+	return s.ts.QueryNodesUptime
+}
+
 func (s *Server) handleNodesUptime(w http.ResponseWriter, r *http.Request) {
 	days := normalizeUptimeDays(int(queryInt64(r, "days", 30)))
-	loader := s.queryNodesUptime
-	if loader == nil {
-		loader = s.ts.QueryNodesUptime
-	}
-	payload, err := s.uptimeCache.getOrLoad(days, loader)
+	payload, err := s.uptimeCache.getOrLoad(days, s.uptimeLoader())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return

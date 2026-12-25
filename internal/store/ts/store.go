@@ -96,15 +96,16 @@ type Options struct {
 }
 
 type Store struct {
-	db           *sql.DB
-	dbPath       string
-	writeMu      sync.Mutex
-	mu           sync.Mutex
-	mBuf         []MetricRow
-	pBuf         []ProbeRow
-	stopCh       chan struct{}
-	wg           sync.WaitGroup
-	probeQueries atomic.Int64
+	db               *sql.DB
+	dbPath           string
+	writeMu          sync.Mutex
+	mu               sync.Mutex
+	mBuf             []MetricRow
+	pBuf             []ProbeRow
+	lastUptimeBucket map[string]int64 // guarded by writeMu
+	stopCh           chan struct{}
+	wg               sync.WaitGroup
+	probeQueries     atomic.Int64
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -136,9 +137,10 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	db.SetMaxIdleConns(maxConns)
 
 	s := &Store{
-		db:     db,
-		dbPath: dbPath,
-		stopCh: make(chan struct{}),
+		db:               db,
+		dbPath:           dbPath,
+		lastUptimeBucket: make(map[string]int64),
+		stopCh:           make(chan struct{}),
 	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
@@ -233,12 +235,24 @@ CREATE TABLE IF NOT EXISTS probe_points (
   PRIMARY KEY (node_id, task_id, ts)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS uptime_buckets_5m (
+  node_id        TEXT NOT NULL,
+  bucket_ts      INTEGER NOT NULL,
+  PRIMARY KEY (node_id, bucket_ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS ts_meta (
+  key            TEXT PRIMARY KEY,
+  value          TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE INDEX IF NOT EXISTS idx_metric_points_ts ON metric_points(ts);
 CREATE INDEX IF NOT EXISTS idx_metric_points_5m_ts ON metric_points_5m(ts);
 CREATE INDEX IF NOT EXISTS idx_metric_points_1h_ts ON metric_points_1h(ts);
 CREATE INDEX IF NOT EXISTS idx_probe_points_ts_latency ON probe_points(ts, latency_ms);
 DROP INDEX IF EXISTS idx_probe_points_ts;
 CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts);
+CREATE INDEX IF NOT EXISTS idx_uptime_buckets_5m_ts ON uptime_buckets_5m(bucket_ts);
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -256,6 +270,44 @@ CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts)
 	}
 	for _, q := range alterStmts {
 		_, _ = s.db.Exec(q)
+	}
+
+	var backfilled string
+	err := s.db.QueryRow(`SELECT value FROM ts_meta WHERE key = 'uptime_buckets_5m_backfilled'`).Scan(&backfilled)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if backfilled != "1" {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts)
+			SELECT node_id, CAST(ts / 300 AS INTEGER) * 300
+			FROM metric_points
+			GROUP BY node_id, CAST(ts / 300 AS INTEGER) * 300
+		`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts)
+			SELECT node_id, CAST(ts / 300 AS INTEGER) * 300
+			FROM metric_points_5m
+			GROUP BY node_id, CAST(ts / 300 AS INTEGER) * 300
+		`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT OR REPLACE INTO ts_meta(key, value)
+			VALUES ('uptime_buckets_5m_backfilled', '1')
+		`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -391,6 +443,7 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var batchUptimeBuckets map[string]int64
 	if len(metrics) > 0 {
 		stmt, err := tx.Prepare(`
 			INSERT OR REPLACE INTO metric_points(
@@ -401,6 +454,12 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 		if err != nil {
 			return err
 		}
+		var uptimeStmt *sql.Stmt
+		defer func() {
+			if uptimeStmt != nil {
+				_ = uptimeStmt.Close()
+			}
+		}()
 		for _, m := range metrics {
 			if _, err := stmt.Exec(
 				m.NodeID, m.TS, m.CPU, m.RAMUsed, m.DiskUsed,
@@ -410,8 +469,36 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 				_ = stmt.Close()
 				return err
 			}
+			bucketTS := alignBucketFloor(m.TS, rollup5mBucketSec)
+			if last, ok := s.lastUptimeBucket[m.NodeID]; ok && last == bucketTS {
+				continue
+			}
+			if pending, ok := batchUptimeBuckets[m.NodeID]; ok && pending == bucketTS {
+				continue
+			}
+			if uptimeStmt == nil {
+				uptimeStmt, err = tx.Prepare(`INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts) VALUES (?, ?)`)
+				if err != nil {
+					_ = stmt.Close()
+					return err
+				}
+			}
+			if _, err := uptimeStmt.Exec(m.NodeID, bucketTS); err != nil {
+				_ = stmt.Close()
+				return err
+			}
+			if batchUptimeBuckets == nil {
+				batchUptimeBuckets = make(map[string]int64)
+			}
+			if prev, ok := batchUptimeBuckets[m.NodeID]; !ok || bucketTS > prev {
+				batchUptimeBuckets[m.NodeID] = bucketTS
+			}
 		}
 		_ = stmt.Close()
+		if uptimeStmt != nil {
+			_ = uptimeStmt.Close()
+			uptimeStmt = nil
+		}
 	}
 
 	if len(probes) > 0 {
@@ -431,12 +518,29 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 		_ = stmt.Close()
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(batchUptimeBuckets) > 0 {
+		if s.lastUptimeBucket == nil {
+			s.lastUptimeBucket = make(map[string]int64, len(batchUptimeBuckets))
+		}
+		for nid, bucketTS := range batchUptimeBuckets {
+			if prev, ok := s.lastUptimeBucket[nid]; !ok || bucketTS > prev {
+				s.lastUptimeBucket[nid] = bucketTS
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) minTSBefore(table string, cutoff int64) (int64, bool, error) {
+	return s.minTSBeforeCol(table, "ts", cutoff)
+}
+
+func (s *Store) minTSBeforeCol(table, col string, cutoff int64) (int64, bool, error) {
 	var minTS sql.NullInt64
-	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(ts) FROM %s WHERE ts < ?`, table), cutoff).Scan(&minTS)
+	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(%s) FROM %s WHERE %s < ?`, col, table, col), cutoff).Scan(&minTS)
 	if err != nil {
 		return 0, false, err
 	}
@@ -444,8 +548,12 @@ func (s *Store) minTSBefore(table string, cutoff int64) (int64, bool, error) {
 }
 
 func (s *Store) minTSInRange(table string, fromTS, cutoff int64) (int64, bool, error) {
+	return s.minTSInRangeCol(table, "ts", fromTS, cutoff)
+}
+
+func (s *Store) minTSInRangeCol(table, col string, fromTS, cutoff int64) (int64, bool, error) {
 	var minTS sql.NullInt64
-	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(ts) FROM %s WHERE ts >= ? AND ts < ?`, table), fromTS, cutoff).Scan(&minTS)
+	err := s.db.QueryRow(fmt.Sprintf(`SELECT MIN(%s) FROM %s WHERE %s >= ? AND %s < ?`, col, table, col, col), fromTS, cutoff).Scan(&minTS)
 	if err != nil {
 		return 0, false, err
 	}
@@ -613,15 +721,19 @@ func (s *Store) rollupMetrics1hChunk(lo, hi int64) error {
 }
 
 func (s *Store) deleteBeforeInChunks(table string, cutoff, windowSec int64) error {
+	return s.deleteBeforeInChunksCol(table, "ts", cutoff, windowSec)
+}
+
+func (s *Store) deleteBeforeInChunksCol(table, col string, cutoff, windowSec int64) error {
 	if s.isStopping() {
 		return nil
 	}
-	lo, ok, err := s.minTSBefore(table, cutoff)
+	lo, ok, err := s.minTSBeforeCol(table, col, cutoff)
 	if err != nil || !ok {
 		return err
 	}
 
-	delSQL := fmt.Sprintf(`DELETE FROM %s WHERE ts >= ? AND ts < ?`, table)
+	delSQL := fmt.Sprintf(`DELETE FROM %s WHERE %s >= ? AND %s < ?`, table, col, col)
 	for lo < cutoff {
 		if s.isStopping() {
 			return nil
@@ -639,7 +751,7 @@ func (s *Store) deleteBeforeInChunks(table string, cutoff, windowSec int64) erro
 		if hi >= cutoff {
 			break
 		}
-		nextMin, hasNext, err := s.minTSInRange(table, hi, cutoff)
+		nextMin, hasNext, err := s.minTSInRangeCol(table, col, hi, cutoff)
 		if err != nil || !hasNext {
 			return err
 		}
@@ -662,9 +774,16 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	if err := s.deleteBeforeInChunks("metric_points_1h", metricCutoff, prune1hMetricWinSec); err != nil {
 		return err
 	}
+	if err := s.deleteBeforeInChunksCol("uptime_buckets_5m", "bucket_ts", metricCutoff, prune5mMetricWinSec); err != nil {
+		return err
+	}
 	if err := s.deleteBeforeInChunks("probe_points", probeCutoff, pruneProbeWinSec); err != nil {
 		return err
 	}
+
+	s.writeMu.Lock()
+	clear(s.lastUptimeBucket)
+	s.writeMu.Unlock()
 
 	for _, pragma := range []string{
 		`PRAGMA incremental_vacuum(200)`,

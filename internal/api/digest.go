@@ -33,7 +33,7 @@ func (s *Server) buildDigestEvent(periodLabel string) (protocol.AlertEvent, erro
 	if err != nil {
 		return protocol.AlertEvent{}, err
 	}
-	uptimes, _ := s.ts.QueryNodesUptime(7)
+	uptimes, _ := s.uptimeCache.getOrLoadSummary(7, s.uptimeLoader())
 	uptimeMap := make(map[string]float64, len(uptimes))
 	for _, u := range uptimes {
 		uptimeMap[u.NodeID] = u.Uptime7d

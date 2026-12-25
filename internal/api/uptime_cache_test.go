@@ -266,6 +266,83 @@ func TestNodesUptimeCacheNormalizationTTLAndErrors(t *testing.T) {
 	}
 }
 
+func TestBuildDigestEventReusesUptimeCacheAndRespectsInvalidate(t *testing.T) {
+	srv, _, cleanup := setupInitializedTestServer(t)
+	defer cleanup()
+
+	node, _, err := srv.core.EnrollNode(protocol.AgentHello{
+		Name: "Digest Node",
+	}, "127.0.0.10")
+	if err != nil {
+		t.Fatalf("enroll node: %v", err)
+	}
+
+	var calls atomic.Int32
+	currentUptime := 80.0
+	srv.queryNodesUptime = func(days int) (map[string]protocol.NodeUptimeSummary, error) {
+		if days != 7 {
+			t.Errorf("expected 7-day uptime query, got %d", days)
+		}
+		calls.Add(1)
+		return map[string]protocol.NodeUptimeSummary{
+			node.ID: {
+				NodeID:   node.ID,
+				Uptime7d: currentUptime,
+			},
+		}, nil
+	}
+
+	// 1. First buildDigestEvent populates the 7-day cache entry.
+	ev1, err := srv.buildDigestEvent("周报")
+	if err != nil {
+		t.Fatalf("buildDigestEvent 1: %v", err)
+	}
+	if ev1.Value != 80.0 {
+		t.Fatalf("expected digest avgSLA=80.0, got %.2f", ev1.Value)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected 1 uptime loader call after first digest, got %d", got)
+	}
+
+	// 2. Second buildDigestEvent reuses the warm cache entry without querying again.
+	ev2, err := srv.buildDigestEvent("周报")
+	if err != nil {
+		t.Fatalf("buildDigestEvent 2: %v", err)
+	}
+	if ev2.Value != 80.0 {
+		t.Fatalf("expected cached digest avgSLA=80.0, got %.2f", ev2.Value)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected still 1 uptime loader call on cached digest, got %d", got)
+	}
+
+	// 3. HTTP GET /api/v1/nodes/uptime?days=7 shares the exact same warm cache entry.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes/uptime?days=7", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/nodes/uptime?days=7 failed: %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected HTTP uptime?days=7 to share cached digest entry (1 call), got %d", got)
+	}
+
+	// 4. Invalidate cache and verify buildDigestEvent reloads updated uptime.
+	currentUptime = 95.5
+	srv.uptimeCache.Invalidate()
+
+	ev3, err := srv.buildDigestEvent("周报")
+	if err != nil {
+		t.Fatalf("buildDigestEvent 3 after invalidate: %v", err)
+	}
+	if ev3.Value != 95.5 {
+		t.Fatalf("expected reloaded digest avgSLA=95.5 after invalidate, got %.2f", ev3.Value)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 uptime loader calls after invalidate, got %d", got)
+	}
+}
+
 func BenchmarkHandleNodesUptimeCached(b *testing.B) {
 	dir := b.TempDir()
 	coreStore, err := core.OpenWithOptions(filepath.Join(dir, "core.db"), core.Options{LowMemory: true})

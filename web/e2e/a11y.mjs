@@ -694,6 +694,214 @@ async function verifyBorderBeamReducedMotion(browser) {
   }
 }
 
+async function verifyStatusIndicatorsAndMapPins(browser) {
+  // 1. Desktop public table (1280x800)
+  const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await desktopCtx.newPage();
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const tableModeBtn = page.locator('button[aria-label="高密度分组表格视图"]');
+    await tableModeBtn.waitFor({ state: "visible", timeout: 10000 });
+    await tableModeBtn.click();
+    await page.waitForTimeout(300);
+
+    const desktopCheck = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('table[data-slot="table"] tbody tr')).filter(
+        (tr) => !tr.querySelector("td[colspan]"),
+      );
+      const statusRegex = /^(在线|波动|维护|离线|Online|Degraded|Maintenance|Offline)$/;
+      const issues = [];
+      for (const row of rows) {
+        if (row.querySelector("span.h-2.w-2.rounded-full")) {
+          issues.push("Found bare color-only h-2 w-2 dot in desktop row");
+        }
+        const badge = row.querySelector('[data-slot="badge"]');
+        const mark = badge?.querySelector('[data-static="true"] svg');
+        const label = badge?.textContent?.trim() || "";
+        if (!badge || !mark || !statusRegex.test(label)) {
+          issues.push(`Desktop row missing static StatusMark badge + label (got "${label}")`);
+        }
+      }
+      return { rowCount: rows.length, issues };
+    });
+
+    if (desktopCheck.rowCount === 0 || desktopCheck.issues.length > 0) {
+      throw new Error(
+        `Desktop public table status check failed (rows=${desktopCheck.rowCount}): ${desktopCheck.issues.join("; ")}`,
+      );
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-public-table-badges.png", fullPage: false });
+    }
+    console.log(`[e2e-a11y] PASS desktop public table: ${desktopCheck.rowCount}/${desktopCheck.rowCount} rows have static StatusMark + visible text`);
+
+    // 2. Admin WorldMapCard geometric pins & legend + WS pill (1280x800)
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const expandMapBtn = page.locator('button[title="展开全宽地图"]');
+    if ((await expandMapBtn.count()) > 0 && (await expandMapBtn.first().isVisible())) {
+      await expandMapBtn.first().click();
+      await page.waitForTimeout(300);
+    }
+
+    const mapCheck = await page.evaluate(() => {
+      const legendOnline = Boolean(document.querySelector('[data-map-legend="online"] svg circle'));
+      const legendPartial = Boolean(document.querySelector('[data-map-legend="partial"] svg polygon'));
+      const legendOffline = Boolean(
+        document.querySelector('[data-map-legend="offline"] svg rect') &&
+          document.querySelector('[data-map-legend="offline"] svg path'),
+      );
+      const pins = Array.from(document.querySelectorAll('svg[role="group"] g[role="button"]'));
+      const shapes = new Set();
+      const issues = [];
+      for (const pin of pins) {
+        const label = (pin.getAttribute("aria-label") || "").trim();
+        if (!label) issues.push("Cluster pin missing aria-label");
+        const shapeEl = pin.querySelector("[data-cluster-shape]");
+        if (!shapeEl) {
+          issues.push(`Cluster pin "${label}" missing data-cluster-shape`);
+        } else {
+          shapes.add(shapeEl.getAttribute("data-cluster-shape"));
+        }
+      }
+      return {
+        legendOk: legendOnline && legendPartial && legendOffline,
+        pinCount: pins.length,
+        shapes: Array.from(shapes),
+        issues,
+      };
+    });
+
+    if (!mapCheck.legendOk || mapCheck.pinCount === 0 || mapCheck.issues.length > 0) {
+      throw new Error(`WorldMapCard geometric pin check failed: ${JSON.stringify(mapCheck)}`);
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-world-map-pins.png", fullPage: false });
+    }
+    console.log(
+      `[e2e-a11y] PASS WorldMapCard: ${mapCheck.pinCount} geometric pins (${mapCheck.shapes.join(", ")}) matching legend`,
+    );
+
+    // Verify Admin WS pill with NodeDetailDrawer open at 1280x800
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    await page.locator("table tbody tr:visible").first().click();
+    await page.waitForTimeout(400);
+
+    const wsDrawerCheck = await page.evaluate(() => {
+      const pill = document.querySelector('[role="status"][data-ws-status]');
+      if (!pill) return { ok: false, reason: "Missing [role=status][data-ws-status]" };
+      const svg = pill.querySelector("svg");
+      const text = (pill.textContent || "").trim();
+      const labelSpan = pill.querySelector("span.sr-only");
+      const display = labelSpan ? window.getComputedStyle(labelSpan).display : null;
+      return {
+        ok: Boolean(svg) && text.length > 0 && display !== "none",
+        text,
+        display,
+      };
+    });
+    if (!wsDrawerCheck.ok) {
+      throw new Error(`Admin WS pill check with drawer at 1280x800 failed: ${JSON.stringify(wsDrawerCheck)}`);
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-admin-drawer-ws.png", fullPage: false });
+    }
+    console.log(`[e2e-a11y] PASS admin WS pill (1280x800 docked drawer): text="${wsDrawerCheck.text}", display="${wsDrawerCheck.display}"`);
+  } finally {
+    await desktopCtx.close();
+  }
+
+  // 3. Narrow tablet admin WS pill (900x768)
+  const tabletCtx = await browser.newContext({ viewport: { width: 900, height: 768 } });
+  try {
+    const page = await tabletCtx.newPage();
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const wsTabletCheck = await page.evaluate(() => {
+      const pill = document.querySelector('[role="status"][data-ws-status]');
+      if (!pill) return { ok: false, reason: "Missing [role=status][data-ws-status]" };
+      const svg = pill.querySelector("svg");
+      const text = (pill.textContent || "").trim();
+      const labelSpan = pill.querySelector("span.sr-only");
+      const display = labelSpan ? window.getComputedStyle(labelSpan).display : null;
+      return {
+        ok: Boolean(svg) && text.length > 0 && display !== "none",
+        text,
+        display,
+      };
+    });
+    if (!wsTabletCheck.ok) {
+      throw new Error(`Admin WS pill check at 900x768 failed: ${JSON.stringify(wsTabletCheck)}`);
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-admin-narrow-ws.png", fullPage: false });
+    }
+    console.log(`[e2e-a11y] PASS admin WS pill (900x768): text="${wsTabletCheck.text}", display="${wsTabletCheck.display}"`);
+  } finally {
+    await tabletCtx.close();
+  }
+
+  // 4. Mobile public header & compact list (390x844)
+  const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const page = await mobileCtx.newPage();
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const tableModeBtn = page.locator('button[aria-label="高密度分组表格视图"]');
+    await tableModeBtn.waitFor({ state: "visible", timeout: 10000 });
+    await tableModeBtn.click();
+    await page.waitForTimeout(300);
+
+    const mobileCheck = await page.evaluate(() => {
+      const header = document.querySelector("header");
+      const headerStatus = header?.querySelector('[role="status"][data-static="true"]');
+      const headerSvg = headerStatus?.querySelector("svg");
+      const headerText = (headerStatus?.textContent || "").trim();
+      const bareHeaderDot = Boolean(header?.querySelector("span.h-2.w-2.rounded-full"));
+
+      const statusRegex = /^(在线|波动|维护|离线|Online|Degraded|Maintenance|Offline)$/;
+      const rowBadges = Array.from(document.querySelectorAll('main button [data-slot="badge"]'));
+      const bareRowDots = document.querySelectorAll("main button span.h-2.w-2.rounded-full").length;
+      const validBadges = rowBadges.filter((badge) => {
+        const hasSvg = Boolean(badge.querySelector('[data-static="true"] svg'));
+        const txt = (badge.textContent || "").trim();
+        return hasSvg && statusRegex.test(txt);
+      }).length;
+
+      return {
+        headerOk: Boolean(headerStatus && headerSvg && headerText.length > 0 && !bareHeaderDot),
+        headerText,
+        bareRowDots,
+        rowBadgesCount: rowBadges.length,
+        validBadges,
+      };
+    });
+
+    if (
+      !mobileCheck.headerOk ||
+      mobileCheck.bareRowDots > 0 ||
+      mobileCheck.rowBadgesCount === 0 ||
+      mobileCheck.validBadges !== mobileCheck.rowBadgesCount
+    ) {
+      throw new Error(`Mobile public status check failed: ${JSON.stringify(mobileCheck)}`);
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-public-mobile-list.png", fullPage: false });
+    }
+    console.log(
+      `[e2e-a11y] PASS mobile public view (390x844): header="${mobileCheck.headerText}", ${mobileCheck.validBadges} mobile row badges, 0 bare dots`,
+    );
+  } finally {
+    await mobileCtx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -760,6 +968,7 @@ async function main() {
     await verifyWorldMapViewportControls(page);
     await verifyAreaChartViewportControls(page);
     await verifyBorderBeamReducedMotion(browser);
+    await verifyStatusIndicatorsAndMapPins(browser);
   } finally {
     await browser.close();
   }

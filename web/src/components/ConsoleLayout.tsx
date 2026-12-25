@@ -63,6 +63,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PageShell } from "@/components/ui/page-shell";
+import StatusMark from "@/components/ui/react-bits/StatusMark";
 import {
   Tooltip,
   TooltipContent,
@@ -847,20 +848,24 @@ export function ConsoleLayout({
 
             {/* Single WS Status Pill */}
             <div
+              role="status"
+              data-ws-status={wsConnected ? "connected" : "reconnecting"}
               className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 text-xs sm:h-8 sm:px-2.5 lg:px-3"
-              title={wsConnected ? "WebSocket 实时推送正常" : "实时通道重连中"}
+              title={wsConnected ? t("topbar.ws.okTitle") : t("topbar.ws.reconnectingTitle")}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  wsConnected ? "beacon-live-dot bg-success text-success" : "bg-error"
-                }`}
+              <StatusMark
+                status={wsConnected ? "online" : "running"}
+                size={13}
+                strokeWidth={2.2}
+                color={wsConnected ? "var(--success)" : "var(--warning)"}
+                decorative={true}
               />
               <span
-                className={`hidden text-muted-foreground ${
-                  hasRightPanel ? "2xl:inline" : "lg:inline"
+                className={`text-muted-foreground ${
+                  hasRightPanel ? "sr-only 2xl:not-sr-only" : "sr-only lg:not-sr-only"
                 }`}
               >
-                {wsConnected ? "实时连接" : "重连中"}
+                {wsConnected ? t("topbar.ws.ok") : t("topbar.ws.reconnecting")}
               </span>
             </div>
 

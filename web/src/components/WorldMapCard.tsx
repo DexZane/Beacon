@@ -23,6 +23,9 @@ import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import StatusMark, {
+  type MonitoringStatusMarkStatus,
+} from "@/components/ui/react-bits/StatusMark";
 import {
   Tooltip,
   TooltipContent,
@@ -543,16 +546,44 @@ export const WorldMapCard = memo(function WorldMapCard({
           <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground">
             {!compact && (
               <>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]" />
+                <span className="inline-flex items-center gap-1.5" data-map-legend="online">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    className="size-3 shrink-0"
+                  >
+                    <circle cx="8" cy="8" r="6.2" fill="#ffffff" />
+                    <circle cx="8" cy="8" r="4.2" fill="#2563eb" />
+                  </svg>
                   全在线
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" />
+                <span className="inline-flex items-center gap-1.5" data-map-legend="partial">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    className="size-3 shrink-0"
+                  >
+                    <polygon points="8,1 15,8 8,15 1,8" fill="#ffffff" />
+                    <polygon points="8,3.2 12.8,8 8,12.8 3.2,8" fill="#d97706" />
+                  </svg>
                   部分离线
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.75)]" />
+                <span className="inline-flex items-center gap-1.5" data-map-legend="offline">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 16 16"
+                    className="size-3 shrink-0"
+                  >
+                    <rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2.2" fill="#ffffff" />
+                    <rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.4" fill="#e11d48" />
+                    <path
+                      d="M5.6 5.6 L10.4 10.4 M10.4 5.6 L5.6 10.4"
+                      stroke="#ffffff"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </svg>
                   全离线
                 </span>
               </>
@@ -854,9 +885,62 @@ export const WorldMapCard = memo(function WorldMapCard({
                       className="pointer-events-none"
                     />
 
-                    {/* Bright white ring + vivid core beacon dot */}
-                    <circle r={isActive ? 6.2 : 4.8} fill="#ffffff" />
-                    <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
+                    {/* Distinct geometric beacon pin per cluster state (WCAG 2.2 SC 1.4.1 G111) */}
+                    {allOnline ? (
+                      <g data-cluster-shape="circle" aria-hidden="true">
+                        <circle r={isActive ? 6.2 : 4.8} fill="#ffffff" />
+                        <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
+                      </g>
+                    ) : allOffline ? (
+                      <g data-cluster-shape="square-cross" aria-hidden="true">
+                        <rect
+                          x={isActive ? -6.2 : -5.0}
+                          y={isActive ? -6.2 : -5.0}
+                          width={isActive ? 12.4 : 10.0}
+                          height={isActive ? 12.4 : 10.0}
+                          rx={1.5}
+                          fill="#ffffff"
+                        />
+                        <rect
+                          x={isActive ? -4.5 : -3.6}
+                          y={isActive ? -4.5 : -3.6}
+                          width={isActive ? 9.0 : 7.2}
+                          height={isActive ? 9.0 : 7.2}
+                          rx={0.9}
+                          fill={coreColor}
+                        />
+                        <path
+                          d={
+                            isActive
+                              ? "M -2.2 -2.2 L 2.2 2.2 M 2.2 -2.2 L -2.2 2.2"
+                              : "M -1.7 -1.7 L 1.7 1.7 M 1.7 -1.7 L -1.7 1.7"
+                          }
+                          stroke="#ffffff"
+                          strokeWidth={isActive ? 1.5 : 1.25}
+                          strokeLinecap="round"
+                          fill="none"
+                        />
+                      </g>
+                    ) : (
+                      <g data-cluster-shape="diamond" aria-hidden="true">
+                        <polygon
+                          points={
+                            isActive
+                              ? "0,-8.2 8.2,0 0,8.2 -8.2,0"
+                              : "0,-6.6 6.6,0 0,6.6 -6.6,0"
+                          }
+                          fill="#ffffff"
+                        />
+                        <polygon
+                          points={
+                            isActive
+                              ? "0,-5.5 5.5,0 0,5.5 -5.5,0"
+                              : "0,-4.4 4.4,0 0,4.4 -4.4,0"
+                          }
+                          fill={coreColor}
+                        />
+                      </g>
+                    )}
 
                     {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}
                     {c.nodes.length > 1 && !isActive && (
@@ -953,6 +1037,13 @@ export const WorldMapCard = memo(function WorldMapCard({
               <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
                 {selectedCluster.nodes.map((n) => {
                   const subInfo = [n.ipv4, n.provider || n.isp].filter(Boolean).join(" · ");
+                  const nodeStatus: Extract<
+                    MonitoringStatusMarkStatus,
+                    "online" | "grace" | "muted" | "offline"
+                  > =
+                    n.status === "online" || n.status === "grace" || n.status === "muted"
+                      ? n.status
+                      : "offline";
                   return (
                     <button
                       key={n.id}
@@ -965,15 +1056,15 @@ export const WorldMapCard = memo(function WorldMapCard({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className={`size-2 shrink-0 rounded-full ${
-                              n.status === "online"
-                                ? "bg-blue-500"
-                                : n.status === "offline"
-                                  ? "bg-rose-500"
-                                  : "bg-amber-400"
-                            }`}
+                          <StatusMark
+                            status={nodeStatus}
+                            size={12}
+                            strokeWidth={2.2}
+                            decorative={true}
                           />
+                          <span className="sr-only">
+                            {t(`public.status.${nodeStatus}`)}
+                          </span>
                           <span className="truncate font-medium text-foreground">
                             {n.name}
                           </span>
@@ -1010,25 +1101,34 @@ export const WorldMapCard = memo(function WorldMapCard({
                 </span>
               </div>
               <div className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
-                {hoveredCluster.nodes.slice(0, 5).map((n) => (
-                  <div key={n.id} className="flex items-center justify-between gap-4">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-foreground/90">
-                      <span
-                        className={`size-1.5 shrink-0 rounded-full ${
-                          n.status === "online"
-                            ? "bg-blue-500"
-                            : n.status === "offline"
-                              ? "bg-rose-500"
-                              : "bg-amber-400"
-                        }`}
-                      />
-                      <span className="truncate">{n.name}</span>
-                    </span>
-                    <span className="shrink-0 font-mono-num text-muted-foreground">
-                      CPU {Math.round(n.live?.cpu ?? 0)}%
-                    </span>
-                  </div>
-                ))}
+                {hoveredCluster.nodes.slice(0, 5).map((n) => {
+                  const nodeStatus: Extract<
+                    MonitoringStatusMarkStatus,
+                    "online" | "grace" | "muted" | "offline"
+                  > =
+                    n.status === "online" || n.status === "grace" || n.status === "muted"
+                      ? n.status
+                      : "offline";
+                  return (
+                    <div key={n.id} className="flex items-center justify-between gap-4">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-foreground/90">
+                        <StatusMark
+                          status={nodeStatus}
+                          size={11}
+                          strokeWidth={2.2}
+                          decorative={true}
+                        />
+                        <span className="sr-only">
+                          {t(`public.status.${nodeStatus}`)}
+                        </span>
+                        <span className="truncate">{n.name}</span>
+                      </span>
+                      <span className="shrink-0 font-mono-num text-muted-foreground">
+                        CPU {Math.round(n.live?.cpu ?? 0)}%
+                      </span>
+                    </div>
+                  );
+                })}
                 {hoveredCluster.nodes.length > 5 && (
                   <div className="pt-0.5 text-[10px] text-muted-foreground">
                     +{hoveredCluster.nodes.length - 5} 台更多节点

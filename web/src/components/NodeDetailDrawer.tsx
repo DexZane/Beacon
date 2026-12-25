@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpCircle,
   ArrowUpDown,
@@ -182,6 +182,9 @@ export function NodeDetailDrawer({
   const [probeSeries, setProbeSeries] = useState<ProbeSeries[]>([]);
   const [remoteTimeline, setRemoteTimeline] = useState<TimelineItem[] | null>(null);
   const [loadingCharts, setLoadingCharts] = useState(false);
+  const [loadingProbes, setLoadingProbes] = useState(false);
+  const loadedProbesKeyRef = useRef<string | null>(null);
+  const loadedTimelineKeyRef = useRef<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
@@ -271,52 +274,100 @@ export function NodeDetailDrawer({
     setHoverHistoryIdx(null);
     if (!node) {
       setMetricHistory([]);
-      setProbeSeries([]);
-      setRemoteTimeline(null);
       setLoadingCharts(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setLoadingCharts(true);
     const toTS = Math.floor(Date.now() / 1000);
     const fromTS = toTS - hours * 3600;
 
-    const p1 = fetchNodeMetrics(node.id, fromTS, toTS)
+    fetchNodeMetrics(node.id, fromTS, toTS, undefined, controller.signal)
       .then((pts) => {
-        if (!cancelled) setMetricHistory(pts ?? []);
+        if (!controller.signal.aborted) setMetricHistory(pts ?? []);
       })
       .catch(() => {
-        if (!cancelled) setMetricHistory([]);
-      });
-
-    const p2 = fetchNodeProbes(node.id, fromTS, toTS)
-      .then((series) => {
-        if (!cancelled) setProbeSeries(series ?? []);
+        if (!controller.signal.aborted) setMetricHistory([]);
       })
-      .catch(() => {
-        if (!cancelled) setProbeSeries([]);
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingCharts(false);
       });
-
-    Promise.all([p1, p2]).finally(() => {
-      if (!cancelled) setLoadingCharts(false);
-    });
-
-    if (!readOnly) {
-      fetchNodeTimeline(node.id, 50)
-        .then((items) => {
-          if (!cancelled) setRemoteTimeline(items ?? []);
-        })
-        .catch(() => {
-          if (!cancelled) setRemoteTimeline(null);
-        });
-    } else {
-      setRemoteTimeline(null);
-    }
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [node?.id, hours, readOnly]);
+  }, [node?.id, hours]);
+
+  useEffect(() => {
+    loadedProbesKeyRef.current = null;
+    setProbeSeries([]);
+    setLoadingProbes(false);
+  }, [node?.id, hours]);
+
+  useEffect(() => {
+    if (!node || tab !== "probes") {
+      setLoadingProbes(false);
+      return;
+    }
+    const probesKey = `${node.id}:${hours}`;
+    if (loadedProbesKeyRef.current === probesKey) {
+      setLoadingProbes(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingProbes(true);
+    const toTS = Math.floor(Date.now() / 1000);
+    const fromTS = toTS - hours * 3600;
+
+    fetchNodeProbes(node.id, fromTS, toTS, controller.signal)
+      .then((series) => {
+        if (!controller.signal.aborted) {
+          loadedProbesKeyRef.current = probesKey;
+          setProbeSeries(series ?? []);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setProbeSeries([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingProbes(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [node?.id, hours, tab]);
+
+  useEffect(() => {
+    loadedTimelineKeyRef.current = null;
+    setRemoteTimeline(null);
+  }, [node?.id, readOnly]);
+
+  useEffect(() => {
+    if (!node || readOnly || tab !== "timeline") {
+      return;
+    }
+    const timelineKey = node.id;
+    if (loadedTimelineKeyRef.current === timelineKey) {
+      return;
+    }
+    const controller = new AbortController();
+
+    fetchNodeTimeline(node.id, 50, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) {
+          loadedTimelineKeyRef.current = timelineKey;
+          setRemoteTimeline(items ?? []);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRemoteTimeline(null);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [node?.id, readOnly, tab]);
 
   const sortedHistory = useMemo(() => {
     if (metricHistory.length === 0) return [];
@@ -1595,7 +1646,7 @@ export function NodeDetailDrawer({
                       以下探测任务由标签/分组选择器自动匹配并下发至该节点
                     </div>
                     <div className="flex items-center gap-2">
-                      {loadingCharts && (
+                      {loadingProbes && (
                         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                           <Loader2 className="size-3 animate-spin" />
                           <span>加载中</span>

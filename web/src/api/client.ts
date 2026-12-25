@@ -454,15 +454,22 @@ export function fetchNodeProbes(
   nodeId: string,
   fromTS: number,
   toTS: number,
+  signal?: AbortSignal,
 ): Promise<ProbeSeries[]> {
   return apiFetch<ProbeSeries[]>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/probes?from=${fromTS}&to=${toTS}`,
+    signal ? { signal } : undefined,
   );
 }
 
-export function fetchNodeTimeline(nodeId: string, limit = 50): Promise<TimelineItem[]> {
+export function fetchNodeTimeline(
+  nodeId: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<TimelineItem[]> {
   return apiFetch<TimelineItem[]>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/timeline?limit=${limit}`,
+    signal ? { signal } : undefined,
   );
 }
 
@@ -857,9 +864,11 @@ export function fetchProbeMatrix(
   id: string,
   fromTS: number,
   toTS: number,
+  signal?: AbortSignal,
 ): Promise<ProbeMatrixItem[]> {
   return apiFetch<ProbeMatrixItem[]>(
     `/api/v1/probes/${encodeURIComponent(id)}/matrix?from=${fromTS}&to=${toTS}`,
+    signal ? { signal } : undefined,
   );
 }
 

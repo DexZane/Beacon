@@ -81,9 +81,10 @@ export function NodeCompareModal({
   useEffect(() => {
     if (!open || selectedIds.length < 2) {
       setRawData({});
+      setLoading(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     const toTS = Math.floor(Date.now() / 1000);
     const fromTS = toTS - hours * 3600;
@@ -92,7 +93,7 @@ export function NodeCompareModal({
     Promise.all(
       selectedIds.map(async (id) => {
         try {
-          const pts = await fetchNodeMetrics(id, fromTS, toTS, stepSec);
+          const pts = await fetchNodeMetrics(id, fromTS, toTS, stepSec, controller.signal);
           return [id, pts ?? []] as const;
         } catch {
           return [id, [] as MetricPoint[]] as const;
@@ -100,17 +101,17 @@ export function NodeCompareModal({
       }),
     )
       .then((entries) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const map: Record<string, MetricPoint[]> = {};
         for (const [id, pts] of entries) map[id] = pts;
         setRawData(map);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [open, selectedIds.join(","), hours]);
 

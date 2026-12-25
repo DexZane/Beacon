@@ -170,24 +170,25 @@ export function ProbesView({
   useEffect(() => {
     if (!active || !activeProbe) {
       setMatrixRows([]);
+      setMatrixLoading(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setMatrixLoading(true);
     const toTS = Math.floor(Date.now() / 1000);
     const fromTS = toTS - 3600;
-    fetchProbeMatrix(activeProbe.id, fromTS, toTS)
+    fetchProbeMatrix(activeProbe.id, fromTS, toTS, controller.signal)
       .then((rows) => {
-        if (!cancelled) setMatrixRows(rows ?? []);
+        if (!controller.signal.aborted) setMatrixRows(rows ?? []);
       })
       .catch(() => {
-        if (!cancelled) setMatrixRows([]);
+        if (!controller.signal.aborted) setMatrixRows([]);
       })
       .finally(() => {
-        if (!cancelled) setMatrixLoading(false);
+        if (!controller.signal.aborted) setMatrixLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [active, activeProbe?.id]);
 

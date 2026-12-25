@@ -1413,3 +1413,540 @@ func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
 	explain("bucketAgg", metricTableBucketAggSQL("metric_points"), "n1", toTS-300, toTS)
 	explain("tableScan", metricTableQuerySQL("metric_points"), "n1", toTS-daySec, toTS)
 }
+
+func assertQuantileWithinTolerance(t *testing.T, label string, got, want float64) {
+	t.Helper()
+	diff := math.Abs(got - want)
+	tol := math.Max(0.1, want*0.01)
+	if diff > tol+1e-9 {
+		t.Fatalf("%s quantile out of tolerance: got=%.1f want=%.1f diff=%.3f tol=%.3f", label, got, want, diff, tol)
+	}
+}
+
+func TestProbeHistogramAccuracyAndCompactness(t *testing.T) {
+	// Test accuracy across 0.1 ms to 60,000 ms with multiple latency distributions.
+	distributions := []struct {
+		name string
+		vals []float64
+	}{
+		{
+			name: "sub_10ms",
+			vals: func() []float64 {
+				v := make([]float64, 0, 200)
+				for i := 0; i < 200; i++ {
+					v = append(v, 0.1+float64(i)*0.049)
+				}
+				return v
+			}(),
+		},
+		{
+			name: "typical_10_to_500ms",
+			vals: func() []float64 {
+				v := make([]float64, 0, 500)
+				for i := 0; i < 500; i++ {
+					v = append(v, 10.0+float64(i)*0.98)
+				}
+				return v
+			}(),
+		},
+		{
+			name: "wide_0.1_to_60000ms",
+			vals: func() []float64 {
+				v := make([]float64, 0, 400)
+				for i := 0; i < 400; i++ {
+					// Geometric sweep from 0.1 ms to 60,000 ms
+					v = append(v, 0.1*math.Pow(600000.0, float64(i)/399.0))
+				}
+				return v
+			}(),
+		},
+		{
+			name: "zero_latency",
+			vals: []float64{0.0, 0.0, 0.0, 0.0},
+		},
+	}
+
+	for _, tc := range distributions {
+		t.Run(tc.name, func(t *testing.T) {
+			var h1, h2, merged probeHist
+			mid := len(tc.vals) / 2
+			for i, v := range tc.vals {
+				if i < mid {
+					h1.Add(v)
+				} else {
+					h2.Add(v)
+				}
+			}
+			b1 := h1.Encode(nil)
+			b2 := h2.Encode(nil)
+			merged.MergeFromBlob(b1)
+			merged.MergeFromBlob(b2)
+
+			if int(merged.total) != len(tc.vals) {
+				t.Fatalf("merged total=%d want %d", merged.total, len(tc.vals))
+			}
+
+			sorted := append([]float64(nil), tc.vals...)
+			for i := 0; i < len(sorted); i++ {
+				for j := i + 1; j < len(sorted); j++ {
+					if sorted[j] < sorted[i] {
+						sorted[i], sorted[j] = sorted[j], sorted[i]
+					}
+				}
+			}
+
+			wantP95 := math.Round(percentileSorted(sorted, 0.95)*10) / 10
+			wantP99 := math.Round(percentileSorted(sorted, 0.99)*10) / 10
+			gotP95 := math.Round(merged.Quantile(0.95)*10) / 10
+			gotP99 := math.Round(merged.Quantile(0.99)*10) / 10
+
+			assertQuantileWithinTolerance(t, tc.name+" p95", gotP95, wantP95)
+			assertQuantileWithinTolerance(t, tc.name+" p99", gotP99, wantP99)
+
+			// Verify compact BLOB encoding for a typical 120-sample hourly bucket.
+			var hourly probeHist
+			for i := 0; i < 120; i++ {
+				hourly.Add(15.0 + float64(i%40)*0.5)
+			}
+			enc := hourly.Encode(nil)
+			if len(enc) == 0 || len(enc) > 256 {
+				t.Fatalf("unexpected hourly BLOB size: %d bytes", len(enc))
+			}
+		})
+	}
+
+	// Empty histogram encodes to empty slice and decodes safely.
+	var empty probeHist
+	if b := empty.Encode(nil); len(b) != 0 {
+		t.Fatalf("expected empty encoded blob, got %d bytes", len(b))
+	}
+	empty.MergeFromBlob(nil)
+	if empty.Quantile(0.95) != 0 {
+		t.Fatalf("expected 0 quantile for empty histogram")
+	}
+}
+
+func TestProbeRollupMigrationIdempotent(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ts.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+
+	baseTS := int64(1_700_002_800)
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 10, LatencyMs: 25.0})
+	if err := st.Flush(); err != nil {
+		st.Close()
+		t.Fatalf("flush: %v", err)
+	}
+
+	// Simulate pre-migration existing DB by dropping the new rollup tables.
+	if _, err := st.db.Exec(`DROP TABLE probe_points_5m; DROP TABLE probe_points_1h;`); err != nil {
+		st.Close()
+		t.Fatalf("drop rollup tables: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Reopening must idempotently recreate rollup tables and indexes without losing probe_points.
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen ts.db: %v", err)
+	}
+	defer st2.Close()
+
+	for _, tbl := range []string{"probe_points_5m", "probe_points_1h"} {
+		var cnt int
+		if err := st2.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&cnt); err != nil || cnt != 1 {
+			t.Fatalf("expected table %s to exist, cnt=%d err=%v", tbl, cnt, err)
+		}
+	}
+	for _, idx := range []string{"idx_probe_points_5m_task_ts", "idx_probe_points_1h_task_ts"} {
+		var cnt int
+		if err := st2.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&cnt); err != nil || cnt != 1 {
+			t.Fatalf("expected index %s to exist, cnt=%d err=%v", idx, cnt, err)
+		}
+	}
+	var rawCnt int
+	if err := st2.db.QueryRow(`SELECT COUNT(*) FROM probe_points`).Scan(&rawCnt); err != nil || rawCnt != 1 {
+		t.Fatalf("expected existing probe_points row preserved, got cnt=%d err=%v", rawCnt, err)
+	}
+}
+
+func TestProbeRollupParityAndBoundaryStitching(t *testing.T) {
+	rolled, err := Open(filepath.Join(t.TempDir(), "rolled.db"))
+	if err != nil {
+		t.Fatalf("open rolled: %v", err)
+	}
+	defer rolled.Close()
+
+	ref, err := Open(filepath.Join(t.TempDir(), "ref.db"))
+	if err != nil {
+		t.Fatalf("open ref: %v", err)
+	}
+	defer ref.Close()
+
+	// Seed 26 hours of probe data across 3 nodes and 2 tasks with diverse latencies,
+	// timeouts (-1), zero latency (0.0), and an all-timeout bucket.
+	startAligned := (int64(1_700_000_000) / 3600) * 3600
+	totalSpan := int64(26 * 3600)
+	endAligned := startAligned + totalSpan
+
+	seedDB := func(st *Store) {
+		tx, err := st.db.Begin()
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		stmt, err := tx.Prepare(`INSERT INTO probe_points(node_id, task_id, ts, latency_ms) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+		nodes := []string{"n1", "n2", "n3"}
+		tasks := []string{"t1", "t2"}
+		for ni, nid := range nodes {
+			for ti, tid := range tasks {
+				for ts := startAligned; ts < endAligned; ts += 120 {
+					stepIdx := (ts - startAligned) / 120
+					var lat float64
+					switch {
+					case stepIdx >= 60 && stepIdx < 63:
+						// Full 5-minute all-timeout bucket
+						lat = -1
+					case (stepIdx+int64(ni*7+ti*3))%23 == 0:
+						lat = -1
+					case (stepIdx+int64(ni))%97 == 0:
+						lat = 0.0
+					case (stepIdx+int64(ni))%53 == 0:
+						lat = 1200.0 + float64((stepIdx%10)*450)
+					default:
+						lat = 2.5 + float64((stepIdx*13+int64(ni*17+ti*11))%180)*0.5
+					}
+					if _, err := stmt.Exec(nid, tid, ts, lat); err != nil {
+						t.Fatalf("seed exec: %v", err)
+					}
+				}
+			}
+		}
+		_ = stmt.Close()
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	seedDB(rolled)
+	seedDB(ref)
+
+	// Roll up only up to 22h (leaving last 4 hours unrolled in raw probe_points)
+	// so suffix boundary stitching is exercised alongside prefix boundary stitching.
+	rollupCutoff := startAligned + 22*3600
+	if err := rolled.RollupProbesBefore(rollupCutoff); err != nil {
+		t.Fatalf("RollupProbesBefore: %v", err)
+	}
+
+	// Add unflushed buffered samples in the tail (including a buffer-only node n4).
+	bufRows := []ProbeRow{
+		{NodeID: "n1", TaskID: "t1", TS: endAligned + 15, LatencyMs: 42.3},
+		{NodeID: "n1", TaskID: "t1", TS: endAligned + 45, LatencyMs: -1},
+		{NodeID: "n4", TaskID: "t1", TS: endAligned + 30, LatencyMs: 18.5},
+	}
+	for _, r := range bufRows {
+		rolled.EnqueueProbe(r)
+		ref.EnqueueProbe(r)
+	}
+
+	// Non-aligned query window: starts 13m after startAligned, ends at endAligned + 60.
+	qFrom := startAligned + 13*60
+	qTo := endAligned + 60
+
+	// 1. Verify QueryNodeProbes exact parity for both 5m (step=300) and 1h (step=3600).
+	for _, step := range []int64{300, 3600} {
+		gotNode, err := rolled.QueryNodeProbes("n1", []string{"t1", "t2"}, qFrom, qTo, step)
+		if err != nil {
+			t.Fatalf("rolled QueryNodeProbes step=%d: %v", step, err)
+		}
+		wantNode, err := ref.QueryNodeProbes("n1", []string{"t1", "t2"}, qFrom, qTo, step)
+		if err != nil {
+			t.Fatalf("ref QueryNodeProbes step=%d: %v", step, err)
+		}
+		for _, tid := range []string{"t1", "t2"} {
+			g, w := gotNode[tid], wantNode[tid]
+			if g.AvgMs != w.AvgMs || g.LossPct != w.LossPct || g.SampleCount != w.SampleCount {
+				t.Fatalf("QueryNodeProbes(step=%d, %s) summary mismatch: got %+v want %+v", step, tid, g, w)
+			}
+			if !reflect.DeepEqual(g.Points, w.Points) {
+				for i := 0; i < len(g.Points) && i < len(w.Points); i++ {
+					if g.Points[i] != w.Points[i] {
+						t.Fatalf("QueryNodeProbes(step=%d, %s) point[%d] mismatch: got %+v want %+v (len=%d/%d)", step, tid, i, g.Points[i], w.Points[i], len(g.Points), len(w.Points))
+					}
+				}
+				t.Fatalf("QueryNodeProbes(step=%d, %s) points mismatch: got len=%d want len=%d", step, tid, len(g.Points), len(w.Points))
+			}
+		}
+	}
+
+	// 2. Verify QueryProbeTaskStatsWithOptions parity across 5m/1h, NodeIDs/unfiltered, JSON/CSV.
+	matrixCases := []struct {
+		name string
+		opts ProbeTaskStatsOptions
+	}{
+		{name: "5m_NodeIDs_JSON", opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2", "n3", "n4"}, StepSec: 300, IncludePoints: true}},
+		{name: "1h_NodeIDs_JSON", opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2", "n3", "n4"}, StepSec: 3600, IncludePoints: true}},
+		{name: "1h_NodeIDs_CSV", opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2", "n3", "n4"}, StepSec: 0, IncludePoints: false}},
+		{name: "5m_AllNodes_JSON", opts: ProbeTaskStatsOptions{StepSec: 300, IncludePoints: true}},
+		{name: "1h_AllNodes_JSON", opts: ProbeTaskStatsOptions{StepSec: 3600, IncludePoints: true}},
+		{name: "1h_AllNodes_CSV", opts: ProbeTaskStatsOptions{StepSec: 0, IncludePoints: false}},
+	}
+	for _, tc := range matrixCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := rolled.QueryProbeTaskStatsWithOptions("t1", qFrom, qTo, tc.opts)
+			if err != nil {
+				t.Fatalf("rolled matrix: %v", err)
+			}
+			want, err := ref.QueryProbeTaskStatsWithOptions("t1", qFrom, qTo, tc.opts)
+			if err != nil {
+				t.Fatalf("ref matrix: %v", err)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("node count mismatch: got %d want %d", len(got), len(want))
+			}
+			for nid, w := range want {
+				g, ok := got[nid]
+				if !ok {
+					t.Fatalf("missing node %s", nid)
+				}
+				if g.AvgMs != w.AvgMs || g.LossPct != w.LossPct || g.SampleCount != w.SampleCount || g.JitterMs != w.JitterMs {
+					t.Fatalf("node %s exact stat mismatch:\ngot:  %+v\nwant: %+v", nid, g, w)
+				}
+				assertQuantileWithinTolerance(t, tc.name+"/"+nid+" p95", g.P95Ms, w.P95Ms)
+				assertQuantileWithinTolerance(t, tc.name+"/"+nid+" p99", g.P99Ms, w.P99Ms)
+				if !reflect.DeepEqual(g.Points, w.Points) {
+					t.Fatalf("node %s points mismatch: got len=%d want len=%d", nid, len(g.Points), len(w.Points))
+				}
+			}
+		})
+	}
+
+	// 3. Verify windows shorter than 24h stay on raw probe_points with exact P95/P99.
+	beforeRollup := rolled.probeRollupQueries.Load()
+	shortGot, err := rolled.QueryProbeTaskStatsWithOptions("t1", startAligned, startAligned+4*3600, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("short window matrix: %v", err)
+	}
+	shortWant, err := ref.QueryProbeTaskStatsWithOptions("t1", startAligned, startAligned+4*3600, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("ref short window matrix: %v", err)
+	}
+	if rolled.probeRollupQueries.Load() != beforeRollup {
+		t.Fatalf("expected <24h matrix query not to touch rollup tables")
+	}
+	if !reflect.DeepEqual(shortGot, shortWant) {
+		t.Fatalf("expected exact raw parity for <24h window")
+	}
+}
+
+func TestProbeRollupQueryPlans(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	explain := func(name, query string, args []any, wantIdx string, forbidden ...string) {
+		t.Helper()
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("%s EXPLAIN QUERY PLAN: %v", name, err)
+		}
+		defer rows.Close()
+		var plans []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("%s scan plan: %v", name, err)
+			}
+			plans = append(plans, detail)
+		}
+		joined := strings.Join(plans, " | ")
+		if !strings.Contains(joined, wantIdx) {
+			t.Fatalf("%s: expected %q in query plan, got: %s", name, wantIdx, joined)
+		}
+		for _, f := range forbidden {
+			if strings.Contains(joined, f) {
+				t.Fatalf("%s: forbidden %q in query plan: %s", name, f, joined)
+			}
+		}
+	}
+
+	for _, tbl := range []string{"probe_points_5m", "probe_points_1h"} {
+		idxTaskTS := "idx_" + tbl + "_task_ts"
+		idxTS := "idx_" + tbl + "_ts"
+
+		explain(
+			"QueryNodeProbes_"+tbl,
+			`SELECT task_id, ts, total_cnt, ok_cnt, ok_sum
+			 FROM `+tbl+`
+			 WHERE node_id = ? AND task_id IN (?, ?, ?) AND ts >= ? AND ts < ?`,
+			[]any{"n1", "t1", "t2", "t3", int64(1000), int64(9000)},
+			"PRIMARY KEY",
+			"SCAN "+tbl, "USE TEMP B-TREE",
+		)
+
+		explain(
+			"MatrixPK_"+tbl,
+			`SELECT node_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist
+			 FROM `+tbl+`
+			 WHERE node_id IN (?, ?, ?) AND task_id = ? AND ts >= ? AND ts < ?`,
+			[]any{"n1", "n2", "n3", "t1", int64(1000), int64(9000)},
+			"PRIMARY KEY",
+			"SCAN "+tbl, "USE TEMP B-TREE",
+		)
+
+		explain(
+			"MatrixTaskIndex_"+tbl,
+			`SELECT node_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist
+			 FROM `+tbl+`
+			 WHERE task_id = ? AND ts >= ? AND ts < ?
+			 ORDER BY ts ASC`,
+			[]any{"t1", int64(1000), int64(9000)},
+			idxTaskTS,
+			"SCAN "+tbl, "USE TEMP B-TREE",
+		)
+
+		explain(
+			"CoverageTS_"+tbl,
+			`SELECT ts FROM `+tbl+` WHERE ts >= ? AND ts < ? ORDER BY ts ASC LIMIT 1`,
+			[]any{int64(1000), int64(9000)},
+			idxTS,
+			"SCAN "+tbl, "USE TEMP B-TREE",
+		)
+	}
+}
+
+func TestProbeRollupNoRawFallbackRegression(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	// Aligned 7-day window so prefix and suffix raw spans are empty.
+	from7d := (int64(1_700_000_000) / 3600) * 3600
+	to7d := from7d + 7*86400 - 1
+
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO probe_points(node_id, task_id, ts, latency_ms) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	for ts := from7d; ts <= to7d; ts += 300 {
+		if _, err := stmt.Exec("n1", "t1", ts, 20.0+float64((ts/300)%10)); err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	if err := st.RollupProbesBefore(to7d + 3600); err != nil {
+		t.Fatalf("RollupProbesBefore: %v", err)
+	}
+
+	// Delete raw probe_points to prove 7-day queries read solely from rollup tables.
+	if _, err := st.db.Exec(`DELETE FROM probe_points`); err != nil {
+		t.Fatalf("delete raw: %v", err)
+	}
+
+	rawBefore := st.probeRawQueries.Load()
+	rollupBefore := st.probeRollupQueries.Load()
+
+	nodeRes, err := st.QueryNodeProbes("n1", []string{"t1"}, from7d, to7d, 0)
+	if err != nil {
+		t.Fatalf("QueryNodeProbes 7d: %v", err)
+	}
+	if nodeRes["t1"].SampleCount != 7*288 {
+		t.Fatalf("expected 7d QueryNodeProbes sample count %d from rollups, got %d", 7*288, nodeRes["t1"].SampleCount)
+	}
+
+	matJSON, err := st.QueryProbeTaskStatsWithOptions("t1", from7d, to7d, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1"}, StepSec: 0, IncludePoints: true,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions 7d JSON: %v", err)
+	}
+	if matJSON["n1"].SampleCount != 7*288 || len(matJSON["n1"].Points) == 0 {
+		t.Fatalf("expected 7d matrix JSON from rollups, got %+v", matJSON["n1"])
+	}
+
+	matCSV, err := st.QueryProbeTaskStatsWithOptions("t1", from7d, to7d, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1"}, StepSec: 0, IncludePoints: false,
+	})
+	if err != nil {
+		t.Fatalf("QueryProbeTaskStatsWithOptions 7d CSV: %v", err)
+	}
+	if matCSV["n1"].SampleCount != 7*288 || matCSV["n1"].Points != nil {
+		t.Fatalf("expected 7d matrix CSV from rollups, got %+v", matCSV["n1"])
+	}
+
+	if st.probeRawQueries.Load() != rawBefore {
+		t.Fatalf("regression: 7-day queries fell back to raw probe_points (%d raw queries)", st.probeRawQueries.Load()-rawBefore)
+	}
+	if st.probeRollupQueries.Load()-rollupBefore != 3 {
+		t.Fatalf("expected 3 rollup queries, got %d", st.probeRollupQueries.Load()-rollupBefore)
+	}
+}
+
+func TestProbeRollupPruneAndMigrateNodeHistory(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Now().Unix()
+	oldTS := alignBucketFloor(now-20*86400, 3600)
+	recentTS := alignBucketFloor(now-2*86400, 3600)
+
+	st.EnqueueProbe(ProbeRow{NodeID: "src", TaskID: "t1", TS: oldTS + 10, LatencyMs: 12.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "src", TaskID: "t1", TS: recentTS + 10, LatencyMs: 25.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "src", TaskID: "t1", TS: recentTS + 40, LatencyMs: 35.0})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if err := st.RollupProbesBefore(now); err != nil {
+		t.Fatalf("RollupProbesBefore: %v", err)
+	}
+
+	// Prune with 14-day probe TTL should drop oldTS from all 3 probe tables and keep recentTS.
+	if err := st.Prune(90*24*time.Hour, 14*24*time.Hour); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	for _, tbl := range []string{"probe_points", "probe_points_5m", "probe_points_1h"} {
+		var oldCnt, recentCnt int
+		_ = st.db.QueryRow(`SELECT COUNT(*) FROM `+tbl+` WHERE ts < ?`, now-14*86400).Scan(&oldCnt)
+		_ = st.db.QueryRow(`SELECT COUNT(*) FROM `+tbl+` WHERE ts >= ?`, now-14*86400).Scan(&recentCnt)
+		if oldCnt != 0 || recentCnt == 0 {
+			t.Fatalf("%s prune mismatch: oldCnt=%d recentCnt=%d", tbl, oldCnt, recentCnt)
+		}
+	}
+
+	// MigrateNodeHistory must copy probe_points_5m and probe_points_1h alongside probe_points.
+	if err := st.MigrateNodeHistory("src", "dst"); err != nil {
+		t.Fatalf("MigrateNodeHistory: %v", err)
+	}
+	for _, tbl := range []string{"probe_points", "probe_points_5m", "probe_points_1h"} {
+		var dstCnt int
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM `+tbl+` WHERE node_id = 'dst'`).Scan(&dstCnt); err != nil || dstCnt == 0 {
+			t.Fatalf("expected migrated rows in %s for dst, got cnt=%d err=%v", tbl, dstCnt, err)
+		}
+	}
+}
+

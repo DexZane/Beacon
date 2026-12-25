@@ -94,7 +94,14 @@ func BenchmarkProbeWorkload1M(b *testing.B) {
 	if err := st.db.QueryRow(`SELECT COUNT(*) FROM probe_points`).Scan(&totalRows); err != nil {
 		b.Fatalf("count rows: %v", err)
 	}
-	b.Logf("seeded probe_points rows=%d", totalRows)
+	rollupStart := time.Now()
+	if err := st.RollupProbesBefore(toTS + rollup1hBucketSec); err != nil {
+		b.Fatalf("RollupProbesBefore: %v", err)
+	}
+	var rows5m, rows1h int
+	_ = st.db.QueryRow(`SELECT COUNT(*) FROM probe_points_5m`).Scan(&rows5m)
+	_ = st.db.QueryRow(`SELECT COUNT(*) FROM probe_points_1h`).Scan(&rows1h)
+	b.Logf("seeded probe_points rows=%d rolled_up 5m=%d 1h=%d in %v", totalRows, rows5m, rows1h, time.Since(rollupStart))
 
 	measureOnce := func(name string, fn func() (int, error)) {
 		runtime.GC()

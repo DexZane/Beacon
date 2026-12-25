@@ -28,10 +28,10 @@ const (
 	rollup5mWindowSec    = 300 // 5 minutes (1 x 300s bucket)
 	rollup1hBucketSec    = 3600
 	rollup1hWindowSec    = 6 * 3600 // 6 hours (6 x 3600s buckets)
-	pruneRawMetricWinSec = 900
+	pruneRawMetricWinSec = 300
 	prune5mMetricWinSec  = 12 * 3600
 	prune1hMetricWinSec  = 7 * 24 * 3600
-	pruneProbeWinSec     = 900
+	pruneProbeWinSec     = 300
 )
 
 type MetricRow struct {
@@ -785,18 +785,26 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	clear(s.lastUptimeBucket)
 	s.writeMu.Unlock()
 
-	for _, pragma := range []string{
-		`PRAGMA incremental_vacuum(200)`,
-		`PRAGMA wal_checkpoint(PASSIVE)`,
-		`PRAGMA optimize`,
-	} {
+	for i := 0; i < 4; i++ {
 		if s.isStopping() {
 			return nil
 		}
 		s.writeMu.Lock()
-		_, _ = s.db.Exec(pragma)
+		_, _ = s.db.Exec(`PRAGMA incremental_vacuum(50)`)
 		s.writeMu.Unlock()
 	}
+	if s.isStopping() {
+		return nil
+	}
+	// PASSIVE checkpoint is non-blocking for concurrent WAL writers; running it
+	// outside writeMu avoids stalling Flush() during WAL-to-DB page copy/fsync.
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+	if s.isStopping() {
+		return nil
+	}
+	s.writeMu.Lock()
+	_, _ = s.db.Exec(`PRAGMA optimize`)
+	s.writeMu.Unlock()
 	return nil
 }
 

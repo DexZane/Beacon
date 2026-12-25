@@ -61,6 +61,29 @@ func (s *Server) validateAPIToken(raw string) (*protocol.APIToken, error) {
 	return s.core.ValidateAPIToken(raw)
 }
 
+func (s *Server) validateAPITokenCached(r *http.Request, raw string) (*protocol.APIToken, error) {
+	cache := getRequestAuthCache(r)
+	if cache != nil {
+		cache.mu.Lock()
+		if cache.bearerLoaded && cache.bearerRaw == raw {
+			tok, err := cache.bearerToken, cache.bearerErr
+			cache.mu.Unlock()
+			return tok, err
+		}
+		cache.mu.Unlock()
+	}
+	tok, err := s.validateAPIToken(raw)
+	if cache != nil {
+		cache.mu.Lock()
+		cache.bearerLoaded = true
+		cache.bearerRaw = raw
+		cache.bearerToken = tok
+		cache.bearerErr = err
+		cache.mu.Unlock()
+	}
+	return tok, err
+}
+
 func (s *Server) requireReadScope(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw, hasBearer := extractBearerToken(r)
@@ -72,7 +95,7 @@ func (s *Server) requireReadScope(scope string, next http.HandlerFunc) http.Hand
 			writeErr(w, http.StatusForbidden, protocol.ErrForbidden, "API Token 仅允许只读 GET 请求")
 			return
 		}
-		tok, err := s.validateAPIToken(raw)
+		tok, err := s.validateAPITokenCached(r, raw)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 			return
@@ -105,7 +128,7 @@ func (s *Server) hasValidBearerToken(r *http.Request) bool {
 	if !hasBearer || raw == "" {
 		return false
 	}
-	tok, err := s.core.ValidateAPIToken(raw)
+	tok, err := s.validateAPITokenCached(r, raw)
 	return err == nil && tok != nil
 }
 
@@ -120,7 +143,7 @@ func (s *Server) validBearerTokenIDWithScope(r *http.Request, scope string) (str
 	if !hasBearer {
 		return "", 0, false
 	}
-	tok, err := s.validateAPIToken(raw)
+	tok, err := s.validateAPITokenCached(r, raw)
 	if err != nil || tok == nil {
 		return "", 0, false
 	}

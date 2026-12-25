@@ -1335,6 +1335,521 @@ async function verifyMenuRadioAndAccessibleNames(browser) {
   }
 }
 
+async function assertTabsContentFocusRing(page, label, rootLocator = page) {
+  const activeTab = rootLocator.locator('[role="tab"][aria-selected="true"]:visible').first();
+  await activeTab.waitFor({ state: "visible", timeout: 10000 });
+  await activeTab.focus();
+
+  let info = null;
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(100);
+    info = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || !(el instanceof HTMLElement)) return null;
+      const style = window.getComputedStyle(el);
+      return {
+        role: el.getAttribute("role"),
+        slot: el.getAttribute("data-slot"),
+        focusVisible: el.matches(":focus-visible"),
+        outlineStyle: style.outlineStyle,
+        outlineWidth: style.outlineWidth,
+        boxShadow: style.boxShadow,
+      };
+    });
+    if (info && info.role === "tabpanel") break;
+  }
+
+  if (!info || info.role !== "tabpanel") {
+    throw new Error(
+      `Expected Tab from active tab on ${label} to land on [role="tabpanel"], got ${JSON.stringify(info)}`,
+    );
+  }
+  if (!info.focusVisible) {
+    throw new Error(`Expected [role="tabpanel"] on ${label} to match :focus-visible`);
+  }
+  if (!info.outlineStyle || info.outlineStyle === "none") {
+    throw new Error(
+      `Expected [role="tabpanel"] on ${label} to have non-none outlineStyle, got ${JSON.stringify(info)}`,
+    );
+  }
+  if (!info.boxShadow || info.boxShadow === "none") {
+    throw new Error(
+      `Expected [role="tabpanel"] on ${label} to have non-none boxShadow focus ring, got ${JSON.stringify(info)}`,
+    );
+  }
+  console.log(
+    `[e2e-a11y] PASS TabsContent focus-visible on ${label} (outline=${info.outlineWidth} ${info.outlineStyle}, boxShadow present)`,
+  );
+}
+
+async function verifyOverlayFocusAndTabsAccessibility(browser) {
+  // 1. Modal NodeDetailDrawer focus restoration on / (1280x800)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const trigger = page
+        .locator('main button:visible')
+        .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|东京|法兰克福|新加坡|节点/i })
+        .first();
+      await trigger.waitFor({ state: "visible", timeout: 10000 });
+      await trigger.evaluate((el) => {
+        window.__expectedTrigger = el;
+      });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+
+      const sheet = page.locator('[data-slot="sheet-content"][role="dialog"]').first();
+      await sheet.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const focusInsideSheet = await page.evaluate(() => {
+        const s = document.querySelector('[data-slot="sheet-content"][role="dialog"]');
+        return Boolean(s && s.contains(document.activeElement));
+      });
+      if (!focusInsideSheet) {
+        throw new Error("Expected modal NodeDetailDrawer on / to move focus inside SheetContent");
+      }
+
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const restoredPublic = await page.evaluate(() => ({
+        matches: document.activeElement === window.__expectedTrigger,
+        tag: document.activeElement?.tagName || "",
+      }));
+      if (!restoredPublic.matches) {
+        throw new Error(
+          `Expected Escape on / modal NodeDetailDrawer to restore focus to triggering button, got ${JSON.stringify(restoredPublic)}`,
+        );
+      }
+      console.log("[e2e-a11y] PASS modal NodeDetailDrawer on / (1280x800): Escape restores focus to trigger");
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 2. Modal NodeDetailDrawer focus restoration on /admin/fleet (1024x800)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const trigger = page
+        .locator("table tbody tr button:visible")
+        .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|东京|法兰克福|新加坡|节点/i })
+        .first();
+      await trigger.waitFor({ state: "visible", timeout: 10000 });
+      await trigger.evaluate((el) => {
+        window.__expectedTrigger = el;
+      });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+
+      const sheet = page.locator('[data-slot="sheet-content"][role="dialog"]').first();
+      await sheet.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const restoredFleetModal = await page.evaluate(() => ({
+        matches: document.activeElement === window.__expectedTrigger,
+        tag: document.activeElement?.tagName || "",
+      }));
+      if (!restoredFleetModal.matches) {
+        throw new Error(
+          `Expected Escape on /admin/fleet (1024x800) modal NodeDetailDrawer to restore focus to trigger, got ${JSON.stringify(restoredFleetModal)}`,
+        );
+      }
+      console.log("[e2e-a11y] PASS modal NodeDetailDrawer on /admin/fleet (1024x800): Escape restores focus to trigger");
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 3. Docked NodeDetailDrawer on /admin/fleet & /admin (1280x800) + nested overlay Escape + TabsContent
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+
+      // 3a. /admin/fleet docked focus + nested overlays + TabsContent
+      await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const fleetTrigger = page
+        .locator("table tbody tr button:visible")
+        .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|东京|法兰克福|新加坡|节点/i })
+        .first();
+      await fleetTrigger.waitFor({ state: "visible", timeout: 10000 });
+      await fleetTrigger.evaluate((el) => {
+        window.__expectedTrigger = el;
+      });
+      await fleetTrigger.focus();
+      await page.keyboard.press("Enter");
+
+      const aside = page.locator('aside[aria-label^="节点详情："]').first();
+      await aside.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const asideFocusCheck = await page.evaluate(() => {
+        const el = document.querySelector('aside[aria-label^="节点详情："]');
+        return {
+          tabIndex: el?.getAttribute("tabindex"),
+          containsActive: Boolean(el && el.contains(document.activeElement)),
+        };
+      });
+      if (asideFocusCheck.tabIndex !== "-1" || !asideFocusCheck.containsActive) {
+        throw new Error(
+          `Expected docked <aside> on /admin/fleet to have tabIndex="-1" and contain focus, got ${JSON.stringify(asideFocusCheck)}`,
+        );
+      }
+
+      // Check TabsContent focus-visible ring inside NodeDetailDrawer
+      await assertTabsContentFocusRing(page, "NodeDetailDrawer (docked)", aside);
+
+      // Nested DropdownMenu Escape should close menu only and keep <aside> open
+      const actionsBtn = aside.locator('button[title="更多节点操作"]').first();
+      await actionsBtn.click();
+      const menu = page.locator('[role="menu"][data-state="open"]').first();
+      await menu.waitFor({ state: "visible", timeout: 5000 });
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden", timeout: 5000 });
+      await page.waitForTimeout(150);
+      if (!(await aside.isVisible())) {
+        throw new Error("Expected Escape inside DropdownMenu to keep docked <aside> open");
+      }
+
+      // Nested ConfirmDialog Escape should close dialog only and keep <aside> open
+      await actionsBtn.click();
+      await menu.waitFor({ state: "visible", timeout: 5000 });
+      await menu.getByRole("menuitem", { name: "移除节点" }).click();
+      const alertDialog = page.locator('[role="alertdialog"][data-state="open"]').first();
+      await alertDialog.waitFor({ state: "visible", timeout: 5000 });
+      await page.keyboard.press("Escape");
+      await alertDialog.waitFor({ state: "hidden", timeout: 5000 });
+      await page.waitForTimeout(150);
+      if (!(await aside.isVisible())) {
+        throw new Error("Expected Escape inside ConfirmDialog to keep docked <aside> open");
+      }
+
+      // Nested NodeTerminalModal Escape should close modal only and keep <aside> open
+      const terminalBtn = aside.getByRole("button", { name: "终端" }).first();
+      if ((await terminalBtn.count()) > 0 && (await terminalBtn.isVisible())) {
+        await terminalBtn.click();
+        const termDialog = page.locator('[role="dialog"][data-state="open"]').first();
+        await termDialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await termDialog.waitFor({ state: "hidden", timeout: 5000 });
+        await page.waitForTimeout(150);
+        if (!(await aside.isVisible())) {
+          throw new Error("Expected Escape inside NodeTerminalModal to keep docked <aside> open");
+        }
+      }
+
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: "/tmp/a11y-docked-drawer.png", fullPage: false });
+      }
+
+      // Now Escape closes docked <aside> and returns focus to the triggering row button
+      await page.keyboard.press("Escape");
+      await aside.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const restoredDockedFleet = await page.evaluate(() => ({
+        matches: document.activeElement === window.__expectedTrigger,
+        tag: document.activeElement?.tagName || "",
+      }));
+      if (!restoredDockedFleet.matches) {
+        throw new Error(
+          `Expected Escape on docked /admin/fleet <aside> to restore focus to trigger, got ${JSON.stringify(restoredDockedFleet)}`,
+        );
+      }
+      console.log(
+        "[e2e-a11y] PASS docked NodeDetailDrawer on /admin/fleet (1280x800): focus in, nested Escape guards, Escape close & focus return OK",
+      );
+
+      // 3b. /admin docked focus + Escape return
+      await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const overviewTrigger = page
+        .locator("table tbody tr button:visible")
+        .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|hk|sg|us|jp|de|东京|法兰克福|新加坡|香港/i })
+        .first();
+      await overviewTrigger.waitFor({ state: "visible", timeout: 10000 });
+      await overviewTrigger.evaluate((el) => {
+        window.__expectedTrigger = el;
+      });
+      await overviewTrigger.focus();
+      await page.keyboard.press("Enter");
+
+      await aside.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+      const overviewAsideActive = await page.evaluate(() => {
+        const el = document.querySelector('aside[aria-label^="节点详情："]');
+        return Boolean(el && el.contains(document.activeElement));
+      });
+      if (!overviewAsideActive) {
+        throw new Error("Expected docked <aside> on /admin to move focus inside <aside>");
+      }
+      await page.keyboard.press("Escape");
+      await aside.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+      const restoredOverview = await page.evaluate(
+        () => document.activeElement === window.__expectedTrigger,
+      );
+      if (!restoredOverview) {
+        throw new Error("Expected Escape on docked /admin <aside> to restore focus to trigger");
+      }
+      console.log("[e2e-a11y] PASS docked NodeDetailDrawer on /admin (1280x800): focus in & Escape return OK");
+
+      // 3c. TabsContent focus-visible ring on /admin/alerting and /admin/system
+      await page.goto(`${BASE_URL}/admin/alerting`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      await assertTabsContentFocusRing(page, "/admin/alerting");
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: "/tmp/a11y-tabs-focus-ring.png", fullPage: false });
+      }
+
+      await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      await assertTabsContentFocusRing(page, "/admin/system");
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 4. WorldMapCard multi-node cluster dialog: desktop Popover (>= 640px) & mobile Sheet (< 640px)
+  const injectMultiNodeClusterRoute = async (page) => {
+    const appendPeer = (nodes) => {
+      if (!Array.isArray(nodes) || nodes.length === 0) return nodes;
+      if (nodes.some((n) => n && typeof n.id === "string" && n.id.endsWith("-cluster-peer"))) {
+        return nodes;
+      }
+      const base = nodes[0];
+      const clone = {
+        ...base,
+        id: `${base.id}-cluster-peer`,
+        name: `${base.name}-peer`,
+      };
+      return [base, clone, ...nodes.slice(1)];
+    };
+
+    await page.route("**/api/v1/nodes", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json && Array.isArray(json.data)) {
+        json.data = appendPeer(json.data);
+      }
+      await route.fulfill({
+        status: response.status(),
+        contentType: "application/json",
+        body: JSON.stringify(json),
+      });
+    });
+
+    await page.route("**/api/v1/bootstrap*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json && json.data && Array.isArray(json.data.nodes)) {
+        json.data.nodes = appendPeer(json.data.nodes);
+      }
+      await route.fulfill({
+        status: response.status(),
+        contentType: "application/json",
+        body: JSON.stringify(json),
+      });
+    });
+
+    // Prevent demo WebSocket ticks from overwriting the injected multi-node cluster peer during the test.
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      ws.close();
+    });
+  };
+
+  // 4a. Desktop WorldMapCard Popover (>= 640px)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+      await injectMultiNodeClusterRoute(page);
+      await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const clusterPin = page
+        .locator('svg[role="group"] g[role="button"][aria-haspopup="dialog"]')
+        .first();
+      await clusterPin.waitFor({ state: "visible", timeout: 10000 });
+      await clusterPin.evaluate((el) => {
+        window.__clusterPin = el;
+      });
+      await clusterPin.focus();
+      await page.keyboard.press("Enter");
+
+      const popover = page.locator('[data-slot="popover-content"][role="dialog"]').first();
+      await popover.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const popoverMeta = await popover.evaluate((el) => {
+        const labelledBy = el.getAttribute("aria-labelledby") || "";
+        const labelEl = labelledBy ? document.getElementById(labelledBy) : null;
+        return {
+          role: el.getAttribute("role"),
+          labelledBy,
+          labelText: (labelEl?.textContent || "").trim(),
+          containsFocus: el.contains(document.activeElement),
+        };
+      });
+      if (!popoverMeta.labelText || !popoverMeta.containsFocus) {
+        throw new Error(
+          `Expected desktop WorldMapCard cluster Popover to have accessible name and contain focus, got ${JSON.stringify(popoverMeta)}`,
+        );
+      }
+
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: "/tmp/a11y-worldmap-cluster-desktop.png", fullPage: false });
+      }
+
+      // Escape from inside Popover closes it and returns focus to the SVG cluster pin
+      await page.keyboard.press("Escape");
+      await popover.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+      const returnedToPin = await page.evaluate(
+        () => document.activeElement === window.__clusterPin,
+      );
+      if (!returnedToPin) {
+        throw new Error("Expected Escape in desktop WorldMapCard cluster Popover to return focus to SVG pin");
+      }
+
+      // Re-open and choose a node -> opens NodeDetailDrawer with focus inside drawer (no bounce to map pin)
+      await page.keyboard.press("Enter");
+      await popover.waitFor({ state: "visible", timeout: 10000 });
+      await popover.locator('button[type="button"]:not([aria-label="关闭节点选择列表"])').first().click();
+      await popover.waitFor({ state: "hidden", timeout: 10000 });
+
+      const aside = page.locator('aside[aria-label^="节点详情："]').first();
+      await aside.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(250);
+      const focusInDrawer = await page.evaluate(() => {
+        const a = document.querySelector('aside[aria-label^="节点详情："]');
+        return Boolean(a && a.contains(document.activeElement) && document.activeElement !== window.__clusterPin);
+      });
+      if (!focusInDrawer) {
+        throw new Error("Expected choosing a node from desktop WorldMapCard Popover to leave focus in NodeDetailDrawer");
+      }
+      console.log(
+        `[e2e-a11y] PASS WorldMapCard desktop Popover (1280x800): role="dialog", aria-labelledby="${popoverMeta.labelText}", Escape return & node handoff OK`,
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 4b. Mobile WorldMapCard Sheet (< 640px)
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await ctx.newPage();
+      await injectMultiNodeClusterRoute(page);
+      await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+
+      const clusterPin = page
+        .locator('svg[role="group"] g[role="button"][aria-haspopup="dialog"]')
+        .first();
+      await clusterPin.waitFor({ state: "visible", timeout: 10000 });
+      await clusterPin.evaluate((el) => {
+        window.__clusterPin = el;
+      });
+      await clusterPin.focus();
+      await page.keyboard.press("Enter");
+
+      const sheet = page.locator('[data-slot="sheet-content"][role="dialog"]').first();
+      await sheet.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      const sheetMeta = await sheet.evaluate((el) => {
+        const title = el.querySelector('[data-slot="sheet-title"]');
+        const labelledBy = el.getAttribute("aria-labelledby") || "";
+        return {
+          role: el.getAttribute("role"),
+          labelledBy,
+          titleText: (title?.textContent || "").trim(),
+          containsFocus: el.contains(document.activeElement),
+        };
+      });
+      if (!sheetMeta.titleText || !sheetMeta.containsFocus) {
+        throw new Error(
+          `Expected mobile WorldMapCard Sheet to have SheetTitle and contain focus, got ${JSON.stringify(sheetMeta)}`,
+        );
+      }
+
+      // Verify mobile focus trap: Tab cycling keeps focus inside SheetContent
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press("Tab");
+        await page.waitForTimeout(60);
+        const trapped = await page.evaluate(() => {
+          const s = document.querySelector('[data-slot="sheet-content"][role="dialog"]');
+          return Boolean(s && s.contains(document.activeElement));
+        });
+        if (!trapped) {
+          throw new Error(`Expected mobile WorldMapCard Sheet to trap focus on Tab #${i + 1}`);
+        }
+      }
+
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: "/tmp/a11y-worldmap-cluster-mobile.png", fullPage: false });
+      }
+
+      // Escape closes Sheet and returns focus to SVG cluster pin
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden", timeout: 10000 });
+      await page.waitForTimeout(200);
+      const returnedMobile = await page.evaluate(
+        () => document.activeElement === window.__clusterPin,
+      );
+      if (!returnedMobile) {
+        throw new Error("Expected Escape in mobile WorldMapCard Sheet to return focus to SVG pin");
+      }
+
+      // Re-open and choose a node -> opens modal NodeDetailDrawer with focus inside drawer
+      await page.keyboard.press("Enter");
+      await sheet.waitFor({ state: "visible", timeout: 10000 });
+      await sheet.locator('button[type="button"]:not([aria-label="关闭节点选择列表"])').first().click();
+      await page.waitForTimeout(350);
+
+      const focusInMobileDrawer = await page.evaluate(() => {
+        const s = document.querySelector('[data-slot="sheet-content"][role="dialog"]');
+        return Boolean(
+          s &&
+            s.contains(document.activeElement) &&
+            document.activeElement !== window.__clusterPin &&
+            !s.querySelector('button[aria-label="关闭节点选择列表"]'),
+        );
+      });
+      if (!focusInMobileDrawer) {
+        throw new Error(
+          "Expected choosing a node from mobile WorldMapCard Sheet to open NodeDetailDrawer with focus inside drawer",
+        );
+      }
+      console.log(
+        `[e2e-a11y] PASS WorldMapCard mobile Sheet (390x844): role="dialog", SheetTitle="${sheetMeta.titleText}", focus trap, Escape return & node handoff OK`,
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -1404,6 +1919,7 @@ async function main() {
     await verifyBorderBeamReducedMotion(browser);
     await verifyStatusIndicatorsAndMapPins(browser);
     await verifyMenuRadioAndAccessibleNames(browser);
+    await verifyOverlayFocusAndTabsAccessibility(browser);
   } finally {
     await browser.close();
   }

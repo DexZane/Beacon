@@ -792,24 +792,22 @@ export default function App() {
             onOpenConsole={() => navigateSurface("console")}
           />
         </Suspense>
-        {selectedNode && (
-          <Suspense fallback={null}>
-            <NodeDetailDrawer
-              node={selectedNode}
-              nodes={cp.nodes}
-              probes={cp.probes}
-              rules={cp.rules}
-              events={cp.events}
-              audits={cp.audits}
-              serverVersion={cp.appVer}
-              readOnly
-              maskIp={cp.site.mask_ip_on_public}
-              onClose={() => setSelectedNodeId(null)}
-              onSelectNode={setSelectedNodeId}
-              onToggleMute={handleToggleMute}
-            />
-          </Suspense>
-        )}
+        <Suspense fallback={null}>
+          <NodeDetailDrawer
+            node={selectedNode}
+            nodes={cp.nodes}
+            probes={cp.probes}
+            rules={cp.rules}
+            events={cp.events}
+            audits={cp.audits}
+            serverVersion={cp.appVer}
+            readOnly
+            maskIp={cp.site.mask_ip_on_public}
+            onClose={() => setSelectedNodeId(null)}
+            onSelectNode={setSelectedNodeId}
+            onToggleMute={handleToggleMute}
+          />
+        </Suspense>
         {commandOpen && (
           <Suspense fallback={null}>
             <CommandPalette
@@ -943,7 +941,7 @@ export default function App() {
     });
   };
 
-  const consoleDetailNode = selectedNode ? (
+  const consoleDetailNode = (
     <ErrorBoundary label="节点详情" compact>
       <Suspense fallback={null}>
         <NodeDetailDrawer
@@ -972,7 +970,7 @@ export default function App() {
         />
       </Suspense>
     </ErrorBoundary>
-  ) : null;
+  );
 
   return (
     <>
@@ -1006,7 +1004,7 @@ export default function App() {
         onOpenCommandPalette={() => setCommandOpen(true)}
         onNavigateSurface={navigateSurface}
         onLogout={() => void handleLogout()}
-        rightPanel={useDockedDetail ? consoleDetailNode : null}
+        rightPanel={useDockedDetail && selectedNode ? consoleDetailNode : null}
       >
         <Suspense
           fallback={

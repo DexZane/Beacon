@@ -23,6 +23,13 @@ import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import StatusMark, {
   type MonitoringStatusMarkStatus,
 } from "@/components/ui/react-bits/StatusMark";
@@ -31,6 +38,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 import { useI18n } from "../i18n";
 import type { NodeItem } from "../types/contract";
@@ -484,17 +492,39 @@ export const WorldMapCard = memo(function WorldMapCard({
     }
   }, [flyToNodeId]);
 
+  const isDesktop = useMediaQuery(MEDIA_QUERY_SM, true);
+  const clusterDialogTitleId = useId();
+  const lastClusterTriggerRef = useRef<SVGGElement | null>(null);
+  const selectingNodeRef = useRef(false);
+
   const activateCluster = useCallback(
-    (c: RegionCluster) => {
+    (c: RegionCluster, triggerEl?: SVGGElement | null) => {
       if (c.nodes.length === 1) {
         setSelectedClusterId(null);
         if (onSelectNode) onSelectNode(c.nodes[0].id);
         return;
       }
+      selectingNodeRef.current = false;
+      if (triggerEl) {
+        lastClusterTriggerRef.current = triggerEl;
+      }
       setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
     },
     [onSelectNode],
   );
+
+  const handleClusterCloseAutoFocus = useCallback((e: Event) => {
+    if (selectingNodeRef.current) {
+      e.preventDefault();
+      selectingNodeRef.current = false;
+      return;
+    }
+    const trigger = lastClusterTriggerRef.current;
+    if (trigger && trigger.isConnected) {
+      e.preventDefault();
+      trigger.focus();
+    }
+  }, []);
 
   const selectedCluster = clusters.find((c) => c.id === selectedClusterId) ?? null;
   const hoveredCluster = !selectedCluster
@@ -792,6 +822,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                     role="button"
                     tabIndex={0}
                     aria-label={clusterAriaLabel}
+                    aria-haspopup={c.nodes.length > 1 ? "dialog" : undefined}
                     aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
                     transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
                     className="group/pin cursor-pointer outline-none"
@@ -817,17 +848,13 @@ export const WorldMapCard = memo(function WorldMapCard({
                         suppressNextClickRef.current = false;
                         return;
                       }
-                      activateCluster(c);
+                      activateCluster(c, e.currentTarget);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         e.stopPropagation();
-                        activateCluster(c);
-                      } else if (e.key === "Escape" && selectedClusterId === c.id) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSelectedClusterId(null);
+                        activateCluster(c, e.currentTarget);
                       }
                     }}
                   >
@@ -993,101 +1020,224 @@ export const WorldMapCard = memo(function WorldMapCard({
             </g>
           </svg>
 
-          {/* Mobile backdrop for bottom cluster drawer */}
-          {selectedCluster && (
-            <div
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] sm:hidden"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedClusterId(null);
+          {/* Interactive Multi-VPS Selector Panel (Radix Popover on >= 640px, Sheet on < 640px) */}
+          {isDesktop ? (
+            <Popover
+              open={Boolean(selectedCluster)}
+              onOpenChange={(open) => {
+                if (!open) setSelectedClusterId(null);
               }}
-            />
-          )}
-
-          {/* Interactive Multi-VPS Selector Panel (mobile bottom sheet / desktop floating card) */}
-          {selectedCluster && (
-            <div
-              className="pb-safe-lg fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-primary/35 bg-card/98 p-4 text-xs shadow-2xl backdrop-blur-md sm:absolute sm:inset-x-auto sm:bottom-3 sm:left-3 sm:z-30 sm:w-80 sm:rounded-xl sm:border sm:p-3"
-              onClick={(e) => e.stopPropagation()}
             >
-              <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border sm:hidden" />
-              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <MapPin className="size-3.5 shrink-0 text-primary" />
-                  <span className="truncate font-semibold text-foreground">
-                    {selectedCluster.label}
-                    {selectedCluster.countryCode ? ` (${selectedCluster.countryCode})` : ""}
-                  </span>
-                  <Badge
-                    variant="secondary"
-                    className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
-                  >
-                    {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
-                  </Badge>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => setSelectedClusterId(null)}
-                  className="text-muted-foreground hover:bg-surface hover:text-foreground"
-                  aria-label="关闭节点选择列表"
+              <PopoverAnchor asChild>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-3 left-3 size-0"
+                />
+              </PopoverAnchor>
+              {selectedCluster && (
+                <PopoverContent
+                  side="top"
+                  align="start"
+                  sideOffset={0}
+                  collisionPadding={12}
+                  aria-labelledby={clusterDialogTitleId}
+                  onCloseAutoFocus={handleClusterCloseAutoFocus}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-80 rounded-xl border-primary/35 bg-card/98 p-3 text-xs shadow-2xl backdrop-blur-md"
                 >
-                  <X className="size-3.5" />
-                </Button>
-              </div>
-              <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
-                {selectedCluster.nodes.map((n) => {
-                  const subInfo = [n.ipv4, n.provider || n.isp].filter(Boolean).join(" · ");
-                  const nodeStatus: Extract<
-                    MonitoringStatusMarkStatus,
-                    "online" | "grace" | "muted" | "offline"
-                  > =
-                    n.status === "online" || n.status === "grace" || n.status === "muted"
-                      ? n.status
-                      : "offline";
-                  return (
-                    <button
-                      key={n.id}
+                  <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <MapPin className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                      <h3
+                        id={clusterDialogTitleId}
+                        className="truncate font-semibold text-foreground"
+                      >
+                        {selectedCluster.label}
+                        {selectedCluster.countryCode ? ` (${selectedCluster.countryCode})` : ""}
+                      </h3>
+                      <Badge
+                        variant="secondary"
+                        className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
+                      >
+                        {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                      </Badge>
+                    </div>
+                    <Button
                       type="button"
-                      onClick={() => {
-                        setSelectedClusterId(null);
-                        if (onSelectNode) onSelectNode(n.id);
-                      }}
-                      className="group flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-surface/55 px-2.5 py-2 text-left transition-colors hover:border-primary/30 hover:bg-primary/10"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => setSelectedClusterId(null)}
+                      className="text-muted-foreground hover:bg-surface hover:text-foreground"
+                      aria-label="关闭节点选择列表"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <StatusMark
-                            status={nodeStatus}
-                            size={12}
-                            strokeWidth={2.2}
-                            decorative={true}
-                          />
-                          <span className="sr-only">
-                            {t(`public.status.${nodeStatus}`)}
-                          </span>
-                          <span className="truncate font-medium text-foreground">
-                            {n.name}
-                          </span>
-                        </div>
-                        {subInfo && (
-                          <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
-                            {subInfo}
+                      <X className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                    {selectedCluster.nodes.map((n) => {
+                      const subInfo = [n.ipv4, n.provider || n.isp].filter(Boolean).join(" · ");
+                      const nodeStatus: Extract<
+                        MonitoringStatusMarkStatus,
+                        "online" | "grace" | "muted" | "offline"
+                      > =
+                        n.status === "online" || n.status === "grace" || n.status === "muted"
+                          ? n.status
+                          : "offline";
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            selectingNodeRef.current = true;
+                            setSelectedClusterId(null);
+                            if (onSelectNode) onSelectNode(n.id);
+                          }}
+                          className="group flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-surface/55 px-2.5 py-2 text-left transition-colors hover:border-primary/30 hover:bg-primary/10"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <StatusMark
+                                status={nodeStatus}
+                                size={12}
+                                strokeWidth={2.2}
+                                decorative={true}
+                              />
+                              <span className="sr-only">
+                                {t(`public.status.${nodeStatus}`)}
+                              </span>
+                              <span className="truncate font-medium text-foreground">
+                                {n.name}
+                              </span>
+                            </div>
+                            {subInfo && (
+                              <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
+                                {subInfo}
+                              </div>
+                            )}
                           </div>
-                        )}
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="font-mono-num text-[11px] text-muted-foreground">
+                              CPU {Math.round(n.live?.cpu ?? 0)}%
+                            </span>
+                            <ChevronRight
+                              className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              )}
+            </Popover>
+          ) : (
+            <Sheet
+              open={Boolean(selectedCluster)}
+              onOpenChange={(open) => {
+                if (!open) setSelectedClusterId(null);
+              }}
+            >
+              <SheetContent
+                side="bottom"
+                showCloseButton={false}
+                onCloseAutoFocus={handleClusterCloseAutoFocus}
+                onClick={(e) => e.stopPropagation()}
+                className="pb-safe-lg gap-0 rounded-t-2xl border-t border-primary/35 bg-card/98 p-4 text-xs shadow-2xl backdrop-blur-md"
+              >
+                {selectedCluster && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border"
+                    />
+                    <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <MapPin className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                        <SheetTitle className="truncate text-xs font-semibold text-foreground">
+                          {selectedCluster.label}
+                          {selectedCluster.countryCode ? ` (${selectedCluster.countryCode})` : ""}
+                        </SheetTitle>
+                        <SheetDescription className="sr-only">
+                          {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                        </SheetDescription>
+                        <Badge
+                          variant="secondary"
+                          className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
+                        >
+                          {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                        </Badge>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono-num text-[11px] text-muted-foreground">
-                          CPU {Math.round(n.live?.cpu ?? 0)}%
-                        </span>
-                        <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => setSelectedClusterId(null)}
+                        className="text-muted-foreground hover:bg-surface hover:text-foreground"
+                        aria-label="关闭节点选择列表"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                      {selectedCluster.nodes.map((n) => {
+                        const subInfo = [n.ipv4, n.provider || n.isp].filter(Boolean).join(" · ");
+                        const nodeStatus: Extract<
+                          MonitoringStatusMarkStatus,
+                          "online" | "grace" | "muted" | "offline"
+                        > =
+                          n.status === "online" || n.status === "grace" || n.status === "muted"
+                            ? n.status
+                            : "offline";
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              selectingNodeRef.current = true;
+                              setSelectedClusterId(null);
+                              if (onSelectNode) onSelectNode(n.id);
+                            }}
+                            className="group flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-surface/55 px-2.5 py-2 text-left transition-colors hover:border-primary/30 hover:bg-primary/10"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <StatusMark
+                                  status={nodeStatus}
+                                  size={12}
+                                  strokeWidth={2.2}
+                                  decorative={true}
+                                />
+                                <span className="sr-only">
+                                  {t(`public.status.${nodeStatus}`)}
+                                </span>
+                                <span className="truncate font-medium text-foreground">
+                                  {n.name}
+                                </span>
+                              </div>
+                              {subInfo && (
+                                <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
+                                  {subInfo}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="font-mono-num text-[11px] text-muted-foreground">
+                                CPU {Math.round(n.live?.cpu ?? 0)}%
+                              </span>
+                              <ChevronRight
+                                className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+                                aria-hidden="true"
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </SheetContent>
+            </Sheet>
           )}
 
           {/* Lightweight Hover Preview Card (when no cluster selector is pinned) */}

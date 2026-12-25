@@ -51,7 +51,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { fetchNodeMetrics } from "../api/client";
+import { fetchNodesMetricsSummary } from "../api/client";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewMobileNodeCard } from "../components/OverviewMobileNodeCard";
@@ -195,7 +195,7 @@ export function OverviewView({
     return startHistoricalSummarySync({
       nodeIdsKey,
       timeWindow,
-      fetchMetrics: fetchNodeMetrics,
+      fetchSummary: fetchNodesMetricsSummary,
       onData: setHistByNode,
       onLoadingChange: setLoadingHist,
     });

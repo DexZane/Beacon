@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MetricPoint } from "../types/contract.ts";
+import type { MetricPoint, NodeMetricsSummary } from "../types/contract.ts";
 import {
   HISTORICAL_STEP_SECONDS,
-  HISTORICAL_SUMMARY_CONCURRENCY,
   HISTORICAL_WINDOW_SECONDS,
   computeNodeIdsKey,
   fetchHistoricalSummaries,
+  mapNodesMetricsSummary,
   parseNodeIdsKey,
   startHistoricalSummarySync,
   summarizeMetricPoints,
-  type FetchNodeMetricsFn,
+  type FetchNodesMetricsSummaryFn,
   type HistSummary,
+  type VisibilityTarget,
 } from "./historicalSummary.ts";
 
 function makePoint(
@@ -30,6 +31,30 @@ function makePoint(
     net_out_bps,
     load1: 0.5,
   };
+}
+
+class FakeVisibilityTarget implements VisibilityTarget {
+  visibilityState: string;
+  listeners = new Set<() => void>();
+
+  constructor(initialState: "visible" | "hidden" = "visible") {
+    this.visibilityState = initialState;
+  }
+
+  addEventListener(_type: "visibilitychange", listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  removeEventListener(_type: "visibilitychange", listener: () => void): void {
+    this.listeners.delete(listener);
+  }
+
+  setState(next: "visible" | "hidden"): void {
+    this.visibilityState = next;
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
 }
 
 test("summarizeMetricPoints computes exact averages and handles empty inputs", () => {
@@ -57,229 +82,265 @@ test("parseNodeIdsKey handles empty strings without returning ['']", () => {
   assert.deepEqual(parseNodeIdsKey("n1,n2,n3"), ["n1", "n2", "n3"]);
 });
 
-test("fetchHistoricalSummaries preserves exact averages and falls back cleanly on partial node errors", async () => {
-  const calls: Array<{ nodeId: string; fromTS: number; toTS: number; stepSec?: number }> = [];
-  const fetchMetrics: FetchNodeMetricsFn = async (nodeId, fromTS, toTS, stepSec) => {
-    calls.push({ nodeId, fromTS, toTS, stepSec });
-    if (nodeId === "n2") {
-      throw new Error("500 upstream error");
-    }
-    if (nodeId === "n3") {
-      return [];
-    }
-    return [makePoint(25, 50, 100, 200), makePoint(75, 70, 300, 600)];
+test("mapNodesMetricsSummary maps backend summary contract to HistSummary", () => {
+  assert.deepEqual(mapNodesMetricsSummary(null), {});
+  assert.deepEqual(mapNodesMetricsSummary(undefined), {});
+  assert.deepEqual(
+    mapNodesMetricsSummary({
+      n1: { cpu_avg: 25.5, ram_pct_avg: 61.2, net_in_bps_avg: 1200, net_out_bps_avg: 2400 },
+    }),
+    {
+      n1: { cpuAvg: 25.5, ramAvg: 61.2, inBpsAvg: 1200, outBpsAvg: 2400 },
+    },
+  );
+});
+
+test("fetchHistoricalSummaries issues exactly 1 request for any fleet size", async () => {
+  const nodeIds = Array.from({ length: 100 }, (_, i) => `node-${i + 1}`);
+  const calls: Array<{ fromTS: number; toTS: number }> = [];
+  const fetchSummary: FetchNodesMetricsSummaryFn = async (fromTS, toTS) => {
+    calls.push({ fromTS, toTS });
+    return {
+      "node-1": { cpu_avg: 50, ram_pct_avg: 60, net_in_bps_avg: 200, net_out_bps_avg: 400 },
+      "node-100": { cpu_avg: 12.5, ram_pct_avg: 30, net_in_bps_avg: 100, net_out_bps_avg: 50 },
+    };
   };
 
   const nowSec = 1_700_010_000;
   const result = await fetchHistoricalSummaries({
-    nodeIds: ["n1", "n2", "n3"],
+    nodeIds,
     timeWindow: "6h",
-    fetchMetrics,
+    fetchSummary,
     nowSec,
   });
 
-  assert.equal(calls.length, 3);
-  for (const c of calls) {
-    assert.equal(c.fromTS, nowSec - HISTORICAL_WINDOW_SECONDS["6h"]);
-    assert.equal(c.toTS, nowSec);
-    assert.equal(c.stepSec, HISTORICAL_STEP_SECONDS["6h"]);
-  }
-
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].fromTS, nowSec - HISTORICAL_WINDOW_SECONDS["6h"]);
+  assert.equal(calls[0].toTS, nowSec);
   assert.deepEqual(result, {
-    n1: {
-      cpuAvg: 50,
-      ramAvg: 60,
-      inBpsAvg: 200,
-      outBpsAvg: 400,
-    },
+    "node-1": { cpuAvg: 50, ramAvg: 60, inBpsAvg: 200, outBpsAvg: 400 },
+    "node-100": { cpuAvg: 12.5, ramAvg: 30, inBpsAvg: 100, outBpsAvg: 50 },
   });
-});
-
-test("fetchHistoricalSummaries caps concurrent requests at 6", async () => {
-  const nodeIds = Array.from({ length: 15 }, (_, i) => `node-${i + 1}`);
-  let activeCount = 0;
-  let maxConcurrent = 0;
-  let completed = 0;
-
-  const fetchMetrics: FetchNodeMetricsFn = async () => {
-    activeCount++;
-    if (activeCount > maxConcurrent) {
-      maxConcurrent = activeCount;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    activeCount--;
-    completed++;
-    return [makePoint(10, 20, 30, 40)];
-  };
-
-  const result = await fetchHistoricalSummaries({
-    nodeIds,
-    timeWindow: "1h",
-    fetchMetrics,
-  });
-
-  assert.equal(completed, 15);
-  assert.equal(Object.keys(result).length, 15);
-  assert.equal(maxConcurrent, HISTORICAL_SUMMARY_CONCURRENCY);
-});
-
-test("fetchHistoricalSummaries aborts in-flight requests and prevents remaining nodes from starting", async () => {
-  const nodeIds = Array.from({ length: 12 }, (_, i) => `node-${i + 1}`);
-  const controller = new AbortController();
-  const started: string[] = [];
-  let abortedSignals = 0;
-
-  const fetchMetrics: FetchNodeMetricsFn = (nodeId, _from, _to, _step, signal) => {
-    started.push(nodeId);
-    return new Promise<MetricPoint[]>((resolve, reject) => {
-      const onAbort = () => {
-        abortedSignals++;
-        const err = new Error("Aborted");
-        err.name = "AbortError";
-        reject(err);
-      };
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (started.length === HISTORICAL_SUMMARY_CONCURRENCY) {
-        queueMicrotask(() => controller.abort());
-      }
-      setTimeout(() => resolve([makePoint(1, 2, 3, 4)]), 50);
-    });
-  };
-
-  await assert.rejects(
-    () =>
-      fetchHistoricalSummaries({
-        nodeIds,
-        timeWindow: "15m",
-        fetchMetrics,
-        signal: controller.signal,
-      }),
-    (err: unknown) => (err as { name?: string })?.name === "AbortError",
-  );
-
-  assert.equal(started.length, HISTORICAL_SUMMARY_CONCURRENCY);
-  assert.equal(abortedSignals, HISTORICAL_SUMMARY_CONCURRENCY);
 });
 
 test("startHistoricalSummarySync skips fetching on empty nodeIdsKey and clears loading", () => {
   let fetchCount = 0;
   const loadingStates: boolean[] = [];
-  let intervalScheduled = false;
+  let timerScheduled = false;
+  const visibility = new FakeVisibilityTarget("visible");
 
   const stop = startHistoricalSummarySync({
     nodeIdsKey: "",
     timeWindow: "15m",
-    fetchMetrics: async () => {
+    fetchSummary: async () => {
       fetchCount++;
-      return [];
+      return {};
     },
     onData: () => {},
     onLoadingChange: (loading) => loadingStates.push(loading),
-    setIntervalFn: () => {
-      intervalScheduled = true;
-      return 1 as unknown as ReturnType<typeof setInterval>;
+    setTimeoutFn: () => {
+      timerScheduled = true;
+      return 1 as unknown as ReturnType<typeof setTimeout>;
     },
+    visibilityTarget: visibility,
   });
 
   stop();
   assert.equal(fetchCount, 0);
-  assert.equal(intervalScheduled, false);
+  assert.equal(timerScheduled, false);
   assert.deepEqual(loadingStates, [false]);
+  assert.equal(visibility.listeners.size, 0);
 });
 
-test("startHistoricalSummarySync schedules window-matched intervals, avoids loading flicker on timer refresh, and aborts overlapping batches", async () => {
-  const scheduledMs: number[] = [];
-  let intervalCb: (() => void) | null = null;
-  let clearedTimerId: ReturnType<typeof setInterval> | null = null;
+test("startHistoricalSummarySync sends 0 requests while hidden and refreshes immediately on visibility restore when stale", async () => {
+  let nowMs = 1_700_000_000_000;
+  let fetchCount = 0;
+  const loadingStates: boolean[] = [];
+  const snapshots: Array<Record<string, HistSummary>> = [];
+  const scheduledTimers: Array<{ id: number; ms: number; cb: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  const visibility = new FakeVisibilityTarget("hidden");
+
+  const fetchSummary: FetchNodesMetricsSummaryFn = async () => {
+    fetchCount++;
+    return {
+      n1: { cpu_avg: 10 * fetchCount, ram_pct_avg: 40, net_in_bps_avg: 100, net_out_bps_avg: 200 },
+    };
+  };
+
+  const stop = startHistoricalSummarySync({
+    nodeIdsKey: "n1,n2,n3",
+    timeWindow: "1h",
+    fetchSummary,
+    onData: (data) => snapshots.push(data),
+    onLoadingChange: (loading) => loadingStates.push(loading),
+    nowMsFn: () => nowMs,
+    visibilityTarget: visibility,
+    setTimeoutFn: (cb, ms) => {
+      const entry = { id: nextTimerId++, ms, cb, cleared: false };
+      scheduledTimers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeoutFn: (id) => {
+      const target = scheduledTimers.find((t) => t.id === (id as unknown as number));
+      if (target) target.cleared = true;
+    },
+  });
+
+  // Started hidden: 0 requests and 0 timers scheduled.
+  assert.equal(fetchCount, 0);
+  assert.equal(scheduledTimers.length, 0);
+  assert.deepEqual(loadingStates, [false]);
+
+  // Becoming visible triggers initial fetch immediately.
+  visibility.setState("visible");
+  assert.equal(fetchCount, 1);
+  assert.deepEqual(loadingStates, [false, true]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(loadingStates, [false, true, false]);
+  assert.equal(snapshots.length, 1);
+  assert.equal(scheduledTimers.length, 1);
+  assert.equal(scheduledTimers[0].ms, HISTORICAL_STEP_SECONDS["1h"] * 1000);
+  assert.equal(scheduledTimers[0].cleared, false);
+
+  // Transitioning to hidden pauses pending timer.
+  nowMs += 5_000;
+  visibility.setState("hidden");
+  assert.equal(scheduledTimers[0].cleared, true);
+  assert.equal(fetchCount, 1);
+
+  // Returning to visible BEFORE interval elapsed (10s < 30s) schedules remaining delay without immediate fetch.
+  nowMs += 5_000; // total 10s since last settle
+  visibility.setState("visible");
+  assert.equal(fetchCount, 1);
+  assert.equal(scheduledTimers.length, 2);
+  assert.equal(scheduledTimers[1].ms, 20_000);
+
+  // Hide again and wait past the 30s interval (stale).
+  visibility.setState("hidden");
+  assert.equal(scheduledTimers[1].cleared, true);
+  nowMs += 35_000; // total 45s since last settle (>= 30s)
+
+  // Becoming visible when stale triggers one immediate refresh without loading flicker.
+  visibility.setState("visible");
+  assert.equal(fetchCount, 2);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(snapshots.length, 2);
+  assert.deepEqual(snapshots[1], {
+    n1: { cpuAvg: 20, ramAvg: 40, inBpsAvg: 100, outBpsAvg: 200 },
+  });
+  // Loading did NOT flicker back to true on background refresh.
+  assert.deepEqual(loadingStates, [false, true, false, false]);
+
+  stop();
+  assert.equal(visibility.listeners.size, 0);
+  assert.equal(scheduledTimers[scheduledTimers.length - 1].cleared, true);
+});
+
+test("startHistoricalSummarySync uses non-overlapping setTimeout without abort loops or stuck loadingHist", async () => {
+  const scheduledTimers: Array<{ id: number; ms: number; cb: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
   const loadingStates: boolean[] = [];
   const snapshots: Array<Record<string, HistSummary>> = [];
   const signals: AbortSignal[] = [];
+  const visibility = new FakeVisibilityTarget("visible");
 
-  let batchCall = 0;
-  let resolveSlowFirstBatch: ((pts: MetricPoint[]) => void) | null = null;
+  let callNum = 0;
+  let resolveSlowFirst: ((data: Record<string, NodeMetricsSummary>) => void) | null = null;
+  let rejectSecond: ((err: Error) => void) | null = null;
 
-  const fetchMetrics: FetchNodeMetricsFn = (_nodeId, _from, _to, _step, signal) => {
+  const fetchSummary: FetchNodesMetricsSummaryFn = (_from, _to, signal) => {
     if (signal) signals.push(signal);
-    batchCall++;
-    if (batchCall === 1) {
-      return new Promise<MetricPoint[]>((resolve, reject) => {
-        resolveSlowFirstBatch = resolve;
-        signal?.addEventListener(
-          "abort",
-          () => {
-            const err = new Error("Aborted");
-            err.name = "AbortError";
-            reject(err);
-          },
-          { once: true },
-        );
+    callNum++;
+    if (callNum === 1) {
+      return new Promise<Record<string, NodeMetricsSummary>>((resolve) => {
+        resolveSlowFirst = resolve;
       });
     }
-    return Promise.resolve([makePoint(42, 64, 500, 800)]);
+    if (callNum === 2) {
+      return new Promise<Record<string, NodeMetricsSummary>>((_resolve, reject) => {
+        rejectSecond = reject;
+      });
+    }
+    return Promise.resolve({
+      n1: { cpu_avg: 42, ram_pct_avg: 64, net_in_bps_avg: 500, net_out_bps_avg: 800 },
+    });
   };
 
-  const fakeTimerId = 99 as unknown as ReturnType<typeof setInterval>;
   const stop = startHistoricalSummarySync({
-    nodeIdsKey: "n1",
+    nodeIdsKey: "n1,n2",
     timeWindow: "24h",
-    fetchMetrics,
+    fetchSummary,
     onData: (data) => snapshots.push(data),
     onLoadingChange: (loading) => loadingStates.push(loading),
-    setIntervalFn: (cb, ms) => {
-      scheduledMs.push(ms);
-      intervalCb = cb;
-      return fakeTimerId;
+    visibilityTarget: visibility,
+    setTimeoutFn: (cb, ms) => {
+      const entry = { id: nextTimerId++, ms, cb, cleared: false };
+      scheduledTimers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
     },
-    clearIntervalFn: (id) => {
-      clearedTimerId = id;
+    clearTimeoutFn: (id) => {
+      const target = scheduledTimers.find((t) => t.id === (id as unknown as number));
+      if (target) target.cleared = true;
     },
   });
 
-  assert.deepEqual(scheduledMs, [HISTORICAL_STEP_SECONDS["24h"] * 1000]);
-  assert.deepEqual(loadingStates, [true]);
+  // While first slow request is in flight, NO timer is scheduled and it is NOT aborted.
   assert.equal(signals.length, 1);
   assert.equal(signals[0].aborted, false);
-
-  // Trigger a timer refresh while initial batch is still in flight
-  assert.ok(intervalCb);
-  intervalCb!();
-
-  // Prior batch must be aborted, and timer refresh must NOT set loading back to true
-  assert.equal(signals[0].aborted, true);
-  assert.equal(signals.length, 2);
+  assert.equal(scheduledTimers.length, 0);
   assert.deepEqual(loadingStates, [true]);
 
-  // Allow microtasks for the second batch to settle
+  // Settle slow first request -> schedules next timeout for 24h step (300s).
+  resolveSlowFirst?.({
+    n1: { cpu_avg: 11, ram_pct_avg: 22, net_in_bps_avg: 33, net_out_bps_avg: 44 },
+  });
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  // Resolving the aborted first batch callback (if ever called) must not overwrite state
-  resolveSlowFirstBatch?.([makePoint(99, 99, 99, 99)]);
-
+  assert.equal(signals[0].aborted, false);
   assert.equal(snapshots.length, 1);
-  assert.deepEqual(snapshots[0], {
+  assert.deepEqual(loadingStates, [true, false]);
+  assert.equal(scheduledTimers.length, 1);
+  assert.equal(scheduledTimers[0].ms, HISTORICAL_STEP_SECONDS["24h"] * 1000);
+
+  // Fire timer -> starts second request; no timer scheduled until it settles.
+  scheduledTimers[0].cb();
+  assert.equal(signals.length, 2);
+  assert.equal(scheduledTimers.length, 1);
+
+  // Second request fails -> loadingHist stays false (not stuck) and next timeout is still scheduled.
+  rejectSecond?.(new Error("503 temporary failure"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(loadingStates, [true, false, false]);
+  assert.equal(scheduledTimers.length, 2);
+  assert.equal(scheduledTimers[1].ms, HISTORICAL_STEP_SECONDS["24h"] * 1000);
+
+  // Fire timer -> third request succeeds.
+  scheduledTimers[1].cb();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(snapshots.length, 2);
+  assert.deepEqual(snapshots[1], {
     n1: { cpuAvg: 42, ramAvg: 64, inBpsAvg: 500, outBpsAvg: 800 },
   });
-  // Loading cleared once the non-aborted batch completed, without ever flickering back to true
-  assert.deepEqual(loadingStates, [true, false]);
+  assert.equal(scheduledTimers.length, 3);
 
   stop();
-  assert.equal(clearedTimerId, fakeTimerId);
-  assert.equal(signals[1].aborted, true);
+  assert.equal(scheduledTimers[2].cleared, true);
 });
 
 test("simulated 2-second WebSocket telemetry updates trigger zero redundant historical refetches", async () => {
-  // Simulate 15 WebSocket snapshot ticks (30 seconds at 2s cadence) where live telemetry mutates every tick
-  // while the set of node IDs stays constant.
-  let fetchBatchCount = 0;
+  let fetchCount = 0;
   let currentKey = "";
   let stopSync: (() => void) | null = null;
-  const scheduledIntervals: number[] = [];
+  const scheduledDelays: number[] = [];
+  const visibility = new FakeVisibilityTarget("visible");
 
-  const fetchMetrics: FetchNodeMetricsFn = async () => [makePoint(15, 35, 1000, 2000)];
+  const fetchSummary: FetchNodesMetricsSummaryFn = async () => {
+    fetchCount++;
+    return {
+      n1: { cpu_avg: 15, ram_pct_avg: 35, net_in_bps_avg: 1000, net_out_bps_avg: 2000 },
+    };
+  };
 
   for (let tick = 0; tick < 15; tick++) {
     const wsNodes = [
@@ -291,18 +352,18 @@ test("simulated 2-second WebSocket telemetry updates trigger zero redundant hist
     if (nextKey !== currentKey) {
       stopSync?.();
       currentKey = nextKey;
-      fetchBatchCount++;
       stopSync = startHistoricalSummarySync({
         nodeIdsKey: currentKey,
         timeWindow: "15m",
-        fetchMetrics,
+        fetchSummary,
         onData: () => {},
         onLoadingChange: () => {},
-        setIntervalFn: (_cb, ms) => {
-          scheduledIntervals.push(ms);
-          return 1 as unknown as ReturnType<typeof setInterval>;
+        visibilityTarget: visibility,
+        setTimeoutFn: (_cb, ms) => {
+          scheduledDelays.push(ms);
+          return 1 as unknown as ReturnType<typeof setTimeout>;
         },
-        clearIntervalFn: () => {},
+        clearTimeoutFn: () => {},
       });
     }
   }
@@ -310,7 +371,6 @@ test("simulated 2-second WebSocket telemetry updates trigger zero redundant hist
   await new Promise((resolve) => setTimeout(resolve, 0));
   stopSync?.();
 
-  // Only the single initial batch ran across all 15 WebSocket ticks (0 redundant refetches).
-  assert.equal(fetchBatchCount, 1);
-  assert.deepEqual(scheduledIntervals, [30_000]);
+  assert.equal(fetchCount, 1);
+  assert.deepEqual(scheduledDelays, [30_000]);
 });

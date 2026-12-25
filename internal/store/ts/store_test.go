@@ -1985,4 +1985,121 @@ func TestQueryRecentProbePoints(t *testing.T) {
 	}
 }
 
+func TestQueryNodesMetricsSummaryAcrossRollupsAndBounds(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	baseTS := int64(1_700_000_000)
+
+	// Verify from > to returns empty map and executes 0 queries.
+	beforeInvalid := st.MetricsSummaryQueryCount()
+	empty, err := st.QueryNodesMetricsSummary(baseTS+100, baseTS)
+	if err != nil {
+		t.Fatalf("QueryNodesMetricsSummary(from > to): %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected empty map for from > to, got %+v", empty)
+	}
+	if got := st.MetricsSummaryQueryCount() - beforeInvalid; got != 0 {
+		t.Fatalf("expected 0 queries for from > to, got %d", got)
+	}
+
+	// Seed rows across all three rollup tables for n1, and single table for n2.
+	insertSQL := func(table string) string {
+		return `INSERT INTO ` + table + `(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, 0, ?, ?, 0, 0, 0.5, 100, 1, 1)`
+	}
+	// n1: 2 rows in metric_points, 1 row in metric_points_5m, 1 row in metric_points_1h -> 4 rows total
+	// cpu: (10 + 20 + 30 + 60) / 4 = 30.0
+	// ram_used: (1000 + 2000 + 3000 + 6000) / 4 = 3000.0
+	// net_in_bps: (100 + 200 + 300 + 600) / 4 = 300.0
+	// net_out_bps: (400 + 800 + 1200 + 1600) / 4 = 1000.0
+	seedRows := []struct {
+		table  string
+		nodeID string
+		ts     int64
+		cpu    float64
+		ram    int64
+		inBps  int64
+		outBps int64
+	}{
+		{"metric_points", "n1", baseTS + 10, 10, 1000, 100, 400},
+		{"metric_points", "n1", baseTS + 20, 20, 2000, 200, 800},
+		{"metric_points_5m", "n1", baseTS + 300, 30, 3000, 300, 1200},
+		{"metric_points_1h", "n1", baseTS + 3600, 60, 6000, 600, 1600},
+		// Out-of-window row for n1 (must be excluded)
+		{"metric_points_1h", "n1", baseTS - 7200, 99, 99999, 99999, 99999},
+		// n2: 1 row in metric_points_5m
+		{"metric_points_5m", "n2", baseTS + 600, 50, 4096, 512, 1024},
+	}
+	for _, r := range seedRows {
+		if _, err := st.db.Exec(insertSQL(r.table), r.nodeID, r.ts, r.cpu, r.ram, r.inBps, r.outBps); err != nil {
+			t.Fatalf("seed %s: %v", r.table, err)
+		}
+	}
+
+	before := st.MetricsSummaryQueryCount()
+	summaries, err := st.QueryNodesMetricsSummary(baseTS, baseTS+3600)
+	if err != nil {
+		t.Fatalf("QueryNodesMetricsSummary: %v", err)
+	}
+	queryDelta := st.MetricsSummaryQueryCount() - before
+	if queryDelta > 3 || queryDelta == 0 {
+		t.Fatalf("expected 1..3 SQLite queries, got %d", queryDelta)
+	}
+
+	if len(summaries) != 2 {
+		t.Fatalf("expected 2 node summaries, got %d: %+v", len(summaries), summaries)
+	}
+	n1 := summaries["n1"]
+	if n1.SampleCount != 4 ||
+		math.Abs(n1.CPUAvg-30.0) > 1e-9 ||
+		math.Abs(n1.RAMUsedAvg-3000.0) > 1e-9 ||
+		math.Abs(n1.NetInBpsAvg-300.0) > 1e-9 ||
+		math.Abs(n1.NetOutBpsAvg-1000.0) > 1e-9 {
+		t.Fatalf("unexpected n1 summary: %+v", n1)
+	}
+	n2 := summaries["n2"]
+	if n2.SampleCount != 1 ||
+		math.Abs(n2.CPUAvg-50.0) > 1e-9 ||
+		math.Abs(n2.RAMUsedAvg-4096.0) > 1e-9 ||
+		math.Abs(n2.NetInBpsAvg-512.0) > 1e-9 ||
+		math.Abs(n2.NetOutBpsAvg-1024.0) > 1e-9 {
+		t.Fatalf("unexpected n2 summary: %+v", n2)
+	}
+
+	// Confirm EXPLAIN QUERY PLAN reuses idx_metric_points*_ts indexes.
+	expectedIdx := map[string]string{
+		"metric_points":    "idx_metric_points_ts",
+		"metric_points_5m": "idx_metric_points_5m_ts",
+		"metric_points_1h": "idx_metric_points_1h_ts",
+	}
+	for tbl, idxName := range expectedIdx {
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+metricTableSummaryAggSQL(tbl), baseTS, baseTS+3600)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN %s: %v", tbl, err)
+		}
+		var planLines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				_ = rows.Close()
+				t.Fatalf("scan plan %s: %v", tbl, err)
+			}
+			planLines = append(planLines, detail)
+		}
+		_ = rows.Close()
+		joined := strings.Join(planLines, " | ")
+		if !strings.Contains(joined, idxName) {
+			t.Fatalf("expected query plan for %s to use %s, got: %s", tbl, idxName, joined)
+		}
+	}
+}
+
 

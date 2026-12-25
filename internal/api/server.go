@@ -584,6 +584,7 @@ func (s *Server) registerRoutes() {
 	// 节点观测与控制
 	s.mux.HandleFunc("GET /api/v1/nodes", s.requireReadScope(scopeNodesRead, s.handleListNodes))
 	s.mux.HandleFunc("GET /api/v1/nodes/uptime", s.requireReadScope(scopeMetricsRead, s.handleNodesUptime))
+	s.mux.HandleFunc("GET /api/v1/nodes/metrics/summary", s.requireReadScope(scopeMetricsRead, s.handleNodesMetricsSummary))
 	s.mux.HandleFunc("GET /api/v1/nodes/backhaul", s.requireAuth(s.handleListNodesBackhaul))
 	s.mux.HandleFunc("POST /api/v1/nodes/backhaul/refresh", s.requireAuth(s.handleRefreshNodesBackhaul))
 	s.mux.HandleFunc("GET /api/v1/nodes/{id}", s.requireReadScope(scopeNodesRead, s.handleGetNode))
@@ -1100,6 +1101,56 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		"target_name":    dstNode.Name,
 		"deleted_source": body.DeleteSource,
 	})
+}
+
+func (s *Server) handleNodesMetricsSummary(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().Unix()
+	toTS := queryInt64(r, "to", now)
+	fromTS := queryInt64(r, "from", toTS-4*3600)
+
+	if fromTS > toTS {
+		writeOK(w, http.StatusOK, map[string]protocol.NodeMetricsSummary{})
+		return
+	}
+	const maxMetricsWindowSec = 90 * 24 * 3600
+	if toTS > math.MinInt64+maxMetricsWindowSec && fromTS < toTS-maxMetricsWindowSec {
+		fromTS = toTS - maxMetricsWindowSec
+	}
+
+	nodes, err := s.core.ListNodes()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+	if len(nodes) == 0 {
+		writeOK(w, http.StatusOK, map[string]protocol.NodeMetricsSummary{})
+		return
+	}
+
+	rawSummaries, err := s.ts.QueryNodesMetricsSummary(fromTS, toTS)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
+	}
+
+	out := make(map[string]protocol.NodeMetricsSummary, len(rawSummaries))
+	for _, node := range nodes {
+		raw, ok := rawSummaries[node.ID]
+		if !ok {
+			continue
+		}
+		ramPct := 0.0
+		if node.MemTotal > 0 {
+			ramPct = math.Round((raw.RAMUsedAvg/float64(node.MemTotal))*1000) / 10
+		}
+		out[node.ID] = protocol.NodeMetricsSummary{
+			CPUAvg:       math.Round(raw.CPUAvg*10) / 10,
+			RAMPctAvg:    ramPct,
+			NetInBpsAvg:  math.Round(raw.NetInBpsAvg*10) / 10,
+			NetOutBpsAvg: math.Round(raw.NetOutBpsAvg*10) / 10,
+		}
+	}
+	writeOK(w, http.StatusOK, out)
 }
 
 func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {

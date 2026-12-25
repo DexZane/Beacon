@@ -21,6 +21,7 @@ import type {
   LatestReleaseInfo,
   MetricPoint,
   NodeItem,
+  NodeMetricsSummary,
   NodePatch,
   NodeUptimeSummary,
   NotificationChannel,
@@ -446,6 +447,17 @@ export function fetchNodeMetrics(
   const stepQuery = stepSec ? `&step=${stepSec}` : "";
   return apiFetch<MetricPoint[]>(
     `/api/v1/nodes/${encodeURIComponent(nodeId)}/metrics?from=${fromTS}&to=${toTS}${stepQuery}`,
+    signal ? { signal } : undefined,
+  );
+}
+
+export function fetchNodesMetricsSummary(
+  fromTS: number,
+  toTS: number,
+  signal?: AbortSignal,
+): Promise<Record<string, NodeMetricsSummary>> {
+  return apiFetch<Record<string, NodeMetricsSummary>>(
+    `/api/v1/nodes/metrics/summary?from=${fromTS}&to=${toTS}`,
     signal ? { signal } : undefined,
   );
 }

@@ -79,10 +79,10 @@
   --md-sys-color-secondary: #3b404c;
   --md-sys-color-secondary-container: #e4e7ee;
   --md-sys-color-on-secondary-container: #141821;
-  --md-sys-color-tertiary: #047857;
+  --md-sys-color-tertiary: #046347;
   --md-sys-color-tertiary-container: #d1fae5;
   --md-sys-color-on-tertiary-container: #064e3b;
-  --md-sys-color-error: #be123c;
+  --md-sys-color-error: #a80f35;
   --md-sys-color-on-error: #ffffff;
   --md-sys-color-error-container: #ffe4e6;
   --md-sys-color-on-error-container: #4c0519;
@@ -149,11 +149,11 @@
   --accent: var(--md-sys-color-primary-container);
   --accent-fg: var(--md-sys-color-on-primary-container);
 
-  --success: #047857;
+  --success: #046347;
   --ok-soft: #d1fae5;
   --warning: #92400e;
   --warn-soft: #fef3c7;
-  --error: #be123c;
+  --error: #a80f35;
   --on-error: var(--md-sys-color-on-error);
   --crit-soft: #ffe4e6;
 
@@ -295,7 +295,7 @@ html[data-design="apple"] {
     "Liberation Mono", monospace;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --md-sys-color-primary: #005ec2;
+  --md-sys-color-primary: #0051a8;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-primary-container: rgba(0, 122, 255, 0.13);
   --md-sys-color-on-primary-container: #0051b5;
@@ -321,16 +321,16 @@ html[data-design="apple"] {
   --border-subtle: rgba(0, 0, 0, 0.05);
   --border-strong: rgba(0, 0, 0, 0.15);
   --chrome-glass: rgba(255, 255, 255, 0.66);
-  --primary: #005ec2;
+  --primary: #0051a8;
   --primary-hover: #004ea3;
   --on-primary: #ffffff;
   --accent: rgba(0, 122, 255, 0.12);
   --accent-fg: #0051b5;
-  --success: #17702d;
+  --success: #125c24;
   --ok-soft: rgba(52, 199, 89, 0.14);
-  --warning: #9a4d00;
+  --warning: #824000;
   --warn-soft: rgba(255, 159, 10, 0.16);
-  --error: #c40014;
+  --error: #a80011;
   --md-sys-color-on-error: #ffffff;
   --on-error: #ffffff;
   --crit-soft: rgba(255, 59, 48, 0.14);
@@ -379,7 +379,7 @@ html.dark[data-design="apple"] {
   --ok-soft: rgba(48, 209, 88, 0.16);
   --warning: #ff9f0a;
   --warn-soft: rgba(255, 159, 10, 0.18);
-  --error: #ff453a;
+  --error: #ff746d;
   --md-sys-color-on-error: #1a0403;
   --on-error: #1a0403;
   --crit-soft: rgba(255, 69, 58, 0.18);
@@ -441,7 +441,7 @@ html[data-palette="rainbow"] {
     #8b5cf6 90%,
     #ff2e93 100%
   );
-  --md-sys-color-primary: #6d28d9;
+  --md-sys-color-primary: #6222c7;
   --md-sys-color-on-primary: #ffffff;
   --md-sys-color-primary-container: #efe6ff;
   --md-sys-color-on-primary-container: #4c1d95;
@@ -465,23 +465,23 @@ html[data-palette="rainbow"] {
   --border-subtle: rgba(124, 58, 237, 0.13);
   --border-strong: rgba(255, 46, 147, 0.42);
   --chrome-glass: rgba(255, 255, 255, 0.76);
-  --primary: #6d28d9;
+  --primary: #6222c7;
   --primary-hover: #5b21b6;
   --on-primary: #ffffff;
   --accent: #efe6ff;
   --accent-fg: #4c1d95;
-  --success: #00694b;
-  --warning: #8a4b00;
-  --error: #b51242;
+  --success: #005e43;
+  --warning: #7d4300;
+  --error: #a30f3b;
   --md-sys-color-on-error: #ffffff;
   --on-error: #ffffff;
-  --metric-cpu: #ff2e63;
-  --metric-ram: #ff8c00;
-  --metric-disk: #00b884;
-  --metric-traffic: #ff2e93;
+  --metric-cpu: #c01246;
+  --metric-ram: #9a4700;
+  --metric-disk: #006e50;
+  --metric-traffic: #b81466;
   --metric-conns: #7c3aed;
-  --metric-net-in: #00a8ff;
-  --metric-net-out: #8b5cf6;
+  --metric-net-in: #00649e;
+  --metric-net-out: #6d28d9;
   --metric-cpu-gradient: linear-gradient(90deg, #ff2e93 0%, #ff6b35 55%, #ffb800 100%);
   --metric-ram-gradient: linear-gradient(90deg, #ff7b00 0%, #ffd000 55%, #00e5a0 100%);
   --metric-disk-gradient: linear-gradient(90deg, #00d68f 0%, #00d2ff 60%, #3b82f6 100%);
@@ -547,7 +547,7 @@ html.dark[data-palette="rainbow"] {
   --accent-fg: #ffffff;
   --success: #00f5a0;
   --warning: #ffd000;
-  --error: #ff3b7f;
+  --error: #ff6b9d;
   --md-sys-color-on-error: #1a030d;
   --on-error: #1a030d;
   --metric-cpu: #ff4785;
@@ -556,7 +556,7 @@ html.dark[data-palette="rainbow"] {
   --metric-traffic: #ff2e93;
   --metric-conns: #c084fc;
   --metric-net-in: #00d9ff;
-  --metric-net-out: #a855f7;
+  --metric-net-out: #b56bff;
   --metric-cpu-gradient: linear-gradient(90deg, #ff2e93 0%, #ff7b00 55%, #ffd000 100%);
   --metric-ram-gradient: linear-gradient(90deg, #ff8c00 0%, #ffd000 55%, #00f5a0 100%);
   --metric-disk-gradient: linear-gradient(90deg, #00f5a0 0%, #00d9ff 60%, #60a5fa 100%);

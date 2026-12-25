@@ -236,7 +236,7 @@ export function ActiveSessionsCard() {
                     </div>
                     {client.raw && (
                       <div
-                        className="truncate font-mono text-[10px] text-muted-foreground/75"
+                        className="truncate font-mono text-[10px] text-muted-foreground"
                         title={client.raw}
                       >
                         UA: {client.raw}

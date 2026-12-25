@@ -103,7 +103,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             >
               <RegionFlag region={n.region} size="sm" />
               <span className="truncate">{n.name}</span>
-              <ExternalLink className="size-3 shrink-0 text-muted-foreground/70 transition-colors group-hover:text-primary" />
+              <ExternalLink className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
             </button>
             <AgentVersionBadge
               agentVersion={n.agent_version}

@@ -274,7 +274,7 @@ function SidebarContent({
                 <div
                   className={`px-2.5 pb-1 ${
                     isApple
-                      ? "text-[11px] font-semibold text-muted-foreground/80"
+                      ? "text-[11px] font-semibold text-muted-foreground"
                       : "text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                   }`}
                 >
@@ -370,7 +370,7 @@ function SidebarContent({
                               ? isApple
                                 ? "text-primary/80"
                                 : "text-on-primary-container/80"
-                              : "text-muted-foreground/80"
+                              : "text-muted-foreground"
                           }`}
                         >
                           {badgeVal}

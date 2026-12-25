@@ -13,7 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const cssPath = path.resolve(__dirname, "..", "src", "index.css");
+const srcDir = path.resolve(__dirname, "..", "src");
+const cssPath = path.resolve(srcDir, "index.css");
 
 const TEXT_MIN_RATIO = 4.5;
 const UI_MIN_RATIO = 3.0;
@@ -56,7 +57,7 @@ function parseThemeBlocks(cssText) {
           const body = cleaned.slice(bodyStart, i);
           if (!selector.startsWith("@")) {
             const props = blocks.get(selector) ?? {};
-            for (const m of body.matchAll(/(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g)) {
+            for (const m of body.matchAll(/(--[a-zA-Z0-9_-]+|background-color)\s*:\s*([^;]+);/g)) {
               props[m[1].trim()] = m[2].trim();
             }
             blocks.set(selector, props);
@@ -242,13 +243,38 @@ const textPairs = [
   ["--error", "--card"],
 ];
 
-// Alpha-composited tinted badge / chip text pairs in :root and html.dark
-// (e.g. bg-primary/10 text-primary, bg-warning/10 text-warning)
-const tintedBadgeThemes = new Set(["swiss-light (:root)", "swiss-dark (html.dark)"]);
-const tintedBadgeChecks = [
-  { fgToken: "--primary", tintToken: "--primary", alpha: 0.1, surfaces: ["--bg", "--card", "--surface"] },
-  { fgToken: "--warning", tintToken: "--warning", alpha: 0.1, surfaces: ["--bg", "--card", "--surface"] },
+// Metric label / icon tokens checked across all themes on --bg, --card, and --surface
+const metricTokens = [
+  "--metric-cpu",
+  "--metric-ram",
+  "--metric-disk",
+  "--metric-traffic",
+  "--metric-conns",
+  "--metric-net-in",
+  "--metric-net-out",
 ];
+const metricSurfaces = ["--bg", "--card", "--surface"];
+const metricPairs = metricTokens.flatMap((token) =>
+  metricSurfaces.map((surface) => [token, surface]),
+);
+
+// Alpha-composited tinted badge / chip text pairs across all six themes
+// (e.g. bg-primary/10 text-primary, bg-error/15 text-error)
+const tintedBadgeTokens = ["--primary", "--success", "--warning", "--error"];
+const tintedBadgeAlphas = [0.1, 0.15];
+const tintedBadgeSurfaces = ["--bg", "--card", "--surface", "--surface-dim"];
+const tintedBadgeChecks = tintedBadgeTokens.flatMap((token) =>
+  tintedBadgeAlphas.map((alpha) => ({
+    fgToken: token,
+    tintToken: token,
+    alpha,
+    surfaces: tintedBadgeSurfaces,
+  })),
+);
+
+const DARK_APPLE_THEME_NAME = 'apple-dark (html.dark[data-design="apple"])';
+const DARK_APPLE_ZEBRA_SELECTOR =
+  'html.dark[data-design="apple"] [data-slot="table-body"] [data-slot="table-row"]:nth-child(even)';
 
 // Additional surface-container text pairs for recalibrated Rainbow and Apple themes
 const themeExtraTextPairs = {
@@ -323,40 +349,66 @@ for (const theme of themes) {
   };
 
   runPairs(textPairs, TEXT_MIN_RATIO, "text");
+  runPairs(metricPairs, TEXT_MIN_RATIO, "metric");
   if (themeExtraTextPairs[theme.name]) {
     runPairs(themeExtraTextPairs[theme.name], TEXT_MIN_RATIO, "text");
   }
   runPairs(uiControlPairs, UI_MIN_RATIO, "ui-control");
 
-  if (tintedBadgeThemes.has(theme.name)) {
-    for (const check of tintedBadgeChecks) {
-      const fgRaw = resolveToken(theme.tokens, check.fgToken);
-      const tintRaw = resolveToken(theme.tokens, check.tintToken);
-      const fgParsed = parseColor(fgRaw);
-      const tintParsed = parseColor(tintRaw);
-      if (!fgParsed || !tintParsed) {
-        failures.push(
-          `[${theme.name}] Unable to parse tinted badge pair ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} (${tintRaw})`,
-        );
+  let darkAppleZebraBg = null;
+  if (theme.name === DARK_APPLE_THEME_NAME) {
+    const zebraBlock = blocks.get(DARK_APPLE_ZEBRA_SELECTOR);
+    const zebraRaw = zebraBlock?.["background-color"] ?? null;
+    const zebraTint = parseColor(zebraRaw);
+    const cardRaw = resolveToken(theme.tokens, "--card");
+    const cardParsed = parseColor(cardRaw);
+    if (!zebraTint || !cardParsed) {
+      failures.push(
+        `[${theme.name}] Unable to parse dark Apple zebra row tint (${zebraRaw}) over --card (${cardRaw})`,
+      );
+    } else {
+      const effectiveCard = cardParsed.a < 1 ? compositeOver(cardParsed, baseBg) : cardParsed;
+      darkAppleZebraBg = zebraTint.a < 1 ? compositeOver(zebraTint, effectiveCard) : zebraTint;
+    }
+  }
+
+  for (const check of tintedBadgeChecks) {
+    const fgRaw = resolveToken(theme.tokens, check.fgToken);
+    const tintRaw = resolveToken(theme.tokens, check.tintToken);
+    const fgParsed = parseColor(fgRaw);
+    const tintParsed = parseColor(tintRaw);
+    if (!fgParsed || !tintParsed) {
+      failures.push(
+        `[${theme.name}] Unable to parse tinted badge pair ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} (${tintRaw})`,
+      );
+      continue;
+    }
+    const surfaceEntries = check.surfaces.map((surfaceToken) => ({
+      label: surfaceToken,
+      raw: resolveToken(theme.tokens, surfaceToken),
+      parsed: parseColor(resolveToken(theme.tokens, surfaceToken)),
+    }));
+    if (darkAppleZebraBg) {
+      surfaceEntries.push({
+        label: "dark-apple-zebra-row",
+        raw: formatRgb(darkAppleZebraBg),
+        parsed: darkAppleZebraBg,
+      });
+    }
+    for (const surf of surfaceEntries) {
+      if (!surf.parsed) {
+        failures.push(`[${theme.name}] Unable to parse surface ${surf.label} (${surf.raw})`);
         continue;
       }
-      for (const surfaceToken of check.surfaces) {
-        const surfRaw = resolveToken(theme.tokens, surfaceToken);
-        const surfParsed = parseColor(surfRaw);
-        if (!surfParsed) {
-          failures.push(`[${theme.name}] Unable to parse surface ${surfaceToken} (${surfRaw})`);
-          continue;
-        }
-        const effectiveSurface = surfParsed.a < 1 ? compositeOver(surfParsed, baseBg) : surfParsed;
-        const tintedBg = compositeOver({ ...tintParsed, a: check.alpha }, effectiveSurface);
-        const effectiveFg = fgParsed.a < 1 ? compositeOver(fgParsed, tintedBg) : fgParsed;
-        const ratio = contrastRatio(effectiveFg, tintedBg);
-        totalChecks++;
-        if (ratio < TEXT_MIN_RATIO) {
-          failures.push(
-            `[${theme.name}] tinted-badge FAIL: ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} over ${surfaceToken} (${formatRgb(tintedBg)}) = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
-          );
-        }
+      const effectiveSurface = surf.parsed.a < 1 ? compositeOver(surf.parsed, baseBg) : surf.parsed;
+      const tintedBg = compositeOver({ ...tintParsed, a: check.alpha }, effectiveSurface);
+      const effectiveFg = fgParsed.a < 1 ? compositeOver(fgParsed, tintedBg) : fgParsed;
+      const ratio = contrastRatio(effectiveFg, tintedBg);
+      totalChecks++;
+      if (ratio < TEXT_MIN_RATIO) {
+        failures.push(
+          `[${theme.name}] tinted-badge FAIL: ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} over ${surf.label} (${formatRgb(tintedBg)}) = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
+        );
       }
     }
   }
@@ -380,6 +432,36 @@ for (const theme of themes) {
   }
 }
 
+// Forbid opacity-reduced text-muted-foreground/<opacity> modifiers across web/src/
+const MUTED_OPACITY_RE = /\btext-muted-foreground\/(?:[0-9]{1,3}|\[[^\]]+\])/g;
+const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".css", ".html"]);
+
+function walkFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, out);
+    } else if (SOURCE_EXTS.has(path.extname(entry.name))) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const sourceFiles = walkFiles(srcDir);
+for (const filePath of sourceFiles) {
+  const relPath = path.relative(path.resolve(__dirname, ".."), filePath);
+  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+  totalChecks++;
+  for (let idx = 0; idx < lines.length; idx++) {
+    for (const match of lines[idx].matchAll(MUTED_OPACITY_RE)) {
+      failures.push(
+        `[muted-opacity] FAIL: ${relPath}:${idx + 1} uses forbidden opacity modifier "${match[0]}" (use full-opacity text-muted-foreground or text-text-muted)`,
+      );
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`[check-contrast] FAILED (${failures.length} of ${totalChecks} checks below WCAG 2.2 AA):`);
   for (const line of failures) {
@@ -389,5 +471,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `[check-contrast] PASS: ${totalChecks} token contrast checks across ${themes.length} themes meet WCAG 2.2 AA (text >= ${TEXT_MIN_RATIO}:1, UI controls >= ${UI_MIN_RATIO}:1).`,
+  `[check-contrast] PASS: ${totalChecks} contrast & opacity checks across ${themes.length} themes and ${sourceFiles.length} source files meet WCAG 2.2 AA (text >= ${TEXT_MIN_RATIO}:1, UI controls >= ${UI_MIN_RATIO}:1).`,
 );

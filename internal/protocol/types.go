@@ -215,6 +215,71 @@ type LiveSnapshot struct {
 	Ext         map[string]ExtMetric `json:"ext,omitempty"`
 }
 
+const (
+	CapabilityTelemetryBackfill = "telemetry.backfill"
+	MaxTelemetryBackfillPoints  = 256
+)
+
+// TelemetryBackfillPoint carries strictly the 12 persisted scalar fields stored in metric_points.
+type TelemetryBackfillPoint struct {
+	TS          int64   `json:"ts"`
+	CPU         float64 `json:"cpu"`
+	RAMUsed     int64   `json:"ram_used"`
+	DiskUsed    int64   `json:"disk_used"`
+	NetInBps    int64   `json:"net_in_bps"`
+	NetOutBps   int64   `json:"net_out_bps"`
+	NetTotalIn  int64   `json:"net_total_in"`
+	NetTotalOut int64   `json:"net_total_out"`
+	Load1       float64 `json:"load1"`
+	Uptime      int64   `json:"uptime"`
+	TCPConns    int     `json:"tcp_conns,omitempty"`
+	UDPConns    int     `json:"udp_conns,omitempty"`
+}
+
+// BackfillPoint projects a full LiveSnapshot down to the 12 persisted scalar fields,
+// copying TCPEstablished and UDPActive from NetConns when present.
+func (s LiveSnapshot) BackfillPoint() TelemetryBackfillPoint {
+	tcpConns := s.TCPConns
+	udpConns := s.UDPConns
+	if s.NetConns != nil {
+		tcpConns = s.NetConns.TCPEstablished
+		udpConns = s.NetConns.UDPActive
+	}
+	return TelemetryBackfillPoint{
+		TS:          s.TS,
+		CPU:         s.CPU,
+		RAMUsed:     s.RAMUsed,
+		DiskUsed:    s.DiskUsed,
+		NetInBps:    s.NetInBps,
+		NetOutBps:   s.NetOutBps,
+		NetTotalIn:  s.NetTotalIn,
+		NetTotalOut: s.NetTotalOut,
+		Load1:       s.Load1,
+		Uptime:      s.Uptime,
+		TCPConns:    tcpConns,
+		UDPConns:    udpConns,
+	}
+}
+
+// ToLiveSnapshot converts a scalar backfill point into a scalar-only LiveSnapshot
+// for backwards-compatible telemetry.report fallback on older servers.
+func (p TelemetryBackfillPoint) ToLiveSnapshot() LiveSnapshot {
+	return LiveSnapshot{
+		TS:          p.TS,
+		CPU:         p.CPU,
+		RAMUsed:     p.RAMUsed,
+		DiskUsed:    p.DiskUsed,
+		NetInBps:    p.NetInBps,
+		NetOutBps:   p.NetOutBps,
+		NetTotalIn:  p.NetTotalIn,
+		NetTotalOut: p.NetTotalOut,
+		Load1:       p.Load1,
+		Uptime:      p.Uptime,
+		TCPConns:    p.TCPConns,
+		UDPConns:    p.UDPConns,
+	}
+}
+
 type NodeItem struct {
 	ID               string       `json:"id"`
 	Name             string       `json:"name"`
@@ -479,9 +544,19 @@ type AgentPTYMessage struct {
 }
 
 type AgentWelcome struct {
-	Type      string `json:"type"` // "agent.welcome"
-	NodeID    string `json:"node_id"`
-	NodeToken string `json:"node_token,omitempty"` // 首次自注册时下发持久节点密钥
+	Type         string   `json:"type"` // "agent.welcome"
+	NodeID       string   `json:"node_id"`
+	NodeToken    string   `json:"node_token,omitempty"` // 首次自注册时下发持久节点密钥
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+func (w AgentWelcome) HasCapability(cap string) bool {
+	for _, c := range w.Capabilities {
+		if c == cap {
+			return true
+		}
+	}
+	return false
 }
 
 type ConfigSyncMessage struct {
@@ -550,6 +625,12 @@ type TelemetryReport struct {
 	SyncedVersion int                `json:"synced_version"`
 	Live          LiveSnapshot       `json:"live"`
 	ProbeResults  []AgentProbeResult `json:"probe_results,omitempty"`
+}
+
+type TelemetryBackfill struct {
+	Type          string                   `json:"type"` // "telemetry.backfill"
+	SyncedVersion int                      `json:"synced_version"`
+	Points        []TelemetryBackfillPoint `json:"points"`
 }
 
 // ---------- /ws/stream 协议 ----------

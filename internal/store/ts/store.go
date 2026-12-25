@@ -445,6 +445,23 @@ func (s *Store) EnqueueMetric(r MetricRow) {
 	s.mu.Unlock()
 }
 
+func (s *Store) EnqueueMetrics(rows []MetricRow) {
+	if len(rows) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if len(rows) >= maxBufferPoints {
+		s.mBuf = append(s.mBuf[:0], rows[len(rows)-maxBufferPoints:]...)
+	} else {
+		overflow := len(s.mBuf) + len(rows) - maxBufferPoints
+		if overflow > 0 {
+			s.mBuf = s.mBuf[overflow:]
+		}
+		s.mBuf = append(s.mBuf, rows...)
+	}
+	s.mu.Unlock()
+}
+
 func (s *Store) EnqueueProbe(r ProbeRow) {
 	s.mu.Lock()
 	if len(s.pBuf) >= maxBufferPoints {

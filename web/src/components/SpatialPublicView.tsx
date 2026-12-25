@@ -20,7 +20,6 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -125,8 +124,17 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
   const ctUsed = node.live.net_conns?.conntrack_used ?? 0;
   const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
 
+  const animateEntrance = idx < 12;
+
   return (
-    <BlurFade delay={Math.min(idx * 0.03, 0.24)} duration={0.24} className="h-full">
+    <div
+      className={`h-full${animateEntrance ? " animate-beacon-enter" : ""}`}
+      style={
+        animateEntrance
+          ? { animationDelay: `${Math.min(idx * 30, 240)}ms` }
+          : undefined
+      }
+    >
       <button
         type="button"
         onClick={() => onSelectNode(node.id)}
@@ -311,7 +319,7 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
           <PublicUptimeBar uptime={uptime} />
         </div>
       </button>
-    </BlurFade>
+    </div>
   );
 });
 

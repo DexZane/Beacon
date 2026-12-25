@@ -32,10 +32,10 @@ const (
 	probeRollup1hWindowSec = 6 * 3600 // 6 hours per chunk for 1h probe rollups
 	probeRollupGraceSec    = 60       // grace period so 5s-flushed pBuf settles before rollup
 	probeMatrixRollupSpan  = 24 * 3600
-	pruneRawMetricWinSec   = 300
+	pruneRawMetricWinSec   = 60
 	prune5mMetricWinSec    = 12 * 3600
 	prune1hMetricWinSec    = 7 * 24 * 3600
-	pruneProbeWinSec       = 300
+	pruneProbeWinSec       = 60
 )
 
 type MetricRow struct {
@@ -660,20 +660,9 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 }
 
 func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.Exec(`
-		INSERT OR REPLACE INTO metric_points_5m(
-			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
-			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
-		)
+	// Aggregate raw points outside writeMu so WAL readers and live Flush() are not blocked
+	// during the GROUP BY scan.
+	rows, err := s.db.Query(`
 		SELECT node_id,
 		       CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
 		       AVG(cpu),
@@ -690,11 +679,83 @@ func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
 		FROM metric_points
 		WHERE ts >= ? AND ts < ?
 		GROUP BY +node_id, bucket_ts
-	`, lo, hi); err != nil {
+	`, lo, hi)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM metric_points WHERE ts >= ? AND ts < ?`, lo, hi); err != nil {
+	var agg []MetricRow
+	for rows.Next() {
+		var r MetricRow
+		if err := rows.Scan(
+			&r.NodeID, &r.TS, &r.CPU, &r.RAMUsed, &r.DiskUsed,
+			&r.NetInBps, &r.NetOutBps, &r.NetTotalIn, &r.NetTotalOut,
+			&r.Load1, &r.Uptime, &r.TCPConns, &r.UDPConns,
+		); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		agg = append(agg, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
 		return err
+	}
+	_ = rows.Close()
+
+	if len(agg) > 0 {
+		if err := s.writeMetric5mRows(agg); err != nil {
+			return err
+		}
+	}
+
+	// Delete rolled-up raw rows in short sub-windows so each writeMu hold stays brief.
+	for delLo := lo; delLo < hi; delLo += pruneRawMetricWinSec {
+		if s.isStopping() {
+			return nil
+		}
+		delHi := delLo + pruneRawMetricWinSec
+		if delHi > hi || delHi < delLo {
+			delHi = hi
+		}
+		s.writeMu.Lock()
+		_, err := s.db.Exec(`DELETE FROM metric_points WHERE ts >= ? AND ts < ?`, delLo, delHi)
+		s.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) writeMetric5mRows(rows []MetricRow) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare(`
+		INSERT OR REPLACE INTO metric_points_5m(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, r := range rows {
+		if _, err := stmt.Exec(
+			r.NodeID, r.TS, r.CPU, r.RAMUsed, r.DiskUsed,
+			r.NetInBps, r.NetOutBps, r.NetTotalIn, r.NetTotalOut,
+			r.Load1, r.Uptime, r.TCPConns, r.UDPConns,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -850,12 +911,12 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	clear(s.lastUptimeBucket)
 	s.writeMu.Unlock()
 
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 10; i++ {
 		if s.isStopping() {
 			return nil
 		}
 		s.writeMu.Lock()
-		_, _ = s.db.Exec(`PRAGMA incremental_vacuum(50)`)
+		_, _ = s.db.Exec(`PRAGMA incremental_vacuum(20)`)
 		s.writeMu.Unlock()
 	}
 	if s.isStopping() {

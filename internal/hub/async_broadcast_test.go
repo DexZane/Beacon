@@ -120,6 +120,74 @@ func BenchmarkSnapshotNodes(b *testing.B) {
 	}
 }
 
+func BenchmarkSnapshotNode(b *testing.B) {
+	for _, nodeCount := range []int{50, 200, 500} {
+		dir := b.TempDir()
+		coreStore, err := core.Open(filepath.Join(dir, "core.db"))
+		if err != nil {
+			b.Fatalf("open core: %v", err)
+		}
+		tsStore, err := ts.Open(filepath.Join(dir, "ts.db"))
+		if err != nil {
+			_ = coreStore.Close()
+			b.Fatalf("open ts: %v", err)
+		}
+
+		var targetID string
+		for i := 0; i < nodeCount; i++ {
+			node, _, err := coreStore.EnrollNode(protocol.AgentHello{
+				Name:      fmt.Sprintf("bench-node-%03d", i),
+				Group:     "prod",
+				Tags:      []string{"bench", "edge"},
+				Region:    "US-West",
+				OS:        "linux",
+				Arch:      "amd64",
+				CPUCores:  4,
+				MemTotal:  8 << 30,
+				DiskTotal: 100 << 30,
+			}, "198.51.100.10")
+			if err != nil {
+				b.Fatalf("enroll node %d: %v", i, err)
+			}
+			if i == nodeCount/2 {
+				targetID = node.ID
+			}
+		}
+
+		h := New(coreStore, tsStore)
+
+		b.Run(fmt.Sprintf("warm/%d", nodeCount), func(b *testing.B) {
+			if _, err := h.SnapshotNodes(false, false, false); err != nil {
+				b.Fatalf("warm cache: %v", err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				node, err := h.SnapshotNode(targetID, false, false, false)
+				if err != nil || node == nil || node.ID != targetID {
+					b.Fatalf("unexpected snapshot node result: node=%+v err=%v", node, err)
+				}
+			}
+		})
+
+		b.Run(fmt.Sprintf("cold/%d", nodeCount), func(b *testing.B) {
+			h.InvalidateNodesCache()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				node, err := h.SnapshotNode(targetID, false, false, false)
+				if err != nil || node == nil || node.ID != targetID {
+					b.Fatalf("unexpected cold snapshot node result: node=%+v err=%v", node, err)
+				}
+			}
+		})
+
+		h.Close()
+		_ = tsStore.Close()
+		_ = coreStore.Close()
+	}
+}
+
 func TestHubSSEBroadcastSharedFrameAndSlowClient(t *testing.T) {
 	dir := t.TempDir()
 	coreStore, err := core.Open(filepath.Join(dir, "core.db"))

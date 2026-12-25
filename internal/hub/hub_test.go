@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -410,5 +411,288 @@ func TestHubDirectionalCalibrationAndUptimeReboot(t *testing.T) {
 	if nodesAfter[0].PeriodIn != 402_120 || nodesAfter[0].PeriodOut != 177_350 || nodesAfter[0].QuotaUsed != 579_470 {
 		t.Fatalf("expected directional offsets preserved across reboot: in=%d out=%d used=%d",
 			nodesAfter[0].PeriodIn, nodesAfter[0].PeriodOut, nodesAfter[0].QuotaUsed)
+	}
+}
+
+func TestSnapshotNodeMatchesSnapshotNodes(t *testing.T) {
+	h, cs, _ := newTestHub(t)
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{
+		Name:   "n-single-match",
+		Group:  "prod",
+		Tags:   []string{"edge", "jp"},
+		IPv4:   "203.0.113.42",
+		IPv6:   "2001:db8::42",
+		Region: "JP",
+	}, "203.0.113.42")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+
+	price := 19.99
+	cycle := 30
+	currency := "USD"
+	exp := time.Now().Add(30 * 24 * time.Hour).Unix()
+	autoRenew := true
+	rem := "secret-remark"
+	limit := int64(1_000_000)
+	limitType := "sum"
+	resetDay := 1
+	if _, _, err := cs.UpdateNode(n1.ID, core.NodePatch{
+		BillingCycle:     &cycle,
+		Price:            &price,
+		Currency:         &currency,
+		ExpiredAt:        &exp,
+		AutoRenew:        &autoRenew,
+		Remark:           &rem,
+		TrafficLimit:     &limit,
+		TrafficLimitType: &limitType,
+		TrafficResetDay:  &resetDay,
+	}); err != nil {
+		t.Fatalf("UpdateNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	sc, cli, cleanup := makeWSPair(t)
+	defer cleanup()
+	h.RegisterAgent(n1.ID, sc)
+	var syncMsg protocol.ConfigSyncMessage
+	_ = cli.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := cli.ReadJSON(&syncMsg); err != nil {
+		t.Fatalf("drain config.sync: %v", err)
+	}
+
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type:          "telemetry.report",
+		SyncedVersion: 7,
+		Live: protocol.LiveSnapshot{
+			CPU:         25.5,
+			NetTotalIn:  120_000,
+			NetTotalOut: 80_000,
+			TCPConns:    42,
+			UDPConns:    9,
+			NetConns: &protocol.NetConnStat{
+				TCPTotal:       42,
+				TCPEstablished: 30,
+				UDPTotal:       9,
+			},
+		},
+	})
+
+	assertMatches := func(label, wantStatus string) {
+		t.Helper()
+		maskCases := []struct {
+			name        string
+			applyMask   bool
+			maskIP      bool
+			maskBilling bool
+			maskConns   bool
+		}{
+			{name: "authed", applyMask: false},
+			{name: "public-all", applyMask: true, maskIP: true, maskBilling: true, maskConns: true},
+			{name: "public-ip-only", applyMask: true, maskIP: true, maskBilling: false, maskConns: false},
+		}
+
+		for _, mc := range maskCases {
+			// Cold cache path
+			h.InvalidateNodesCache()
+			coldSnap, err := h.SnapshotNode(n1.ID, mc.applyMask, mc.maskIP, mc.maskBilling, mc.maskConns)
+			if err != nil {
+				t.Fatalf("[%s/%s] cold SnapshotNode err: %v", label, mc.name, err)
+			}
+			if coldSnap == nil {
+				t.Fatalf("[%s/%s] cold SnapshotNode returned nil", label, mc.name)
+			}
+			if coldSnap.Status != wantStatus {
+				t.Fatalf("[%s/%s] cold status = %q, want %q", label, mc.name, coldSnap.Status, wantStatus)
+			}
+
+			// Warm cache via SnapshotNodes
+			allSnaps, err := h.SnapshotNodes(mc.applyMask, mc.maskIP, mc.maskBilling, mc.maskConns)
+			if err != nil || len(allSnaps) != 1 {
+				t.Fatalf("[%s/%s] SnapshotNodes err=%v len=%d", label, mc.name, err, len(allSnaps))
+			}
+
+			warmSnap, err := h.SnapshotNode(n1.ID, mc.applyMask, mc.maskIP, mc.maskBilling, mc.maskConns)
+			if err != nil || warmSnap == nil {
+				t.Fatalf("[%s/%s] warm SnapshotNode err=%v snap=%+v", label, mc.name, err, warmSnap)
+			}
+
+			if !reflect.DeepEqual(*coldSnap, allSnaps[0]) {
+				t.Fatalf("[%s/%s] cold SnapshotNode mismatch:\ngot:  %+v\nwant: %+v", label, mc.name, *coldSnap, allSnaps[0])
+			}
+			if !reflect.DeepEqual(*warmSnap, allSnaps[0]) {
+				t.Fatalf("[%s/%s] warm SnapshotNode mismatch:\ngot:  %+v\nwant: %+v", label, mc.name, *warmSnap, allSnaps[0])
+			}
+		}
+	}
+
+	// 1. online
+	assertMatches("online", "online")
+
+	// 2. muted
+	mutedUntil := time.Now().Add(10 * time.Minute).Unix()
+	_, _, _ = cs.UpdateNode(n1.ID, core.NodePatch{MutedUntil: &mutedUntil})
+	assertMatches("muted", "muted")
+
+	// 3. grace
+	unmute := int64(0)
+	_, _, _ = cs.UpdateNode(n1.ID, core.NodePatch{MutedUntil: &unmute})
+	graceTS := time.Now().Unix() - 10
+	h.mu.Lock()
+	h.hot[n1.ID].lastSeenAt = graceTS
+	h.mu.Unlock()
+	_ = cs.UpdateNodeSync(n1.ID, 7, graceTS)
+	assertMatches("grace", "grace")
+
+	// 4. offline
+	h.UnregisterAgent(n1.ID, sc)
+	offlineTS := time.Now().Unix() - 120
+	h.mu.Lock()
+	h.hot[n1.ID].lastSeenAt = offlineTS
+	h.mu.Unlock()
+	_ = cs.UpdateNodeSync(n1.ID, 7, offlineTS)
+	assertMatches("offline", "offline")
+
+	// Missing node returns (nil, nil) on both warm and cold caches
+	if missingWarm, err := h.SnapshotNode("non-existent-id", false, false, false); err != nil || missingWarm != nil {
+		t.Fatalf("expected (nil, nil) on warm cache miss, got (%+v, %v)", missingWarm, err)
+	}
+	h.InvalidateNodesCache()
+	if missingCold, err := h.SnapshotNode("non-existent-id", false, false, false); err != nil || missingCold != nil {
+		t.Fatalf("expected (nil, nil) on cold cache miss, got (%+v, %v)", missingCold, err)
+	}
+}
+
+func TestUpdateCachedNode(t *testing.T) {
+	h, cs, _ := newTestHub(t)
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "node-a", Group: "prod"}, "198.51.100.1")
+	if err != nil {
+		t.Fatalf("EnrollNode n1: %v", err)
+	}
+	n2, _, err := cs.EnrollNode(protocol.AgentHello{Name: "node-b", Group: "prod"}, "198.51.100.2")
+	if err != nil {
+		t.Fatalf("EnrollNode n2: %v", err)
+	}
+
+	// Warm the cache
+	snaps, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(snaps) != 2 {
+		t.Fatalf("SnapshotNodes: err=%v len=%d", err, len(snaps))
+	}
+
+	// Seed SSE cached frames and record cache generation
+	h.cacheMu.Lock()
+	h.latestSSEAuthed = []byte("authed-frame")
+	h.latestSSEPublic = []byte("public-frame")
+	genBefore := h.nodesCacheGen
+	h.cacheMu.Unlock()
+
+	// 1. In-place update when SortOrder is unchanged
+	newName := "node-a-renamed"
+	updated1, _, err := cs.UpdateNode(n1.ID, core.NodePatch{Name: &newName})
+	if err != nil || updated1 == nil {
+		t.Fatalf("UpdateNode n1: err=%v updated=%+v", err, updated1)
+	}
+	h.UpdateCachedNode(*updated1)
+
+	h.cacheMu.RLock()
+	loaded := h.nodesLoaded
+	genAfter := h.nodesCacheGen
+	sseAuthed := h.latestSSEAuthed
+	ssePublic := h.latestSSEPublic
+	h.cacheMu.RUnlock()
+
+	if !loaded {
+		t.Fatalf("expected nodesLoaded to remain true on in-place update")
+	}
+	if genAfter != genBefore+1 {
+		t.Fatalf("expected nodesCacheGen=%d, got %d", genBefore+1, genAfter)
+	}
+	if sseAuthed != nil || ssePublic != nil {
+		t.Fatalf("expected SSE frames to be cleared on UpdateCachedNode")
+	}
+
+	single, err := h.SnapshotNode(n1.ID, false, false, false)
+	if err != nil || single == nil || single.Name != newName {
+		t.Fatalf("SnapshotNode after in-place update: err=%v node=%+v", err, single)
+	}
+	all, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(all) != 2 || all[0].ID != n1.ID || all[0].Name != newName || all[1].ID != n2.ID {
+		t.Fatalf("SnapshotNodes after in-place update: err=%v all=%+v", err, all)
+	}
+
+	// 2. SortOrder change falls back to full invalidation
+	h.cacheMu.Lock()
+	h.latestSSEAuthed = []byte("authed-frame-2")
+	h.latestSSEPublic = []byte("public-frame-2")
+	genBefore = h.nodesCacheGen
+	h.cacheMu.Unlock()
+
+	higherOrder := 100
+	updated2, _, err := cs.UpdateNode(n2.ID, core.NodePatch{SortOrder: &higherOrder})
+	if err != nil || updated2 == nil {
+		t.Fatalf("UpdateNode n2 SortOrder: err=%v updated=%+v", err, updated2)
+	}
+	h.UpdateCachedNode(*updated2)
+
+	h.cacheMu.RLock()
+	loaded = h.nodesLoaded
+	genAfter = h.nodesCacheGen
+	sseAuthed = h.latestSSEAuthed
+	ssePublic = h.latestSSEPublic
+	cacheLen := len(h.nodesCache)
+	mapLen := len(h.nodeByID)
+	h.cacheMu.RUnlock()
+
+	if loaded || cacheLen != 0 || mapLen != 0 {
+		t.Fatalf("expected full cache invalidation on SortOrder change, got loaded=%v cacheLen=%d mapLen=%d", loaded, cacheLen, mapLen)
+	}
+	if genAfter != genBefore+1 {
+		t.Fatalf("expected nodesCacheGen=%d, got %d", genBefore+1, genAfter)
+	}
+	if sseAuthed != nil || ssePublic != nil {
+		t.Fatalf("expected SSE frames to be cleared on SortOrder change")
+	}
+
+	// Reload verifies new sort order (n2 first)
+	reloaded, err := h.SnapshotNodes(false, false, false)
+	if err != nil || len(reloaded) != 2 || reloaded[0].ID != n2.ID || reloaded[1].ID != n1.ID {
+		t.Fatalf("expected n2 ordered first after SortOrder update, got %+v", reloaded)
+	}
+
+	// 3. Missing node on loaded cache falls back to full invalidation
+	h.UpdateCachedNode(protocol.NodeItem{ID: "unknown-node", Name: "ghost"})
+	h.cacheMu.RLock()
+	loaded = h.nodesLoaded
+	h.cacheMu.RUnlock()
+	if loaded {
+		t.Fatalf("expected full invalidation when updating node absent from loaded cache")
+	}
+
+	// 4. Cold cache still bumps generation and clears SSE frames
+	h.cacheMu.Lock()
+	h.latestSSEAuthed = []byte("cold-authed")
+	h.latestSSEPublic = []byte("cold-public")
+	genBefore = h.nodesCacheGen
+	h.cacheMu.Unlock()
+
+	h.UpdateCachedNode(*updated1)
+	h.cacheMu.RLock()
+	loaded = h.nodesLoaded
+	genAfter = h.nodesCacheGen
+	sseAuthed = h.latestSSEAuthed
+	ssePublic = h.latestSSEPublic
+	h.cacheMu.RUnlock()
+
+	if loaded {
+		t.Fatalf("expected nodesLoaded to remain false on cold cache update")
+	}
+	if genAfter != genBefore+1 {
+		t.Fatalf("expected nodesCacheGen=%d on cold cache update, got %d", genBefore+1, genAfter)
+	}
+	if sseAuthed != nil || ssePublic != nil {
+		t.Fatalf("expected SSE frames to be cleared on cold cache update")
 	}
 }

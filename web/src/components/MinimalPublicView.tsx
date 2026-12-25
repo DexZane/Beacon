@@ -43,6 +43,9 @@ import {
 } from "@/components/ui/empty";
 import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
+import StatusMark, {
+  type MonitoringStatusMarkStatus,
+} from "@/components/ui/react-bits/StatusMark";
 import {
   SortableTableHead,
   Table,
@@ -414,24 +417,44 @@ export interface MinimalPublicCompactMobileRowProps {
   onSelectNode: (id: string) => void;
 }
 
+function normalizePublicNodeStatus(
+  status: NodeItem["status"],
+): Extract<MonitoringStatusMarkStatus, "online" | "grace" | "muted" | "offline"> {
+  if (status === "online" || status === "grace" || status === "muted") {
+    return status;
+  }
+  return "offline";
+}
+
+function getPublicStatusBadgeClass(
+  status: Extract<MonitoringStatusMarkStatus, "online" | "grace" | "muted" | "offline">,
+): string {
+  switch (status) {
+    case "online":
+      return "border-success/35 bg-success/10 text-success";
+    case "grace":
+      return "border-warning/40 bg-warning/10 text-warning";
+    case "muted":
+      return "border-border bg-surface/80 text-muted-foreground";
+    case "offline":
+      return "border-error/35 bg-error/10 text-error";
+  }
+}
+
 export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactMobileRow({
   node: n,
   uptime: up,
   maskConns,
   onSelectNode,
 }: MinimalPublicCompactMobileRowProps) {
+  const { t } = useI18n();
   const ramPct =
     n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
   const diskPct =
     n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
-  const statusDot =
-    n.status === "online"
-      ? "bg-success"
-      : n.status === "grace"
-        ? "bg-warning"
-        : n.status === "muted"
-          ? "bg-muted-foreground"
-          : "bg-error";
+  const nodeStatus = normalizePublicNodeStatus(n.status);
+  const statusLabel = t(`public.status.${nodeStatus}`);
+  const statusBadgeClass = getPublicStatusBadgeClass(nodeStatus);
   const upPct = up && up.uptime_30d > 0 ? `${up.uptime_30d.toFixed(1)}%` : null;
   const showConns =
     !maskConns &&
@@ -448,11 +471,23 @@ export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactM
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
           <RegionFlag region={n.region} size="sm" />
           <span className="truncate text-sm font-semibold text-foreground">
             {n.name}
           </span>
+          <Badge
+            variant="outline"
+            className={`shrink-0 gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none ${statusBadgeClass}`}
+          >
+            <StatusMark
+              status={nodeStatus}
+              size={11}
+              strokeWidth={2.2}
+              color="currentColor"
+              decorative={true}
+            />
+            <span>{statusLabel}</span>
+          </Badge>
         </div>
         <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
           {upPct ? (
@@ -524,20 +559,16 @@ export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompact
   ramLabel,
   diskLabel,
 }: MinimalPublicCompactDesktopRowProps) {
+  const { t } = useI18n();
   const ramPct =
     n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
   const diskPct =
     n.disk_total > 0 ? Math.min(100, (n.live.disk_used / n.disk_total) * 100) : 0;
   const periodUsed = (n.period_in ?? 0) + (n.period_out ?? 0);
   const unlimited = n.traffic_limit <= 0;
-  const statusDot =
-    n.status === "online"
-      ? "bg-success"
-      : n.status === "grace"
-        ? "bg-warning"
-        : n.status === "muted"
-          ? "bg-muted-foreground"
-          : "bg-error";
+  const nodeStatus = normalizePublicNodeStatus(n.status);
+  const statusLabel = t(`public.status.${nodeStatus}`);
+  const statusBadgeClass = getPublicStatusBadgeClass(nodeStatus);
   const showConns =
     !maskConns &&
     n.status !== "offline" &&
@@ -566,7 +597,6 @@ export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompact
             }}
             className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
             <RegionFlag region={n.region} size="sm" />
             <span className="truncate text-sm font-semibold text-foreground">
               {n.name}
@@ -577,6 +607,19 @@ export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompact
               {n.region}
             </span>
           )}
+          <Badge
+            variant="outline"
+            className={`shrink-0 gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium leading-none ${statusBadgeClass}`}
+          >
+            <StatusMark
+              status={nodeStatus}
+              size={12}
+              strokeWidth={2.2}
+              color="currentColor"
+              decorative={true}
+            />
+            <span>{statusLabel}</span>
+          </Badge>
         </div>
       </td>
       <td className="px-2.5 py-2">
@@ -1118,11 +1161,29 @@ export function MinimalPublicView({
               {site.site_name || "Beacon Service Status"}
             </h1>
             <span
-              className={`h-2 w-2 shrink-0 rounded-full sm:hidden ${
-                allHealthy ? "beacon-live-dot bg-success text-success" : "bg-warning"
+              className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none sm:hidden ${
+                allHealthy
+                  ? "border-success/35 bg-success/10 text-success"
+                  : "border-warning/40 bg-warning/10 text-warning"
               }`}
-              title={allHealthy ? t("public.allHealthy") : "存在离线节点或告警"}
-            />
+              title={allHealthy ? t("public.allHealthy") : t("public.health.degraded")}
+            >
+              <StatusMark
+                status={allHealthy ? "online" : "warning"}
+                size={12}
+                strokeWidth={2.2}
+                fontSize={11}
+                color="currentColor"
+                decorative={false}
+                live={true}
+                ariaLabel={allHealthy ? t("public.allHealthy") : t("public.health.degraded")}
+                label={
+                  <span aria-hidden="true">
+                    {allHealthy ? t("public.health.ok") : t("public.health.alert")}
+                  </span>
+                }
+              />
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

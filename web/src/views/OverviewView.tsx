@@ -57,6 +57,7 @@ import { summarizeNodeGPUs } from "../components/NodeGpuCard";
 import { OverviewMobileNodeCard } from "../components/OverviewMobileNodeCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { MEDIA_QUERY_MD, MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
+import { useReducedMotion } from "../hooks/useReducedMotion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isInteractiveTarget } from "@/lib/utils";
 
@@ -124,6 +125,7 @@ export function OverviewView({
   const { t } = useI18n();
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const isSmUp = useMediaQuery(MEDIA_QUERY_SM);
+  const prefersReducedMotion = useReducedMotion();
   const [histByNode, setHistByNode] = useState<Record<string, HistSummary>>({});
   const [loadingHist, setLoadingHist] = useState(false);
   const [billingDialogOpen, setBillingDialogOpen] = useState(false);
@@ -243,6 +245,39 @@ export function OverviewView({
       firingCount,
     };
   }, [nodes, events, timeWindow, histByNode]);
+
+  const formattedInRate = formatBytes(metrics.totalInBps, true);
+  const formattedOutRate = formatBytes(metrics.totalOutBps, true);
+  const inRateRef = useRef<HTMLSpanElement | null>(null);
+  const outRateRef = useRef<HTMLSpanElement | null>(null);
+  const prevInRateRef = useRef(formattedInRate);
+  const prevOutRateRef = useRef(formattedOutRate);
+
+  useEffect(() => {
+    if (prevInRateRef.current === formattedInRate) return;
+    prevInRateRef.current = formattedInRate;
+    if (prefersReducedMotion) return;
+    const el = inRateRef.current;
+    if (el && typeof el.animate === "function") {
+      el.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+        duration: 240,
+        easing: "ease-out",
+      });
+    }
+  }, [formattedInRate, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (prevOutRateRef.current === formattedOutRate) return;
+    prevOutRateRef.current = formattedOutRate;
+    if (prefersReducedMotion) return;
+    const el = outRateRef.current;
+    if (el && typeof el.animate === "function") {
+      el.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+        duration: 240,
+        easing: "ease-out",
+      });
+    }
+  }, [formattedOutRate, prefersReducedMotion]);
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -467,16 +502,16 @@ export function OverviewView({
               <div className="flex items-center justify-between gap-1 sm:gap-2">
                 <ArrowDown className="size-3.5 shrink-0 text-metric-net-in" />
                 <span className="truncate text-sm font-semibold text-foreground sm:text-lg">
-                  <span key={metrics.totalInBps} className="animate-value-tick inline-block">
-                    {formatBytes(metrics.totalInBps, true)}
+                  <span ref={inRateRef} className="inline-block">
+                    {formattedInRate}
                   </span>
                 </span>
               </div>
               <div className="flex items-center justify-between gap-1 sm:gap-2">
                 <ArrowUp className="size-3.5 shrink-0 text-metric-net-out" />
                 <span className="truncate text-xs font-medium text-foreground sm:text-sm">
-                  <span key={metrics.totalOutBps} className="animate-value-tick inline-block">
-                    {formatBytes(metrics.totalOutBps, true)}
+                  <span ref={outRateRef} className="inline-block">
+                    {formattedOutRate}
                   </span>
                 </span>
               </div>

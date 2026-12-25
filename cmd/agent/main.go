@@ -49,7 +49,163 @@ type sessionConfig struct {
 	AllowPTY        bool
 	ProxyFn         func(*http.Request) (*url.URL, error)
 	IPDetector      func(ctx context.Context) collector.PublicIPResult
+	GeoDetector     func(ctx context.Context) collector.GeoInfo
+	LookupTimeout   time.Duration
+	MetadataCache   *networkMetadataCache
 	Upgrader        *Upgrader
+}
+
+const (
+	defaultNetworkLookupTimeout    = 3 * time.Second
+	defaultMetadataCacheTTL        = 15 * time.Minute
+	defaultMetadataFailureCooldown = 2 * time.Minute
+)
+
+type networkMetadataCache struct {
+	mu              sync.Mutex
+	positiveTTL     time.Duration
+	failureCooldown time.Duration
+	now             func() time.Time
+
+	hasIP       bool
+	ipResult    collector.PublicIPResult
+	ipExpiresAt time.Time
+
+	hasGeo       bool
+	geoInfo      collector.GeoInfo
+	geoExpiresAt time.Time
+}
+
+func newNetworkMetadataCache(positiveTTL, failureCooldown time.Duration) *networkMetadataCache {
+	if positiveTTL <= 0 {
+		positiveTTL = defaultMetadataCacheTTL
+	}
+	if failureCooldown <= 0 {
+		failureCooldown = defaultMetadataFailureCooldown
+	}
+	return &networkMetadataCache{
+		positiveTTL:     positiveTTL,
+		failureCooldown: failureCooldown,
+		now:             time.Now,
+	}
+}
+
+func (c *networkMetadataCache) getIP() (collector.PublicIPResult, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasIP || !c.now().Before(c.ipExpiresAt) {
+		return collector.PublicIPResult{}, false
+	}
+	return c.ipResult, true
+}
+
+func (c *networkMetadataCache) setIP(res collector.PublicIPResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ttl := c.failureCooldown
+	if res.IPv4 != "" || res.IPv6 != "" {
+		ttl = c.positiveTTL
+	}
+	c.ipResult = res
+	c.hasIP = true
+	c.ipExpiresAt = c.now().Add(ttl)
+}
+
+func (c *networkMetadataCache) getGeo() (collector.GeoInfo, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasGeo || !c.now().Before(c.geoExpiresAt) {
+		return collector.GeoInfo{}, false
+	}
+	return c.geoInfo, true
+}
+
+func (c *networkMetadataCache) setGeo(info collector.GeoInfo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ttl := c.failureCooldown
+	if hasGeoMetadata(info) {
+		ttl = c.positiveTTL
+	}
+	c.geoInfo = info
+	c.hasGeo = true
+	c.geoExpiresAt = c.now().Add(ttl)
+}
+
+func hasGeoMetadata(info collector.GeoInfo) bool {
+	return info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != ""
+}
+
+func resolveNetworkMetadata(ctx context.Context, cfg sessionConfig) (collector.PublicIPResult, collector.GeoInfo) {
+	var (
+		pubIPs collector.PublicIPResult
+		geo    collector.GeoInfo
+	)
+
+	needIP := cfg.DetectIP
+	needGeo := cfg.DetectIP && !cfg.NoGeo
+
+	if needIP && cfg.MetadataCache != nil {
+		if cached, ok := cfg.MetadataCache.getIP(); ok {
+			pubIPs = cached
+			needIP = false
+		}
+	}
+	if needGeo && cfg.MetadataCache != nil {
+		if cached, ok := cfg.MetadataCache.getGeo(); ok {
+			geo = cached
+			needGeo = false
+		}
+	}
+
+	if needIP || needGeo {
+		timeout := cfg.LookupTimeout
+		if timeout <= 0 {
+			timeout = defaultNetworkLookupTimeout
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+
+		var wg sync.WaitGroup
+		if needIP {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var res collector.PublicIPResult
+				if cfg.IPDetector != nil {
+					res = cfg.IPDetector(lookupCtx)
+				} else {
+					res = collector.DetectPublicIPs(lookupCtx, timeout)
+				}
+				pubIPs = res
+				if cfg.MetadataCache != nil && ctx.Err() == nil {
+					cfg.MetadataCache.setIP(res)
+				}
+			}()
+		}
+		if needGeo {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var res collector.GeoInfo
+				if cfg.GeoDetector != nil {
+					res = cfg.GeoDetector(lookupCtx)
+				} else {
+					res = collector.DetectGeoInfo(lookupCtx, timeout)
+				}
+				geo = res
+				if cfg.MetadataCache != nil && ctx.Err() == nil {
+					cfg.MetadataCache.setGeo(res)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	if pubIPs.IPv4 == "" && cfg.FallbackLANIP {
+		pubIPs.IPv4 = collector.FindPrivateIPv4()
+	}
+	return pubIPs, geo
 }
 
 func normalizeArgs(args []string) []string {
@@ -210,6 +366,7 @@ func main() {
 		AllowOpsRestart: *allowOpsRestart,
 		AllowPTY:        effectiveAllowPTY,
 		ProxyFn:         proxyFn,
+		MetadataCache:   newNetworkMetadataCache(defaultMetadataCacheTTL, defaultMetadataFailureCooldown),
 		Upgrader: &Upgrader{
 			PublicKey:         strings.TrimSpace(*upgradePubKey),
 			AllowInsecureHTTP: *allowInsecureUpgrade,
@@ -385,36 +542,12 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 	if len(ringBufs) > 0 {
 		ringBuf = ringBufs[0]
 	}
-	dialer := *websocket.DefaultDialer
-	dialer.HandshakeTimeout = 10 * time.Second
-	if cfg.ProxyFn != nil {
-		dialer.Proxy = cfg.ProxyFn
-	} else {
-		dialer.Proxy = http.ProxyFromEnvironment
-	}
-	conn, _, err := dialer.DialContext(ctx, cfg.WSURL, nil)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
 
 	st := loadState(cfg.StatePath)
 	spec := col.Static()
-
-	var pubIPs collector.PublicIPResult
-	if cfg.DetectIP {
-		if cfg.IPDetector != nil {
-			pubIPs = cfg.IPDetector(ctx)
-		} else {
-			pubIPs = collector.DetectPublicIPs(ctx, 3*time.Second)
-		}
-	}
-	if pubIPs.IPv4 == "" && cfg.FallbackLANIP {
-		pubIPs.IPv4 = collector.FindPrivateIPv4()
-	}
-	var geo collector.GeoInfo
-	if cfg.DetectIP && !cfg.NoGeo {
-		geo = collector.DetectGeoInfo(ctx, 3*time.Second)
+	pubIPs, geo := resolveNetworkMetadata(ctx, cfg)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	regionVal := strings.TrimSpace(cfg.Region)
@@ -444,6 +577,20 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 		GeoLon:      geo.Lon,
 		Version:     version.Version,
 	}
+
+	dialer := *websocket.DefaultDialer
+	dialer.HandshakeTimeout = 10 * time.Second
+	if cfg.ProxyFn != nil {
+		dialer.Proxy = cfg.ProxyFn
+	} else {
+		dialer.Proxy = http.ProxyFromEnvironment
+	}
+	conn, _, err := dialer.DialContext(ctx, cfg.WSURL, nil)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err := conn.WriteJSON(hello); err != nil {
 		return err

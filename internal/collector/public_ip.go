@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -44,17 +45,17 @@ func DetectGeoInfo(ctx context.Context, timeout time.Duration) GeoInfo {
 	if timeout <= 0 {
 		timeout = 4 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client := &http.Client{Timeout: timeout}
+	client := newGeoHTTPClient(timeout)
 	if cfGeoBreaker.allow(time.Now()) {
-		if info := queryCloudflareMeta(ctx, client); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+		if info := queryCloudflareMeta(ctx, reqCtx, client); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
 			return info
 		}
 	}
 	if ipsbGeoBreaker.allow(time.Now()) {
-		if info := queryIPSB(ctx, client, ""); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+		if info := queryIPSB(ctx, reqCtx, client, ""); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
 			return info
 		}
 	}
@@ -80,12 +81,12 @@ func LookupIPGeo(ctx context.Context, ipStr string, timeout time.Duration) GeoIn
 	if timeout <= 0 {
 		timeout = 4 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client := &http.Client{Timeout: timeout}
+	client := newGeoHTTPClient(timeout)
 	if ipsbGeoBreaker.allow(time.Now()) {
-		if info := queryIPSB(ctx, client, ip.String()); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
+		if info := queryIPSB(ctx, reqCtx, client, ip.String()); info.HasCoords() || info.ASN != "" || info.ISP != "" || info.CountryCode != "" {
 			return info
 		}
 	}
@@ -121,18 +122,52 @@ func (b *geoCooldownBreaker) reset() {
 var (
 	cfGeoBreaker   = &geoCooldownBreaker{}
 	ipsbGeoBreaker = &geoCooldownBreaker{}
+
+	cloudflareMetaEndpoint = "https://speed.cloudflare.com/meta"
+	ipsbGeoEndpoint        = "https://api.ip.sb/geoip"
+	newGeoHTTPClient       = func(timeout time.Duration) *http.Client {
+		return &http.Client{Timeout: timeout}
+	}
 )
 
 const geoCooldownDuration = 15 * time.Minute
 
-func queryCloudflareMeta(ctx context.Context, client *http.Client) GeoInfo {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://speed.cloudflare.com/meta", nil)
+func shouldTripGeoBreaker(parentCtx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if parentCtx != nil && errors.Is(parentCtx.Err(), context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	return false
+}
+
+func queryCloudflareMeta(parentCtx, reqCtx context.Context, client *http.Client) GeoInfo {
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cloudflareMetaEndpoint, nil)
 	if err != nil {
 		return GeoInfo{}
 	}
 	req.Header.Set("User-Agent", "beacon-agent")
 	resp, err := client.Do(req)
 	if err != nil {
+		if shouldTripGeoBreaker(parentCtx, err) {
+			cfGeoBreaker.trip(time.Now(), geoCooldownDuration)
+		}
 		return GeoInfo{}
 	}
 	defer resp.Body.Close()
@@ -145,6 +180,9 @@ func queryCloudflareMeta(ctx context.Context, client *http.Client) GeoInfo {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	if err != nil {
+		if shouldTripGeoBreaker(parentCtx, err) {
+			cfGeoBreaker.trip(time.Now(), geoCooldownDuration)
+		}
 		return GeoInfo{}
 	}
 	return parseCloudflareMetaPayload(body)
@@ -189,18 +227,21 @@ func parseCloudflareMetaPayload(body []byte) GeoInfo {
 	return res
 }
 
-func queryIPSB(ctx context.Context, client *http.Client, ip string) GeoInfo {
-	endpoint := "https://api.ip.sb/geoip"
+func queryIPSB(parentCtx, reqCtx context.Context, client *http.Client, ip string) GeoInfo {
+	endpoint := ipsbGeoEndpoint
 	if ip != "" {
-		endpoint = "https://api.ip.sb/geoip/" + ip
+		endpoint = strings.TrimRight(ipsbGeoEndpoint, "/") + "/" + ip
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return GeoInfo{}
 	}
 	req.Header.Set("User-Agent", "beacon-agent")
 	resp, err := client.Do(req)
 	if err != nil {
+		if shouldTripGeoBreaker(parentCtx, err) {
+			ipsbGeoBreaker.trip(time.Now(), geoCooldownDuration)
+		}
 		return GeoInfo{}
 	}
 	defer resp.Body.Close()
@@ -213,6 +254,9 @@ func queryIPSB(ctx context.Context, client *http.Client, ip string) GeoInfo {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	if err != nil {
+		if shouldTripGeoBreaker(parentCtx, err) {
+			ipsbGeoBreaker.trip(time.Now(), geoCooldownDuration)
+		}
 		return GeoInfo{}
 	}
 	return parseIPSBPayload(body)

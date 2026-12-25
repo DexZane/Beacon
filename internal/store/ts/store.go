@@ -24,14 +24,18 @@ const (
 	targetProbeSeriesPoints  = 250
 	maxProbeSeriesPoints     = 1000
 
-	rollup5mBucketSec    = 300
-	rollup5mWindowSec    = 300 // 5 minutes (1 x 300s bucket)
-	rollup1hBucketSec    = 3600
-	rollup1hWindowSec    = 6 * 3600 // 6 hours (6 x 3600s buckets)
-	pruneRawMetricWinSec = 300
-	prune5mMetricWinSec  = 12 * 3600
-	prune1hMetricWinSec  = 7 * 24 * 3600
-	pruneProbeWinSec     = 300
+	rollup5mBucketSec      = 300
+	rollup5mWindowSec      = 300 // 5 minutes (1 x 300s bucket)
+	rollup1hBucketSec      = 3600
+	rollup1hWindowSec      = 6 * 3600 // 6 hours (6 x 3600s buckets)
+	probeRollup5mWindowSec = 3600     // 1 hour per chunk for 5m probe rollups
+	probeRollup1hWindowSec = 6 * 3600 // 6 hours per chunk for 1h probe rollups
+	probeRollupGraceSec    = 60       // grace period so 5s-flushed pBuf settles before rollup
+	probeMatrixRollupSpan  = 24 * 3600
+	pruneRawMetricWinSec   = 300
+	prune5mMetricWinSec    = 12 * 3600
+	prune1hMetricWinSec    = 7 * 24 * 3600
+	pruneProbeWinSec       = 300
 )
 
 type MetricRow struct {
@@ -103,9 +107,11 @@ type Store struct {
 	mBuf             []MetricRow
 	pBuf             []ProbeRow
 	lastUptimeBucket map[string]int64 // guarded by writeMu
-	stopCh           chan struct{}
-	wg               sync.WaitGroup
-	probeQueries     atomic.Int64
+	stopCh             chan struct{}
+	wg                 sync.WaitGroup
+	probeQueries       atomic.Int64
+	probeRawQueries    atomic.Int64
+	probeRollupQueries atomic.Int64
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -235,6 +241,34 @@ CREATE TABLE IF NOT EXISTS probe_points (
   PRIMARY KEY (node_id, task_id, ts)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS probe_points_5m (
+  node_id        TEXT NOT NULL,
+  task_id        TEXT NOT NULL,
+  ts             INTEGER NOT NULL,
+  total_cnt      INTEGER NOT NULL,
+  ok_cnt         INTEGER NOT NULL,
+  ok_sum         REAL NOT NULL,
+  jitter_sum     REAL NOT NULL,
+  first_ok       REAL NOT NULL,
+  last_ok        REAL NOT NULL,
+  hist           BLOB NOT NULL,
+  PRIMARY KEY (node_id, task_id, ts)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS probe_points_1h (
+  node_id        TEXT NOT NULL,
+  task_id        TEXT NOT NULL,
+  ts             INTEGER NOT NULL,
+  total_cnt      INTEGER NOT NULL,
+  ok_cnt         INTEGER NOT NULL,
+  ok_sum         REAL NOT NULL,
+  jitter_sum     REAL NOT NULL,
+  first_ok       REAL NOT NULL,
+  last_ok        REAL NOT NULL,
+  hist           BLOB NOT NULL,
+  PRIMARY KEY (node_id, task_id, ts)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS uptime_buckets_5m (
   node_id        TEXT NOT NULL,
   bucket_ts      INTEGER NOT NULL,
@@ -252,6 +286,10 @@ CREATE INDEX IF NOT EXISTS idx_metric_points_1h_ts ON metric_points_1h(ts);
 CREATE INDEX IF NOT EXISTS idx_probe_points_ts_latency ON probe_points(ts, latency_ms);
 DROP INDEX IF EXISTS idx_probe_points_ts;
 CREATE INDEX IF NOT EXISTS idx_probe_points_task_ts ON probe_points(task_id, ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_5m_task_ts ON probe_points_5m(task_id, ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_1h_task_ts ON probe_points_1h(task_id, ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_5m_ts ON probe_points_5m(ts);
+CREATE INDEX IF NOT EXISTS idx_probe_points_1h_ts ON probe_points_1h(ts);
 CREATE INDEX IF NOT EXISTS idx_uptime_buckets_5m_ts ON uptime_buckets_5m(bucket_ts);
 `
 	s.writeMu.Lock()
@@ -329,8 +367,16 @@ func alignBucketFloor(ts, bucketSec int64) int64 {
 	return ts - rem
 }
 
+func alignBucketCeil(ts, bucketSec int64) int64 {
+	floor := alignBucketFloor(ts, bucketSec)
+	if floor == ts {
+		return ts
+	}
+	return floor + bucketSec
+}
+
 func (s *Store) startBackground() {
-	s.wg.Add(2)
+	s.wg.Add(3)
 	go func() {
 		defer s.wg.Done()
 		flushTicker := time.NewTicker(5 * time.Second)
@@ -341,6 +387,19 @@ func (s *Store) startBackground() {
 				_ = s.Flush()
 			case <-s.stopCh:
 				_ = s.Flush()
+				return
+			}
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		probeRollupTicker := time.NewTicker(5 * time.Minute)
+		defer probeRollupTicker.Stop()
+		for {
+			select {
+			case <-probeRollupTicker.C:
+				_ = s.RollupProbes()
+			case <-s.stopCh:
 				return
 			}
 		}
@@ -778,6 +837,12 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 		return err
 	}
 	if err := s.deleteBeforeInChunks("probe_points", probeCutoff, pruneProbeWinSec); err != nil {
+		return err
+	}
+	if err := s.deleteBeforeInChunks("probe_points_5m", probeCutoff, prune5mMetricWinSec); err != nil {
+		return err
+	}
+	if err := s.deleteBeforeInChunks("probe_points_1h", probeCutoff, prune1hMetricWinSec); err != nil {
 		return err
 	}
 
@@ -1381,6 +1446,22 @@ func (s *Store) QueryNodeProbes(nodeID string, taskIDs []string, fromTS, toTS, s
 
 	effStep := resolveProbeStep(fromTS, toTS, stepSec)
 
+	try1h := effStep >= rollup1hBucketSec || (stepSec <= 0 && toTS-fromTS > probeMatrixRollupSpan)
+	if try1h {
+		if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_1h", rollup1hBucketSec, fromTS, toTS); err != nil {
+			return nil, err
+		} else if ok {
+			return s.queryNodeProbesRollup("probe_points_1h", nodeID, uniqueTasks, taskSet, fromTS, toTS, cStart, cEnd, effStep)
+		}
+	}
+	if effStep >= rollup5mBucketSec {
+		if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, fromTS, toTS); err != nil {
+			return nil, err
+		} else if ok {
+			return s.queryNodeProbesRollup("probe_points_5m", nodeID, uniqueTasks, taskSet, fromTS, toTS, cStart, cEnd, effStep)
+		}
+	}
+
 	placeholders := strings.Repeat("?,", len(uniqueTasks))
 	placeholders = placeholders[:len(placeholders)-1]
 	query := fmt.Sprintf(`
@@ -1404,6 +1485,7 @@ func (s *Store) QueryNodeProbes(nodeID string, taskIDs []string, fromTS, toTS, s
 	args = append(args, fromTS, toTS)
 
 	s.probeQueries.Add(1)
+	s.probeRawQueries.Add(1)
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -1620,6 +1702,24 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 		effStep = resolveProbeStep(fromTS, toTS, opts.StepSec)
 	}
 
+	if span := toTS - fromTS; span >= probeMatrixRollupSpan {
+		try1h := !opts.IncludePoints || effStep >= rollup1hBucketSec || (opts.StepSec <= 0 && span > probeMatrixRollupSpan)
+		if try1h {
+			if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_1h", rollup1hBucketSec, fromTS, toTS); err != nil {
+				return nil, err
+			} else if ok {
+				return s.queryProbeTaskStatsRollup("probe_points_1h", taskID, fromTS, toTS, cStart, cEnd, opts, effStep)
+			}
+		}
+		if !opts.IncludePoints || effStep >= rollup5mBucketSec {
+			if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, fromTS, toTS); err != nil {
+				return nil, err
+			} else if ok {
+				return s.queryProbeTaskStatsRollup("probe_points_5m", taskID, fromTS, toTS, cStart, cEnd, opts, effStep)
+			}
+		}
+	}
+
 	// Fast path: when caller supplies matching node IDs, query via PRIMARY KEY (node_id, task_id, ts)
 	// so rows stream sequentially per node in ts order with zero secondary-index lookups and zero temp B-tree,
 	// allowing us to reuse a single okVals slice across all nodes.
@@ -1672,6 +1772,7 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 		args = append(args, taskID, fromTS, toTS)
 
 		s.probeQueries.Add(1)
+		s.probeRawQueries.Add(1)
 		rows, err := s.db.Query(query, args...)
 		if err != nil {
 			return nil, err
@@ -1829,6 +1930,7 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 	}
 
 	s.probeQueries.Add(1)
+	s.probeRawQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT node_id, ts, latency_ms FROM probe_points
 		WHERE task_id = ? AND ts >= ? AND ts <= ?

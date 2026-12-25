@@ -44,6 +44,20 @@ func (s *Store) MigrateNodeHistory(sourceID, targetID string) error {
 		return err
 	}
 	if _, err := tx.Exec(`
+		INSERT OR IGNORE INTO probe_points_5m(node_id, task_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist)
+		SELECT ?, task_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist
+		FROM probe_points_5m WHERE node_id = ?
+	`, targetID, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT OR IGNORE INTO probe_points_1h(node_id, task_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist)
+		SELECT ?, task_id, ts, total_cnt, ok_cnt, ok_sum, jitter_sum, first_ok, last_ok, hist
+		FROM probe_points_1h WHERE node_id = ?
+	`, targetID, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
 		INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts)
 		SELECT ?, bucket_ts
 		FROM uptime_buckets_5m WHERE node_id = ?

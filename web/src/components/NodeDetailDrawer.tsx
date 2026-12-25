@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpCircle,
   ArrowUpDown,
@@ -187,8 +187,15 @@ export function NodeDetailDrawer({
   const loadedTimelineKeyRef = useRef<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
   const [extMetricsOpen, setExtMetricsOpen] = useState(true);
+  const dockedAsideRef = useRef<HTMLElement | null>(null);
+  const dockedReturnFocusRef = useRef<HTMLElement | null>(null);
+  const modalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const wasModalOpenRef = useRef(false);
+  const isDockedMode = docked && !readOnly;
+  const isDockedOpen = isDockedMode && Boolean(node);
 
   const handleQuickUpgrade = async () => {
     if (!node || upgradingAgent) return;
@@ -237,14 +244,68 @@ export function NodeDetailDrawer({
     setDiagInitialKind(undefined);
     setConfirmDeleteOpen(false);
     setTerminalOpen(false);
+    setActionsMenuOpen(false);
   }, [node?.id, readOnly]);
 
+  useLayoutEffect(() => {
+    const isModalOpen = !isDockedMode && Boolean(node);
+    if (isModalOpen && !wasModalOpenRef.current) {
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (active && active !== document.body) {
+        modalReturnFocusRef.current = active;
+      }
+    }
+    wasModalOpenRef.current = isModalOpen;
+  }, [isDockedMode, node]);
+
   useEffect(() => {
-    if (!node || !onSelectNode || nodes.length < 2 || terminalOpen) return;
+    if (!isDockedOpen) return;
+    return () => {
+      const target = dockedReturnFocusRef.current;
+      dockedReturnFocusRef.current = null;
+      if (target && target.isConnected && typeof target.focus === "function") {
+        target.focus();
+      }
+    };
+  }, [isDockedOpen]);
+
+  useEffect(() => {
+    if (!isDockedOpen) return;
+    const aside = dockedAsideRef.current;
+    if (!aside) return;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (active && active !== document.body && !aside.contains(active)) {
+      dockedReturnFocusRef.current = active;
+    }
+    if (!aside.contains(document.activeElement)) {
+      aside.focus({ preventScroll: true });
+    }
+  }, [isDockedOpen, node?.id]);
+
+  useEffect(() => {
+    if (!node) return;
     const interactiveRoleSelector =
       '[role="tab"], [role="tablist"], [role="menu"], [role="menubar"], [role="slider"], [role="listbox"], [role="radiogroup"], [role="combobox"]';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (isDockedMode && e.key === "Escape") {
+        if (
+          terminalOpen ||
+          confirmDeleteOpen ||
+          actionsMenuOpen ||
+          Boolean(
+            document.querySelector(
+              '[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+            ),
+          )
+        ) {
+          return;
+        }
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (!onSelectNode || nodes.length < 2 || terminalOpen) return;
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -267,7 +328,18 @@ export function NodeDetailDrawer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [node, nodes.length, onSelectNode, prevNode, nextNode, terminalOpen]);
+  }, [
+    node,
+    nodes.length,
+    onSelectNode,
+    prevNode,
+    nextNode,
+    terminalOpen,
+    confirmDeleteOpen,
+    actionsMenuOpen,
+    isDockedMode,
+    onClose,
+  ]);
 
   useEffect(() => {
     setPinnedHistoryIdx(null);
@@ -541,8 +613,6 @@ export function NodeDetailDrawer({
       : node.ipv4 || "--"
     : "--";
 
-  const isDockedMode = docked && !readOnly;
-
   const renderHeaderActions = (currentNode: NodeItem) => (
     <div className="flex shrink-0 items-center gap-1.5">
       {!readOnly && (currentNode.status === "online" || currentNode.status === "muted") && (
@@ -569,7 +639,7 @@ export function NodeDetailDrawer({
         />
       )}
       {!readOnly && (
-        <DropdownMenu>
+        <DropdownMenu open={actionsMenuOpen} onOpenChange={setActionsMenuOpen}>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
@@ -1859,8 +1929,10 @@ export function NodeDetailDrawer({
       {isDockedMode ? (
         node ? (
           <aside
+            ref={dockedAsideRef}
+            tabIndex={-1}
             aria-label={`节点详情：${node.name}`}
-            className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm 2xl:w-[560px]"
+            className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm outline-none 2xl:w-[560px]"
           >
             {body}
           </aside>
@@ -1869,6 +1941,14 @@ export function NodeDetailDrawer({
         <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
           <SheetContent
             side="right"
+            onCloseAutoFocus={(e) => {
+              const target = modalReturnFocusRef.current;
+              modalReturnFocusRef.current = null;
+              if (target && target.isConnected && typeof target.focus === "function") {
+                e.preventDefault();
+                target.focus();
+              }
+            }}
             className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
           >
             {body}

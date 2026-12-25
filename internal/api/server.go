@@ -995,17 +995,10 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
 	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
+	target, err := s.hub.SnapshotNode(id, applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
-	}
-	var target *protocol.NodeItem
-	for i := range nodes {
-		if nodes[i].ID == id {
-			target = &nodes[i]
-			break
-		}
 	}
 	if target == nil {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
@@ -1483,7 +1476,11 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
 	}
-	s.hub.InvalidateNodesCache()
+	if patch.SortOrder == nil {
+		s.hub.UpdateCachedNode(*updated)
+	} else {
+		s.hub.InvalidateNodesCache()
+	}
 	if patch.TrafficInUsed != nil || patch.TrafficOutUsed != nil || (patch.TrafficUsed != nil && *patch.TrafficUsed >= 0) {
 		_ = s.hub.CalibrateTrafficDirectional(id, patch.TrafficInUsed, patch.TrafficOutUsed, patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
 	} else if patch.TrafficResetDay != nil {
@@ -1494,13 +1491,9 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(actor, "node.update", "node", id, fmt.Sprintf("更新节点 %s 自定义配置", updated.Name))
 
-	if nodes, err := s.hub.SnapshotNodes(false, false, false); err == nil {
-		for i := range nodes {
-			if nodes[i].ID == id {
-				writeOK(w, http.StatusOK, nodes[i])
-				return
-			}
-		}
+	if snap, err := s.hub.SnapshotNode(id, false, false, false); err == nil && snap != nil {
+		writeOK(w, http.StatusOK, snap)
+		return
 	}
 	writeOK(w, http.StatusOK, updated)
 }

@@ -170,21 +170,24 @@ func (s *Server) handleRefreshNodeGeo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	s.hub.InvalidateNodesCache()
+	updated, err := s.core.GetNode(id)
+	if err == nil && updated != nil {
+		s.hub.UpdateCachedNode(*updated)
+	} else {
+		s.hub.InvalidateNodesCache()
+	}
 	s.recordAudit(actor, "node.geo_refresh", "node", id, fmt.Sprintf("重新定位节点 %s GeoIP (%s %s)", node.Name, info.CountryCode, info.City))
 
-	if nodes, err := s.hub.SnapshotNodes(false, false, false); err == nil {
-		for i := range nodes {
-			if nodes[i].ID == id {
-				writeOK(w, http.StatusOK, nodes[i])
-				return
-			}
-		}
-	}
-	updated, err := s.core.GetNode(id)
-	if err != nil || updated == nil {
-		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "读取更新后的节点失败")
+	if snap, err := s.hub.SnapshotNode(id, false, false, false); err == nil && snap != nil {
+		writeOK(w, http.StatusOK, snap)
 		return
+	}
+	if updated == nil {
+		updated, err = s.core.GetNode(id)
+		if err != nil || updated == nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, "读取更新后的节点失败")
+			return
+		}
 	}
 	writeOK(w, http.StatusOK, updated)
 }

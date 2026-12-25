@@ -265,6 +265,7 @@ type Hub struct {
 	cacheMu         sync.RWMutex
 	nodesCache      []protocol.NodeItem
 	nodeByID        map[string]protocol.NodeItem
+	nodeIdxByID     map[string]int
 	nodesLoaded     bool
 	nodesCacheGen   uint64
 	settingsCache   protocol.SiteSettings
@@ -311,6 +312,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		ptySessions:       make(map[string]chan protocol.AgentPTYMessage),
 		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
+		nodeIdxByID:       make(map[string]int),
 		syncTrigger:       make(chan struct{}, 1),
 		syncQueue:         newConfigSyncQueue(),
 		syncWorkers:       configSyncWorkerCount,
@@ -354,9 +356,37 @@ func (h *Hub) InvalidateNodesCache() {
 	h.nodesLoaded = false
 	h.nodesCache = nil
 	h.nodeByID = make(map[string]protocol.NodeItem)
+	h.nodeIdxByID = make(map[string]int)
 	h.latestSSEAuthed = nil
 	h.latestSSEPublic = nil
 	h.cacheMu.Unlock()
+}
+
+// UpdateCachedNode updates a single node's cached metadata in place when SortOrder is unchanged,
+// falling back to full cache invalidation when SortOrder changes or the node is absent from a loaded cache.
+func (h *Hub) UpdateCachedNode(node protocol.NodeItem) {
+	h.cacheMu.Lock()
+	defer h.cacheMu.Unlock()
+
+	h.nodesCacheGen++
+	h.latestSSEAuthed = nil
+	h.latestSSEPublic = nil
+	if !h.nodesLoaded {
+		return
+	}
+
+	existing, ok := h.nodeByID[node.ID]
+	idx, idxOK := h.nodeIdxByID[node.ID]
+	if ok && existing.SortOrder == node.SortOrder && idxOK && idx >= 0 && idx < len(h.nodesCache) && h.nodesCache[idx].ID == node.ID {
+		h.nodeByID[node.ID] = node
+		h.nodesCache[idx] = node
+		return
+	}
+
+	h.nodesLoaded = false
+	h.nodesCache = nil
+	h.nodeByID = make(map[string]protocol.NodeItem)
+	h.nodeIdxByID = make(map[string]int)
 }
 
 // InvalidateSettingsCache clears the cached site settings.
@@ -384,8 +414,10 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 		return nil, err
 	}
 	byID := make(map[string]protocol.NodeItem, len(nodes))
-	for _, n := range nodes {
+	idxByID := make(map[string]int, len(nodes))
+	for i, n := range nodes {
 		byID[n.ID] = n
+		idxByID[n.ID] = i
 	}
 
 	h.cacheMu.Lock()
@@ -393,6 +425,7 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 		h.nodesCache = make([]protocol.NodeItem, len(nodes))
 		copy(h.nodesCache, nodes)
 		h.nodeByID = byID
+		h.nodeIdxByID = idxByID
 		h.nodesLoaded = true
 	}
 	h.cacheMu.Unlock()
@@ -1236,6 +1269,125 @@ func (h *Hub) configSyncWorker() {
 	}
 }
 
+func (h *Hub) snapshotThresholds() (graceAfter, offlineAfter int64) {
+	settings, _ := h.getSettingsCached()
+	intervalSec := int64(settings.ReportIntervalMs / 1000)
+	if intervalSec < 1 {
+		intervalSec = 2
+	}
+	graceAfter = intervalSec * 4
+	if graceAfter < 8 {
+		graceAfter = 8
+	}
+	offlineAfter = int64(20)
+	if offlineAfter < graceAfter*2 {
+		offlineAfter = graceAfter * 2
+	}
+	return graceAfter, offlineAfter
+}
+
+func (h *Hub) applyNodeSnapshotLocked(n *protocol.NodeItem, nowTime time.Time, now, graceAfter, offlineAfter int64, applyMask, maskIP, maskBilling, maskConns bool) {
+	if hn, ok := h.hot[n.ID]; ok {
+		n.Live = hn.live
+		if hn.syncedVersion > 0 {
+			n.SyncedVersion = hn.syncedVersion
+		}
+		if hn.lastSeenAt > n.LastSeenAt {
+			n.LastSeenAt = hn.lastSeenAt
+		}
+	}
+
+	age := now - n.LastSeenAt
+	_, connected := h.agents[n.ID]
+	if n.MutedUntil > now && connected {
+		n.Status = "muted"
+	} else if connected && age <= graceAfter {
+		n.Status = "online"
+	} else if connected && age <= offlineAfter {
+		n.Status = "grace"
+	} else if n.LastSeenAt > 0 && age <= offlineAfter {
+		n.Status = "grace"
+	} else {
+		n.Status = "offline"
+	}
+
+	var periodIn, periodOut int64
+	if l, ok := h.ledgers[n.ID]; ok && l.Initialized && l.PeriodKey == traffic.PeriodKey(nowTime, n.TrafficResetDay) {
+		periodIn = l.EffectiveIn()
+		periodOut = l.EffectiveOut()
+	}
+	n.PeriodIn = periodIn
+	n.PeriodOut = periodOut
+	used, pct := traffic.ComputeQuota(
+		periodIn,
+		periodOut,
+		n.TrafficLimit,
+		n.TrafficLimitType,
+	)
+	n.QuotaUsed = used
+	n.QuotaPct = pct
+
+	if applyMask {
+		n.Remark = ""
+		if maskIP {
+			n.IPv4 = maskIPv4(n.IPv4)
+			n.IPv6 = ""
+		}
+		if maskBilling {
+			n.BillingCycle = 0
+			n.Price = 0
+			n.Currency = ""
+			n.ExpiredAt = 0
+			n.AutoRenew = false
+		}
+		if maskConns {
+			n.Live.TCPConns = 0
+			n.Live.UDPConns = 0
+			n.Live.NetConns = nil
+		}
+	}
+}
+
+// SnapshotNode returns a single node snapshot in O(1) when the node cache is warm,
+// falling back to core.GetNode when the cache is cold. Returns (nil, nil) if not found.
+func (h *Hub) SnapshotNode(nodeID string, applyMask, maskIP, maskBilling bool, maskConnsOpt ...bool) (*protocol.NodeItem, error) {
+	maskConns := len(maskConnsOpt) > 0 && maskConnsOpt[0]
+
+	var node protocol.NodeItem
+	var found bool
+	h.cacheMu.RLock()
+	loaded := h.nodesLoaded
+	if loaded {
+		node, found = h.nodeByID[nodeID]
+	}
+	h.cacheMu.RUnlock()
+
+	if !loaded {
+		fetched, err := h.core.GetNode(nodeID)
+		if err != nil {
+			return nil, err
+		}
+		if fetched == nil {
+			return nil, nil
+		}
+		node = *fetched
+		found = true
+	}
+	if !found {
+		return nil, nil
+	}
+
+	graceAfter, offlineAfter := h.snapshotThresholds()
+	nowTime := time.Now()
+	now := nowTime.Unix()
+
+	h.mu.RLock()
+	h.applyNodeSnapshotLocked(&node, nowTime, now, graceAfter, offlineAfter, applyMask, maskIP, maskBilling, maskConns)
+	h.mu.RUnlock()
+
+	return &node, nil
+}
+
 // SnapshotNodes 合并 core.db 静态资产 + 内存热态 + 四态心跳状态机 + 月度周期流量账本。
 func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool, maskConnsOpt ...bool) ([]protocol.NodeItem, error) {
 	maskConns := len(maskConnsOpt) > 0 && maskConnsOpt[0]
@@ -1243,19 +1395,7 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool, maskConnsOpt ..
 	if err != nil {
 		return nil, err
 	}
-	settings, _ := h.getSettingsCached()
-	intervalSec := int64(settings.ReportIntervalMs / 1000)
-	if intervalSec < 1 {
-		intervalSec = 2
-	}
-	graceAfter := intervalSec * 4
-	if graceAfter < 8 {
-		graceAfter = 8
-	}
-	offlineAfter := int64(20)
-	if offlineAfter < graceAfter*2 {
-		offlineAfter = graceAfter * 2
-	}
+	graceAfter, offlineAfter := h.snapshotThresholds()
 	nowTime := time.Now()
 	now := nowTime.Unix()
 
@@ -1263,66 +1403,7 @@ func (h *Hub) SnapshotNodes(applyMask, maskIP, maskBilling bool, maskConnsOpt ..
 	defer h.mu.RUnlock()
 
 	for i := range nodes {
-		n := &nodes[i]
-		if hn, ok := h.hot[n.ID]; ok {
-			n.Live = hn.live
-			if hn.syncedVersion > 0 {
-				n.SyncedVersion = hn.syncedVersion
-			}
-			if hn.lastSeenAt > n.LastSeenAt {
-				n.LastSeenAt = hn.lastSeenAt
-			}
-		}
-
-		age := now - n.LastSeenAt
-		_, connected := h.agents[n.ID]
-		if n.MutedUntil > now && connected {
-			n.Status = "muted"
-		} else if connected && age <= graceAfter {
-			n.Status = "online"
-		} else if connected && age <= offlineAfter {
-			n.Status = "grace"
-		} else if n.LastSeenAt > 0 && age <= offlineAfter {
-			n.Status = "grace"
-		} else {
-			n.Status = "offline"
-		}
-
-		var periodIn, periodOut int64
-		if l, ok := h.ledgers[n.ID]; ok && l.Initialized && l.PeriodKey == traffic.PeriodKey(nowTime, n.TrafficResetDay) {
-			periodIn = l.EffectiveIn()
-			periodOut = l.EffectiveOut()
-		}
-		n.PeriodIn = periodIn
-		n.PeriodOut = periodOut
-		used, pct := traffic.ComputeQuota(
-			periodIn,
-			periodOut,
-			n.TrafficLimit,
-			n.TrafficLimitType,
-		)
-		n.QuotaUsed = used
-		n.QuotaPct = pct
-
-		if applyMask {
-			n.Remark = ""
-			if maskIP {
-				n.IPv4 = maskIPv4(n.IPv4)
-				n.IPv6 = ""
-			}
-			if maskBilling {
-				n.BillingCycle = 0
-				n.Price = 0
-				n.Currency = ""
-				n.ExpiredAt = 0
-				n.AutoRenew = false
-			}
-			if maskConns {
-				n.Live.TCPConns = 0
-				n.Live.UDPConns = 0
-				n.Live.NetConns = nil
-			}
-		}
+		h.applyNodeSnapshotLocked(&nodes[i], nowTime, now, graceAfter, offlineAfter, applyMask, maskIP, maskBilling, maskConns)
 	}
 	return nodes, nil
 }

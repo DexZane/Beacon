@@ -335,6 +335,13 @@ type MetricPoint struct {
 	UDPConns  int     `json:"udp_conns,omitempty"`
 }
 
+type NodeMetricsSummary struct {
+	CPUAvg       float64 `json:"cpu_avg"`
+	RAMPctAvg    float64 `json:"ram_pct_avg"`
+	NetInBpsAvg  float64 `json:"net_in_bps_avg"`
+	NetOutBpsAvg float64 `json:"net_out_bps_avg"`
+}
+
 type SelectorRule struct {
 	Groups []string `json:"groups"`
 	Tags   []string `json:"tags"`

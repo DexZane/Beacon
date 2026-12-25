@@ -95,23 +95,32 @@ type ProbeTaskNodeSeries struct {
 	Points      []protocol.ProbeSeriesPoint
 }
 
+type NodeMetricsSummary struct {
+	CPUAvg       float64
+	RAMUsedAvg   float64
+	NetInBpsAvg  float64
+	NetOutBpsAvg float64
+	SampleCount  int64
+}
+
 type Options struct {
 	LowMemory bool
 }
 
 type Store struct {
-	db               *sql.DB
-	dbPath           string
-	writeMu          sync.Mutex
-	mu               sync.Mutex
-	mBuf             []MetricRow
-	pBuf             []ProbeRow
-	lastUptimeBucket map[string]int64 // guarded by writeMu
-	stopCh             chan struct{}
-	wg                 sync.WaitGroup
-	probeQueries       atomic.Int64
-	probeRawQueries    atomic.Int64
-	probeRollupQueries atomic.Int64
+	db                    *sql.DB
+	dbPath                string
+	writeMu               sync.Mutex
+	mu                    sync.Mutex
+	mBuf                  []MetricRow
+	pBuf                  []ProbeRow
+	lastUptimeBucket      map[string]int64 // guarded by writeMu
+	stopCh                chan struct{}
+	wg                    sync.WaitGroup
+	probeQueries          atomic.Int64
+	probeRawQueries       atomic.Int64
+	probeRollupQueries    atomic.Int64
+	metricsSummaryQueries atomic.Int64
 }
 
 func sqliteDSN(dbPath string, lowMemory bool) string {
@@ -1056,6 +1065,93 @@ func metricTableQuerySQL(table string) string {
 		WHERE node_id = ? AND ts >= ? AND ts <= ?
 		ORDER BY ts ASC
 	`
+}
+
+func metricTableSummaryAggSQL(table string) string {
+	return `
+		SELECT node_id,
+		       COUNT(*),
+		       TOTAL(cpu),
+		       TOTAL(ram_used),
+		       TOTAL(net_in_bps),
+		       TOTAL(net_out_bps)
+		FROM ` + table + `
+		WHERE ts >= ? AND ts <= ?
+		GROUP BY node_id
+	`
+}
+
+// MetricsSummaryQueryCount returns the cumulative number of SQLite queries executed by QueryNodesMetricsSummary.
+func (s *Store) MetricsSummaryQueryCount() int64 {
+	return s.metricsSummaryQueries.Load()
+}
+
+// QueryNodesMetricsSummary aggregates per-node window averages across all metric rollup tables
+// using at most one GROUP BY query per table (reusing idx_metric_points*_ts indexes).
+func (s *Store) QueryNodesMetricsSummary(from, to int64) (map[string]NodeMetricsSummary, error) {
+	if from > to {
+		return map[string]NodeMetricsSummary{}, nil
+	}
+
+	type nodeSummaryAcc struct {
+		count      int64
+		cpuSum     float64
+		ramUsedSum float64
+		netInSum   float64
+		netOutSum  float64
+	}
+	accByNode := make(map[string]*nodeSummaryAcc)
+
+	for _, table := range metricTables {
+		s.metricsSummaryQueries.Add(1)
+		rows, err := s.db.Query(metricTableSummaryAggSQL(table), from, to)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var nodeID string
+			var cnt int64
+			var cpuSum, ramUsedSum, netInSum, netOutSum float64
+			if err := rows.Scan(&nodeID, &cnt, &cpuSum, &ramUsedSum, &netInSum, &netOutSum); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if cnt <= 0 {
+				continue
+			}
+			acc := accByNode[nodeID]
+			if acc == nil {
+				acc = &nodeSummaryAcc{}
+				accByNode[nodeID] = acc
+			}
+			acc.count += cnt
+			acc.cpuSum += cpuSum
+			acc.ramUsedSum += ramUsedSum
+			acc.netInSum += netInSum
+			acc.netOutSum += netOutSum
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
+	out := make(map[string]NodeMetricsSummary, len(accByNode))
+	for nodeID, acc := range accByNode {
+		if acc.count <= 0 {
+			continue
+		}
+		cnt := float64(acc.count)
+		out[nodeID] = NodeMetricsSummary{
+			CPUAvg:       acc.cpuSum / cnt,
+			RAMUsedAvg:   acc.ramUsedSum / cnt,
+			NetInBpsAvg:  acc.netInSum / cnt,
+			NetOutBpsAvg: acc.netOutSum / cnt,
+			SampleCount:  acc.count,
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) metricTableBounds(table, nodeID string, fromTS, toTS int64) (metricTableSpan, bool, error) {

@@ -334,6 +334,13 @@ export interface MetricPoint {
   udp_conns?: number;
 }
 
+export interface NodeMetricsSummary {
+  cpu_avg: number;
+  ram_pct_avg: number;
+  net_in_bps_avg: number;
+  net_out_bps_avg: number;
+}
+
 export interface SelectorRule {
   groups: string[];
   tags: string[];

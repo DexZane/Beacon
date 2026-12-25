@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -289,10 +290,11 @@ type Hub struct {
 	syncWorkers     int
 
 	// Optional test hooks (nil in production).
-	listNodesFn  func() ([]protocol.NodeItem, error)
-	loadNodesFn  func() ([]protocol.NodeItem, error)
-	loadProbesFn func() ([]protocol.ProbeTask, error)
-	sendConfigFn func(ac *agentConn, msg protocol.ConfigSyncMessage) error
+	listNodesFn     func() ([]protocol.NodeItem, error)
+	loadNodesFn     func() ([]protocol.NodeItem, error)
+	loadProbesFn    func() ([]protocol.ProbeTask, error)
+	sendConfigFn    func(ac *agentConn, msg protocol.ConfigSyncMessage) error
+	onTelemetryLock func()
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -936,6 +938,9 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	}
 
 	h.mu.Lock()
+	if h.onTelemetryLock != nil {
+		h.onTelemetryLock()
+	}
 	hn, ok := h.hot[nodeID]
 	if !ok {
 		hn = &hotNode{}
@@ -1002,6 +1007,77 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		}
 		h.mu.Unlock()
 	}
+}
+
+// HandleTelemetryBackfill processes a batched scalar telemetry backfill frame under a single Hub.mu.Lock(),
+// advancing the node's monthly traffic ledger chronologically without clearing or regressing hn.live.
+func (h *Hub) HandleTelemetryBackfill(nodeID string, batch protocol.TelemetryBackfill) {
+	if len(batch.Points) == 0 || len(batch.Points) > protocol.MaxTelemetryBackfillPoints {
+		return
+	}
+
+	nowTime := time.Now()
+	now := nowTime.Unix()
+
+	resetDay := 1
+	if node, ok := h.getNodeCached(nodeID); ok && node.TrafficResetDay > 0 {
+		resetDay = node.TrafficResetDay
+	}
+
+	rows := make([]ts.MetricRow, len(batch.Points))
+	needSort := false
+	for i, pt := range batch.Points {
+		tsVal := pt.TS
+		if tsVal == 0 {
+			tsVal = now
+		}
+		if i > 0 && tsVal < rows[i-1].TS {
+			needSort = true
+		}
+		rows[i] = ts.MetricRow{
+			NodeID:      nodeID,
+			TS:          tsVal,
+			CPU:         pt.CPU,
+			RAMUsed:     pt.RAMUsed,
+			DiskUsed:    pt.DiskUsed,
+			NetInBps:    pt.NetInBps,
+			NetOutBps:   pt.NetOutBps,
+			NetTotalIn:  pt.NetTotalIn,
+			NetTotalOut: pt.NetTotalOut,
+			Load1:       pt.Load1,
+			Uptime:      pt.Uptime,
+			TCPConns:    pt.TCPConns,
+			UDPConns:    pt.UDPConns,
+		}
+	}
+	if needSort {
+		sort.SliceStable(rows, func(i, j int) bool {
+			return rows[i].TS < rows[j].TS
+		})
+	}
+
+	h.mu.Lock()
+	if h.onTelemetryLock != nil {
+		h.onTelemetryLock()
+	}
+	hn, ok := h.hot[nodeID]
+	if !ok {
+		hn = &hotNode{}
+		h.hot[nodeID] = hn
+	}
+	hn.syncedVersion = batch.SyncedVersion
+	hn.lastSeenAt = now
+	h.dirtySync[nodeID] = struct{}{}
+
+	ledger := h.ledgers[nodeID]
+	for _, row := range rows {
+		ledger = traffic.AdvanceWithUptime(ledger, row.NetTotalIn, row.NetTotalOut, row.Uptime, resetDay, nowTime)
+	}
+	h.ledgers[nodeID] = ledger
+	h.dirtyLedgers[nodeID] = struct{}{}
+	h.mu.Unlock()
+
+	h.ts.EnqueueMetrics(rows)
 }
 
 // CalibrateTraffic 手动校准节点当前计费周期的已用流量基线（单位：字节），用于对齐服务商面板已用流量。

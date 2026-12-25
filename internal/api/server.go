@@ -2713,9 +2713,10 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = conn.WriteJSON(protocol.AgentWelcome{
-		Type:      "agent.welcome",
-		NodeID:    nodeID,
-		NodeToken: issuedToken,
+		Type:         "agent.welcome",
+		NodeID:       nodeID,
+		NodeToken:    issuedToken,
+		Capabilities: []string{protocol.CapabilityTelemetryBackfill},
 	})
 
 	s.hub.RegisterAgent(nodeID, conn)
@@ -2738,6 +2739,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			var rep protocol.TelemetryReport
 			if err := json.Unmarshal(raw, &rep); err == nil {
 				s.hub.HandleTelemetry(nodeID, rep)
+			}
+		case protocol.CapabilityTelemetryBackfill:
+			var batch protocol.TelemetryBackfill
+			if err := json.Unmarshal(raw, &batch); err == nil {
+				if len(batch.Points) > 0 && len(batch.Points) <= protocol.MaxTelemetryBackfillPoints {
+					s.hub.HandleTelemetryBackfill(nodeID, batch)
+				}
 			}
 		case "diag.res":
 			var res protocol.AgentDiagResult

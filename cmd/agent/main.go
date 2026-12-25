@@ -429,7 +429,7 @@ func jitteredBackoff(base time.Duration) time.Duration {
 
 type telemetryRingBuffer struct {
 	mu    sync.Mutex
-	items []protocol.LiveSnapshot
+	items []protocol.TelemetryBackfillPoint
 	max   int
 }
 
@@ -440,16 +440,16 @@ func newTelemetryRingBuffer(max int) *telemetryRingBuffer {
 	return &telemetryRingBuffer{max: max}
 }
 
-func (b *telemetryRingBuffer) Push(snap protocol.LiveSnapshot) {
+func (b *telemetryRingBuffer) Push(pt protocol.TelemetryBackfillPoint) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.items) >= b.max {
 		b.items = b.items[1:]
 	}
-	b.items = append(b.items, snap)
+	b.items = append(b.items, pt)
 }
 
-func (b *telemetryRingBuffer) Drain() []protocol.LiveSnapshot {
+func (b *telemetryRingBuffer) Drain() []protocol.TelemetryBackfillPoint {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.items) == 0 {
@@ -479,9 +479,53 @@ func sampleDuringDisconnect(ctx context.Context, col *collector.Collector, buf *
 		case <-deadline.C:
 			return
 		case <-sampleTicker.C:
-			buf.Push(col.SnapshotContext(ctx))
+			buf.Push(col.SnapshotContext(ctx).BackfillPoint())
 		}
 	}
+}
+
+func flushTelemetryBackfill(ringBuf *telemetryRingBuffer, supportsBatch bool, syncedVersion int, writeFn func(any) error) error {
+	if ringBuf == nil {
+		return nil
+	}
+	buffered := ringBuf.Drain()
+	if len(buffered) == 0 {
+		return nil
+	}
+	if supportsBatch {
+		for start := 0; start < len(buffered); start += protocol.MaxTelemetryBackfillPoints {
+			end := start + protocol.MaxTelemetryBackfillPoints
+			if end > len(buffered) {
+				end = len(buffered)
+			}
+			batch := protocol.TelemetryBackfill{
+				Type:          protocol.CapabilityTelemetryBackfill,
+				SyncedVersion: syncedVersion,
+				Points:        buffered[start:end],
+			}
+			if err := writeFn(batch); err != nil {
+				for _, rem := range buffered[start:] {
+					ringBuf.Push(rem)
+				}
+				return err
+			}
+		}
+		return nil
+	}
+	for i, pt := range buffered {
+		rep := protocol.TelemetryReport{
+			Type:          "telemetry.report",
+			SyncedVersion: syncedVersion,
+			Live:          pt.ToLiveSnapshot(),
+		}
+		if err := writeFn(rep); err != nil {
+			for _, rem := range buffered[i:] {
+				ringBuf.Push(rem)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func defaultStatePath() string {
@@ -780,27 +824,18 @@ func runSession(ctx context.Context, col *collector.Collector, cfg sessionConfig
 
 	// 若断线期间有缓存的历史摘要点，先按时间顺序批量回补，再上报最新实时快照
 	if ringBuf != nil {
-		if buffered := ringBuf.Drain(); len(buffered) > 0 {
-			cfgMu.RLock()
-			curVer := cfgVer
-			cfgMu.RUnlock()
-			for i, snap := range buffered {
-				rep := protocol.TelemetryReport{
-					Type:          "telemetry.report",
-					SyncedVersion: curVer,
-					Live:          snap,
-				}
-				writeMu.Lock()
-				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				err := conn.WriteJSON(rep)
-				writeMu.Unlock()
-				if err != nil {
-					for _, rem := range buffered[i:] {
-						ringBuf.Push(rem)
-					}
-					return err
-				}
-			}
+		cfgMu.RLock()
+		curVer := cfgVer
+		cfgMu.RUnlock()
+		err := flushTelemetryBackfill(ringBuf, welcome.HasCapability(protocol.CapabilityTelemetryBackfill), curVer, func(v any) error {
+			writeMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			werr := conn.WriteJSON(v)
+			writeMu.Unlock()
+			return werr
+		})
+		if err != nil {
+			return err
 		}
 	}
 

@@ -66,10 +66,10 @@ export function AlertEventsTable({
               <span className="text-sm font-semibold">{ev.rule_name}</span>
               <Button
                 type="button"
-                variant="link"
+                variant="tonal"
                 size="xs"
                 onClick={() => onSelectNode(ev.node_id)}
-                className="h-auto px-0 text-xs"
+                className="min-h-6 rounded-full bg-primary-container/80 px-2.5 py-1 text-xs font-semibold text-on-primary-container hover:bg-primary-container"
               >
                 {ev.node_name}
               </Button>

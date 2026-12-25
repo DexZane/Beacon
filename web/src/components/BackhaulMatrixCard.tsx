@@ -184,7 +184,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                     <button
                       type="button"
                       onClick={() => onSelectNode(item.node_id)}
-                      className="flex min-w-0 items-center gap-1.5 text-left font-semibold text-foreground hover:text-primary"
+                      className="flex min-h-6 min-w-6 max-w-full items-center gap-1.5 text-left font-semibold text-foreground hover:text-primary"
                     >
                       <RegionFlag region={item.region} size="xs" />
                       <span className="truncate">{item.node_name}</span>
@@ -271,7 +271,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                         <button
                           type="button"
                           onClick={() => onSelectNode(item.node_id)}
-                          className="flex items-center gap-2 text-left font-semibold text-foreground transition-colors hover:text-primary"
+                          className="flex min-h-6 min-w-6 items-center gap-2 text-left font-semibold text-foreground transition-colors hover:text-primary"
                         >
                           <RegionFlag region={item.region} size="xs" />
                           <span className="truncate">{item.node_name}</span>

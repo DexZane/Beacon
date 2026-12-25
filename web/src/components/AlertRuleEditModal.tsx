@@ -226,17 +226,19 @@ export function AlertRuleEditModal({
                   </div>
                 </label>
                 {discoveredExtKeys.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-muted-foreground">已发现指标:</span>
                     {discoveredExtKeys.map((k) => (
-                      <button
+                      <Button
                         key={k}
                         type="button"
+                        variant="chip"
+                        size="xs"
                         onClick={() => setExtKey(k)}
-                        className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
+                        className="rounded px-2 font-mono-num"
                       >
                         {k}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}

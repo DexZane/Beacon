@@ -208,7 +208,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                   e.stopPropagation();
                   onSelectNode(n.id);
                 }}
-                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 <span aria-hidden="true" className="inline-flex shrink-0">
                   <RegionFlag region={n.region} size="sm" />
@@ -605,7 +605,7 @@ export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompact
               e.stopPropagation();
               onSelectNode(n.id);
             }}
-            className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <RegionFlag region={n.region} size="sm" />
             <span className="truncate text-sm font-semibold text-foreground">
@@ -800,7 +800,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
           <button
             type="button"
             onClick={toggleAllGroups}
-            className="font-medium text-primary hover:underline"
+            className="inline-flex min-h-6 min-w-6 items-center font-medium text-primary hover:underline"
           >
             {allCollapsed ? "全部展开" : "全部折叠"}
           </button>
@@ -940,7 +940,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                               e.stopPropagation();
                               toggleGroup(group);
                             }}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            className="inline-flex min-h-6 min-w-6 cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs font-semibold text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                           >
                             {collapsed ? (
                               <ChevronRight className="size-3.5 text-muted-foreground" />
@@ -1151,11 +1151,11 @@ export function MinimalPublicView({
         <div
           className={
             isApple
-              ? "apple-glass flex h-14 items-center justify-between gap-2 rounded-full border border-white/65 px-3.5 dark:border-white/15 sm:gap-4 sm:px-5"
-              : "mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6"
+              ? "apple-glass flex h-14 items-center justify-between gap-1.5 rounded-full border border-white/65 px-3 dark:border-white/15 sm:gap-4 sm:px-5"
+              : "mx-auto flex h-14 max-w-7xl items-center justify-between gap-1.5 px-3 sm:gap-4 sm:px-6"
           }
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {site.logo_url && isSafeLogoUrl(site.logo_url) ? (
               <img
                 src={site.logo_url}

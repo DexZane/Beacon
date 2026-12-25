@@ -63,15 +63,16 @@ export const PublicFilterBar = memo(function PublicFilterBar({
   if (isSpatial) {
     return (
       <div className="spatial-light-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
-        <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
           <ToggleGroup
             type="single"
+            wrap
             spacing={1.5}
             value={selectedGroup}
             onValueChange={(v) => {
               if (v) onSelectGroup(v);
             }}
-            className="flex items-center gap-1.5"
+            className="flex flex-wrap items-center gap-1.5"
           >
             {allGroups.map((g) => (
               <ToggleGroupItem
@@ -136,7 +137,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
                 type="button"
                 onClick={() => onSearchChange("")}
                 aria-label="清空搜索"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3.5" />
               </button>
@@ -149,15 +150,16 @@ export const PublicFilterBar = memo(function PublicFilterBar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
-      <div className="flex w-full items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
+      <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
         <ToggleGroup
           type="single"
+          wrap
           spacing={1.5}
           value={selectedGroup}
           onValueChange={(v) => {
             if (v) onSelectGroup(v);
           }}
-          className="flex items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1.5"
         >
           {allGroups.map((g) => (
             <ToggleGroupItem
@@ -282,7 +284,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               type="button"
               onClick={() => onSearchChange("")}
               aria-label="清空搜索"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-muted hover:text-foreground"
+              className="absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:text-foreground"
             >
               <X className="size-3.5" />
             </button>

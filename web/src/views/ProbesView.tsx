@@ -268,11 +268,12 @@ export function ProbesView({
         <div className="flex flex-wrap items-center gap-2">
           <ToggleGroup
             type="single"
+            wrap
             value={probeKindFilter}
             onValueChange={(v) => {
               if (v) setProbeKindFilter(v as "all" | ProbeKind);
             }}
-            className="inline-flex w-full max-w-full items-center justify-between overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5 sm:w-auto sm:justify-start"
+            className="inline-flex w-full max-w-full flex-wrap items-center justify-start gap-0.5 rounded-2xl border border-border bg-card p-0.5 sm:w-auto sm:rounded-full"
           >
             {(["all", "icmp", "tcp", "http", "tls", "dns", "ws"] as const).map((k) => (
               <ToggleGroupItem
@@ -560,10 +561,12 @@ export function ProbesView({
                           <button
                             type="button"
                             onClick={() => onSelectNode(row.node_id)}
-                            className="truncate font-medium text-foreground transition-colors hover:text-primary"
+                            className="inline-flex min-h-6 min-w-6 max-w-full items-center rounded-sm text-left font-medium text-foreground transition-colors hover:text-primary"
                           >
-                            {row.node_name}
-                            {matchedNode?.region ? ` (${matchedNode.region})` : ""}
+                            <span className="truncate">
+                              {row.node_name}
+                              {matchedNode?.region ? ` (${matchedNode.region})` : ""}
+                            </span>
                           </button>
                           <span
                             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-mono-num text-[11px] font-medium ${tier.cls}`}

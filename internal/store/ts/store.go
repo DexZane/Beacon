@@ -1612,6 +1612,8 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 		}
 	}
 
+	s.probeQueries.Add(1)
+	s.probeRawQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT
 			node_id,
@@ -1680,6 +1682,45 @@ func (s *Store) QueryRecentProbeStats(sinceTS int64) (map[string]NodeProbeWindow
 		}
 	}
 	return outNode, outTask, nil
+}
+
+// QueryRecentProbePoints returns all raw probe rows with ts >= sinceTS from SQLite
+// plus any unflushed rows in the in-memory probe buffer. Used once at Hub startup
+// to seed the rolling in-memory probe stats aggregator.
+func (s *Store) QueryRecentProbePoints(sinceTS int64) ([]ProbeRow, error) {
+	s.probeQueries.Add(1)
+	s.probeRawQueries.Add(1)
+	rows, err := s.db.Query(`
+		SELECT node_id, task_id, ts, latency_ms
+		FROM probe_points
+		WHERE ts >= ?
+	`, sinceTS)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ProbeRow
+	for rows.Next() {
+		var r ProbeRow
+		if err := rows.Scan(&r.NodeID, &r.TaskID, &r.TS, &r.LatencyMs); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	for _, p := range s.pBuf {
+		if p.TS < sinceTS {
+			continue
+		}
+		out = append(out, p)
+	}
+	s.mu.Unlock()
+	return out, nil
 }
 
 // QueryProbeTaskStats returns per-node probe series and aggregates for a single probe task in one query.

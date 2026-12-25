@@ -248,10 +248,11 @@ type nodesLoadCall struct {
 }
 
 type Hub struct {
-	core   *core.Store
-	ts     *ts.Store
-	alerts *alert.Engine
-	hooks  *hooks.Dispatcher
+	core       *core.Store
+	ts         *ts.Store
+	alerts     *alert.Engine
+	hooks      *hooks.Dispatcher
+	probeStats *probeStatsWindow
 
 	mu                sync.RWMutex
 	hot               map[string]*hotNode
@@ -306,6 +307,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		core:              c,
 		ts:                t,
 		hooks:             hooks.NewDispatcher(c),
+		probeStats:        newProbeStatsWindow(probeStatsWindowSec),
 		hot:               make(map[string]*hotNode),
 		ledgers:           ledgers,
 		dirtySync:         make(map[string]struct{}),
@@ -336,6 +338,12 @@ func New(c *core.Store, t *ts.Store) *Hub {
 			}
 		}
 	})
+	if t != nil {
+		now := time.Now().Unix()
+		if rows, err := t.QueryRecentProbePoints(now - probeStatsWindowSec); err == nil && len(rows) > 0 {
+			h.probeStats.Seed(rows, now)
+		}
+	}
 	h.startLoop()
 	return h
 }
@@ -593,21 +601,7 @@ func (h *Hub) startLoop() {
 		for {
 			select {
 			case <-ticker.C:
-				if initOK, err := h.core.IsInitialized(); err != nil || !initOK {
-					continue
-				}
-				nodes, err := h.SnapshotNodes(false, false, false)
-				if err != nil {
-					continue
-				}
-				var probeStats map[string]ts.NodeProbeWindowStat
-				var taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat
-				if h.alerts.NeedsProbeStats() {
-					probeStats, taskStats, _ = h.ts.QueryRecentProbeStats(time.Now().Unix() - 180)
-				}
-				h.alerts.EvaluateWithCerts(nodes, probeStats, taskStats, h.snapshotCertDays())
-				h.emitNodeTransitions(nodes)
-				h.broadcastSnapshot(nodes)
+				h.runTick()
 			case <-flushTicker.C:
 				_ = h.FlushDirty()
 			case <-h.stopCh:
@@ -633,6 +627,24 @@ func (h *Hub) startLoop() {
 			h.configSyncWorker()
 		}()
 	}
+}
+
+func (h *Hub) runTick() {
+	if initOK, err := h.core.IsInitialized(); err != nil || !initOK {
+		return
+	}
+	nodes, err := h.SnapshotNodes(false, false, false)
+	if err != nil {
+		return
+	}
+	var probeStats map[string]ts.NodeProbeWindowStat
+	var taskStats map[ts.NodeTaskKey]ts.NodeProbeWindowStat
+	if h.alerts.NeedsProbeStats() {
+		probeStats, taskStats = h.probeStats.Snapshot(time.Now().Unix())
+	}
+	h.alerts.EvaluateWithCerts(nodes, probeStats, taskStats, h.snapshotCertDays())
+	h.emitNodeTransitions(nodes)
+	h.broadcastSnapshot(nodes)
 }
 
 // RegisterAgent 注册在线 Agent 连接并异步调度一次 config.sync。
@@ -977,6 +989,9 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 			TS:        tsVal,
 			LatencyMs: pr.LatencyMs,
 		})
+	}
+	if len(rep.ProbeResults) > 0 && h.probeStats != nil {
+		h.probeStats.AddTelemetry(nodeID, rep.ProbeResults, now)
 	}
 	if hasCertUpdates {
 		h.mu.Lock()

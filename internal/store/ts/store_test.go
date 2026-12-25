@@ -1950,3 +1950,36 @@ func TestProbeRollupPruneAndMigrateNodeHistory(t *testing.T) {
 	}
 }
 
+func TestQueryRecentProbePoints(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	sinceTS := int64(1_700_000_100)
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: sinceTS - 1, LatencyMs: 50.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: sinceTS, LatencyMs: 10.5})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "", TS: sinceTS + 1, LatencyMs: -1})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	// Unflushed rows: one out-of-window, one in-window
+	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t2", TS: sinceTS - 5, LatencyMs: 99.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t2", TS: sinceTS + 2, LatencyMs: 22.0})
+
+	before := st.ProbeQueryCount()
+	rows, err := st.QueryRecentProbePoints(sinceTS)
+	if err != nil {
+		t.Fatalf("QueryRecentProbePoints: %v", err)
+	}
+	if got := st.ProbeQueryCount() - before; got != 1 {
+		t.Fatalf("expected ProbeQueryCount delta 1, got %d", got)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 in-window rows (2 flushed + 1 buffered), got %d: %+v", len(rows), rows)
+	}
+}
+
+

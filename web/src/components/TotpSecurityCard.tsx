@@ -1,18 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, ShieldAlert, ShieldCheck } from "lucide-react";
 import QRCode from "qrcode";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { FormField, FormInputField } from "@/components/ui/form-field";
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSeparator,
   InputOTPSlot,
 } from "@/components/ui/input-otp";
-import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import {
   beginTotpSetup,
   confirmTotpSetup,
@@ -43,6 +44,15 @@ export function TotpSecurityCard() {
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
 
+  const [confirmCodeError, setConfirmCodeError] = useState<string | null>(null);
+  const [disablePasswordError, setDisablePasswordError] = useState<string | null>(null);
+  const [disableCodeError, setDisableCodeError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const disablePasswordRef = useRef<HTMLInputElement>(null);
+  const disableCodeRef = useRef<HTMLInputElement>(null);
+  const serverErrorId = "totp-server-error";
+
   useEffect(() => {
     let active = true;
     void fetchTotpStatus()
@@ -62,6 +72,8 @@ export function TotpSecurityCard() {
 
   const handleBeginSetup = async () => {
     setSubmitting(true);
+    setServerError(null);
+    setConfirmCodeError(null);
     try {
       const info = await beginTotpSetup();
       setSetupInfo(info);
@@ -74,7 +86,7 @@ export function TotpSecurityCard() {
         setQrDataUrl("");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "生成两步验证密钥失败");
+      setServerError(err instanceof Error ? err.message : "生成两步验证密钥失败");
     } finally {
       setSubmitting(false);
     }
@@ -82,10 +94,13 @@ export function TotpSecurityCard() {
 
   const handleConfirmSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!confirmCode.trim()) {
-      toast.warning("请输入认证器显示的 6 位动态码");
+    setServerError(null);
+    if (confirmCode.trim().length < 6) {
+      setConfirmCodeError("请输入认证器显示的 6 位动态码");
+      document.getElementById("totp-confirm-code")?.focus();
       return;
     }
+    setConfirmCodeError(null);
     setSubmitting(true);
     try {
       const res = await confirmTotpSetup(confirmCode.trim());
@@ -96,7 +111,7 @@ export function TotpSecurityCard() {
       setConfirmCode("");
       toast.success("TOTP 两步验证已启用，请妥善保存一次性恢复码");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "验证码校验失败");
+      setServerError(err instanceof Error ? err.message : "验证码校验失败");
     } finally {
       setSubmitting(false);
     }
@@ -104,10 +119,22 @@ export function TotpSecurityCard() {
 
   const handleDisable = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!disablePassword || !disableCode.trim()) {
-      toast.warning("请输入管理员密码与当前动态码或恢复码");
+    setServerError(null);
+
+    const nextPwdErr = !disablePassword ? "请输入当前管理员密码" : null;
+    const nextCodeErr = !disableCode.trim() ? "请输入 6 位动态码或恢复码" : null;
+    setDisablePasswordError(nextPwdErr);
+    setDisableCodeError(nextCodeErr);
+
+    if (nextPwdErr || nextCodeErr) {
+      if (nextPwdErr) {
+        disablePasswordRef.current?.focus();
+      } else {
+        disableCodeRef.current?.focus();
+      }
       return;
     }
+
     setSubmitting(true);
     try {
       await disableTotp(disablePassword, disableCode.trim());
@@ -116,10 +143,12 @@ export function TotpSecurityCard() {
       setShowDisable(false);
       setDisablePassword("");
       setDisableCode("");
+      setDisablePasswordError(null);
+      setDisableCodeError(null);
       setFreshRecoveryCodes(null);
       toast.success("已关闭 TOTP 两步验证");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "关闭两步验证失败");
+      setServerError(err instanceof Error ? err.message : "关闭两步验证失败");
     } finally {
       setSubmitting(false);
     }
@@ -222,46 +251,102 @@ export function TotpSecurityCard() {
               </div>
             </div>
 
-            <form onSubmit={handleConfirmSetup} className="space-y-2.5 pt-1">
-              <Label htmlFor="totp-confirm-code" className="text-xs text-foreground">
-                第 2 步：输入认证器生成的 6 位动态码以激活
-              </Label>
-              <div className="flex flex-wrap items-center gap-3">
-                <InputOTP
-                  id="totp-confirm-code"
-                  maxLength={6}
-                  value={confirmCode}
-                  onChange={(val) => setConfirmCode(val.replace(/\D/g, ""))}
-                >
-                  <InputOTPGroup>
-                    <InputOTPSlot index={0} className="bg-card font-mono-num" />
-                    <InputOTPSlot index={1} className="bg-card font-mono-num" />
-                    <InputOTPSlot index={2} className="bg-card font-mono-num" />
-                  </InputOTPGroup>
-                  <InputOTPSeparator />
-                  <InputOTPGroup>
-                    <InputOTPSlot index={3} className="bg-card font-mono-num" />
-                    <InputOTPSlot index={4} className="bg-card font-mono-num" />
-                    <InputOTPSlot index={5} className="bg-card font-mono-num" />
-                  </InputOTPGroup>
-                </InputOTP>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={submitting}
-                  className="bg-primary text-on-primary hover:bg-primary-hover"
-                >
-                  {submitting ? "验证中..." : "确认启用"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSetupInfo(null)}
-                >
-                  取消
-                </Button>
-              </div>
+            <form onSubmit={handleConfirmSetup} noValidate className="space-y-2.5 pt-1">
+              <FormField
+                id="totp-confirm-code"
+                label="第 2 步：输入认证器生成的 6 位动态码以激活"
+                labelClassName="text-xs text-foreground"
+                error={confirmCodeError}
+              >
+                {(field) => (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <InputOTP
+                      id={field.id}
+                      maxLength={6}
+                      value={confirmCode}
+                      onChange={(val) => {
+                        setConfirmCode(val.replace(/\D/g, ""));
+                        if (confirmCodeError) setConfirmCodeError(null);
+                        if (serverError) setServerError(null);
+                      }}
+                      aria-invalid={field.ariaInvalid ?? (serverError ? true : undefined)}
+                      aria-describedby={
+                        [field.ariaDescribedBy, serverError ? serverErrorId : undefined]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
+                    >
+                      <InputOTPGroup>
+                        <InputOTPSlot
+                          index={0}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                        <InputOTPSlot
+                          index={1}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                        <InputOTPSlot
+                          index={2}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                      </InputOTPGroup>
+                      <InputOTPSeparator />
+                      <InputOTPGroup>
+                        <InputOTPSlot
+                          index={3}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                        <InputOTPSlot
+                          index={4}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                        <InputOTPSlot
+                          index={5}
+                          className={cn(
+                            "bg-card font-mono-num",
+                            field.ariaInvalid && "border-destructive",
+                          )}
+                        />
+                      </InputOTPGroup>
+                    </InputOTP>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={submitting}
+                      className="bg-primary text-on-primary hover:bg-primary-hover"
+                    >
+                      {submitting ? "验证中..." : "确认启用"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setSetupInfo(null);
+                        setConfirmCodeError(null);
+                        setServerError(null);
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                )}
+              </FormField>
             </form>
           </div>
         )}
@@ -326,27 +411,44 @@ export function TotpSecurityCard() {
             ) : (
               <form
                 onSubmit={handleDisable}
-                className="grid grid-cols-1 gap-2.5 rounded-lg border border-border bg-surface/40 p-3.5 sm:grid-cols-3"
+                noValidate
+                className="grid grid-cols-1 items-start gap-2.5 rounded-lg border border-border bg-surface/40 p-3.5 sm:grid-cols-3"
               >
-                <Input
+                <FormInputField
+                  id="totp-disable-password"
+                  ref={disablePasswordRef}
+                  label="当前管理员密码"
                   type="password"
                   autoComplete="current-password"
-                  aria-label="当前管理员密码"
                   value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
+                  onChange={(e) => {
+                    setDisablePassword(e.target.value);
+                    if (disablePasswordError) setDisablePasswordError(null);
+                    if (serverError) setServerError(null);
+                  }}
                   placeholder="当前管理员密码"
+                  error={disablePasswordError}
+                  aria-describedby={serverError ? serverErrorId : undefined}
                   className="bg-card text-xs"
                 />
-                <Input
+                <FormInputField
+                  id="totp-disable-code"
+                  ref={disableCodeRef}
+                  label="6 位动态码或恢复码"
                   type="text"
                   autoComplete="one-time-code"
-                  aria-label="6 位动态码或恢复码"
                   value={disableCode}
-                  onChange={(e) => setDisableCode(e.target.value)}
+                  onChange={(e) => {
+                    setDisableCode(e.target.value);
+                    if (disableCodeError) setDisableCodeError(null);
+                    if (serverError) setServerError(null);
+                  }}
                   placeholder="6 位动态码或恢复码"
+                  error={disableCodeError}
+                  aria-describedby={serverError ? serverErrorId : undefined}
                   className="bg-card font-mono-num text-xs"
                 />
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 sm:pt-[22px]">
                   <Button
                     type="submit"
                     size="sm"
@@ -364,6 +466,9 @@ export function TotpSecurityCard() {
                       setShowDisable(false);
                       setDisablePassword("");
                       setDisableCode("");
+                      setDisablePasswordError(null);
+                      setDisableCodeError(null);
+                      setServerError(null);
                     }}
                   >
                     取消
@@ -372,6 +477,18 @@ export function TotpSecurityCard() {
               </form>
             )}
           </div>
+        )}
+
+        {serverError && (
+          <Alert
+            id={serverErrorId}
+            variant="destructive"
+            className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+          >
+            <AlertDescription className="text-xs text-error">
+              {serverError}
+            </AlertDescription>
+          </Alert>
         )}
       </CardContent>
     </Card>

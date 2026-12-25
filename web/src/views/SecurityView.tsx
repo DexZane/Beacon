@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { KeyRound, ShieldCheck, Ticket } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { FormInputField } from "@/components/ui/form-field";
 import { changeAdminPassword } from "../api/client";
 import { ActiveSessionsCard } from "../components/ActiveSessionsCard";
 import { ApiTokensCard } from "../components/ApiTokensCard";
@@ -19,20 +20,45 @@ interface SecurityViewProps {
 export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
   const [oldPasswordDraft, setOldPasswordDraft] = useState("");
   const [newPasswordDraft, setNewPasswordDraft] = useState("");
+  const [oldPasswordError, setOldPasswordError] = useState<string | null>(null);
+  const [newPasswordError, setNewPasswordError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const oldPasswordRef = useRef<HTMLInputElement>(null);
+  const newPasswordRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = "security-password-server-error";
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!oldPasswordDraft || newPasswordDraft.length < 8) {
-      toast.warning("请输入当前密码，且新密码长度至少 8 位");
+    setSubmitError(null);
+
+    const nextOldErr = !oldPasswordDraft ? "请输入当前管理员密码" : null;
+    const nextNewErr = newPasswordDraft.length < 8 ? "新密码长度至少 8 位" : null;
+    setOldPasswordError(nextOldErr);
+    setNewPasswordError(nextNewErr);
+
+    if (nextOldErr || nextNewErr) {
+      if (nextOldErr) {
+        oldPasswordRef.current?.focus();
+      } else {
+        newPasswordRef.current?.focus();
+      }
       return;
     }
+
+    setSubmitting(true);
     try {
       await changeAdminPassword(oldPasswordDraft, newPasswordDraft);
       setOldPasswordDraft("");
       setNewPasswordDraft("");
+      setOldPasswordError(null);
+      setNewPasswordError(null);
       toast.success("管理员密码已更新，其他历史会话已自动注销");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "修改密码失败");
+      setSubmitError(err instanceof Error ? err.message : "修改密码失败");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -75,32 +101,65 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
               </div>
               <form
                 onSubmit={handleChangePassword}
-                className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                noValidate
+                className="space-y-3"
               >
-                <Input
-                  aria-label="当前管理员密码"
-                  type="password"
-                  autoComplete="current-password"
-                  value={oldPasswordDraft}
-                  onChange={(e) => setOldPasswordDraft(e.target.value)}
-                  placeholder="当前密码"
-                  className="bg-surface/60"
-                />
-                <Input
-                  aria-label="新管理员密码"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPasswordDraft}
-                  onChange={(e) => setNewPasswordDraft(e.target.value)}
-                  placeholder="新密码 (至少 8 位)"
-                  className="bg-surface/60"
-                />
-                <Button
-                  type="submit"
-                  className="bg-primary text-on-primary hover:bg-primary-hover"
-                >
-                  更新管理员密码
-                </Button>
+                <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">
+                  <FormInputField
+                    id="security-current-password"
+                    ref={oldPasswordRef}
+                    label="当前密码"
+                    type="password"
+                    autoComplete="current-password"
+                    value={oldPasswordDraft}
+                    onChange={(e) => {
+                      setOldPasswordDraft(e.target.value);
+                      if (oldPasswordError) setOldPasswordError(null);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    placeholder="当前密码"
+                    error={oldPasswordError}
+                    aria-describedby={submitError ? submitErrorId : undefined}
+                    className="bg-surface/60"
+                  />
+                  <FormInputField
+                    id="security-new-password"
+                    ref={newPasswordRef}
+                    label="新密码（至少 8 位）"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPasswordDraft}
+                    onChange={(e) => {
+                      setNewPasswordDraft(e.target.value);
+                      if (newPasswordError) setNewPasswordError(null);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    placeholder="新密码（至少 8 位）"
+                    error={newPasswordError}
+                    aria-describedby={submitError ? submitErrorId : undefined}
+                    className="bg-surface/60"
+                  />
+                  <div className="sm:pt-[22px]">
+                    <Button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full bg-primary text-on-primary hover:bg-primary-hover"
+                    >
+                      {submitting ? "更新中..." : "更新管理员密码"}
+                    </Button>
+                  </div>
+                </div>
+                {submitError && (
+                  <Alert
+                    id={submitErrorId}
+                    variant="destructive"
+                    className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+                  >
+                    <AlertDescription className="text-xs text-error">
+                      {submitError}
+                    </AlertDescription>
+                  </Alert>
+                )}
               </form>
             </CardContent>
           </Card>

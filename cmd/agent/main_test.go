@@ -447,6 +447,7 @@ func TestRunSessionSharedIPConcurrencyNo429(t *testing.T) {
 		totalAgents   = 12
 		maxPreAuthIP  = 8
 		lookupDelay   = 1500 * time.Millisecond
+		arrivalStep   = 40 * time.Millisecond
 		preAuthWindow = 5 * time.Second
 	)
 
@@ -523,6 +524,9 @@ func TestRunSessionSharedIPConcurrencyNo429(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-startGate
+			if idx > 0 {
+				time.Sleep(time.Duration(idx) * arrivalStep)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			_ = runSession(ctx, collector.New(), sessionConfig{

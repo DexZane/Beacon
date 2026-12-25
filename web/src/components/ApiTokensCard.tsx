@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, Key, ShieldAlert, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { FormInputField } from "@/components/ui/form-field";
 import { createApiToken, fetchApiTokens, revokeApiToken } from "../api/client";
 import type { APIToken, APITokenScope } from "../types/contract";
 import { copyToClipboard } from "../utils/clipboard";
@@ -27,9 +28,19 @@ export function ApiTokensCard() {
   const [expiresDays, setExpiresDays] = useState("");
   const [creating, setCreating] = useState(false);
 
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [expiresDaysError, setExpiresDaysError] = useState<string | null>(null);
+  const [scopesError, setScopesError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+
   const [newRawToken, setNewRawToken] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [revokingToken, setRevokingToken] = useState<APIToken | null>(null);
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const expiresDaysInputRef = useRef<HTMLInputElement>(null);
+  const scopesErrorId = "api-token-scopes-error";
+  const serverErrorId = "api-token-server-error";
 
   const loadTokens = useCallback(async () => {
     try {
@@ -50,21 +61,34 @@ export function ApiTokensCard() {
     setScopes((prev) =>
       prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope],
     );
+    if (scopesError) setScopesError(null);
+    if (serverError) setServerError(null);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.warning("请输入 API Token 名称");
-      return;
-    }
-    if (scopes.length === 0) {
-      toast.warning("请至少选择一个只读作用域");
-      return;
-    }
+    setServerError(null);
+
+    const nextNameError = !name.trim() ? "请输入 API Token 名称" : null;
     const daysNum = expiresDays.trim() ? Math.round(Number(expiresDays)) : undefined;
-    if (daysNum !== undefined && (Number.isNaN(daysNum) || daysNum <= 0)) {
-      toast.warning("有效天数必须为正整数，留空表示永不过期");
+    const nextExpiresError =
+      daysNum !== undefined && (!Number.isFinite(daysNum) || Number.isNaN(daysNum) || daysNum <= 0)
+        ? "有效天数必须为正整数，留空表示永不过期"
+        : null;
+    const nextScopesError = scopes.length === 0 ? "请至少选择一个只读作用域" : null;
+
+    setNameError(nextNameError);
+    setExpiresDaysError(nextExpiresError);
+    setScopesError(nextScopesError);
+
+    if (nextNameError || nextExpiresError || nextScopesError) {
+      if (nextNameError) {
+        nameInputRef.current?.focus();
+      } else if (nextExpiresError) {
+        expiresDaysInputRef.current?.focus();
+      } else {
+        document.getElementById(`api-token-scope-${TOKEN_SCOPES[0].id}`)?.focus();
+      }
       return;
     }
 
@@ -80,9 +104,12 @@ export function ApiTokensCard() {
       setCopiedToken(false);
       setName("");
       setExpiresDays("");
+      setNameError(null);
+      setExpiresDaysError(null);
+      setScopesError(null);
       toast.success(`已创建只读 API Token「${res.token.name}」`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "创建 API Token 失败");
+      setServerError(err instanceof Error ? err.message : "创建 API Token 失败");
     } finally {
       setCreating(false);
     }
@@ -91,6 +118,7 @@ export function ApiTokensCard() {
   const handleConfirmRevoke = async () => {
     if (!revokingToken) return;
     const token = revokingToken;
+    setServerError(null);
     try {
       await revokeApiToken(token.id);
       setTokens((prev) =>
@@ -99,7 +127,7 @@ export function ApiTokensCard() {
       setRevokingToken(null);
       toast.success(`已吊销 API Token「${token.name}」`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "吊销 API Token 失败");
+      setServerError(err instanceof Error ? err.message : "吊销 API Token 失败");
     }
   };
 
@@ -168,53 +196,106 @@ export function ApiTokensCard() {
 
           <form
             onSubmit={handleCreate}
+            noValidate
             className="space-y-3 rounded-md border border-border bg-surface/60 p-3.5"
           >
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <Input
-                aria-label="只读令牌名称"
+            <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-3">
+              <FormInputField
+                id="api-token-name"
+                ref={nameInputRef}
+                label="令牌名称"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="令牌名称 (如: Grafana 同步)"
-                className="h-8 bg-card text-xs sm:col-span-2"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError(null);
+                  if (serverError) setServerError(null);
+                }}
+                placeholder="例如：Grafana 同步"
+                error={nameError}
+                aria-describedby={serverError ? serverErrorId : undefined}
+                containerClassName="sm:col-span-2"
+                className="h-8 bg-card text-xs"
               />
-              <Input
-                aria-label="令牌有效天数"
+              <FormInputField
+                id="api-token-expires-days"
+                ref={expiresDaysInputRef}
+                label="有效天数（可选）"
                 type="number"
                 min="1"
                 value={expiresDays}
-                onChange={(e) => setExpiresDays(e.target.value)}
-                placeholder="有效天数 (留空=永不过期)"
+                onChange={(e) => {
+                  setExpiresDays(e.target.value);
+                  if (expiresDaysError) setExpiresDaysError(null);
+                  if (serverError) setServerError(null);
+                }}
+                placeholder="留空表示永不过期"
+                error={expiresDaysError}
+                aria-describedby={serverError ? serverErrorId : undefined}
                 className="h-8 bg-card font-mono-num text-xs"
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="text-xs text-muted-foreground">作用域:</span>
-                {TOKEN_SCOPES.map((sc) => (
-                  <label
-                    key={sc.id}
-                    className="inline-flex cursor-pointer items-center gap-1.5 font-mono-num text-xs"
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <fieldset
+                className="min-w-0 flex-1 space-y-1.5 border-0 p-0"
+                aria-invalid={scopesError ? true : undefined}
+                aria-describedby={scopesError ? scopesErrorId : undefined}
+              >
+                <legend className="text-xs font-medium text-muted-foreground">
+                  只读作用域
+                </legend>
+                <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs">
+                  {TOKEN_SCOPES.map((sc) => {
+                    const scopeId = `api-token-scope-${sc.id}`;
+                    return (
+                      <label
+                        key={sc.id}
+                        htmlFor={scopeId}
+                        className="inline-flex cursor-pointer items-center gap-1.5 font-mono-num text-xs"
+                      >
+                        <Checkbox
+                          id={scopeId}
+                          checked={scopes.includes(sc.id)}
+                          onCheckedChange={() => toggleScope(sc.id)}
+                          aria-invalid={scopesError ? true : undefined}
+                          aria-describedby={scopesError ? scopesErrorId : undefined}
+                        />
+                        <span>{sc.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {scopesError && (
+                  <p
+                    id={scopesErrorId}
+                    role="alert"
+                    className="text-xs text-destructive"
                   >
-                    <Checkbox
-                      aria-label={`作用域 ${sc.label}`}
-                      checked={scopes.includes(sc.id)}
-                      onCheckedChange={() => toggleScope(sc.id)}
-                    />
-                    <span>{sc.label}</span>
-                  </label>
-                ))}
-              </div>
+                    {scopesError}
+                  </p>
+                )}
+              </fieldset>
               <Button
                 type="submit"
                 size="sm"
                 disabled={creating}
-                className="h-8 bg-primary text-xs text-on-primary hover:bg-primary-hover"
+                className="h-8 shrink-0 bg-primary text-xs text-on-primary hover:bg-primary-hover"
               >
                 {creating ? "创建中..." : "创建只读令牌"}
               </Button>
             </div>
+
+            {serverError && (
+              <Alert
+                id={serverErrorId}
+                variant="destructive"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {serverError}
+                </AlertDescription>
+              </Alert>
+            )}
           </form>
 
           <div className="space-y-2">

@@ -25,6 +25,7 @@ const ADMIN_ROUTES = [
   "/admin",
   "/admin/fleet",
   "/admin/system",
+  "/admin/security",
   "/admin/probes",
   "/admin/enroll",
   "/admin/audit",
@@ -285,6 +286,219 @@ async function verifyTagMultiSelect(page) {
   }
 
   console.log(`[e2e-a11y] PASS TagMultiSelect: 0 nested interactive elements & Enter-key removal (${removeLabel})`);
+}
+
+async function assertFieldInvalidWithAlert(page, inputLocator, label) {
+  const ariaInvalid = await inputLocator.getAttribute("aria-invalid");
+  if (ariaInvalid !== "true") {
+    throw new Error(`Expected ${label} aria-invalid="true", got ${JSON.stringify(ariaInvalid)}`);
+  }
+  const describedBy = await inputLocator.getAttribute("aria-describedby");
+  if (!describedBy) {
+    throw new Error(`Expected ${label} to have aria-describedby referencing an alert`);
+  }
+  const ids = describedBy.split(/\s+/).filter(Boolean);
+  for (const id of ids) {
+    const el = page.locator(`[id="${id}"]`);
+    if ((await el.count()) > 0 && (await el.isVisible())) {
+      const role = await el.getAttribute("role");
+      const text = ((await el.textContent()) || "").trim();
+      if (role === "alert" && text.length > 0) {
+        return text;
+      }
+    }
+  }
+  throw new Error(`${label} aria-describedby (${describedBy}) did not reference a visible role="alert" element`);
+}
+
+async function verifySecurityFormsAccessibility(page) {
+  await page.goto(`${BASE_URL}/admin/security`, { waitUntil: "domcontentloaded" });
+  await waitForAdminReady(page);
+
+  // 1. Verify persistent visible <label htmlFor> for all visible inputs on /admin/security.
+  const currentPwd = page.locator("#security-current-password");
+  const newPwd = page.locator("#security-new-password");
+  const passkeyName = page.locator("#passkey-device-name");
+  const tokenName = page.locator("#api-token-name");
+  const tokenDays = page.locator("#api-token-expires-days");
+
+  for (const [id, input, sampleValue] of [
+    ["security-current-password", currentPwd, "sample"],
+    ["security-new-password", newPwd, "sample"],
+    ["passkey-device-name", passkeyName, "sample"],
+    ["api-token-name", tokenName, "sample"],
+    ["api-token-expires-days", tokenDays, "30"],
+  ]) {
+    await input.waitFor({ state: "visible", timeout: 10000 });
+    const labelEl = page.locator(`label[for="${id}"]`);
+    if (!(await labelEl.isVisible())) {
+      throw new Error(`Expected visible <label for="${id}"> on /admin/security`);
+    }
+    await input.fill(sampleValue);
+    if (!(await labelEl.isVisible())) {
+      throw new Error(`Expected <label for="${id}"> to remain visible after typing`);
+    }
+    await input.fill("");
+  }
+
+  // 2. SecurityView password form inline validation + focus management + error clear on edit.
+  await page.getByRole("button", { name: "更新管理员密码" }).click();
+  await page.waitForTimeout(150);
+  await assertFieldInvalidWithAlert(page, currentPwd, "#security-current-password");
+  await assertFieldInvalidWithAlert(page, newPwd, "#security-new-password");
+  const activeIdAfterPwd = await page.evaluate(() => document.activeElement?.id || "");
+  if (activeIdAfterPwd !== "security-current-password") {
+    throw new Error(`Expected focus to move to #security-current-password, got ${JSON.stringify(activeIdAfterPwd)}`);
+  }
+
+  if (CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: "/tmp/a11y-security-desktop-errors.png", fullPage: false });
+  }
+
+  await currentPwd.fill("old-secret");
+  await page.waitForTimeout(100);
+  if ((await currentPwd.getAttribute("aria-invalid")) === "true") {
+    throw new Error("Expected #security-current-password aria-invalid to clear on edit");
+  }
+  await newPwd.fill("new-secret-123");
+  await page.waitForTimeout(100);
+  if ((await newPwd.getAttribute("aria-invalid")) === "true") {
+    throw new Error("Expected #security-new-password aria-invalid to clear on edit");
+  }
+
+  // 3. ApiTokensCard: fieldset/legend scope validation + inline field errors + focus management.
+  const scopeFieldset = page.locator("fieldset").filter({ has: page.locator("legend", { hasText: "只读作用域" }) }).first();
+  await scopeFieldset.waitFor({ state: "visible", timeout: 10000 });
+  // Uncheck default checked scopes (nodes:read, metrics:read)
+  for (const scopeId of ["api-token-scope-nodes:read", "api-token-scope-metrics:read"]) {
+    const cb = page.locator(`[id="${scopeId}"]`);
+    if ((await cb.getAttribute("data-state")) === "checked" || (await cb.getAttribute("aria-checked")) === "true") {
+      await cb.click();
+    }
+  }
+  await tokenDays.fill("-2");
+  await page.getByRole("button", { name: "创建只读令牌" }).click();
+  await page.waitForTimeout(150);
+
+  await assertFieldInvalidWithAlert(page, tokenName, "#api-token-name");
+  await assertFieldInvalidWithAlert(page, tokenDays, "#api-token-expires-days");
+  await assertFieldInvalidWithAlert(page, scopeFieldset, "ApiTokensCard scopes <fieldset>");
+  const activeIdAfterToken = await page.evaluate(() => document.activeElement?.id || "");
+  if (activeIdAfterToken !== "api-token-name") {
+    throw new Error(`Expected focus to move to #api-token-name, got ${JSON.stringify(activeIdAfterToken)}`);
+  }
+
+  // Re-run axe-core with inline errors visible.
+  const errViolations = await runAxeAudit(page, "/admin/security (with validation errors)");
+  if (errViolations.length > 0) {
+    throw new Error(`axe violations found on /admin/security with validation errors: ${errViolations.map((v) => v.id).join(", ")}`);
+  }
+
+  // 4. Server error alert & StepUpAuthModal verification via mocked API responses.
+  await page.route("**/api/v1/auth/password", async (route) => {
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: { code: "INVALID_PASSWORD", message: "当前管理员密码不正确" } }),
+    });
+  });
+  await page.getByRole("button", { name: "更新管理员密码" }).click();
+  await page.waitForTimeout(250);
+  const pwdServerAlert = page.locator("#security-password-server-error");
+  await pwdServerAlert.waitFor({ state: "visible", timeout: 5000 });
+  if ((await pwdServerAlert.getAttribute("role")) !== "alert") {
+    throw new Error("Expected #security-password-server-error to have role='alert'");
+  }
+  await page.unroute("**/api/v1/auth/password");
+
+  // 5. TOTP setup: InputOTP wrapped in FormField propagates aria-invalid & aria-describedby.
+  await page.route("**/api/v1/auth/totp/setup*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        data: {
+          secret: "JBSWY3DPEHPK3PXP",
+          otpauth_uri: "otpauth://totp/Beacon:admin?secret=JBSWY3DPEHPK3PXP&issuer=Beacon",
+          issuer: "Beacon",
+          account: "admin",
+        },
+      }),
+    });
+  });
+  const enableTotpBtn = page.getByRole("button", { name: "启用两步验证" });
+  if ((await enableTotpBtn.count()) > 0 && (await enableTotpBtn.isVisible())) {
+    await enableTotpBtn.click();
+    const totpOtpInput = page.locator("#totp-confirm-code");
+    await totpOtpInput.waitFor({ state: "visible", timeout: 5000 });
+    await page.getByRole("button", { name: "确认启用" }).click();
+    await page.waitForTimeout(150);
+    await assertFieldInvalidWithAlert(page, totpOtpInput, "#totp-confirm-code");
+    const totpViolations = await runAxeAudit(page, "/admin/security (TOTP setup OTP error)");
+    if (totpViolations.length > 0) {
+      throw new Error(`axe violations found in TOTP setup form: ${totpViolations.map((v) => v.id).join(", ")}`);
+    }
+    await page.getByRole("button", { name: "取消" }).click();
+  }
+  await page.unroute("**/api/v1/auth/totp/setup*");
+
+  // 6. Trigger StepUpAuthModal by returning STEP_UP_REQUIRED on password change.
+  await page.route("**/api/v1/auth/password", async (route) => {
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: false,
+        error: {
+          code: "STEP_UP_REQUIRED",
+          message: "修改管理员密码需要二次安全验证",
+        },
+      }),
+    });
+  });
+  await page.route("**/api/v1/auth/step-up", async (route) => {
+    if (route.request().method() === "POST") {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: { code: "UNAUTHORIZED", message: "管理员密码验证失败" } }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "更新管理员密码" }).click();
+  const stepUpPwd = page.locator("#stepup-password");
+  await stepUpPwd.waitFor({ state: "visible", timeout: 5000 });
+  const stepUpTotp = page.locator("#stepup-totp");
+  await stepUpTotp.waitFor({ state: "visible", timeout: 5000 });
+
+  // Submit empty StepUpAuthModal password -> inline role="alert" + focus.
+  await page.getByRole("button", { name: "验证并继续" }).click();
+  await page.waitForTimeout(150);
+  await assertFieldInvalidWithAlert(page, stepUpPwd, "#stepup-password (empty)");
+
+  // Submit invalid password -> server <Alert variant="destructive"> linked via aria-describedby.
+  await stepUpPwd.fill("wrong-password");
+  await page.getByRole("button", { name: "验证并继续" }).click();
+  await page.waitForTimeout(250);
+  const stepUpAlertText = await assertFieldInvalidWithAlert(page, stepUpPwd, "#stepup-password (server error)");
+  if (!stepUpAlertText.includes("管理员密码验证失败")) {
+    throw new Error(`Expected StepUpAuthModal server alert text, got ${JSON.stringify(stepUpAlertText)}`);
+  }
+
+  if (CAPTURE_SCREENSHOTS) {
+    await page.screenshot({ path: "/tmp/a11y-stepup-modal-error.png", fullPage: false });
+  }
+
+  await page.getByRole("button", { name: "取消" }).click();
+  await page.unroute("**/api/v1/auth/password");
+  await page.unroute("**/api/v1/auth/step-up");
+
+  console.log(
+    "[e2e-a11y] PASS /admin/security & StepUpAuthModal: persistent labels, inline role='alert' errors, fieldset/legend scopes, focus management & destructive server Alerts OK",
+  );
 }
 
 async function verifySystemValidationError(page) {
@@ -965,6 +1179,7 @@ async function main() {
     await verifyPublicTableSemantics(page);
     await verifyTagMultiSelect(page);
     await verifySystemValidationError(page);
+    await verifySecurityFormsAccessibility(page);
     await verifyWorldMapViewportControls(page);
     await verifyAreaChartViewportControls(page);
     await verifyBorderBeamReducedMotion(browser);

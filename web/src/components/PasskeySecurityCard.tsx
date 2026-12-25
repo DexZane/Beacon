@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Fingerprint, KeyRound, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { FormInputField } from "@/components/ui/form-field";
 import { deletePasskey, fetchPasskeys } from "../api/client";
 import type { PasskeyItem } from "../types/contract";
 import { isWebAuthnSupported, registerPasskey } from "../utils/webauthn";
@@ -15,7 +16,9 @@ export function PasskeySecurityCard() {
   const [registering, setRegistering] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deviceName, setDeviceName] = useState("");
+  const [serverError, setServerError] = useState<string | null>(null);
   const supported = isWebAuthnSupported();
+  const serverErrorId = "passkey-server-error";
 
   const load = async () => {
     setLoading(true);
@@ -37,6 +40,7 @@ export function PasskeySecurityCard() {
     e.preventDefault();
     if (!supported || registering) return;
     setRegistering(true);
+    setServerError(null);
     try {
       const fallbackName =
         deviceName.trim() ||
@@ -52,7 +56,7 @@ export function PasskeySecurityCard() {
       setDeviceName("");
       toast.success(`已绑定 Passkey：${saved.name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "绑定 Passkey 失败");
+      setServerError(err instanceof Error ? err.message : "绑定 Passkey 失败");
     } finally {
       setRegistering(false);
     }
@@ -60,12 +64,13 @@ export function PasskeySecurityCard() {
 
   const handleDelete = async (id: string, name: string) => {
     setDeletingId(id);
+    setServerError(null);
     try {
       await deletePasskey(id);
       setItems((prev) => prev.filter((item) => item.id !== id));
       toast.success(`已移除 Passkey：${name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "移除 Passkey 失败");
+      setServerError(err instanceof Error ? err.message : "移除 Passkey 失败");
     } finally {
       setDeletingId(null);
     }
@@ -94,14 +99,20 @@ export function PasskeySecurityCard() {
           </div>
         )}
 
-        <form onSubmit={handleRegister} className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label="Passkey 设备备注名"
+        <form onSubmit={handleRegister} noValidate className="flex flex-wrap items-end gap-2">
+          <FormInputField
+            id="passkey-device-name"
+            label="设备备注名"
             value={deviceName}
-            onChange={(e) => setDeviceName(e.target.value)}
-            placeholder="设备备注名，例如 MacBook Touch ID / YubiKey"
+            onChange={(e) => {
+              setDeviceName(e.target.value);
+              if (serverError) setServerError(null);
+            }}
+            placeholder="例如 MacBook Touch ID / YubiKey"
             disabled={!supported || registering}
-            className="h-8 min-w-[200px] flex-1 bg-surface text-xs"
+            aria-describedby={serverError ? serverErrorId : undefined}
+            containerClassName="min-w-[200px] flex-1"
+            className="h-8 bg-surface text-xs"
           />
           <Button
             type="submit"
@@ -113,6 +124,18 @@ export function PasskeySecurityCard() {
             <span>{registering ? "等待设备验证..." : "绑定当前设备 Passkey"}</span>
           </Button>
         </form>
+
+        {serverError && (
+          <Alert
+            id={serverErrorId}
+            variant="destructive"
+            className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+          >
+            <AlertDescription className="text-xs text-error">
+              {serverError}
+            </AlertDescription>
+          </Alert>
+        )}
 
         {items.length === 0 ? (
           <div className="py-2 text-center text-xs text-muted-foreground">

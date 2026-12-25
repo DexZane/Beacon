@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,5 +180,150 @@ func TestGeoCooldownBreaker(t *testing.T) {
 	b.reset()
 	if !b.allow(now) {
 		t.Fatalf("expected breaker to allow after reset")
+	}
+}
+
+func withGeoTestEndpoints(t *testing.T, cfURL, ipsbURL string, clientFn func(time.Duration) *http.Client) {
+	t.Helper()
+	origCF := cloudflareMetaEndpoint
+	origIPSB := ipsbGeoEndpoint
+	origClientFn := newGeoHTTPClient
+	cfGeoBreaker.reset()
+	ipsbGeoBreaker.reset()
+	cloudflareMetaEndpoint = cfURL
+	ipsbGeoEndpoint = ipsbURL
+	if clientFn != nil {
+		newGeoHTTPClient = clientFn
+	}
+	t.Cleanup(func() {
+		cloudflareMetaEndpoint = origCF
+		ipsbGeoEndpoint = origIPSB
+		newGeoHTTPClient = origClientFn
+		cfGeoBreaker.reset()
+		ipsbGeoBreaker.reset()
+	})
+}
+
+func TestDetectGeoInfoTripsBreakerOnTimeout(t *testing.T) {
+	var hits atomic.Int32
+	blackhole := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-r.Context().Done()
+	}))
+	defer blackhole.Close()
+
+	withGeoTestEndpoints(t, blackhole.URL, blackhole.URL, nil)
+
+	got1 := DetectGeoInfo(context.Background(), 150*time.Millisecond)
+	if got1 != (GeoInfo{}) {
+		t.Fatalf("expected empty GeoInfo on blackholed egress, got %+v", got1)
+	}
+	hitsAfterFirst := hits.Load()
+	if hitsAfterFirst == 0 {
+		t.Fatalf("expected at least 1 HTTP attempt on cold call")
+	}
+
+	start := time.Now()
+	got2 := DetectGeoInfo(context.Background(), 3*time.Second)
+	elapsed := time.Since(start)
+	if got2 != (GeoInfo{}) {
+		t.Fatalf("expected empty GeoInfo during cooldown, got %+v", got2)
+	}
+	if elapsed >= 10*time.Millisecond {
+		t.Fatalf("second DetectGeoInfo took %v, want < 10ms when breakers are tripped", elapsed)
+	}
+	if hits.Load() != hitsAfterFirst {
+		t.Fatalf("expected 0 HTTP attempts on second call, got %d new attempts", hits.Load()-hitsAfterFirst)
+	}
+}
+
+func TestDetectGeoInfoTripsBreakerOnDialError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	closedURL := "http://" + closedAddr
+	withGeoTestEndpoints(t, closedURL, closedURL, nil)
+
+	got := DetectGeoInfo(context.Background(), 2*time.Second)
+	if got != (GeoInfo{}) {
+		t.Fatalf("expected empty GeoInfo on dial error, got %+v", got)
+	}
+	now := time.Now()
+	if cfGeoBreaker.allow(now) {
+		t.Fatalf("expected cfGeoBreaker to be tripped on dial error")
+	}
+	if ipsbGeoBreaker.allow(now) {
+		t.Fatalf("expected ipsbGeoBreaker to be tripped on dial error")
+	}
+}
+
+func TestDetectGeoInfoDoesNotTripBreakerOnParentCancel(t *testing.T) {
+	started := make(chan struct{}, 1)
+	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer hanging.Close()
+
+	withGeoTestEndpoints(t, hanging.URL, hanging.URL, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	got := DetectGeoInfo(ctx, 2*time.Second)
+	if got != (GeoInfo{}) {
+		t.Fatalf("expected empty GeoInfo on canceled parent context, got %+v", got)
+	}
+	now := time.Now()
+	if !cfGeoBreaker.allow(now) {
+		t.Fatalf("cfGeoBreaker should not trip on parent context cancellation")
+	}
+	if !ipsbGeoBreaker.allow(now) {
+		t.Fatalf("ipsbGeoBreaker should not trip on parent context cancellation")
+	}
+}
+
+func TestDetectGeoInfoTripsBreakerOnHTTP429And5xx(t *testing.T) {
+	var cfHits, ipsbHits atomic.Int32
+	cfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cfHits.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer cfSrv.Close()
+
+	ipsbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ipsbHits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer ipsbSrv.Close()
+
+	withGeoTestEndpoints(t, cfSrv.URL, ipsbSrv.URL, nil)
+
+	got1 := DetectGeoInfo(context.Background(), 2*time.Second)
+	if got1 != (GeoInfo{}) {
+		t.Fatalf("expected empty GeoInfo on 429/503, got %+v", got1)
+	}
+	if cfHits.Load() != 1 || ipsbHits.Load() != 1 {
+		t.Fatalf("expected 1 hit each, got cf=%d ipsb=%d", cfHits.Load(), ipsbHits.Load())
+	}
+
+	start := time.Now()
+	got2 := DetectGeoInfo(context.Background(), 2*time.Second)
+	elapsed := time.Since(start)
+	if got2 != (GeoInfo{}) || elapsed >= 10*time.Millisecond {
+		t.Fatalf("expected immediate empty return during cooldown, got %+v in %v", got2, elapsed)
+	}
+	if cfHits.Load() != 1 || ipsbHits.Load() != 1 {
+		t.Fatalf("expected no additional hits during cooldown, got cf=%d ipsb=%d", cfHits.Load(), ipsbHits.Load())
 	}
 }

@@ -205,7 +205,7 @@ export function NodeBasicSection({
               variant="ghost"
               disabled={refreshingGeo || !canRefreshGeo}
               onClick={onRefreshGeo}
-              className="h-5 px-1.5 text-[11px] text-primary hover:bg-primary/10"
+              className="px-1.5 text-[11px] text-primary hover:bg-primary/10"
             >
               <RefreshCw className={`size-3 ${refreshingGeo ? "animate-spin" : ""}`} />
               {refreshingGeo ? "定位中" : "重新定位"}

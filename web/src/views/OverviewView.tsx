@@ -362,11 +362,12 @@ export function OverviewView({
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <ToggleGroup
             type="single"
+            wrap
             value={timeWindow}
             onValueChange={(v) => {
               if (v) onTimeWindowChange(v as OverviewTimeWindow);
             }}
-            className="flex max-w-full items-center overflow-x-auto no-scrollbar rounded-full border border-border bg-card p-0.5"
+            className="flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl border border-border bg-card p-0.5 sm:rounded-full"
           >
             {(["Live", "15m", "1h", "6h", "24h"] as OverviewTimeWindow[]).map((w) => (
               <ToggleGroupItem
@@ -440,7 +441,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigateDomain("alerting")}
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-medium transition-colors sm:px-2.5 ${
+                className={`inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-medium transition-colors sm:px-2.5 ${
                   metrics.firingCount === 0
                     ? "bg-surface text-muted-foreground hover:text-foreground"
                     : "bg-error/10 text-error hover:bg-error/15"
@@ -1076,7 +1077,7 @@ export function OverviewView({
                                   setBillingDialogOpen(false);
                                   onSelectNode(n.id);
                                 }}
-                                className="inline-flex max-w-full cursor-pointer items-center rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                               >
                                 <span className="truncate">{n.name}</span>
                                 {n.region ? (

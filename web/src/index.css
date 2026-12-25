@@ -1617,7 +1617,7 @@ html[data-palette="rainbow"]:root .apple-glass {
 html[data-palette="rainbow"]:root .apple-glass::before {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border-radius: inherit;
   padding: 1.5px;
   background: var(--rainbow-border-rest);

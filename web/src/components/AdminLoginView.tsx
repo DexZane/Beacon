@@ -168,7 +168,7 @@ export function AdminLoginView({
                           setUseRecoveryCode(false);
                           setError("");
                         }}
-                        className="text-xs text-primary hover:underline"
+                        className="inline-flex min-h-6 min-w-6 items-center text-xs text-primary hover:underline"
                       >
                         返回修改账号密码
                       </button>
@@ -225,7 +225,7 @@ export function AdminLoginView({
                         setTotpCode("");
                         setError("");
                       }}
-                      className="text-xs text-muted-foreground hover:text-primary hover:underline"
+                      className="inline-flex min-h-6 min-w-6 items-center text-xs text-muted-foreground hover:text-primary hover:underline"
                     >
                       {useRecoveryCode ? "改用 6 位认证器动态码" : "丢失设备？使用一次性恢复码"}
                     </button>

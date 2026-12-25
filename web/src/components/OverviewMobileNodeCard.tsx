@@ -65,7 +65,7 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
           }}
           onFocus={() => onHover(n.id)}
           onBlur={() => onHoverLeave(n.id)}
-          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex min-h-6 min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <RegionFlag region={n.region} size="sm" />
           <span className="truncate text-sm font-medium text-foreground">

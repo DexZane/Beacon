@@ -353,15 +353,17 @@ export function NodeTerminalModal({
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-border bg-surface/40 px-3.5 py-1.5 sm:px-4">
           <span className="shrink-0 text-[11px] text-muted-foreground">快捷:</span>
           {QUICK_COMMANDS.map((q) => (
-            <button
+            <Button
               key={q.label}
               type="button"
+              variant="chip"
+              size="xs"
               disabled={status !== "connected"}
               onClick={() => runCommand(q.cmd)}
-              className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
+              className="bg-card px-2.5 font-mono text-[11px] text-foreground"
             >
               {q.label}
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -374,7 +376,7 @@ export function NodeTerminalModal({
               disabled={status !== "connected" && s.label !== "|"}
               onClick={s.action}
               title={s.title}
-              className="min-w-[38px] shrink-0 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs font-medium text-foreground active:bg-primary/15 active:text-primary disabled:opacity-45"
+              className="min-h-6 min-w-[38px] shrink-0 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs font-medium text-foreground active:bg-primary/15 active:text-primary disabled:opacity-45"
             >
               {s.label}
             </button>

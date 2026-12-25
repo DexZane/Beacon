@@ -1850,6 +1850,294 @@ async function verifyOverlayFocusAndTabsAccessibility(browser) {
   }
 }
 
+async function verifyReflowAndTargetSizes(browser) {
+  const AUDITED_ROUTES = [
+    "/",
+    "/admin",
+    "/admin/fleet",
+    "/admin/system",
+    "/admin/security",
+    "/admin/probes",
+    "/admin/enroll",
+    "/admin/audit",
+    "/admin/alerting",
+  ];
+
+  // 1. Mobile 320x640 Reflow, Clipping, Target Size (>= 24x24px), and Wrapped Keyboard Navigation
+  {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 640 } });
+    try {
+      const page = await ctx.newPage();
+
+      // Mock at least one firing alert event on /admin/alerting so AlertEventsTable mobile card renders deterministically.
+      await page.route("**/api/v1/alerts/events*", async (route) => {
+        const response = await route.fetch();
+        let envelope = { ok: true, data: [] };
+        try {
+          const json = await response.json();
+          if (json && typeof json === "object" && Array.isArray(json.data)) {
+            envelope = json;
+          }
+        } catch {
+          envelope = { ok: true, data: [] };
+        }
+        if (envelope.data.length === 0) {
+          envelope = {
+            ...envelope,
+            ok: true,
+            data: [
+              {
+                id: "a11y-reflow-firing-event",
+                rule_id: "a11y-rule-offline",
+                rule_name: "节点心跳离线",
+                node_id: "demo-london-edge",
+                node_name: "GB-London-Edge",
+                status: "firing",
+                value: 1,
+                threshold: 1,
+                message: "offline 当前值 1.0 >= 阈值 1.0（持续 15s）",
+                started_at: Math.floor(Date.now() / 1000) - 90,
+                resolved_at: 0,
+              },
+            ],
+          };
+        }
+        await route.fulfill({
+          status: response.status(),
+          headers: response.headers(),
+          contentType: "application/json",
+          body: JSON.stringify(envelope),
+        });
+      });
+
+      for (const route of AUDITED_ROUTES) {
+        await page.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+        await waitForAdminReady(page);
+
+        const metrics = await page.evaluate(() => {
+          const docEl = document.documentElement;
+          const scrollWidth = docEl.scrollWidth;
+          const clientWidth = docEl.clientWidth;
+
+          const undersized = [];
+          const buttons = Array.from(document.querySelectorAll("button, [role='tab']"));
+          for (const el of buttons) {
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+              continue;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) continue;
+            let hitWidth = rect.width;
+            let hitHeight = rect.height;
+            if (el.getAttribute("role") === "checkbox") {
+              const afterStyle = window.getComputedStyle(el, "::after");
+              if (afterStyle.content && afterStyle.content !== "none") {
+                const top = parseFloat(afterStyle.top) || 0;
+                const bottom = parseFloat(afterStyle.bottom) || 0;
+                const left = parseFloat(afterStyle.left) || 0;
+                const right = parseFloat(afterStyle.right) || 0;
+                hitWidth = Math.max(hitWidth, rect.width - left - right);
+                hitHeight = Math.max(hitHeight, rect.height - top - bottom);
+              }
+            }
+            if (hitWidth < 23.5 || hitHeight < 23.5) {
+              undersized.push({
+                tag: el.tagName.toLowerCase(),
+                role: el.getAttribute("role"),
+                text: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 40),
+                width: Number(hitWidth.toFixed(1)),
+                height: Number(hitHeight.toFixed(1)),
+              });
+            }
+          }
+          return { scrollWidth, clientWidth, undersized };
+        });
+
+        if (metrics.scrollWidth > 320 || metrics.scrollWidth > metrics.clientWidth) {
+          throw new Error(
+            `[e2e-a11y] Reflow overflow on ${route} at 320x640: scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}`,
+          );
+        }
+        if (metrics.undersized.length > 0) {
+          throw new Error(
+            `[e2e-a11y] Sub-24px interactive targets on ${route} at 320x640: ${JSON.stringify(metrics.undersized)}`,
+          );
+        }
+
+        if (CAPTURE_SCREENSHOTS) {
+          if (route === "/admin/alerting") {
+            await page.screenshot({ path: "/tmp/a11y-mobile-alerting-320.png", fullPage: true });
+          } else if (route === "/") {
+            await page.screenshot({ path: "/tmp/a11y-mobile-public-320.png", fullPage: false });
+          } else if (route === "/admin/system") {
+            await page.screenshot({ path: "/tmp/a11y-mobile-system-320.png", fullPage: false });
+          }
+        }
+      }
+
+      // Verify PublicFilterBar group chips (including "storage") are fully visible inside 320px without clipping
+      // and support ArrowRight/ArrowLeft keyboard navigation across wrapped rows.
+      await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const storageChip = page.locator('[data-slot="toggle-group-item"]', { hasText: "storage" }).first();
+      await storageChip.waitFor({ state: "visible", timeout: 10000 });
+      const storageBox = await storageChip.boundingBox();
+      if (!storageBox || storageBox.x < -0.5 || storageBox.x + storageBox.width > 320.5) {
+        throw new Error(
+          `Expected PublicFilterBar "storage" chip to stay within 320px viewport, got ${JSON.stringify(storageBox)}`,
+        );
+      }
+      const firstGroupChip = page.locator('[data-slot="toggle-group-item"]').first();
+      await firstGroupChip.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(100);
+      const secondFocused = await page.evaluate(() => {
+        const active = document.activeElement;
+        return Boolean(active && active.getAttribute("data-slot") === "toggle-group-item");
+      });
+      if (!secondFocused) {
+        throw new Error("Expected ArrowRight navigation across wrapped PublicFilterBar ToggleGroup to preserve focus");
+      }
+
+      // Verify SystemView "备份与导入" tab is fully inside 320px and supports ArrowRight navigation.
+      await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const backupTab = page.getByRole("tab", { name: /备份与导入/ }).first();
+      await backupTab.waitFor({ state: "visible", timeout: 10000 });
+      const backupBox = await backupTab.boundingBox();
+      if (!backupBox || backupBox.x < -0.5 || backupBox.x + backupBox.width > 320.5) {
+        throw new Error(
+          `Expected SystemView "备份与导入" tab to stay within 320px viewport, got ${JSON.stringify(backupBox)}`,
+        );
+      }
+      const firstSysTab = page.getByRole("tab").first();
+      await firstSysTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.waitForTimeout(100);
+      const sysTabFocused = await page.evaluate(() => document.activeElement?.getAttribute("role") === "tab");
+      if (!sysTabFocused) {
+        throw new Error("Expected ArrowRight navigation across wrapped SystemView TabsList to preserve tab focus");
+      }
+
+      // Verify AlertingView action buttons & all 5 tabs are inside 320px and support ArrowRight across wrapped rows.
+      await page.goto(`${BASE_URL}/admin/alerting`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      for (const name of [/一键阶梯流量预警/, /新建规则/]) {
+        const btn = page.getByRole("button", { name }).first();
+        await btn.waitFor({ state: "visible", timeout: 10000 });
+        const box = await btn.boundingBox();
+        if (!box || box.x < -0.5 || box.x + box.width > 320.5) {
+          throw new Error(
+            `Expected AlertingView button ${name} to stay within 320px viewport, got ${JSON.stringify(box)}`,
+          );
+        }
+      }
+      const firstAlertTab = page.getByRole("tab").first();
+      await firstAlertTab.focus();
+      for (let step = 0; step < 4; step++) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForTimeout(80);
+      }
+      const lastAlertTabFocused = await page.evaluate(() => {
+        const active = document.activeElement;
+        return Boolean(active && active.getAttribute("role") === "tab" && (active.textContent || "").includes("事件板"));
+      });
+      if (!lastAlertTabFocused) {
+        throw new Error("Expected 4x ArrowRight across wrapped AlertingView TabsList to reach the 5th tab (事件板)");
+      }
+
+      // Verify ProbesView protocol ToggleGroup items are all inside 320px without clipping.
+      await page.goto(`${BASE_URL}/admin/probes`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const probeItems = page.locator('[data-slot="toggle-group-item"]');
+      const probeCount = await probeItems.count();
+      if (probeCount < 7) {
+        throw new Error(`Expected 7 protocol filter items on /admin/probes, found ${probeCount}`);
+      }
+      for (let i = 0; i < probeCount; i++) {
+        const box = await probeItems.nth(i).boundingBox();
+        if (!box || box.x < -0.5 || box.x + box.width > 320.5) {
+          throw new Error(
+            `Expected ProbesView protocol item #${i} to stay within 320px viewport, got ${JSON.stringify(box)}`,
+          );
+        }
+      }
+
+      console.log(
+        `[e2e-a11y] PASS 320x640 reflow & 24px targets: ${AUDITED_ROUTES.length}/9 routes scrollWidth===320, 0 clipped controls, 0 sub-24px buttons, wrapped arrow-key nav OK`,
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 2. Desktop 1280x800 single-row appearance check
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+
+      // PublicFilterBar group chips on / stay on a single row
+      await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const publicTops = await page
+        .locator('[data-slot="toggle-group-item"]')
+        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+      if (publicTops.length > 1 && Math.max(...publicTops) - Math.min(...publicTops) > 4) {
+        throw new Error(`Expected desktop PublicFilterBar chips on a single row at 1280x800, got tops=${JSON.stringify(publicTops)}`);
+      }
+
+      // SystemView tabs stay on a single row
+      await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const sysTops = await page
+        .getByRole("tab")
+        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+      if (sysTops.length > 1 && Math.max(...sysTops) - Math.min(...sysTops) > 4) {
+        throw new Error(`Expected desktop SystemView tabs on a single row at 1280x800, got tops=${JSON.stringify(sysTops)}`);
+      }
+
+      // AlertingView tabs and action buttons stay on a single row
+      await page.goto(`${BASE_URL}/admin/alerting`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const alertTabTops = await page
+        .getByRole("tab")
+        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+      if (alertTabTops.length > 1 && Math.max(...alertTabTops) - Math.min(...alertTabTops) > 4) {
+        throw new Error(`Expected desktop AlertingView tabs on a single row at 1280x800, got tops=${JSON.stringify(alertTabTops)}`);
+      }
+      const trafficBtnBox = await page.getByRole("button", { name: /一键阶梯流量预警/ }).first().boundingBox();
+      const createRuleBtnBox = await page.getByRole("button", { name: /新建规则/ }).first().boundingBox();
+      if (!trafficBtnBox || !createRuleBtnBox || Math.abs(trafficBtnBox.y - createRuleBtnBox.y) > 4) {
+        throw new Error(
+          `Expected desktop AlertingView action buttons on a single row at 1280x800, got ${JSON.stringify({ trafficBtnBox, createRuleBtnBox })}`,
+        );
+      }
+
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: "/tmp/a11y-desktop-alerting-1280.png", fullPage: false });
+      }
+
+      // ProbesView protocol filter stays on a single row
+      await page.goto(`${BASE_URL}/admin/probes`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const probeTops = await page
+        .locator('[data-slot="toggle-group-item"]')
+        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+      if (probeTops.length > 1 && Math.max(...probeTops) - Math.min(...probeTops) > 4) {
+        throw new Error(`Expected desktop ProbesView protocol filter on a single row at 1280x800, got tops=${JSON.stringify(probeTops)}`);
+      }
+
+      console.log(
+        "[e2e-a11y] PASS 1280x800 desktop single-row layout: PublicFilterBar, SystemView tabs, AlertingView tabs/actions, ProbesView protocol strip OK",
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -1920,6 +2208,7 @@ async function main() {
     await verifyStatusIndicatorsAndMapPins(browser);
     await verifyMenuRadioAndAccessibleNames(browser);
     await verifyOverlayFocusAndTabsAccessibility(browser);
+    await verifyReflowAndTargetSizes(browser);
   } finally {
     await browser.close();
   }

@@ -410,8 +410,11 @@ export function AlertingView({
       {/* 4-Tab Workspace */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="flex flex-col gap-3 border-b border-border lg:flex-row lg:items-center lg:justify-between">
-          <div className="overflow-x-auto no-scrollbar">
-            <TabsList className="underline-tabs h-auto w-max min-w-full justify-start gap-3 rounded-none border-0 bg-transparent p-0 sm:gap-5">
+          <div className="w-full min-w-0 lg:w-auto">
+            <TabsList
+              wrap
+              className="underline-tabs justify-start gap-x-3 gap-y-1 rounded-none border-0 bg-transparent p-0 sm:gap-x-5"
+            >
               <TabsTrigger
                 value="events"
                 className="shrink-0 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 pb-2.5 pt-1 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary data-[state=active]:shadow-none dark:data-[state=active]:text-primary-hover"
@@ -449,13 +452,13 @@ export function AlertingView({
               </TabsTrigger>
             </TabsList>
           </div>
-          <div className="flex items-center gap-2 pb-2">
+          <div className="flex flex-wrap items-center gap-2 pb-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => void handleCreateTieredTrafficRules()}
-              className="h-8 whitespace-nowrap rounded-full px-3 text-xs"
+              className="h-auto min-h-8 max-w-full whitespace-normal rounded-full px-3 py-1.5 text-left text-xs sm:h-8 sm:whitespace-nowrap sm:py-0"
             >
               一键阶梯流量预警 (80%/95%)
             </Button>

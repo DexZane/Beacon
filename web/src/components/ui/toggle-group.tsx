@@ -22,11 +22,13 @@ function ToggleGroup({
   variant,
   size,
   spacing = 0,
+  wrap = true,
   children,
   ...props
 }: React.ComponentProps<typeof ToggleGroupPrimitive.Root> &
   VariantProps<typeof toggleVariants> & {
     spacing?: number
+    wrap?: boolean
   }) {
   return (
     <ToggleGroupPrimitive.Root
@@ -34,9 +36,11 @@ function ToggleGroup({
       data-variant={variant}
       data-size={size}
       data-spacing={spacing}
+      data-wrap={wrap ? "true" : undefined}
       style={{ "--gap": spacing } as React.CSSProperties}
       className={cn(
-        "group/toggle-group flex w-fit items-center gap-[--spacing(var(--gap))] rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs",
+        "group/toggle-group flex w-fit max-w-full items-center gap-[--spacing(var(--gap))] rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs",
+        wrap && "flex-wrap",
         className
       )}
       {...props}

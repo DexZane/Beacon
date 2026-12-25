@@ -326,6 +326,7 @@ func (s *Server) SetTrustedProxies(cidrs []string) error {
 
 func (s *Server) Handler() http.Handler {
 	return withGzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = withRequestAuthCache(r)
 		// 全局安全响应头（含兼容内置 SPA、自定义 CSS、外链媒体与 WS/SSE 的 CSP）
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -701,12 +702,29 @@ func (s *Server) currentActorSession(r *http.Request) (string, string, bool) {
 		return "demo", "demo-session", true
 	}
 	ck, err := r.Cookie(sessionCookieName)
-	if err != nil {
+	if err != nil || ck.Value == "" {
 		return "", "", false
 	}
-	actor, tokenHash, ok := s.core.ValidateAndTouchSession(ck.Value, sessionTTL)
-	if ok {
-		s.core.TouchSessionMeta(tokenHash, s.clientIP(r), r.UserAgent())
+	rawCookie := ck.Value
+	cache := getRequestAuthCache(r)
+	if cache != nil {
+		cache.mu.Lock()
+		if cache.sessionLoaded && cache.sessionCookie == rawCookie {
+			actor, tokenHash, ok := cache.sessionActor, cache.sessionHash, cache.sessionOK
+			cache.mu.Unlock()
+			return actor, tokenHash, ok
+		}
+		cache.mu.Unlock()
+	}
+	actor, tokenHash, ok := s.core.ValidateAndTouchSessionWithMeta(rawCookie, sessionTTL, s.clientIP(r), r.UserAgent())
+	if cache != nil {
+		cache.mu.Lock()
+		cache.sessionLoaded = true
+		cache.sessionCookie = rawCookie
+		cache.sessionActor = actor
+		cache.sessionHash = tokenHash
+		cache.sessionOK = ok
+		cache.mu.Unlock()
 	}
 	return actor, tokenHash, ok
 }

@@ -54,6 +54,8 @@ type Store struct {
 	hookDeliveryInserts map[string]int
 	hookDeliveryPrunes  atomic.Int64
 	hookDeliveryWrites  atomic.Int64
+	sessionReads        atomic.Int64
+	sessionWrites       atomic.Int64
 	stopCh              chan struct{}
 	wg                  sync.WaitGroup
 }
@@ -115,6 +117,17 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 // Ping checks database connectivity for readiness probes.
 func (s *Store) Ping() error {
 	return s.db.Ping()
+}
+
+// DBStats returns the underlying sql.DB connection pool statistics.
+func (s *Store) DBStats() sql.DBStats {
+	return s.db.Stats()
+}
+
+// SessionQueryCounts returns cumulative SELECT reads and UPDATE writes executed
+// against the sessions table by session validation and metadata touch methods.
+func (s *Store) SessionQueryCounts() (reads, writes int64) {
+	return s.sessionReads.Load(), s.sessionWrites.Load()
 }
 
 // DBSizeBytes returns the total on-disk size of core.db plus its WAL/SHM sidecar files.
@@ -904,28 +917,87 @@ func (s *Store) ValidateSession(rawToken string) (string, bool) {
 
 // ValidateAndTouchSession verifies the session token and optionally extends its expiry (sliding TTL).
 func (s *Store) ValidateAndTouchSession(rawToken string, slidingTTL time.Duration) (string, string, bool) {
+	return s.validateAndTouchSession(rawToken, slidingTTL, "", "", false)
+}
+
+// ValidateAndTouchSessionWithMeta verifies the session token, optionally extends its sliding TTL
+// (throttled to 1 hour), and updates client IP, User-Agent, and last_seen_at (throttled to 5 minutes)
+// using a single SELECT and at most one UPDATE.
+func (s *Store) ValidateAndTouchSessionWithMeta(rawToken string, slidingTTL time.Duration, ip, userAgent string) (string, string, bool) {
+	return s.validateAndTouchSession(rawToken, slidingTTL, ip, userAgent, true)
+}
+
+func (s *Store) validateAndTouchSession(rawToken string, slidingTTL time.Duration, ip, userAgent string, touchMeta bool) (string, string, bool) {
 	if rawToken == "" {
 		return "", "", false
 	}
 	tokenHash := HashToken(rawToken)
 	var username string
 	var expiresAt int64
+	var curIP, curUA string
+	var lastSeen int64
+	s.sessionReads.Add(1)
 	err := s.db.QueryRow(
-		`SELECT username, expires_at FROM sessions WHERE token_hash = ?`,
+		`SELECT username, expires_at, ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
 		tokenHash,
-	).Scan(&username, &expiresAt)
+	).Scan(&username, &expiresAt, &curIP, &curUA, &lastSeen)
 	now := time.Now().Unix()
 	if err != nil || expiresAt < now {
 		return "", "", false
 	}
+
+	updateExp := false
+	newExp := expiresAt
 	if slidingTTL > 0 {
-		newExp := now + int64(slidingTTL.Seconds())
+		candidateExp := now + int64(slidingTTL.Seconds())
 		// Throttle writes: only update when remaining TTL dropped by at least 1 hour.
-		if newExp-expiresAt >= 3600 {
-			s.writeMu.Lock()
-			_, _ = s.db.Exec(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, newExp, tokenHash)
-			s.writeMu.Unlock()
+		if candidateExp-expiresAt >= 3600 {
+			updateExp = true
+			newExp = candidateExp
 		}
+	}
+
+	updateMeta := false
+	nextIP := curIP
+	nextUA := curUA
+	if touchMeta {
+		ip = strings.TrimSpace(ip)
+		ua := strings.TrimSpace(userAgent)
+		if len(ua) > 256 {
+			ua = ua[:256]
+		}
+		if ip != "" {
+			nextIP = ip
+		}
+		if ua != "" {
+			nextUA = ua
+		}
+		if nextIP != curIP || nextUA != curUA || now-lastSeen >= 300 {
+			updateMeta = true
+		}
+	}
+
+	if updateExp && updateMeta {
+		s.writeMu.Lock()
+		_, _ = s.db.Exec(
+			`UPDATE sessions SET expires_at = ?, ip = ?, user_agent = ?, last_seen_at = ? WHERE token_hash = ?`,
+			newExp, nextIP, nextUA, now, tokenHash,
+		)
+		s.writeMu.Unlock()
+		s.sessionWrites.Add(1)
+	} else if updateExp {
+		s.writeMu.Lock()
+		_, _ = s.db.Exec(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, newExp, tokenHash)
+		s.writeMu.Unlock()
+		s.sessionWrites.Add(1)
+	} else if updateMeta {
+		s.writeMu.Lock()
+		_, _ = s.db.Exec(
+			`UPDATE sessions SET ip = ?, user_agent = ?, last_seen_at = ? WHERE token_hash = ?`,
+			nextIP, nextUA, now, tokenHash,
+		)
+		s.writeMu.Unlock()
+		s.sessionWrites.Add(1)
 	}
 	return username, tokenHash, true
 }

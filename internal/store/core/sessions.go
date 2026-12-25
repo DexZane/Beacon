@@ -87,6 +87,7 @@ func (s *Store) TouchSessionMeta(tokenHash, ip, userAgent string) {
 
 	var curIP, curUA string
 	var lastSeen int64
+	s.sessionReads.Add(1)
 	if err := s.db.QueryRow(
 		`SELECT ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
 		tokenHash,
@@ -113,6 +114,7 @@ func (s *Store) TouchSessionMeta(tokenHash, ip, userAgent string) {
 		nextIP, nextUA, now, tokenHash,
 	)
 	s.writeMu.Unlock()
+	s.sessionWrites.Add(1)
 }
 
 // ListSessions returns active (non-expired) sessions for username, marking the current session.

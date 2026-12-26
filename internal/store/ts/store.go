@@ -133,6 +133,7 @@ type Store struct {
 	probeQueries          atomic.Int64
 	probeRawQueries       atomic.Int64
 	probeRollupQueries    atomic.Int64
+	metricQueries         atomic.Int64
 	metricsSummaryQueries atomic.Int64
 }
 
@@ -1282,7 +1283,8 @@ func metricTableMaxSQL(table string) string {
 
 func metricTableBucketAggSQL(table string) string {
 	return `
-		SELECT COUNT(*),
+		SELECT CAST(ts / ? AS INTEGER) * ? AS bucket_ts,
+		       COUNT(*),
 		       TOTAL(cpu),
 		       TOTAL(ram_used),
 		       TOTAL(disk_used),
@@ -1293,6 +1295,8 @@ func metricTableBucketAggSQL(table string) string {
 		       COALESCE(MAX(udp_conns), 0)
 		FROM ` + table + `
 		WHERE node_id = ? AND ts >= ? AND ts <= ?
+		GROUP BY bucket_ts
+		ORDER BY bucket_ts ASC
 	`
 }
 
@@ -1440,51 +1444,47 @@ func metricSliceCapHint(fromTS, toTS, stepSec int64) int {
 	return int(capHint)
 }
 
+// MetricQueryCount returns the cumulative number of SQLite bucket aggregation queries executed by QueryMetrics.
+func (s *Store) MetricQueryCount() int64 {
+	return s.metricQueries.Load()
+}
+
 func (s *Store) querySingleMetricTable(sp metricTableSpan, nodeID string, memTotal, diskTotal, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error) {
 	if fromTS < 0 {
 		return s.querySingleMetricTableScan(sp.table, nodeID, memTotal, diskTotal, fromTS, toTS, stepSec)
 	}
-	stmt, err := s.db.Prepare(metricTableBucketAggSQL(sp.table))
+	s.metricQueries.Add(1)
+	rows, err := s.db.Query(metricTableBucketAggSQL(sp.table), stepSec, stepSec, nodeID, fromTS, toTS)
 	if err != nil {
 		return nil, err
 	}
-	defer stmt.Close()
+	defer rows.Close()
 
-	firstBucket := (sp.minTS / stepSec) * stepSec
-	lastBucket := (sp.maxTS / stepSec) * stepSec
 	out := make([]protocol.MetricPoint, 0, metricSliceCapHint(sp.minTS, sp.maxTS, stepSec))
-
-	var cnt int64
+	var bucketTS, cnt int64
 	var cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum float64
 	var maxTCP, maxUDP int
 
-	for b := firstBucket; ; b += stepSec {
-		lo := b
-		if lo < fromTS {
-			lo = fromTS
-		}
-		hi := b + stepSec - 1
-		if hi > toTS || hi < b {
-			hi = toTS
-		}
-		if err := stmt.QueryRow(nodeID, lo, hi).Scan(
-			&cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
+	for rows.Next() {
+		if err := rows.Scan(
+			&bucketTS, &cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
 		); err != nil {
 			return nil, err
 		}
 		if cnt > 0 {
-			acc := metricBucketAcc{ts: b}
+			acc := metricBucketAcc{ts: bucketTS}
 			acc.merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
 			out = append(out, acc.toPoint(memTotal, diskTotal))
 		}
-		if b >= lastBucket || b > lastBucket-stepSec {
-			break
-		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func (s *Store) querySingleMetricTableScan(table, nodeID string, memTotal, diskTotal, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error) {
+	s.metricQueries.Add(1)
 	rows, err := s.db.Query(metricTableQuerySQL(table), nodeID, fromTS, toTS)
 	if err != nil {
 		return nil, err
@@ -1529,46 +1529,39 @@ func (s *Store) queryMultiMetricTables(spans []metricTableSpan, nodeID string, m
 	buckets := make([]metricBucketAcc, 0, capHint)
 	idxByTS := make(map[int64]int, capHint)
 
-	var cnt int64
+	var bucketTS, cnt int64
 	var cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum float64
 	var maxTCP, maxUDP int
 
 	for _, sp := range spans {
-		stmt, err := s.db.Prepare(metricTableBucketAggSQL(sp.table))
+		s.metricQueries.Add(1)
+		rows, err := s.db.Query(metricTableBucketAggSQL(sp.table), stepSec, stepSec, nodeID, fromTS, toTS)
 		if err != nil {
 			return nil, err
 		}
-		firstBucket := (sp.minTS / stepSec) * stepSec
-		lastBucket := (sp.maxTS / stepSec) * stepSec
-		for b := firstBucket; ; b += stepSec {
-			lo := b
-			if lo < fromTS {
-				lo = fromTS
-			}
-			hi := b + stepSec - 1
-			if hi > toTS || hi < b {
-				hi = toTS
-			}
-			if err := stmt.QueryRow(nodeID, lo, hi).Scan(
-				&cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
+		for rows.Next() {
+			if err := rows.Scan(
+				&bucketTS, &cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
 			); err != nil {
-				_ = stmt.Close()
+				_ = rows.Close()
 				return nil, err
 			}
-			if cnt > 0 {
-				idx, ok := idxByTS[b]
-				if !ok {
-					idx = len(buckets)
-					buckets = append(buckets, metricBucketAcc{ts: b})
-					idxByTS[b] = idx
-				}
-				buckets[idx].merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
+			if cnt <= 0 {
+				continue
 			}
-			if b >= lastBucket || b > lastBucket-stepSec {
-				break
+			idx, ok := idxByTS[bucketTS]
+			if !ok {
+				idx = len(buckets)
+				buckets = append(buckets, metricBucketAcc{ts: bucketTS})
+				idxByTS[bucketTS] = idx
 			}
+			buckets[idx].merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
 		}
-		_ = stmt.Close()
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
 	}
 
 	sort.Slice(buckets, func(i, j int) bool {
@@ -1592,6 +1585,7 @@ func (s *Store) queryMultiMetricTablesScan(spans []metricTableSpan, nodeID strin
 	var tcpConns, udpConns int
 
 	for _, sp := range spans {
+		s.metricQueries.Add(1)
 		rows, err := s.db.Query(metricTableQuerySQL(sp.table), nodeID, fromTS, toTS)
 		if err != nil {
 			return nil, err

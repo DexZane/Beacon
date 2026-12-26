@@ -1384,7 +1384,7 @@ func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
 		}
 	}
 
-	explain := func(name, table, query string, allowTempGroupBy bool, args ...any) {
+	explain := func(name, table, query string, args ...any) {
 		t.Helper()
 		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
 		if err != nil {
@@ -1405,23 +1405,19 @@ func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
 		if !strings.Contains(joined, wantSearch) {
 			t.Fatalf("%s: expected %q, got: %s", name, wantSearch, joined)
 		}
-		forbidden := []string{"UNION ALL", "COMPOUND", "USE TEMP B-TREE FOR ORDER BY"}
-		if !allowTempGroupBy {
-			forbidden = append(forbidden, "USE TEMP B-TREE FOR GROUP BY")
-		}
-		for _, f := range forbidden {
+		for _, f := range []string{"UNION ALL", "COMPOUND", "USE TEMP B-TREE FOR GROUP BY", "USE TEMP B-TREE FOR ORDER BY"} {
 			if strings.Contains(joined, f) {
 				t.Fatalf("%s: forbidden %q in query plan: %s", name, f, joined)
 			}
 		}
 	}
 
-	explain("minProbe", "metric_points", metricTableMinSQL("metric_points"), false, "n1", toTS-daySec, toTS)
-	explain("maxProbe", "metric_points", metricTableMaxSQL("metric_points"), false, "n1", toTS-daySec, toTS)
-	explain("bucketAgg_raw", "metric_points", metricTableBucketAggSQL("metric_points"), true, int64(300), int64(300), "n1", toTS-daySec, toTS)
-	explain("bucketAgg_5m", "metric_points_5m", metricTableBucketAggSQL("metric_points_5m"), true, int64(3600), int64(3600), "n1", toTS-30*daySec, toTS)
-	explain("bucketAgg_1h", "metric_points_1h", metricTableBucketAggSQL("metric_points_1h"), true, int64(86400), int64(86400), "n1", toTS-90*daySec, toTS)
-	explain("tableScan", "metric_points", metricTableQuerySQL("metric_points"), false, "n1", toTS-daySec, toTS)
+	explain("minProbe", "metric_points", metricTableMinSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("maxProbe", "metric_points", metricTableMaxSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("bucketAgg_raw", "metric_points", metricTableBucketAggSQL("metric_points"), toTS-daySec, int64(300), toTS-300, "n1", toTS-daySec, int64(300), toTS)
+	explain("bucketAgg_5m", "metric_points_5m", metricTableBucketAggSQL("metric_points_5m"), toTS-30*daySec, int64(3600), toTS-3600, "n1", toTS-30*daySec, int64(3600), toTS)
+	explain("bucketAgg_1h", "metric_points_1h", metricTableBucketAggSQL("metric_points_1h"), toTS-90*daySec, int64(86400), toTS-86400, "n1", toTS-90*daySec, int64(86400), toTS)
+	explain("tableScan", "metric_points", metricTableQuerySQL("metric_points"), "n1", toTS-daySec, toTS)
 }
 
 func TestQueryMetricsQueryCountCeiling(t *testing.T) {

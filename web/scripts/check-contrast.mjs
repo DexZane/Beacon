@@ -57,7 +57,7 @@ function parseThemeBlocks(cssText) {
           const body = cleaned.slice(bodyStart, i);
           if (!selector.startsWith("@")) {
             const props = blocks.get(selector) ?? {};
-            for (const m of body.matchAll(/(--[a-zA-Z0-9_-]+|background-color)\s*:\s*([^;]+);/g)) {
+            for (const m of body.matchAll(/(--[a-zA-Z0-9_-]+|background(?:-color)?)\s*:\s*([^;]+);/g)) {
               props[m[1].trim()] = m[2].trim();
             }
             blocks.set(selector, props);
@@ -218,8 +218,16 @@ const textPairs = [
   ["--fg", "--surface-container"],
   ["--muted-fg", "--bg"],
   ["--muted-fg", "--card"],
+  ["--muted-fg", "--surface"],
+  ["--muted-fg", "--surface-container"],
+  ["--muted-fg", "--surface-dim"],
+  ["--muted-fg", "--muted"],
   ["--text-secondary", "--bg"],
   ["--text-secondary", "--card"],
+  ["--text-secondary", "--surface"],
+  ["--text-secondary", "--surface-container"],
+  ["--text-secondary", "--surface-dim"],
+  ["--text-secondary", "--muted"],
   ["--text-muted", "--bg"],
   ["--text-muted", "--card"],
   ["--text-muted", "--md-sys-color-surface-container"],
@@ -272,6 +280,9 @@ const tintedBadgeChecks = tintedBadgeTokens.flatMap((token) =>
   })),
 );
 
+const LIGHT_APPLE_THEME_NAME = 'apple-light (html[data-design="apple"])';
+const LIGHT_APPLE_DIALOG_SELECTOR =
+  'html[data-design="apple"] [data-slot="dialog-content"]';
 const DARK_APPLE_THEME_NAME = 'apple-dark (html.dark[data-design="apple"])';
 const DARK_APPLE_ZEBRA_SELECTOR =
   'html.dark[data-design="apple"] [data-slot="table-body"] [data-slot="table-row"]:nth-child(even)';
@@ -355,6 +366,56 @@ for (const theme of themes) {
   }
   runPairs(uiControlPairs, UI_MIN_RATIO, "ui-control");
 
+  // Verify Apple light muted/secondary tokens on composited dialog glass surfaces
+  // (rgba(252, 252, 255, 0.8) over bg-black/30 on --bg, plus nested --muted and bg-surface/60)
+  if (theme.name === LIGHT_APPLE_THEME_NAME) {
+    const dialogBlock = blocks.get(LIGHT_APPLE_DIALOG_SELECTOR);
+    const dialogRaw = dialogBlock?.background ?? dialogBlock?.["background-color"] ?? null;
+    const dialogGlass = parseColor(dialogRaw);
+    const mutedRaw = resolveToken(theme.tokens, "--muted");
+    const mutedParsed = parseColor(mutedRaw);
+    const surfaceRaw = resolveToken(theme.tokens, "--surface");
+    const surfaceParsed = parseColor(surfaceRaw);
+
+    if (!dialogGlass || !mutedParsed || !surfaceParsed) {
+      failures.push(
+        `[${theme.name}] Unable to parse Apple light dialog surfaces (dialog=${dialogRaw}, --muted=${mutedRaw}, --surface=${surfaceRaw})`,
+      );
+    } else {
+      const scrimBg = compositeOver({ r: 0, g: 0, b: 0, a: 0.3 }, baseBg);
+      const dialogBg =
+        dialogGlass.a < 1 ? compositeOver(dialogGlass, scrimBg) : dialogGlass;
+      const dialogMutedBg =
+        mutedParsed.a < 1 ? compositeOver(mutedParsed, dialogBg) : mutedParsed;
+      const dialogSurface60Bg = compositeOver({ ...surfaceParsed, a: 0.6 }, dialogBg);
+
+      const compositedSurfaces = [
+        { label: "apple-dialog-glass (over bg-black/30)", bg: dialogBg },
+        { label: "apple-dialog-glass + --muted", bg: dialogMutedBg },
+        { label: "apple-dialog-glass + bg-surface/60", bg: dialogSurface60Bg },
+      ];
+
+      for (const fgToken of ["--muted-fg", "--text-secondary"]) {
+        const fgRaw = resolveToken(theme.tokens, fgToken);
+        const fgParsed = parseColor(fgRaw);
+        if (!fgParsed) {
+          failures.push(`[${theme.name}] Unable to parse ${fgToken} (${fgRaw}) for dialog glass check`);
+          continue;
+        }
+        for (const surf of compositedSurfaces) {
+          const effectiveFg = fgParsed.a < 1 ? compositeOver(fgParsed, surf.bg) : fgParsed;
+          const ratio = contrastRatio(effectiveFg, surf.bg);
+          totalChecks++;
+          if (ratio < TEXT_MIN_RATIO) {
+            failures.push(
+              `[${theme.name}] dialog-glass FAIL: ${fgToken} (${fgRaw} -> ${formatRgb(effectiveFg)}) on ${surf.label} (${formatRgb(surf.bg)}) = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
+            );
+          }
+        }
+      }
+    }
+  }
+
   let darkAppleZebraBg = null;
   if (theme.name === DARK_APPLE_THEME_NAME) {
     const zebraBlock = blocks.get(DARK_APPLE_ZEBRA_SELECTOR);
@@ -434,6 +495,11 @@ for (const theme of themes) {
 
 // Forbid opacity-reduced text-muted-foreground/<opacity> modifiers across web/src/
 const MUTED_OPACITY_RE = /\btext-muted-foreground\/(?:[0-9]{1,3}|\[[^\]]+\])/g;
+// Forbid pairing solid bg-error or bg-destructive with text-white (use text-on-error / text-destructive-foreground)
+const ERROR_BG_CLASS_RE = /(?<![\w-])(?:bg-error|bg-destructive)(?![\w/-])/;
+const TEXT_WHITE_CLASS_RE = /(?<![\w-])text-white(?![\w/-])/;
+const CLASS_LIST_RE =
+  /className\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*`([^`]*)`\s*\})|`([^`]*)`|(?:^|[^\w])"([^"\r\n]*)"|(?:^|[^\w])'([^'\r\n]*)'/gm;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".css", ".html"]);
 
 function walkFiles(dir, out = []) {
@@ -451,13 +517,30 @@ function walkFiles(dir, out = []) {
 const sourceFiles = walkFiles(srcDir);
 for (const filePath of sourceFiles) {
   const relPath = path.relative(path.resolve(__dirname, ".."), filePath);
-  const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/);
+  const content = fs.readFileSync(filePath, "utf8");
+  const lines = content.split(/\r?\n/);
   totalChecks++;
   for (let idx = 0; idx < lines.length; idx++) {
     for (const match of lines[idx].matchAll(MUTED_OPACITY_RE)) {
       failures.push(
         `[muted-opacity] FAIL: ${relPath}:${idx + 1} uses forbidden opacity modifier "${match[0]}" (use full-opacity text-muted-foreground or text-text-muted)`,
       );
+    }
+  }
+  if (path.extname(filePath) !== ".css") {
+    totalChecks++;
+    const reportedLines = new Set();
+    for (const match of content.matchAll(CLASS_LIST_RE)) {
+      const classList = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6] ?? "";
+      if (ERROR_BG_CLASS_RE.test(classList) && TEXT_WHITE_CLASS_RE.test(classList)) {
+        const lineNum = content.slice(0, match.index).split(/\r?\n/).length;
+        if (!reportedLines.has(lineNum)) {
+          reportedLines.add(lineNum);
+          failures.push(
+            `[error-badge-ink] FAIL: ${relPath}:${lineNum} pairs bg-error/bg-destructive with text-white (use text-on-error or text-destructive-foreground)`,
+          );
+        }
+      }
     }
   }
 }

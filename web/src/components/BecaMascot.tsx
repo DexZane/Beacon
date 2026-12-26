@@ -184,7 +184,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           <Sparkles className="size-3 text-primary" />
           <span>{mascotName}</span>
           {stats.attentionNodes.length > 0 && (
-            <span className="rounded-full bg-error px-1.5 py-0.2 font-mono-num text-[10px] text-white">
+            <span className="rounded-full bg-error px-1.5 py-0.2 font-mono-num text-[10px] text-on-error">
               {stats.attentionNodes.length}
             </span>
           )}

@@ -896,7 +896,6 @@ body {
   font-family: var(--font-sans);
   background-color: var(--bg);
   color: var(--fg);
-  overflow-x: hidden;
   overscroll-behavior-y: contain;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
@@ -1355,7 +1354,6 @@ html.dark:not([data-design="apple"]) [data-slot="dropdown-menu-content"] {
 /* M3 State Layer: 8% hover / 12% press overlay */
 html:not([data-design="apple"]) .m3-state-layer {
   position: relative;
-  overflow: hidden;
 }
 
 html:not([data-design="apple"]) .m3-state-layer::before {

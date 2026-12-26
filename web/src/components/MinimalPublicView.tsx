@@ -202,7 +202,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
           }${hasUptimeDays ? (compact ? " pb-2" : " pb-2.5") : ""}`}
         >
           {/* Compact Editorial Header */}
-          <div className={`flex items-center justify-between gap-2 border-b border-border/80 ${compact ? "pb-2" : "pb-2.5"}`}>
+          <div className={`flex flex-wrap items-center justify-between gap-2 border-b border-border/80 ${compact ? "pb-2" : "pb-2.5"}`}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <button
                 type="button"
@@ -243,7 +243,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
           {/* Metrics Split (Single-Column in 3-col compact mode, Symmetric 50/50 in 2-col mode) */}
           <div className={compact ? "grid grid-cols-1 gap-2 py-0.5 font-mono-num" : "grid grid-cols-1 gap-3 py-0.5 font-mono-num sm:grid-cols-2 sm:gap-0"}>
             {/* Left Column: CPU → RAM → Disk (Single-Line Compact Meters) */}
-            <div className={compact ? "flex flex-col justify-center space-y-1.5" : "flex flex-col justify-center space-y-2.5 sm:border-r sm:border-border/80 sm:pr-4"}>
+            <div className={compact ? "flex min-w-0 flex-col justify-center space-y-1.5" : "flex min-w-0 flex-col justify-center space-y-2.5 sm:border-r sm:border-border/80 sm:pr-4"}>
               <div className="flex items-center gap-2.5">
                 <span className="inline-flex w-13 shrink-0 items-center gap-1.5 text-xs font-medium text-metric-cpu">
                   <Cpu className="size-3.5 shrink-0" />
@@ -294,10 +294,10 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             </div>
 
             {/* Right Column: Speed → Connections → Monthly Quota */}
-            <div className={compact ? "flex flex-col justify-center space-y-1.5 border-t border-border/70 pt-2" : "flex flex-col justify-center space-y-2.5 border-t border-border/70 pt-2.5 sm:border-t-0 sm:pt-0 sm:pl-4"}>
-              <div className="flex items-center justify-between gap-2">
+            <div className={compact ? "flex min-w-0 flex-col justify-center space-y-1.5 border-t border-border/70 pt-2" : "flex min-w-0 flex-col justify-center space-y-2.5 border-t border-border/70 pt-2.5 sm:border-t-0 sm:pt-0 sm:pl-4"}>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <span className="shrink-0 text-xs text-muted-foreground">实时速率</span>
-                <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-foreground">
+                <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 text-sm font-semibold text-foreground">
                   <span className="inline-flex items-center gap-0.5">
                     <ArrowDown className="size-3.5 text-metric-net-in" />
                     <span>{formatBytes(n.live.net_in_bps, true)}</span>
@@ -311,14 +311,14 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
 
               {showConns && (
                 <div
-                  className="flex items-center justify-between gap-2"
+                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
                   title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
                 >
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-metric-conns">
                     <Cable className="size-3.5 shrink-0" />
                     <span>活跃连接</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-sm text-foreground">
+                  <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-sm text-foreground">
                     <span>
                       TCP <strong>{n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0}</strong>
                     </span>
@@ -341,25 +341,25 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
               )}
 
               {unlimited ? (
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
                   <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-metric-traffic">
                     <Network className="size-3.5 shrink-0" />
                     <span>{t("public.monthlyTraffic")}</span>
                   </span>
-                  <span className="truncate text-sm font-medium text-foreground">
+                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
                     {formatBytes(periodUsed)} / {t("public.unlimited")}
                   </span>
                 </div>
               ) : (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
                     <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-metric-traffic">
                       <Network className="size-3.5 shrink-0" />
                       <span>
                         {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
                       </span>
                     </span>
-                    <span className="truncate text-xs font-semibold text-foreground">
+                    <span className="min-w-0 truncate text-xs font-semibold text-foreground">
                       {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} ({n.quota_pct.toFixed(0)}%)
                     </span>
                   </div>

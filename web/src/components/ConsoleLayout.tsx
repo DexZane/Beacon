@@ -710,7 +710,11 @@ export function ConsoleLayout({
           isApple
             ? "apple-glass sticky top-4 my-4 ml-4 h-[calc(100dvh-2rem)] rounded-[24px] border border-white/75 dark:border-white/15"
             : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
-        } ${effectiveDesktopCollapsed ? "w-16" : "w-56"}`}
+        } ${
+          effectiveDesktopCollapsed
+            ? "w-16 max-w-[min(4rem,10vw)]"
+            : "w-56 max-w-[min(14rem,22vw)]"
+        }`}
       >
         <SidebarContent
           compact={effectiveDesktopCollapsed}
@@ -777,22 +781,22 @@ export function ConsoleLayout({
           <>
         {/* Top App Bar (M3 Solid Tonal Bar vs Apple Floating Liquid Glass Pill) */}
         <header
-          className={`sticky z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 ${
+          className={`sticky z-30 flex min-h-14 h-auto shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 ${
             hasRightPanel ? "sm:px-4" : "sm:px-6"
           } ${
             isApple
-              ? `apple-glass top-3 mx-3 mt-3 rounded-full border border-white/75 dark:border-white/15 sm:top-4 sm:mt-4 ${
+              ? `apple-glass top-3 mx-3 mt-3 rounded-[28px] border border-white/75 dark:border-white/15 sm:top-4 sm:mt-4 ${
                   hasRightPanel ? "sm:mx-4" : "sm:mx-6"
                 }`
               : "top-0 border-b border-border bg-[var(--md-sys-color-surface-container-low)]"
           }`}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <div className="flex min-w-0 max-w-full items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-card ring-1 ring-border md:hidden">
               <BeaconLogo className="h-4 w-4" />
             </div>
             <Breadcrumb className="min-w-0">
-              <BreadcrumbList className="flex-nowrap gap-1.5 text-sm">
+              <BreadcrumbList className="flex-wrap gap-1.5 text-sm">
                 <BreadcrumbItem
                   className={`hidden shrink-0 whitespace-nowrap ${
                     hasRightPanel ? "2xl:inline-flex" : "xl:inline-flex"
@@ -806,7 +810,7 @@ export function ConsoleLayout({
                   }`}
                 />
                 <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage className="whitespace-nowrap font-semibold text-foreground">
+                  <BreadcrumbPage className="truncate font-semibold text-foreground">
                     {t(currentNav.labelKey)}
                   </BreadcrumbPage>
                 </BreadcrumbItem>
@@ -814,7 +818,7 @@ export function ConsoleLayout({
             </Breadcrumb>
           </div>
 
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             {onOpenCommandPalette && (
               <Button
                 type="button"
@@ -836,8 +840,10 @@ export function ConsoleLayout({
                 type="button"
                 onClick={onOpenCommandPalette}
                 title="打开全局命令与快速跳转 (⌘K)"
-                className={`hidden h-8 shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
-                  hasRightPanel ? "w-44 2xl:inline-flex" : "w-44 lg:inline-flex xl:w-60"
+                className={`hidden min-h-8 h-auto min-w-0 max-w-full shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
+                  hasRightPanel
+                    ? "w-[min(11rem,24vw)] 2xl:inline-flex"
+                    : "w-[min(11rem,24vw)] lg:inline-flex xl:w-[min(15rem,28vw)]"
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -854,7 +860,7 @@ export function ConsoleLayout({
             <div
               role="status"
               data-ws-status={wsConnected ? "connected" : "reconnecting"}
-              className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 text-xs sm:h-8 sm:px-2.5 lg:px-3"
+              className="flex min-h-9 h-auto max-w-full shrink items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs sm:min-h-8 sm:px-2.5 lg:px-3"
               title={wsConnected ? t("topbar.ws.okTitle") : t("topbar.ws.reconnectingTitle")}
             >
               <StatusMark
@@ -875,7 +881,7 @@ export function ConsoleLayout({
 
             {/* One-Click Color Palette Switcher & Theme Studio (hidden on <sm; compact icon when docked) */}
             {onSelectColorPalette && (
-              <div className="hidden shrink-0 sm:block">
+              <div className="hidden min-w-0 max-w-full sm:block">
                 <PaletteSwitcher
                   palette={colorPalette}
                   onSelectPalette={onSelectColorPalette}
@@ -945,7 +951,7 @@ export function ConsoleLayout({
               type="button"
               size="sm"
               onClick={() => onDomainChange("enroll")}
-              className={`h-9 shrink-0 gap-1 whitespace-nowrap rounded-full bg-primary p-0 text-xs font-medium text-on-primary hover:bg-primary-hover sm:h-8 ${
+              className={`min-h-9 h-auto max-w-full shrink gap-1 rounded-full bg-primary p-0 text-xs font-medium text-on-primary hover:bg-primary-hover sm:min-h-8 sm:py-1 ${
                 hasRightPanel ? "w-9 sm:w-8 2xl:w-auto 2xl:px-3.5" : "w-9 sm:w-auto sm:px-3.5"
               }`}
               title="接入节点"

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"beacon/internal/protocol"
 	"beacon/internal/traffic"
@@ -733,12 +734,14 @@ func TestAlertAndAuditQueryPlansUseIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare audit_logs: %v", err)
 	}
+	actors := []string{"admin", "alice", "bob", "charlie", "ops"}
+	actions := []string{"node.update", "probe.patch", "probe.create", "alert.resolve", "system.setup"}
 	for i := 0; i < 1000; i++ {
 		ttype := "node"
 		if i%3 == 0 {
 			ttype = "probe"
 		}
-		if _, err := auStmt.Exec("admin", "node.update", ttype, fmt.Sprintf("node-%d", i%50), "updated", baseTS+int64(i)); err != nil {
+		if _, err := auStmt.Exec(actors[i%len(actors)], actions[i%len(actions)], ttype, fmt.Sprintf("node-%d", i%50), "updated", baseTS+int64(i)); err != nil {
 			t.Fatalf("insert audit_log: %v", err)
 		}
 	}
@@ -747,47 +750,89 @@ func TestAlertAndAuditQueryPlansUseIndexes(t *testing.T) {
 		t.Fatalf("commit seed tx: %v", err)
 	}
 
+	actorQ, actorArgs, _ := buildAuditLogsQuery(AuditLogFilter{Actor: "bob", Limit: 50})
+	exactActionQ, exactActionArgs, _ := buildAuditLogsQuery(AuditLogFilter{Action: "probe.patch", Limit: 50})
+	prefixActionQ, prefixActionArgs, _ := buildAuditLogsQuery(AuditLogFilter{Action: "probe", Limit: 50})
+	dateRangeQ, dateRangeArgs, _ := buildAuditLogsQuery(AuditLogFilter{FromTS: baseTS + 100, ToTS: baseTS + 500, Limit: 50})
+
 	cases := []struct {
-		name           string
-		query          string
-		args           []any
-		wantIndex      string
-		forbidAnyScan  bool
+		name            string
+		query           string
+		args            []any
+		wantIndex       string
+		forbidAnyScan   bool
+		forbidTempBTree bool
 	}{
 		{
-			name:          "ListAlertEvents",
-			query:         `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events ORDER BY started_at DESC LIMIT ?`,
-			args:          []any{200},
-			wantIndex:     "USING INDEX idx_alert_events_started",
-			forbidAnyScan: false, // ORDER BY without WHERE uses ordered index scan (SCAN ... USING INDEX)
+			name:            "ListAlertEvents",
+			query:           `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events ORDER BY started_at DESC LIMIT ?`,
+			args:            []any{200},
+			wantIndex:       "USING INDEX idx_alert_events_started",
+			forbidAnyScan:   false, // ORDER BY without WHERE uses ordered index scan (SCAN ... USING INDEX)
+			forbidTempBTree: true,
 		},
 		{
-			name:          "ListFiringAlertEvents",
-			query:         `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events WHERE status = 'firing' ORDER BY started_at ASC`,
-			args:          nil,
-			wantIndex:     "USING INDEX idx_alert_events_status_started",
-			forbidAnyScan: true,
+			name:            "ListFiringAlertEvents",
+			query:           `SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at FROM alert_events WHERE status = 'firing' ORDER BY started_at ASC`,
+			args:            nil,
+			wantIndex:       "USING INDEX idx_alert_events_status_started",
+			forbidAnyScan:   true,
+			forbidTempBTree: true,
 		},
 		{
-			name:          "CountFiringAlertEvents",
-			query:         `SELECT COUNT(*) FROM alert_events WHERE status = 'firing'`,
-			args:          nil,
-			wantIndex:     "USING COVERING INDEX idx_alert_events_status_started",
-			forbidAnyScan: true,
+			name:            "CountFiringAlertEvents",
+			query:           `SELECT COUNT(*) FROM alert_events WHERE status = 'firing'`,
+			args:            nil,
+			wantIndex:       "USING COVERING INDEX idx_alert_events_status_started",
+			forbidAnyScan:   true,
+			forbidTempBTree: true,
 		},
 		{
-			name:          "ListAuditLogsByTarget",
-			query:         `SELECT id, actor, action, target_type, target_id, summary, created_at FROM audit_logs WHERE target_type = 'node' AND target_id = ? ORDER BY id DESC LIMIT ?`,
-			args:          []any{"node-1", 50},
-			wantIndex:     "USING INDEX idx_audit_target_type_id",
-			forbidAnyScan: true,
+			name:            "ListAuditLogsByTarget",
+			query:           `SELECT id, actor, action, target_type, target_id, summary, created_at FROM audit_logs WHERE target_type = 'node' AND target_id = ? ORDER BY id DESC LIMIT ?`,
+			args:            []any{"node-1", 50},
+			wantIndex:       "USING INDEX idx_audit_target_type_id",
+			forbidAnyScan:   true,
+			forbidTempBTree: true,
+		},
+		{
+			name:            "QueryAuditLogs_ActorPrefix",
+			query:           actorQ,
+			args:            actorArgs,
+			wantIndex:       "USING INDEX idx_audit_actor_id",
+			forbidAnyScan:   true,
+			forbidTempBTree: false,
+		},
+		{
+			name:            "QueryAuditLogs_ExactAction",
+			query:           exactActionQ,
+			args:            exactActionArgs,
+			wantIndex:       "USING INDEX idx_audit_action_id",
+			forbidAnyScan:   true,
+			forbidTempBTree: true,
+		},
+		{
+			name:            "QueryAuditLogs_PrefixAction",
+			query:           prefixActionQ,
+			args:            prefixActionArgs,
+			wantIndex:       "USING INDEX idx_audit_action_id",
+			forbidAnyScan:   true,
+			forbidTempBTree: false,
+		},
+		{
+			name:            "QueryAuditLogs_DateRange",
+			query:           dateRangeQ,
+			args:            dateRangeArgs,
+			wantIndex:       "USING INDEX idx_audit_created_id",
+			forbidAnyScan:   true,
+			forbidTempBTree: true,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := explainQueryPlan(t, st, tc.query, tc.args...)
-			if strings.Contains(plan, "USE TEMP B-TREE") {
+			if tc.forbidTempBTree && strings.Contains(plan, "USE TEMP B-TREE") {
 				t.Fatalf("%s regressed to temp B-tree sort: %s", tc.name, plan)
 			}
 			if !strings.Contains(plan, tc.wantIndex) {
@@ -797,6 +842,265 @@ func TestAlertAndAuditQueryPlansUseIndexes(t *testing.T) {
 				t.Fatalf("%s regressed to SCAN: %s", tc.name, plan)
 			}
 		})
+	}
+}
+
+func TestAuditLogsMigrationDropsLegacyIndex(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "core.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Simulate a legacy database that still has idx_audit_created.
+	if _, err := st.db.Exec(`CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC)`); err != nil {
+		t.Fatalf("create legacy index: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("re-Open: %v", err)
+	}
+	defer st2.Close()
+
+	rows, err := st2.db.Query(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'audit_logs'`)
+	if err != nil {
+		t.Fatalf("query sqlite_master: %v", err)
+	}
+	defer rows.Close()
+	indexes := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan index name: %v", err)
+		}
+		indexes[name] = true
+	}
+	if indexes["idx_audit_created"] {
+		t.Fatalf("expected legacy idx_audit_created to be dropped, indexes=%v", indexes)
+	}
+	for _, want := range []string{"idx_audit_created_id", "idx_audit_action_id", "idx_audit_actor_id"} {
+		if !indexes[want] {
+			t.Fatalf("expected index %q to exist, indexes=%v", want, indexes)
+		}
+	}
+}
+
+func TestNocasePrefixRange(t *testing.T) {
+	cases := []struct {
+		prefix       string
+		wantLower    string
+		wantUpper    string
+		wantHasUpper bool
+	}{
+		{"", "", "", false},
+		{"bob", "bob", "boc", true},
+		{"BOB", "bob", "boc", true},
+		{"Probe", "probe", "probf", true},
+		{"z", "z", "{", true},
+		{"Z", "z", "{", true},
+		{"@", "@", "[", true},
+		{"a@", "a@", "a[", true},
+		{"\uD7FF", "\uD7FF", "\uE000", true},
+		{string(utf8.MaxRune), string(utf8.MaxRune), "", false},
+		{"a" + string(utf8.MaxRune), "a" + string(utf8.MaxRune), "b", true},
+	}
+	for _, tc := range cases {
+		lower, upper, hasUpper := nocasePrefixRange(tc.prefix)
+		if lower != tc.wantLower || upper != tc.wantUpper || hasUpper != tc.wantHasUpper {
+			t.Errorf("nocasePrefixRange(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.prefix, lower, upper, hasUpper, tc.wantLower, tc.wantUpper, tc.wantHasUpper)
+		}
+	}
+}
+
+func TestQueryAuditLogsFiltersAndPagination(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	baseTS := int64(1700000000)
+	entries := []struct {
+		actor  string
+		action string
+		ts     int64
+	}{
+		{"Alice", "node.update", baseTS + 1},
+		{"Bob", "probe.patch", baseTS + 2},
+		{"bobby", "probe.create", baseTS + 3},
+		{"abob", "probe.patch", baseTS + 4}, // mid-string "bob" must NOT match actor prefix "bob"
+		{"BOB", "PROBE.PATCH", baseTS + 5},
+		{"bob", "probe.patch2", baseTS + 6}, // must NOT match exact action "probe.patch"
+		{"bob", "node.probe", baseTS + 7},   // mid-string "probe" must NOT match prefix action "probe"
+		{"@ops", "alert.resolve", baseTS + 8},
+		{"[bracket", "alert.resolve", baseTS + 9}, // must NOT match actor prefix "@"
+	}
+	for i, e := range entries {
+		if _, err := st.db.Exec(
+			`INSERT INTO audit_logs(actor, action, target_type, target_id, summary, created_at) VALUES (?, ?, 'node', ?, 'sum', ?)`,
+			e.actor, e.action, fmt.Sprintf("t-%d", i), e.ts,
+		); err != nil {
+			t.Fatalf("insert audit_log %d: %v", i, err)
+		}
+	}
+
+	// Exact action (contains dot): case-insensitive exact match.
+	page, err := st.QueryAuditLogs(AuditLogFilter{Action: "probe.patch", Limit: 50})
+	if err != nil {
+		t.Fatalf("exact action query: %v", err)
+	}
+	if len(page.Items) != 3 {
+		t.Fatalf("exact action probe.patch: got %d items, want 3 (%+v)", len(page.Items), page.Items)
+	}
+	for _, it := range page.Items {
+		if !strings.EqualFold(it.Action, "probe.patch") {
+			t.Fatalf("unexpected action %q in exact match", it.Action)
+		}
+	}
+
+	// Prefix action (no dot): case-insensitive prefix match.
+	page, err = st.QueryAuditLogs(AuditLogFilter{Action: "PROBE", Limit: 50})
+	if err != nil {
+		t.Fatalf("prefix action query: %v", err)
+	}
+	if len(page.Items) != 5 {
+		t.Fatalf("prefix action PROBE: got %d items, want 5 (%+v)", len(page.Items), page.Items)
+	}
+
+	// Prefix actor: case-insensitive prefix match, excludes "abob".
+	page, err = st.QueryAuditLogs(AuditLogFilter{Actor: "BoB", Limit: 50})
+	if err != nil {
+		t.Fatalf("prefix actor query: %v", err)
+	}
+	if len(page.Items) != 5 {
+		t.Fatalf("prefix actor BoB: got %d items, want 5 (%+v)", len(page.Items), page.Items)
+	}
+	for _, it := range page.Items {
+		if !strings.HasPrefix(strings.ToLower(it.Actor), "bob") {
+			t.Fatalf("unexpected actor %q for prefix BoB", it.Actor)
+		}
+	}
+
+	// '@' prefix must match "@ops" but NOT "[bracket".
+	page, err = st.QueryAuditLogs(AuditLogFilter{Actor: "@", Limit: 50})
+	if err != nil {
+		t.Fatalf("prefix actor @ query: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Actor != "@ops" {
+		t.Fatalf("prefix actor @: got %+v, want [@ops]", page.Items)
+	}
+
+	// Date-range cursor pagination stability across multiple pages.
+	var seen []int64
+	var cursor int64
+	for {
+		p, err := st.QueryAuditLogs(AuditLogFilter{
+			FromTS:   baseTS + 2,
+			ToTS:     baseTS + 7,
+			BeforeID: cursor,
+			Limit:    2,
+		})
+		if err != nil {
+			t.Fatalf("date range page cursor=%d: %v", cursor, err)
+		}
+		for _, it := range p.Items {
+			if len(seen) > 0 && it.ID >= seen[len(seen)-1] {
+				t.Fatalf("non-decreasing ID across pages: prev=%d cur=%d", seen[len(seen)-1], it.ID)
+			}
+			seen = append(seen, it.ID)
+		}
+		if !p.HasMore {
+			break
+		}
+		cursor = p.NextCursor
+	}
+	if len(seen) != 6 {
+		t.Fatalf("date range pagination collected %d items, want 6: %v", len(seen), seen)
+	}
+}
+
+func TestPruneAuditLogs(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	now := time.Now().Unix()
+	oldTS := now - int64((100 * 24 * time.Hour).Seconds())
+	recentTS := now - 60
+
+	tx, err := st.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO audit_logs(actor, action, target_type, target_id, summary, created_at) VALUES ('admin', 'node.update', 'node', ?, 'sum', ?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	// 1,250 expired rows (> 1 batch of 1,000) + 1,350 recent rows.
+	for i := 0; i < 1250; i++ {
+		if _, err := stmt.Exec(fmt.Sprintf("old-%d", i), oldTS+int64(i)); err != nil {
+			t.Fatalf("insert old %d: %v", i, err)
+		}
+	}
+	for i := 0; i < 1350; i++ {
+		if _, err := stmt.Exec(fmt.Sprintf("new-%d", i), recentTS+int64(i%30)); err != nil {
+			t.Fatalf("insert recent %d: %v", i, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	countRows := func() int {
+		var c int
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&c); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return c
+	}
+
+	// Non-positive arguments must be no-ops.
+	deleted, err := st.PruneAuditLogs(0, 0)
+	if err != nil || deleted != 0 {
+		t.Fatalf("PruneAuditLogs(0, 0) = (%d, %v), want (0, nil)", deleted, err)
+	}
+	deleted, err = st.PruneAuditLogs(-time.Hour, -10)
+	if err != nil || deleted != 0 {
+		t.Fatalf("PruneAuditLogs(-1h, -10) = (%d, %v), want (0, nil)", deleted, err)
+	}
+	if got := countRows(); got != 2600 {
+		t.Fatalf("rows after no-op prune = %d, want 2600", got)
+	}
+
+	// Age-only pruning removes all 1,250 expired rows across multiple batches.
+	deleted, err = st.PruneAuditLogs(90*24*time.Hour, 0)
+	if err != nil || deleted != 1250 {
+		t.Fatalf("PruneAuditLogs(90d, 0) = (%d, %v), want (1250, nil)", deleted, err)
+	}
+	if got := countRows(); got != 1350 {
+		t.Fatalf("rows after age prune = %d, want 1350", got)
+	}
+
+	// Row-cap pruning trims 1,350 -> 50 across multiple batches, keeping the newest 50 rows.
+	deleted, err = st.PruneAuditLogs(0, 50)
+	if err != nil || deleted != 1300 {
+		t.Fatalf("PruneAuditLogs(0, 50) = (%d, %v), want (1300, nil)", deleted, err)
+	}
+	if got := countRows(); got != 50 {
+		t.Fatalf("rows after maxRows prune = %d, want 50", got)
+	}
+	remaining, err := st.ListAuditLogs(100)
+	if err != nil || len(remaining) != 50 {
+		t.Fatalf("ListAuditLogs after prune: len=%d err=%v", len(remaining), err)
+	}
+	if remaining[0].TargetID != "new-1349" || remaining[len(remaining)-1].TargetID != "new-1300" {
+		t.Fatalf("unexpected remaining range: newest=%s oldest=%s", remaining[0].TargetID, remaining[len(remaining)-1].TargetID)
+	}
+
+	// Row-cap >= current rows is a no-op.
+	deleted, err = st.PruneAuditLogs(0, 50)
+	if err != nil || deleted != 0 {
+		t.Fatalf("PruneAuditLogs(0, 50) second call = (%d, %v), want (0, nil)", deleted, err)
 	}
 }
 
@@ -886,6 +1190,92 @@ func BenchmarkAlertAndAuditQueries50k(b *testing.B) {
 			logs, err := st.ListAuditLogsByTarget("node-001", "Node 001", 50)
 			if err != nil || len(logs) != 50 {
 				b.Fatalf("ListAuditLogsByTarget: len=%d err=%v", len(logs), err)
+			}
+		}
+	})
+}
+
+func BenchmarkQueryAuditLogs100k(b *testing.B) {
+	dir := b.TempDir()
+	st, err := Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		b.Fatalf("Open: %v", err)
+	}
+	b.Cleanup(func() { _ = st.Close() })
+
+	const totalRows = 100000
+	baseTS := time.Now().Unix() - totalRows - 100
+	tx, err := st.db.Begin()
+	if err != nil {
+		b.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO audit_logs(actor, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		b.Fatalf("prepare: %v", err)
+	}
+	actors := []string{"system", "admin", "alice", "charlie", "ops", "bot-1", "bot-2", "bot-3", "bot-4", "bot-5"}
+	actions := []string{"route.downgrade", "node.update", "node.create", "alert.resolve", "alert.rule.update", "settings.patch", "token.create", "incident.create", "hook.update", "session.revoke"}
+	for i := 0; i < totalRows; i++ {
+		actor := actors[i%len(actors)]
+		action := actions[i%len(actions)]
+		if i%200 == 0 {
+			actor = "bob"
+			action = "probe.patch"
+		} else if i%500 == 1 {
+			action = "probe.create"
+		}
+		if _, err := stmt.Exec(actor, action, "node", fmt.Sprintf("node-%03d", i%100), "audit summary payload", baseTS+int64(i)); err != nil {
+			b.Fatalf("insert audit_log %d: %v", i, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		b.Fatalf("commit: %v", err)
+	}
+
+	b.ResetTimer()
+
+	b.Run("ActorPrefix_50", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := st.QueryAuditLogs(AuditLogFilter{Actor: "bob", Limit: 50})
+			if err != nil || len(page.Items) != 50 {
+				b.Fatalf("ActorPrefix_50: len=%d err=%v", len(page.Items), err)
+			}
+		}
+	})
+
+	b.Run("ExactAction_50", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := st.QueryAuditLogs(AuditLogFilter{Action: "probe.patch", Limit: 50})
+			if err != nil || len(page.Items) != 50 {
+				b.Fatalf("ExactAction_50: len=%d err=%v", len(page.Items), err)
+			}
+		}
+	})
+
+	b.Run("PrefixAction_50", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := st.QueryAuditLogs(AuditLogFilter{Action: "probe", Limit: 50})
+			if err != nil || len(page.Items) != 50 {
+				b.Fatalf("PrefixAction_50: len=%d err=%v", len(page.Items), err)
+			}
+		}
+	})
+
+	b.Run("DateRange_JSON_50", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := st.QueryAuditLogs(AuditLogFilter{FromTS: baseTS + 50000, ToTS: baseTS + 99999, Limit: 50})
+			if err != nil || len(page.Items) != 50 {
+				b.Fatalf("DateRange_JSON_50: len=%d err=%v", len(page.Items), err)
+			}
+		}
+	})
+
+	b.Run("DateRange_CSV_500", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := st.QueryAuditLogs(AuditLogFilter{FromTS: baseTS + 50000, ToTS: baseTS + 99999, Limit: 500})
+			if err != nil || len(page.Items) != 500 {
+				b.Fatalf("DateRange_CSV_500: len=%d err=%v", len(page.Items), err)
 			}
 		}
 	})

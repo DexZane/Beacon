@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -24,18 +25,22 @@ const (
 	targetProbeSeriesPoints  = 250
 	maxProbeSeriesPoints     = 1000
 
-	rollup5mBucketSec      = 300
-	rollup5mWindowSec      = 300 // 5 minutes (1 x 300s bucket)
-	rollup1hBucketSec      = 3600
-	rollup1hWindowSec      = 6 * 3600 // 6 hours (6 x 3600s buckets)
-	probeRollup5mWindowSec = 3600     // 1 hour per chunk for 5m probe rollups
-	probeRollup1hWindowSec = 6 * 3600 // 6 hours per chunk for 1h probe rollups
-	probeRollupGraceSec    = 60       // grace period so 5s-flushed pBuf settles before rollup
-	probeMatrixRollupSpan  = 24 * 3600
-	pruneRawMetricWinSec   = 300
-	prune5mMetricWinSec    = 12 * 3600
-	prune1hMetricWinSec    = 7 * 24 * 3600
-	pruneProbeWinSec       = 300
+	rollup5mBucketSec        = 300
+	rollup5mWindowSec        = 300 // 5 minutes (1 x 300s bucket)
+	rollup1hBucketSec        = 3600
+	rollup1hWindowSec        = 3 * 3600 // 3 hours (3 x 3600s buckets)
+	rollupWriteNodeBatchSize = 10       // max nodes per atomic INSERT+DELETE transaction
+	maxRollup5mRetries       = 3        // unlocked backfill-taint retries before in-lock fallback
+	probeRollup5mWindowSec   = 3600     // 1 hour per chunk for 5m probe rollups
+	probeRollup1hWindowSec   = 6 * 3600 // 6 hours per chunk for 1h probe rollups
+	probeRollupGraceSec      = 60       // grace period so 5s-flushed pBuf settles before rollup
+	probeMatrixRollupSpan    = 24 * 3600
+	pruneRawMetricWinSec     = 60
+	prune5mMetricWinSec      = 3600
+	prune1hMetricWinSec      = 24 * 3600
+	pruneProbeWinSec         = 60
+	pruneVacuumPages         = 10
+	pruneVacuumSteps         = 20
 )
 
 type MetricRow struct {
@@ -107,6 +112,12 @@ type Options struct {
 	LowMemory bool
 }
 
+type rollup5mWindow struct {
+	lo      int64
+	hi      int64
+	tainted bool
+}
+
 type Store struct {
 	db                    *sql.DB
 	dbPath                string
@@ -114,7 +125,9 @@ type Store struct {
 	mu                    sync.Mutex
 	mBuf                  []MetricRow
 	pBuf                  []ProbeRow
-	lastUptimeBucket      map[string]int64 // guarded by writeMu
+	lastUptimeBucket      map[string]int64  // guarded by writeMu
+	activeRollup5m        []*rollup5mWindow // guarded by writeMu
+	onRollup5mScan        func(lo, hi int64)
 	stopCh                chan struct{}
 	wg                    sync.WaitGroup
 	probeQueries          atomic.Int64
@@ -606,6 +619,19 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if len(s.activeRollup5m) > 0 && len(metrics) > 0 {
+		for _, w := range s.activeRollup5m {
+			if w.tainted {
+				continue
+			}
+			for _, m := range metrics {
+				if m.TS >= w.lo && m.TS < w.hi {
+					w.tainted = true
+					break
+				}
+			}
+		}
+	}
 	if len(batchUptimeBuckets) > 0 {
 		if s.lastUptimeBucket == nil {
 			s.lastUptimeBucket = make(map[string]int64, len(batchUptimeBuckets))
@@ -673,6 +699,9 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 		if err := s.rollupMetrics5mChunk(lo, hi); err != nil {
 			return err
 		}
+		if !s.isStopping() {
+			_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+		}
 		if hi >= cutoff {
 			break
 		}
@@ -685,10 +714,147 @@ func (s *Store) RollupMetricsBefore(cutoff int64) error {
 	return nil
 }
 
-func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
+func (s *Store) registerRollup5mWindow(lo, hi int64) *rollup5mWindow {
+	w := &rollup5mWindow{lo: lo, hi: hi}
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.activeRollup5m = append(s.activeRollup5m, w)
+	s.writeMu.Unlock()
+	return w
+}
 
+func (s *Store) unregisterRollup5mWindow(w *rollup5mWindow) {
+	s.writeMu.Lock()
+	for i, cur := range s.activeRollup5m {
+		if cur == w {
+			last := len(s.activeRollup5m) - 1
+			s.activeRollup5m[i] = s.activeRollup5m[last]
+			s.activeRollup5m[last] = nil
+			s.activeRollup5m = s.activeRollup5m[:last]
+			break
+		}
+	}
+	s.writeMu.Unlock()
+}
+
+func (s *Store) scanMetricRollupRows(srcTable string, bucketSec, lo, hi int64) ([]MetricRow, error) {
+	query := fmt.Sprintf(`
+		SELECT node_id,
+		       CAST(ts / %d AS INTEGER) * %d AS bucket_ts,
+		       AVG(cpu),
+		       CAST(AVG(ram_used) AS INTEGER),
+		       CAST(AVG(disk_used) AS INTEGER),
+		       CAST(AVG(net_in_bps) AS INTEGER),
+		       CAST(AVG(net_out_bps) AS INTEGER),
+		       MAX(net_total_in),
+		       MAX(net_total_out),
+		       AVG(load1),
+		       MAX(uptime),
+		       MAX(tcp_conns),
+		       MAX(udp_conns)
+		FROM %s
+		WHERE ts >= ? AND ts < ?
+		GROUP BY +node_id, bucket_ts
+	`, bucketSec, bucketSec, srcTable)
+
+	rows, err := s.db.Query(query, lo, hi)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []MetricRow
+	for rows.Next() {
+		var r MetricRow
+		if err := rows.Scan(
+			&r.NodeID, &r.TS, &r.CPU, &r.RAMUsed, &r.DiskUsed,
+			&r.NetInBps, &r.NetOutBps, &r.NetTotalIn, &r.NetTotalOut,
+			&r.Load1, &r.Uptime, &r.TCPConns, &r.UDPConns,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NodeID != out[j].NodeID {
+			return out[i].NodeID < out[j].NodeID
+		}
+		return out[i].TS < out[j].TS
+	})
+	return out, nil
+}
+
+func groupMetricRollupByNode(rows []MetricRow) [][]MetricRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	groups := make([][]MetricRow, 0, len(rows))
+	start := 0
+	for i := 1; i < len(rows); i++ {
+		if rows[i].NodeID != rows[start].NodeID {
+			groups = append(groups, rows[start:i])
+			start = i
+		}
+	}
+	groups = append(groups, rows[start:])
+	return groups
+}
+
+// commitMetricRollupNodeBatch atomically inserts rollup rows and deletes source rows
+// for a batch of nodes in a single transaction. Caller must hold s.writeMu.
+func (s *Store) commitMetricRollupNodeBatch(dstTable, srcTable string, lo, hi int64, batch [][]MetricRow) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	insStmt, err := tx.Prepare(`
+		INSERT OR REPLACE INTO ` + dstTable + `(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	delStmt, err := tx.Prepare(`DELETE FROM ` + srcTable + ` WHERE node_id = ? AND ts >= ? AND ts < ?`)
+	if err != nil {
+		_ = insStmt.Close()
+		return err
+	}
+
+	for _, nodeRows := range batch {
+		for _, r := range nodeRows {
+			if _, err := insStmt.Exec(
+				r.NodeID, r.TS, r.CPU, r.RAMUsed, r.DiskUsed,
+				r.NetInBps, r.NetOutBps, r.NetTotalIn, r.NetTotalOut,
+				r.Load1, r.Uptime, r.TCPConns, r.UDPConns,
+			); err != nil {
+				_ = delStmt.Close()
+				_ = insStmt.Close()
+				return err
+			}
+		}
+		if _, err := delStmt.Exec(nodeRows[0].NodeID, lo, hi); err != nil {
+			_ = delStmt.Close()
+			_ = insStmt.Close()
+			return err
+		}
+	}
+	_ = delStmt.Close()
+	_ = insStmt.Close()
+	return tx.Commit()
+}
+
+// rollupMetrics5mChunkInLock performs an atomic in-lock scan+write fallback.
+// Caller must hold s.writeMu.
+func (s *Store) rollupMetrics5mChunkInLock(lo, hi int64) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -725,6 +891,75 @@ func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
 	return tx.Commit()
 }
 
+func (s *Store) rollupMetrics5mChunk(lo, hi int64) error {
+	w := s.registerRollup5mWindow(lo, hi)
+	defer s.unregisterRollup5mWindow(w)
+
+	for attempt := 0; attempt <= maxRollup5mRetries; attempt++ {
+		if s.isStopping() {
+			return nil
+		}
+		rows, err := s.scanMetricRollupRows("metric_points", rollup5mBucketSec, lo, hi)
+		if err != nil {
+			return err
+		}
+		if hook := s.onRollup5mScan; hook != nil {
+			hook(lo, hi)
+		}
+		if len(rows) == 0 {
+			s.writeMu.Lock()
+			tainted := w.tainted
+			if !tainted {
+				s.writeMu.Unlock()
+				return nil
+			}
+			if attempt < maxRollup5mRetries {
+				w.tainted = false
+				s.writeMu.Unlock()
+				continue
+			}
+			err := s.rollupMetrics5mChunkInLock(lo, hi)
+			s.writeMu.Unlock()
+			return err
+		}
+
+		nodeGroups := groupMetricRollupByNode(rows)
+		retry := false
+		for start := 0; start < len(nodeGroups); start += rollupWriteNodeBatchSize {
+			if s.isStopping() {
+				return nil
+			}
+			end := start + rollupWriteNodeBatchSize
+			if end > len(nodeGroups) {
+				end = len(nodeGroups)
+			}
+
+			s.writeMu.Lock()
+			if w.tainted {
+				if attempt < maxRollup5mRetries {
+					w.tainted = false
+					s.writeMu.Unlock()
+					retry = true
+					break
+				}
+				err := s.rollupMetrics5mChunkInLock(lo, hi)
+				s.writeMu.Unlock()
+				return err
+			}
+			err := s.commitMetricRollupNodeBatch("metric_points_5m", "metric_points", lo, hi, nodeGroups[start:end])
+			s.writeMu.Unlock()
+			if err != nil {
+				return err
+			}
+			runtime.Gosched()
+		}
+		if !retry {
+			return nil
+		}
+	}
+	return nil
+}
+
 // RollupMetrics1h archives 5m metric_points_5m older than olderThan into 1-hour buckets in metric_points_1h.
 func (s *Store) RollupMetrics1h(olderThan time.Duration) error {
 	cutoff := time.Now().Unix() - int64(olderThan.Seconds())
@@ -753,6 +988,9 @@ func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
 		if err := s.rollupMetrics1hChunk(lo, hi); err != nil {
 			return err
 		}
+		if !s.isStopping() {
+			_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+		}
 		if hi >= cutoff {
 			break
 		}
@@ -766,43 +1004,32 @@ func (s *Store) RollupMetrics1hBefore(cutoff int64) error {
 }
 
 func (s *Store) rollupMetrics1hChunk(lo, hi int64) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if s.isStopping() {
+		return nil
+	}
+	rows, err := s.scanMetricRollupRows("metric_points_5m", rollup1hBucketSec, lo, hi)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+	nodeGroups := groupMetricRollupByNode(rows)
+	for start := 0; start < len(nodeGroups); start += rollupWriteNodeBatchSize {
+		if s.isStopping() {
+			return nil
+		}
+		end := start + rollupWriteNodeBatchSize
+		if end > len(nodeGroups) {
+			end = len(nodeGroups)
+		}
+		s.writeMu.Lock()
+		err := s.commitMetricRollupNodeBatch("metric_points_1h", "metric_points_5m", lo, hi, nodeGroups[start:end])
+		s.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		runtime.Gosched()
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.Exec(`
-		INSERT OR REPLACE INTO metric_points_1h(
-			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
-			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
-		)
-		SELECT node_id,
-		       CAST(ts / 3600 AS INTEGER) * 3600 AS bucket_ts,
-		       AVG(cpu),
-		       CAST(AVG(ram_used) AS INTEGER),
-		       CAST(AVG(disk_used) AS INTEGER),
-		       CAST(AVG(net_in_bps) AS INTEGER),
-		       CAST(AVG(net_out_bps) AS INTEGER),
-		       MAX(net_total_in),
-		       MAX(net_total_out),
-		       AVG(load1),
-		       MAX(uptime),
-		       MAX(tcp_conns),
-		       MAX(udp_conns)
-		FROM metric_points_5m
-		WHERE ts >= ? AND ts < ?
-		GROUP BY +node_id, bucket_ts
-	`, lo, hi); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM metric_points_5m WHERE ts >= ? AND ts < ?`, lo, hi); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) deleteBeforeInChunks(table string, cutoff, windowSec int64) error {
@@ -819,6 +1046,7 @@ func (s *Store) deleteBeforeInChunksCol(table, col string, cutoff, windowSec int
 	}
 
 	delSQL := fmt.Sprintf(`DELETE FROM %s WHERE %s >= ? AND %s < ?`, table, col, col)
+	chunkCount := 0
 	for lo < cutoff {
 		if s.isStopping() {
 			return nil
@@ -833,6 +1061,11 @@ func (s *Store) deleteBeforeInChunksCol(table, col string, cutoff, windowSec int
 		if err != nil {
 			return err
 		}
+		chunkCount++
+		if chunkCount%3 == 0 && !s.isStopping() {
+			_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+		}
+		runtime.Gosched()
 		if hi >= cutoff {
 			break
 		}
@@ -876,13 +1109,18 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	clear(s.lastUptimeBucket)
 	s.writeMu.Unlock()
 
-	for i := 0; i < 4; i++ {
+	if !s.isStopping() {
+		_, _ = s.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+	}
+	vacuumPragma := fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, pruneVacuumPages)
+	for i := 0; i < pruneVacuumSteps; i++ {
 		if s.isStopping() {
 			return nil
 		}
 		s.writeMu.Lock()
-		_, _ = s.db.Exec(`PRAGMA incremental_vacuum(50)`)
+		_, _ = s.db.Exec(vacuumPragma)
 		s.writeMu.Unlock()
+		runtime.Gosched()
 	}
 	if s.isStopping() {
 		return nil

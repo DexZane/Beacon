@@ -262,6 +262,8 @@ export function NodeTerminalModal({
                 远程终端 · {nodeName}
               </DialogTitle>
               <Badge
+                role="status"
+                aria-live="polite"
                 variant="secondary"
                 className={`rounded-full text-[11px] ${
                   status === "connected"
@@ -327,7 +329,7 @@ export function NodeTerminalModal({
               </Button>
             </div>
           </div>
-          <DialogDescription className="hidden text-xs sm:block">
+          <DialogDescription className="sr-only text-xs sm:not-sr-only">
             需 Agent 启动时显式开启 <code className="font-mono-num">-allow-pty</code>；支持 ↑ / ↓ 翻阅历史命令，所有会话启停均写入审计。
           </DialogDescription>
         </DialogHeader>
@@ -344,7 +346,12 @@ export function NodeTerminalModal({
 
         <pre
           ref={outRef}
-          className="min-h-[180px] flex-1 overflow-auto bg-[#0d1117] px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#e6edf3] sm:min-h-[300px] sm:px-4 sm:py-3"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions text"
+          aria-label="远程终端输出"
+          tabIndex={0}
+          className="min-h-[180px] flex-1 overflow-auto bg-[#0d1117] px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#e6edf3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:min-h-[300px] sm:px-4 sm:py-3"
         >
           {output || (status === "connecting" ? "正在建立加密 WebSocket 终端隧道..." : "等待输出...")}
         </pre>

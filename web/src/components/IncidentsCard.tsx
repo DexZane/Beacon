@@ -1,18 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Megaphone, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+  FormInputField,
+  FormSelectField,
+  FormTextareaField,
+} from "@/components/ui/form-field";
+import { SelectItem } from "@/components/ui/select";
 import {
   createIncident,
   deleteIncident,
@@ -43,6 +41,11 @@ export function IncidentsCard() {
   const [status, setStatus] = useState<IncidentItem["status"]>("investigating");
   const [severity, setSeverity] = useState<IncidentItem["severity"]>("warning");
   const [submitting, setSubmitting] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const titleRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = "incident-create-server-error";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,10 +65,13 @@ export function IncidentsCard() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     if (!title.trim()) {
-      toast.warning("请填写事件标题");
+      setTitleError("请填写事件标题");
+      titleRef.current?.focus();
       return;
     }
+    setTitleError(null);
     setSubmitting(true);
     try {
       const created = await createIncident({
@@ -79,7 +85,7 @@ export function IncidentsCard() {
       setBody("");
       toast.success("已发布公开状态事件");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "发布事件失败");
+      setSubmitError(err instanceof Error ? err.message : "发布事件失败");
     } finally {
       setSubmitting(false);
     }
@@ -120,45 +126,76 @@ export function IncidentsCard() {
         </Badge>
       </CardHeader>
       <CardContent className="space-y-4 p-5">
-        <form onSubmit={handleCreate} className="space-y-3 rounded-lg border border-border bg-surface/40 p-3.5 text-xs">
+        <form onSubmit={handleCreate} noValidate className="space-y-3 rounded-lg border border-border bg-surface/40 p-3.5 text-xs">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-            <Input
-              aria-label="事件标题"
+            <FormInputField
+              id="incident-title"
+              ref={titleRef}
+              containerClassName="space-y-1 sm:col-span-2"
+              label="事件标题"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (titleError) setTitleError(null);
+                if (submitError) setSubmitError(null);
+              }}
               placeholder="事件标题，例如：东京机房线路例行割接"
-              className="bg-card text-xs sm:col-span-2"
+              error={titleError}
+              aria-describedby={submitError ? submitErrorId : undefined}
+              required
+              className="bg-card text-xs"
             />
-            <Select value={severity} onValueChange={(v) => setSeverity(v as IncidentItem["severity"])}>
-              <SelectTrigger aria-label="事件级别" className="bg-card text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="info">维护通知</SelectItem>
-                <SelectItem value="warning">服务波动</SelectItem>
-                <SelectItem value="critical">严重故障</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={status} onValueChange={(v) => setStatus(v as IncidentItem["status"])}>
-              <SelectTrigger aria-label="事件状态" className="bg-card text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="investigating">排查中</SelectItem>
-                <SelectItem value="identified">已定位</SelectItem>
-                <SelectItem value="monitoring">观察中</SelectItem>
-                <SelectItem value="resolved">已解决</SelectItem>
-              </SelectContent>
-            </Select>
+            <FormSelectField
+              id="incident-severity"
+              containerClassName="space-y-1"
+              label="事件级别"
+              value={severity}
+              onValueChange={(v) => setSeverity(v as IncidentItem["severity"])}
+              triggerClassName="bg-card text-xs"
+            >
+              <SelectItem value="info">维护通知</SelectItem>
+              <SelectItem value="warning">服务波动</SelectItem>
+              <SelectItem value="critical">严重故障</SelectItem>
+            </FormSelectField>
+            <FormSelectField
+              id="incident-status"
+              containerClassName="space-y-1"
+              label="事件状态"
+              value={status}
+              onValueChange={(v) => setStatus(v as IncidentItem["status"])}
+              triggerClassName="bg-card text-xs"
+            >
+              <SelectItem value="investigating">排查中</SelectItem>
+              <SelectItem value="identified">已定位</SelectItem>
+              <SelectItem value="monitoring">观察中</SelectItem>
+              <SelectItem value="resolved">已解决</SelectItem>
+            </FormSelectField>
           </div>
-          <Textarea
-            aria-label="事件详细说明"
+          <FormTextareaField
+            id="incident-body"
+            containerClassName="space-y-1"
+            label="事件详细说明"
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={(e) => {
+              setBody(e.target.value);
+              if (submitError) setSubmitError(null);
+            }}
             rows={2}
             placeholder="补充影响范围、预计恢复时间或进展说明（将直接展示在公开状态页顶部）..."
             className="bg-card text-xs"
           />
+          {submitError && (
+            <Alert
+              id={submitErrorId}
+              variant="destructive"
+              role="alert"
+              className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+            >
+              <AlertDescription className="text-xs text-error">
+                {submitError}
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="flex justify-end">
             <Button type="submit" size="sm" disabled={submitting} className="h-8 gap-1.5 bg-primary text-xs text-on-primary">
               <Plus className="size-3.5" />

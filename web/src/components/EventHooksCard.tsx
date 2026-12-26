@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   History,
@@ -11,12 +11,13 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { FormField, FormInputField } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
 import {
   createEventHook,
@@ -50,8 +51,17 @@ export function EventHooksCard() {
     "alert.resolved",
   ]);
   const [submitting, setSubmitting] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deletingHook, setDeletingHook] = useState<EventHook | null>(null);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const firstEventRef = useRef<HTMLButtonElement>(null);
+  const submitErrorId = "event-hook-server-error";
 
   const [openLogHookId, setOpenLogHookId] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<HookDelivery[]>([]);
@@ -93,22 +103,41 @@ export function EventHooksCard() {
     setUrl("");
     setSecret("");
     setSelectedEvents(["alert.firing", "alert.resolved"]);
+    setNameError(null);
+    setUrlError(null);
+    setEventsError(null);
+    setSubmitError(null);
   };
 
   const toggleEvent = (ev: string) => {
-    setSelectedEvents((prev) =>
-      prev.includes(ev) ? prev.filter((x) => x !== ev) : [...prev, ev],
-    );
+    setSelectedEvents((prev) => {
+      const next = prev.includes(ev) ? prev.filter((x) => x !== ev) : [...prev, ev];
+      if (next.length > 0 && eventsError) setEventsError(null);
+      return next;
+    });
+    if (submitError) setSubmitError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !url.trim()) {
-      toast.warning("请填写 Hook 名称与回调 URL");
-      return;
-    }
-    if (selectedEvents.length === 0) {
-      toast.warning("请至少选择一个订阅事件");
+    setSubmitError(null);
+
+    const nextNameErr = !name.trim() ? "请填写事件 Hook 名称" : null;
+    const nextUrlErr = !url.trim() ? "请填写事件 Hook 回调 URL" : null;
+    const nextEventsErr = selectedEvents.length === 0 ? "请至少选择一个订阅事件" : null;
+
+    setNameError(nextNameErr);
+    setUrlError(nextUrlErr);
+    setEventsError(nextEventsErr);
+
+    if (nextNameErr || nextUrlErr || nextEventsErr) {
+      if (nextNameErr) {
+        nameRef.current?.focus();
+      } else if (nextUrlErr) {
+        urlRef.current?.focus();
+      } else {
+        firstEventRef.current?.focus();
+      }
       return;
     }
 
@@ -136,7 +165,7 @@ export function EventHooksCard() {
       }
       resetForm();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存事件 Hook 失败");
+      setSubmitError(err instanceof Error ? err.message : "保存事件 Hook 失败");
     } finally {
       setSubmitting(false);
     }
@@ -148,6 +177,10 @@ export function EventHooksCard() {
     setUrl(hook.url);
     setSecret("");
     setSelectedEvents([...(hook.events ?? [])]);
+    setNameError(null);
+    setUrlError(null);
+    setEventsError(null);
+    setSubmitError(null);
   };
 
   const handleToggleEnabled = async (hook: EventHook, enabled: boolean) => {
@@ -228,25 +261,30 @@ export function EventHooksCard() {
           </div>
 
           {loadError && (
-            <div className="flex items-center justify-between gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-              <span className="flex items-center gap-1.5">
-                <AlertCircle className="size-3.5 shrink-0" />
-                {loadError}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => void loadHooks()}
-                className="border-error/30 bg-card text-error"
-              >
-                重试加载
-              </Button>
-            </div>
+            <Alert
+              variant="destructive"
+              role="alert"
+              className="rounded-md border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+            >
+              <AlertCircle className="size-3.5 shrink-0" />
+              <AlertDescription className="flex w-full items-center justify-between gap-2 text-xs text-error">
+                <span>{loadError}</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void loadHooks()}
+                  className="shrink-0 border-error/30 bg-card text-error"
+                >
+                  重试加载
+                </Button>
+              </AlertDescription>
+            </Alert>
           )}
 
           <form
             onSubmit={handleSubmit}
+            noValidate
             className="space-y-3 rounded-md border border-border bg-surface/60 p-3.5"
           >
             <div className="flex items-center justify-between">
@@ -267,25 +305,50 @@ export function EventHooksCard() {
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <Input
-                aria-label="事件 Hook 名称"
+              <FormInputField
+                id="event-hook-name"
+                ref={nameRef}
+                containerClassName="space-y-1"
+                label="事件 Hook 名称"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError(null);
+                  if (submitError) setSubmitError(null);
+                }}
                 placeholder="名称 (如: 自动化工单)"
+                error={nameError}
+                aria-describedby={submitError ? submitErrorId : undefined}
+                required
                 className="h-8 bg-card text-xs"
               />
-              <Input
-                aria-label="事件 Hook 回调 URL"
+              <FormInputField
+                id="event-hook-url"
+                ref={urlRef}
+                containerClassName="space-y-1"
+                label="回调 URL"
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (urlError) setUrlError(null);
+                  if (submitError) setSubmitError(null);
+                }}
                 placeholder="https://hooks.example.com/beacon"
+                error={urlError}
+                aria-describedby={submitError ? submitErrorId : undefined}
+                required
                 className="h-8 bg-card font-mono-num text-xs"
               />
-              <Input
-                aria-label="HMAC 签名密钥"
+              <FormInputField
+                id="event-hook-secret"
+                containerClassName="space-y-1"
+                label="HMAC 签名密钥"
                 type="password"
                 value={secret}
-                onChange={(e) => setSecret(e.target.value)}
+                onChange={(e) => {
+                  setSecret(e.target.value);
+                  if (submitError) setSubmitError(null);
+                }}
                 placeholder={
                   editingId
                     ? "HMAC Secret (留空保留原密钥)"
@@ -295,24 +358,40 @@ export function EventHooksCard() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="text-xs text-muted-foreground">订阅事件:</span>
-                {HOOK_EVENTS.map((ev) => (
-                  <label
-                    key={ev.id}
-                    className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-xs"
-                  >
-                    <Checkbox
-                      aria-label={`订阅事件 ${ev.desc}`}
-                      checked={selectedEvents.includes(ev.id)}
-                      onCheckedChange={() => toggleEvent(ev.id)}
-                    />
-                    <span className="text-foreground">{ev.desc}</span>
-                    <span className="font-mono-num text-muted-foreground">({ev.label})</span>
-                  </label>
-                ))}
-              </div>
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <FormField
+                id="event-hook-events"
+                label="订阅事件"
+                error={eventsError}
+                className="space-y-1"
+              >
+                {(field) => (
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    {HOOK_EVENTS.map((ev, index) => (
+                      <label
+                        key={ev.id}
+                        className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 text-xs"
+                      >
+                        <Checkbox
+                          id={index === 0 ? field.id : undefined}
+                          ref={index === 0 ? firstEventRef : undefined}
+                          aria-label={`订阅事件 ${ev.desc}`}
+                          aria-invalid={field.ariaInvalid}
+                          aria-describedby={
+                            [field.ariaDescribedBy, submitError ? submitErrorId : undefined]
+                              .filter(Boolean)
+                              .join(" ") || undefined
+                          }
+                          checked={selectedEvents.includes(ev.id)}
+                          onCheckedChange={() => toggleEvent(ev.id)}
+                        />
+                        <span className="text-foreground">{ev.desc}</span>
+                        <span className="font-mono-num text-muted-foreground">({ev.label})</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </FormField>
               <Button
                 type="submit"
                 size="sm"
@@ -322,6 +401,19 @@ export function EventHooksCard() {
                 {submitting ? "保存中..." : editingId ? "保存修改" : "添加 Hook"}
               </Button>
             </div>
+
+            {submitError && (
+              <Alert
+                id={submitErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {submitError}
+                </AlertDescription>
+              </Alert>
+            )}
           </form>
 
           <div className="space-y-2.5">

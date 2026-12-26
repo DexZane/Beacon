@@ -48,6 +48,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
 }: PublicFilterBarProps) {
   const [copiedScope, setCopiedScope] = useState(false);
   const isSpatial = variant === "spatial";
+  const isFiltered = selectedGroup !== "__all__" || searchQuery.trim() !== "";
   const allGroups = useMemo(() => ["__all__", ...groups], [groups]);
 
   const copyScopedLink = () => {
@@ -84,11 +85,18 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-            <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground">
-              命中 {filteredCount}/{totalCount}
-            </span>
-          )}
+          <span
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={
+              isFiltered
+                ? "ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground"
+                : "sr-only"
+            }
+          >
+            {isFiltered ? `命中 ${filteredCount}/${totalCount}` : ""}
+          </span>
           {selectedGroup !== "__all__" && (
             <Button
               type="button"
@@ -172,11 +180,18 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        {(selectedGroup !== "__all__" || searchQuery.trim() !== "") && (
-          <span className="ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-text-muted">
-            命中 {filteredCount}/{totalCount}
-          </span>
-        )}
+        <span
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={
+            isFiltered
+              ? "ml-1 shrink-0 whitespace-nowrap font-mono-num text-xs text-text-muted"
+              : "sr-only"
+          }
+        >
+          {isFiltered ? `命中 ${filteredCount}/${totalCount}` : ""}
+        </span>
         {selectedGroup !== "__all__" && (
           <Button
             type="button"

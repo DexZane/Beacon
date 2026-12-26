@@ -209,7 +209,12 @@ export function AuditLogPanel({
             />
           </div>
           <div className="flex items-center gap-2">
-            <span className="whitespace-nowrap font-mono-num text-xs text-muted-foreground">
+            <span
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="whitespace-nowrap font-mono-num text-xs text-muted-foreground"
+            >
               已加载 {displayedAudits.length} 条
             </span>
             <Button

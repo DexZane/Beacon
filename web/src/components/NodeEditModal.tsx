@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -83,6 +84,16 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
   const [expiredDate, setExpiredDate] = useState("");
   const [autoRenew, setAutoRenew] = useState(false);
 
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [geoLatError, setGeoLatError] = useState<string | null>(null);
+  const [geoLonError, setGeoLonError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const geoLatRef = useRef<HTMLInputElement>(null);
+  const geoLonRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = "node-edit-server-error";
+
   useEffect(() => {
     if (!node) return;
     setName(node.name);
@@ -128,6 +139,10 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
     setAutoRenew(Boolean(node.auto_renew));
     setMigrateSourceId("");
     setDeleteSourceAfterMigrate(false);
+    setNameError(null);
+    setGeoLatError(null);
+    setGeoLonError(null);
+    setSubmitError(null);
   }, [node?.id]);
 
   const handleRefreshGeo = async () => {
@@ -204,7 +219,38 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!node || !name.trim()) return;
+    if (!node) return;
+    setSubmitError(null);
+
+    const nextNameErr = !name.trim() ? "请输入节点名称" : null;
+    const latVal = geoLat.trim() === "" ? 0 : Number(geoLat);
+    const lonVal = geoLon.trim() === "" ? 0 : Number(geoLon);
+    const nextLatErr =
+      (geoLatDirty || geoLat.trim() !== "") &&
+      (Number.isNaN(latVal) || latVal < -90 || latVal > 90)
+        ? "纬度必须在 -90 到 90 之间"
+        : null;
+    const nextLonErr =
+      (geoLonDirty || geoLon.trim() !== "") &&
+      (Number.isNaN(lonVal) || lonVal < -180 || lonVal > 180)
+        ? "经度必须在 -180 到 180 之间"
+        : null;
+
+    setNameError(nextNameErr);
+    setGeoLatError(nextLatErr);
+    setGeoLonError(nextLonErr);
+
+    if (nextNameErr || nextLatErr || nextLonErr) {
+      if (nextNameErr) {
+        nameRef.current?.focus();
+      } else if (nextLatErr) {
+        geoLatRef.current?.focus();
+      } else {
+        geoLonRef.current?.focus();
+      }
+      return;
+    }
+
     setSaving(true);
     try {
       const gbVal = Math.max(0, Number(quotaGb) || 0);
@@ -213,17 +259,6 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
       const sortVal = Math.round(Number(sortOrder) || 0);
       const cycleVal = Math.max(0, Math.round(Number(billingCycle) || 0));
       const bwVal = Math.max(0, Math.round(Number(bandwidthMbps) || 0));
-
-      const latVal = geoLat.trim() === "" ? 0 : Number(geoLat);
-      const lonVal = geoLon.trim() === "" ? 0 : Number(geoLon);
-      if (geoLatDirty && (Number.isNaN(latVal) || latVal < -90 || latVal > 90)) {
-        toast.error("纬度必须在 -90 到 90 之间");
-        return;
-      }
-      if (geoLonDirty && (Number.isNaN(lonVal) || lonVal < -180 || lonVal > 180)) {
-        toast.error("经度必须在 -180 到 180 之间");
-        return;
-      }
 
       const patch: NodePatch = {
         name: name.trim(),
@@ -254,6 +289,8 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
       };
       await onSave(node.id, patch);
       onClose();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "保存节点配置失败");
     } finally {
       setSaving(false);
     }
@@ -277,11 +314,17 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 text-xs sm:px-5">
             <NodeBasicSection
               name={name}
-              onNameChange={setName}
+              onNameChange={(v) => {
+                setName(v);
+                if (nameError) setNameError(null);
+                if (submitError) setSubmitError(null);
+              }}
+              nameError={nameError}
+              nameRef={nameRef}
               provider={provider}
               onProviderChange={setProvider}
               region={region}
@@ -299,12 +342,21 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
               onGeoLatChange={(v) => {
                 setGeoLat(v);
                 setGeoLatDirty(true);
+                if (geoLatError) setGeoLatError(null);
+                if (submitError) setSubmitError(null);
               }}
+              geoLatError={geoLatError}
+              geoLatRef={geoLatRef}
               geoLon={geoLon}
               onGeoLonChange={(v) => {
                 setGeoLon(v);
                 setGeoLonDirty(true);
+                if (geoLonError) setGeoLonError(null);
+                if (submitError) setSubmitError(null);
               }}
+              geoLonError={geoLonError}
+              geoLonRef={geoLonRef}
+              submitErrorId={submitError ? submitErrorId : undefined}
               remark={remark}
               onRemarkChange={setRemark}
               refreshingGeo={refreshingGeo}
@@ -371,6 +423,19 @@ export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated
               migrating={migrating}
               onMigrate={() => void handleMigrate()}
             />
+
+            {submitError && (
+              <Alert
+                id={submitErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {submitError}
+                </AlertDescription>
+              </Alert>
+            )}
           </div>
 
           <DialogFooter>

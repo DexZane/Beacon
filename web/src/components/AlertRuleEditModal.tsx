@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -9,14 +10,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  FormField,
+  FormInputField,
+  FormSelectField,
+} from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
   AlertMetric,
@@ -75,6 +75,15 @@ export function AlertRuleEditModal({
   const [notifyRecovery, setNotifyRecovery] = useState(true);
   const [enabled, setEnabled] = useState(true);
   const [selector, setSelector] = useState<SelectorRule>({ groups: [], tags: [] });
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [extKeyError, setExtKeyError] = useState<string | null>(null);
+  const [thresholdError, setThresholdError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const extKeyRef = useRef<HTMLInputElement>(null);
+  const thresholdRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = "alert-rule-edit-server-error";
 
   const discoveredExtKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -107,16 +116,14 @@ export function AlertRuleEditModal({
       groups: [...(rule.selector?.groups ?? [])],
       tags: [...(rule.selector?.tags ?? [])],
     });
+    setNameError(null);
+    setExtKeyError(null);
+    setThresholdError(null);
+    setSubmitError(null);
   }, [rule]);
 
   const isProbeMetric =
     metricMode === "ping_loss" || metricMode === "ping_ms" || metricMode === "cert_days";
-  const resolvedMetric: AlertMetric | null =
-    metricMode === "ext"
-      ? EXT_KEY_RE.test(extKey.trim())
-        ? (`ext:${extKey.trim()}` as AlertMetric)
-        : null
-      : metricMode;
 
   const toggleChannel = (id: string) => {
     setChannelIds((prev) =>
@@ -126,9 +133,37 @@ export function AlertRuleEditModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rule || !name.trim() || !resolvedMetric) return;
-    const threshNum = Number(threshold);
-    if (Number.isNaN(threshNum)) return;
+    if (!rule) return;
+    setSubmitError(null);
+
+    const nextNameErr = !name.trim() ? "请输入告警规则名称" : null;
+    const cleanExtKey = extKey.trim();
+    const nextExtKeyErr =
+      metricMode === "ext" && !EXT_KEY_RE.test(cleanExtKey)
+        ? "请输入有效的自定义指标键名（仅限字母、数字、._-）"
+        : null;
+    const thresholdTrimmed = threshold.trim();
+    const threshNum = thresholdTrimmed === "" ? Number.NaN : Number(thresholdTrimmed);
+    const nextThresholdErr = Number.isNaN(threshNum) ? "请输入有效的阈值数字" : null;
+
+    setNameError(nextNameErr);
+    setExtKeyError(nextExtKeyErr);
+    setThresholdError(nextThresholdErr);
+
+    if (nextNameErr || nextExtKeyErr || nextThresholdErr) {
+      if (nextNameErr) {
+        nameRef.current?.focus();
+      } else if (nextExtKeyErr) {
+        extKeyRef.current?.focus();
+      } else {
+        thresholdRef.current?.focus();
+      }
+      return;
+    }
+
+    const resolvedMetric: AlertMetric =
+      metricMode === "ext" ? (`ext:${cleanExtKey}` as AlertMetric) : metricMode;
+
     setSaving(true);
     try {
       await onSave(rule.id, {
@@ -144,6 +179,8 @@ export function AlertRuleEditModal({
         enabled,
       });
       onClose();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "更新告警规则失败");
     } finally {
       setSaving(false);
     }
@@ -164,67 +201,91 @@ export function AlertRuleEditModal({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-xs sm:px-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-muted-foreground">规则名称</span>
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-8 bg-surface/60 text-xs"
-                  required
-                />
-              </label>
-              <div className="space-y-1">
-                <label htmlFor="alert-rule-metric" className="block text-muted-foreground">监控指标</label>
-                <Select
-                  value={metricMode}
-                  onValueChange={(v) => setMetricMode(v as BuiltinAlertMetric | "ext")}
-                >
-                  <SelectTrigger id="alert-rule-metric" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="cpu">cpu (%)</SelectItem>
-                    <SelectItem value="ram">ram (%)</SelectItem>
-                    <SelectItem value="disk">disk (%)</SelectItem>
-                    <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
-                    <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
-                    <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
-                    <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
-                    <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
-                    <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
-                    <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
-                    <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
-                    <SelectItem value="offline">offline (1)</SelectItem>
-                    <SelectItem value="expire_days">expire_days (到期前天)</SelectItem>
-                    <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
-                    <SelectItem value="ext">ext:&lt;key&gt; (自定义指标)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <FormInputField
+                id="alert-rule-edit-name"
+                ref={nameRef}
+                containerClassName="space-y-1"
+                label="规则名称"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError(null);
+                  if (submitError) setSubmitError(null);
+                }}
+                error={nameError}
+                aria-describedby={submitError ? submitErrorId : undefined}
+                className="h-8 bg-surface/60 text-xs"
+                required
+              />
+              <FormSelectField
+                id="alert-rule-metric"
+                containerClassName="space-y-1"
+                label="监控指标"
+                value={metricMode}
+                onValueChange={(v) => {
+                  const next = v as BuiltinAlertMetric | "ext";
+                  setMetricMode(next);
+                  if (next !== "ext" && extKeyError) setExtKeyError(null);
+                }}
+                triggerSize="sm"
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="cpu">cpu (%)</SelectItem>
+                <SelectItem value="ram">ram (%)</SelectItem>
+                <SelectItem value="disk">disk (%)</SelectItem>
+                <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
+                <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
+                <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
+                <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
+                <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
+                <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
+                <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
+                <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
+                <SelectItem value="offline">offline (1)</SelectItem>
+                <SelectItem value="expire_days">expire_days (到期前天)</SelectItem>
+                <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
+                <SelectItem value="ext">ext:&lt;key&gt; (自定义指标)</SelectItem>
+              </FormSelectField>
             </div>
 
             {metricMode === "ext" && (
               <div className="space-y-1.5">
-                <label className="block space-y-1">
-                  <span className="text-muted-foreground">
-                    自定义指标键名（提交为 ext:&lt;key&gt;，仅限字母/数字/._-）
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded border border-border bg-surface px-2 py-1.5 font-mono-num text-xs text-muted-foreground">
-                      ext:
-                    </span>
-                    <Input
-                      value={extKey}
-                      onChange={(e) => setExtKey(e.target.value)}
-                      placeholder="例如 gpu_temp"
-                      className="h-8 flex-1 bg-surface/60 font-mono-num text-xs"
-                      required
-                    />
-                  </div>
-                </label>
+                <FormField
+                  id="alert-rule-edit-ext-key"
+                  label="自定义指标键名（提交为 ext:<key>，仅限字母/数字/._-）"
+                  error={extKeyError}
+                  className="space-y-1"
+                >
+                  {(field) => (
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded border border-border bg-surface px-2 py-1.5 font-mono-num text-xs text-muted-foreground">
+                        ext:
+                      </span>
+                      <Input
+                        id={field.id}
+                        ref={extKeyRef}
+                        value={extKey}
+                        onChange={(e) => {
+                          setExtKey(e.target.value);
+                          if (extKeyError) setExtKeyError(null);
+                          if (submitError) setSubmitError(null);
+                        }}
+                        placeholder="例如 gpu_temp"
+                        aria-invalid={field.ariaInvalid}
+                        aria-describedby={
+                          [field.ariaDescribedBy, submitError ? submitErrorId : undefined]
+                            .filter(Boolean)
+                            .join(" ") || undefined
+                        }
+                        className="h-8 flex-1 bg-surface/60 font-mono-num text-xs"
+                        required
+                      />
+                    </div>
+                  )}
+                </FormField>
                 {discoveredExtKeys.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-muted-foreground">已发现指标:</span>
@@ -234,7 +295,10 @@ export function AlertRuleEditModal({
                         type="button"
                         variant="chip"
                         size="xs"
-                        onClick={() => setExtKey(k)}
+                        onClick={() => {
+                          setExtKey(k);
+                          if (extKeyError) setExtKeyError(null);
+                        }}
                         className="rounded px-2 font-mono-num"
                       >
                         {k}
@@ -246,63 +310,71 @@ export function AlertRuleEditModal({
             )}
 
             <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-3 sm:gap-3">
-              <div className="space-y-1">
-                <label htmlFor="alert-rule-operator" className="block text-muted-foreground">比较符</label>
-                <Select value={operator} onValueChange={(v) => setOperator(v as AlertOperator)}>
-                  <SelectTrigger id="alert-rule-operator" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="gte">≥ (gte)</SelectItem>
-                    <SelectItem value="gt">&gt; (gt)</SelectItem>
-                    <SelectItem value="lte">≤ (lte)</SelectItem>
-                    <SelectItem value="lt">&lt; (lt)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <label className="space-y-1">
-                <span className="text-muted-foreground">
-                  {metricMode === "expire_days" || metricMode === "cert_days"
+              <FormSelectField
+                id="alert-rule-operator"
+                containerClassName="space-y-1"
+                label="比较符"
+                value={operator}
+                onValueChange={(v) => setOperator(v as AlertOperator)}
+                triggerSize="sm"
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="gte">≥ (gte)</SelectItem>
+                <SelectItem value="gt">&gt; (gt)</SelectItem>
+                <SelectItem value="lte">≤ (lte)</SelectItem>
+                <SelectItem value="lt">&lt; (lt)</SelectItem>
+              </FormSelectField>
+              <FormInputField
+                id="alert-rule-edit-threshold"
+                ref={thresholdRef}
+                containerClassName="space-y-1"
+                label={
+                  metricMode === "expire_days" || metricMode === "cert_days"
                     ? "提前预警天数"
-                    : "阈值"}
-                </span>
-                <Input
-                  type="number"
-                  step="any"
-                  value={threshold}
-                  onChange={(e) => setThreshold(e.target.value)}
-                  className="h-8 bg-surface/60 font-mono-num text-xs"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted-foreground">防抖持续 (秒)</span>
-                <Input
-                  type="number"
-                  min="0"
-                  value={durationSec}
-                  onChange={(e) => setDurationSec(e.target.value)}
-                  className="h-8 bg-surface/60 font-mono-num text-xs"
-                />
-              </label>
+                    : "阈值"
+                }
+                type="number"
+                step="any"
+                value={threshold}
+                onChange={(e) => {
+                  setThreshold(e.target.value);
+                  if (thresholdError) setThresholdError(null);
+                  if (submitError) setSubmitError(null);
+                }}
+                error={thresholdError}
+                aria-describedby={submitError ? submitErrorId : undefined}
+                required
+                className="h-8 bg-surface/60 font-mono-num text-xs"
+              />
+              <FormInputField
+                id="alert-rule-edit-duration"
+                containerClassName="space-y-1"
+                label="防抖持续 (秒)"
+                type="number"
+                min="0"
+                value={durationSec}
+                onChange={(e) => setDurationSec(e.target.value)}
+                className="h-8 bg-surface/60 font-mono-num text-xs"
+              />
             </div>
 
             {isProbeMetric && (
-              <div className="block space-y-1">
-                <label htmlFor="alert-rule-probe-task" className="block text-muted-foreground">关联探测任务（可选，留空按节点全部任务聚合）</label>
-                <Select value={probeTaskId} onValueChange={setProbeTaskId}>
-                  <SelectTrigger id="alert-rule-probe-task" size="sm" className="w-full bg-surface/60 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">全部探测任务聚合</SelectItem>
-                    {probes.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name} ({p.kind.toUpperCase()} · {p.target})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FormSelectField
+                id="alert-rule-probe-task"
+                containerClassName="space-y-1"
+                label="关联探测任务（可选，留空按节点全部任务聚合）"
+                value={probeTaskId}
+                onValueChange={setProbeTaskId}
+                triggerSize="sm"
+                triggerClassName="bg-surface/60 text-xs"
+              >
+                <SelectItem value="__all__">全部探测任务聚合</SelectItem>
+                {probes.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name} ({p.kind.toUpperCase()} · {p.target})
+                  </SelectItem>
+                ))}
+              </FormSelectField>
             )}
 
             <div className="space-y-2 border-t border-border-subtle pt-4">
@@ -374,6 +446,19 @@ export function AlertRuleEditModal({
                 />
               </div>
             </div>
+
+            {submitError && (
+              <Alert
+                id={submitErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {submitError}
+                </AlertDescription>
+              </Alert>
+            )}
           </div>
 
           <DialogFooter>

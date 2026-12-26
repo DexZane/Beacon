@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -8,15 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { FormInputField, FormSelectField } from "@/components/ui/form-field";
+import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type {
   NodeItem,
@@ -56,6 +50,13 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
   const [timeoutMs, setTimeoutMs] = useState("3000");
   const [enabled, setEnabled] = useState(true);
   const [selector, setSelector] = useState<SelectorRule>({ groups: [], tags: [] });
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const nameRef = useRef<HTMLInputElement>(null);
+  const targetRef = useRef<HTMLInputElement>(null);
+  const submitErrorId = "probe-edit-server-error";
 
   useEffect(() => {
     if (!probe) return;
@@ -70,11 +71,30 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
       groups: [...(probe.selector?.groups ?? [])],
       tags: [...(probe.selector?.tags ?? [])],
     });
+    setNameError(null);
+    setTargetError(null);
+    setSubmitError(null);
   }, [probe]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!probe || !name.trim() || !target.trim()) return;
+    if (!probe) return;
+    setSubmitError(null);
+
+    const nextNameErr = !name.trim() ? "请输入探测任务名称" : null;
+    const nextTargetErr = !target.trim() ? "请输入探测目标地址" : null;
+    setNameError(nextNameErr);
+    setTargetError(nextTargetErr);
+
+    if (nextNameErr || nextTargetErr) {
+      if (nextNameErr) {
+        nameRef.current?.focus();
+      } else {
+        targetRef.current?.focus();
+      }
+      return;
+    }
+
     setSaving(true);
     try {
       await onSave(probe.id, {
@@ -88,6 +108,8 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
         enabled,
       });
       onClose();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "更新探测任务失败");
     } finally {
       setSaving(false);
     }
@@ -108,85 +130,89 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="probe-edit-name" className="text-xs text-muted-foreground">任务名称</Label>
-                <Input
-                  id="probe-edit-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-8 bg-surface/60 text-xs"
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="probe-edit-kind" className="text-xs text-muted-foreground">探测协议</Label>
-                <Select value={kind} onValueChange={(v) => setKind(v as ProbeKind)}>
-                  <SelectTrigger id="probe-edit-kind" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="tcp">TCP</SelectItem>
-                    <SelectItem value="icmp">ICMP</SelectItem>
-                    <SelectItem value="http">HTTP</SelectItem>
-                    <SelectItem value="tls">TLS</SelectItem>
-                    <SelectItem value="dns">DNS</SelectItem>
-                    <SelectItem value="ws">WS</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="probe-edit-ip-family" className="text-xs text-muted-foreground">IP 协议族</Label>
-                <Select value={ipFamily} onValueChange={(v) => setIpFamily(v as ProbeIPFamily)}>
-                  <SelectTrigger id="probe-edit-ip-family" size="sm" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">自动 (双栈)</SelectItem>
-                    <SelectItem value="ipv4">仅 IPv4</SelectItem>
-                    <SelectItem value="ipv6">仅 IPv6</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="probe-edit-target" className="text-xs text-muted-foreground">目标地址</Label>
-              <Input
-                id="probe-edit-target"
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder="如: 1.1.1.1、example.com:443 或 https://..."
-                className="h-8 bg-surface/60 font-mono-num text-xs"
+              <FormInputField
+                id="probe-edit-name"
+                ref={nameRef}
+                label="任务名称"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError(null);
+                  if (submitError) setSubmitError(null);
+                }}
+                error={nameError}
+                aria-describedby={submitError ? submitErrorId : undefined}
+                className="h-8 bg-surface/60 text-xs"
                 required
               />
+              <FormSelectField
+                id="probe-edit-kind"
+                label="探测协议"
+                value={kind}
+                onValueChange={(v) => setKind(v as ProbeKind)}
+                triggerSize="sm"
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="tcp">TCP</SelectItem>
+                <SelectItem value="icmp">ICMP</SelectItem>
+                <SelectItem value="http">HTTP</SelectItem>
+                <SelectItem value="tls">TLS</SelectItem>
+                <SelectItem value="dns">DNS</SelectItem>
+                <SelectItem value="ws">WS</SelectItem>
+              </FormSelectField>
+              <FormSelectField
+                id="probe-edit-ip-family"
+                label="IP 协议族"
+                value={ipFamily}
+                onValueChange={(v) => setIpFamily(v as ProbeIPFamily)}
+                triggerSize="sm"
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="auto">自动 (双栈)</SelectItem>
+                <SelectItem value="ipv4">仅 IPv4</SelectItem>
+                <SelectItem value="ipv6">仅 IPv6</SelectItem>
+              </FormSelectField>
             </div>
 
+            <FormInputField
+              id="probe-edit-target"
+              ref={targetRef}
+              label="目标地址"
+              value={target}
+              onChange={(e) => {
+                setTarget(e.target.value);
+                if (targetError) setTargetError(null);
+                if (submitError) setSubmitError(null);
+              }}
+              placeholder="如: 1.1.1.1、example.com:443 或 https://..."
+              error={targetError}
+              aria-describedby={submitError ? submitErrorId : undefined}
+              className="h-8 bg-surface/60 font-mono-num text-xs"
+              required
+            />
+
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="probe-edit-interval" className="text-xs text-muted-foreground">采样周期 (秒)</Label>
-                <Input
-                  id="probe-edit-interval"
-                  type="number"
-                  min="5"
-                  value={intervalSec}
-                  onChange={(e) => setIntervalSec(e.target.value)}
-                  className="h-8 bg-surface/60 font-mono-num text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="probe-edit-timeout" className="text-xs text-muted-foreground">单次超时 (毫秒)</Label>
-                <Input
-                  id="probe-edit-timeout"
-                  type="number"
-                  min="200"
-                  value={timeoutMs}
-                  onChange={(e) => setTimeoutMs(e.target.value)}
-                  className="h-8 bg-surface/60 font-mono-num text-xs"
-                />
-              </div>
+              <FormInputField
+                id="probe-edit-interval"
+                label="采样周期 (秒)"
+                type="number"
+                min="5"
+                value={intervalSec}
+                onChange={(e) => setIntervalSec(e.target.value)}
+                className="h-8 bg-surface/60 font-mono-num text-xs"
+              />
+              <FormInputField
+                id="probe-edit-timeout"
+                label="单次超时 (毫秒)"
+                type="number"
+                min="200"
+                value={timeoutMs}
+                onChange={(e) => setTimeoutMs(e.target.value)}
+                className="h-8 bg-surface/60 font-mono-num text-xs"
+              />
             </div>
 
             <div className="border-t border-border-subtle pt-4">
@@ -204,6 +230,19 @@ export function ProbeEditModal({ probe, nodes, onClose, onSave }: ProbeEditModal
                 onCheckedChange={setEnabled}
               />
             </div>
+
+            {submitError && (
+              <Alert
+                id={submitErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {submitError}
+                </AlertDescription>
+              </Alert>
+            )}
           </div>
 
           <DialogFooter>

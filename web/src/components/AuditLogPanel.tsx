@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, History, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import {
 import { buildAuditLogsCsvUrl, fetchAuditLogs } from "../api/client";
 import type { AuditLogItem, AuditLogQuery } from "../types/contract";
 import { formatDateTime } from "../utils/format";
+import { isAbortError } from "../utils/historicalSummary";
 
 interface AuditLogPanelProps {
   audits: AuditLogItem[];
@@ -61,6 +62,14 @@ export function AuditLogPanel({
   const [auditFromDate, setAuditFromDate] = useState("");
   const [auditToDate, setAuditToDate] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
 
   const auditActionTypes = useMemo(
     () => Array.from(new Set(audits.map((a) => a.action))),
@@ -90,30 +99,49 @@ export function AuditLogPanel({
   }, [audits, auditKeyword, normalizedQuery]);
 
   const handleQueryAudits = async (override?: AuditLogQuery) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setAuditLoading(true);
     try {
-      const page = await fetchAuditLogs(override ?? currentAuditQuery);
+      const page = await fetchAuditLogs(override ?? currentAuditQuery, controller.signal);
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       onAuditsReplace(page.items, page.next_cursor, page.has_more);
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       toast.error(err instanceof Error ? err.message : "查询审计日志失败");
     } finally {
-      setAuditLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setAuditLoading(false);
+      }
     }
   };
 
   const handleLoadMoreAudits = async () => {
     if (!auditHasMore || !auditNextCursor || auditLoading) return;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setAuditLoading(true);
     try {
-      const page = await fetchAuditLogs({
-        ...currentAuditQuery,
-        cursor: auditNextCursor,
-      });
+      const page = await fetchAuditLogs(
+        {
+          ...currentAuditQuery,
+          cursor: auditNextCursor,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       onAuditsAppend(page.items, page.next_cursor, page.has_more);
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       toast.error(err instanceof Error ? err.message : "加载更多审计日志失败");
     } finally {
-      setAuditLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setAuditLoading(false);
+      }
     }
   };
 

@@ -41,6 +41,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
+import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../utils/batchAsync";
 import {
   batchPatchNodes,
   fetchLatestRelease,
@@ -190,10 +191,12 @@ export function FleetView({
   const handleBatchUpgrade = useCallback(async (targetIds?: string[]) => {
     if (upgradingBatchRef.current) return;
     const currentNodes = nodesRef.current;
-    const candidates = (targetIds && targetIds.length > 0
-      ? currentNodes.filter((n) => targetIds.includes(n.id))
-      : currentNodes
-    ).filter((n) => n.status === "online" || n.status === "muted");
+    const targetIdSet = targetIds && targetIds.length > 0 ? new Set(targetIds) : null;
+    const candidates = currentNodes.filter(
+      (n) =>
+        (n.status === "online" || n.status === "muted") &&
+        (!targetIdSet || targetIdSet.has(n.id)),
+    );
     if (candidates.length === 0) {
       toast.warning("没有可升级的在线节点");
       return;
@@ -202,32 +205,39 @@ export function FleetView({
     setUpgradingBatch(true);
     try {
       const rel = await fetchLatestRelease(true);
+      const outcomes = await runWithConcurrency(
+        candidates,
+        DEFAULT_BATCH_CONCURRENCY,
+        async (n) => {
+          const osRaw = (n.os || "").toLowerCase();
+          const osKey = osRaw.includes("darwin") || osRaw.includes("mac")
+            ? "darwin"
+            : osRaw.includes("win")
+              ? "windows"
+              : "linux";
+          const archRaw = (n.arch || "").toLowerCase();
+          const archKey = archRaw.includes("arm64") || archRaw.includes("aarch64") ? "arm64" : "amd64";
+          const asset = rel.assets[`${osKey}-${archKey}`];
+          if (!asset?.url) {
+            return false;
+          }
+          try {
+            await upgradeNodeAgent(n.id, {
+              version: rel.version,
+              url: asset.url,
+              sha256: asset.sha256,
+            });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      );
       let dispatched = 0;
       let skipped = 0;
-      for (const n of candidates) {
-        const osRaw = (n.os || "").toLowerCase();
-        const osKey = osRaw.includes("darwin") || osRaw.includes("mac")
-          ? "darwin"
-          : osRaw.includes("win")
-            ? "windows"
-            : "linux";
-        const archRaw = (n.arch || "").toLowerCase();
-        const archKey = archRaw.includes("arm64") || archRaw.includes("aarch64") ? "arm64" : "amd64";
-        const asset = rel.assets[`${osKey}-${archKey}`];
-        if (!asset?.url) {
-          skipped++;
-          continue;
-        }
-        try {
-          await upgradeNodeAgent(n.id, {
-            version: rel.version,
-            url: asset.url,
-            sha256: asset.sha256,
-          });
-          dispatched++;
-        } catch {
-          skipped++;
-        }
+      for (const ok of outcomes) {
+        if (ok) dispatched++;
+        else skipped++;
       }
       if (dispatched > 0) {
         toast.success(

@@ -1,6 +1,7 @@
+import type { RefObject } from "react";
 import { Globe2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FormField } from "@/components/ui/form-field";
+import { FormField, FormInputField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -16,6 +17,8 @@ export const PRESET_REGION_CODES = new Set<string>(PRESET_REGIONS.map((r) => r.c
 interface NodeBasicSectionProps {
   name: string;
   onNameChange: (v: string) => void;
+  nameError?: string | null;
+  nameRef?: RefObject<HTMLInputElement | null>;
   provider: string;
   onProviderChange: (v: string) => void;
   region: string;
@@ -28,8 +31,13 @@ interface NodeBasicSectionProps {
   onGeoCityChange: (v: string) => void;
   geoLat: string;
   onGeoLatChange: (v: string) => void;
+  geoLatError?: string | null;
+  geoLatRef?: RefObject<HTMLInputElement | null>;
   geoLon: string;
   onGeoLonChange: (v: string) => void;
+  geoLonError?: string | null;
+  geoLonRef?: RefObject<HTMLInputElement | null>;
+  submitErrorId?: string;
   remark: string;
   onRemarkChange: (v: string) => void;
   refreshingGeo: boolean;
@@ -40,6 +48,8 @@ interface NodeBasicSectionProps {
 export function NodeBasicSection({
   name,
   onNameChange,
+  nameError,
+  nameRef,
   provider,
   onProviderChange,
   region,
@@ -52,8 +62,13 @@ export function NodeBasicSection({
   onGeoCityChange,
   geoLat,
   onGeoLatChange,
+  geoLatError,
+  geoLatRef,
   geoLon,
   onGeoLonChange,
+  geoLonError,
+  geoLonRef,
+  submitErrorId,
   remark,
   onRemarkChange,
   refreshingGeo,
@@ -76,25 +91,29 @@ export function NodeBasicSection({
         基础资产信息
       </h3>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="space-y-1">
-          <span className="text-muted-foreground">节点名称</span>
-          <Input
-            value={name}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder="如: HK-DMIT-Tier1"
-            className="h-8 bg-surface/60 text-xs"
-            required
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">服务商 / 厂商</span>
-          <Input
-            value={provider}
-            onChange={(e) => onProviderChange(e.target.value)}
-            placeholder="如: DMIT / 搬瓦工 / Oracle"
-            className="h-8 bg-surface/60 text-xs"
-          />
-        </label>
+        <FormInputField
+          id="node-basic-name"
+          ref={nameRef}
+          containerClassName="space-y-1"
+          label="节点名称"
+          labelClassName="font-normal"
+          value={name}
+          onChange={(e) => onNameChange(e.target.value)}
+          placeholder="如: HK-DMIT-Tier1"
+          error={nameError}
+          aria-describedby={submitErrorId}
+          className="h-8 bg-surface/60 text-xs"
+          required
+        />
+        <FormInputField
+          containerClassName="space-y-1"
+          label="服务商 / 厂商"
+          labelClassName="font-normal"
+          value={provider}
+          onChange={(e) => onProviderChange(e.target.value)}
+          placeholder="如: DMIT / 搬瓦工 / Oracle"
+          className="h-8 bg-surface/60 text-xs"
+        />
         <FormField
           label="地区代号"
           labelClassName="font-normal"
@@ -161,44 +180,50 @@ export function NodeBasicSection({
             </>
           )}
         </FormField>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">排序权重（越大越靠前）</span>
-          <Input
-            type="number"
-            value={sortOrder}
-            onChange={(e) => onSortOrderChange(e.target.value)}
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </label>
+        <FormInputField
+          containerClassName="space-y-1"
+          label="排序权重（越大越靠前）"
+          labelClassName="font-normal"
+          type="number"
+          value={sortOrder}
+          onChange={(e) => onSortOrderChange(e.target.value)}
+          className="h-8 bg-surface/60 font-mono-num text-xs"
+        />
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <label className="space-y-1 sm:col-span-2">
-          <span className="text-muted-foreground">城市 (GeoIP)</span>
-          <Input
-            value={geoCity}
-            onChange={(e) => onGeoCityChange(e.target.value)}
-            placeholder="如: Los Angeles / Tokyo"
-            className="h-8 bg-surface/60 text-xs"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">纬度 (Lat)</span>
-          <Input
-            type="number"
-            step="any"
-            min="-90"
-            max="90"
-            value={geoLat}
-            onChange={(e) => onGeoLatChange(e.target.value)}
-            placeholder="34.0522"
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </label>
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-1">
-            <label htmlFor="node-basic-geo-lon" className="text-muted-foreground">
-              经度 (Lon)
-            </label>
+        <FormInputField
+          containerClassName="space-y-1 sm:col-span-2"
+          label="城市 (GeoIP)"
+          labelClassName="font-normal"
+          value={geoCity}
+          onChange={(e) => onGeoCityChange(e.target.value)}
+          placeholder="如: Los Angeles / Tokyo"
+          className="h-8 bg-surface/60 text-xs"
+        />
+        <FormInputField
+          id="node-basic-geo-lat"
+          ref={geoLatRef}
+          containerClassName="space-y-1"
+          label="纬度 (Lat)"
+          labelClassName="font-normal"
+          type="number"
+          step="any"
+          min="-90"
+          max="90"
+          value={geoLat}
+          onChange={(e) => onGeoLatChange(e.target.value)}
+          placeholder="34.0522"
+          error={geoLatError}
+          aria-describedby={submitErrorId}
+          className="h-8 bg-surface/60 font-mono-num text-xs"
+        />
+        <FormInputField
+          id="node-basic-geo-lon"
+          ref={geoLonRef}
+          containerClassName="space-y-1"
+          label="经度 (Lon)"
+          labelClassName="font-normal"
+          labelExtra={
             <Button
               type="button"
               size="xs"
@@ -210,29 +235,28 @@ export function NodeBasicSection({
               <RefreshCw className={`size-3 ${refreshingGeo ? "animate-spin" : ""}`} />
               {refreshingGeo ? "定位中" : "重新定位"}
             </Button>
-          </div>
-          <Input
-            id="node-basic-geo-lon"
-            type="number"
-            step="any"
-            min="-180"
-            max="180"
-            value={geoLon}
-            onChange={(e) => onGeoLonChange(e.target.value)}
-            placeholder="-118.2437"
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </div>
-      </div>
-      <label className="block space-y-1">
-        <span className="text-muted-foreground">备注（仅管理后台可见）</span>
-        <Input
-          value={remark}
-          onChange={(e) => onRemarkChange(e.target.value)}
-          placeholder="可记录线路特点、账号邮箱或工单说明"
-          className="h-8 bg-surface/60 text-xs"
+          }
+          type="number"
+          step="any"
+          min="-180"
+          max="180"
+          value={geoLon}
+          onChange={(e) => onGeoLonChange(e.target.value)}
+          placeholder="-118.2437"
+          error={geoLonError}
+          aria-describedby={submitErrorId}
+          className="h-8 bg-surface/60 font-mono-num text-xs"
         />
-      </label>
+      </div>
+      <FormInputField
+        containerClassName="space-y-1"
+        label="备注（仅管理后台可见）"
+        labelClassName="font-normal"
+        value={remark}
+        onChange={(e) => onRemarkChange(e.target.value)}
+        placeholder="可记录线路特点、账号邮箱或工单说明"
+        className="h-8 bg-surface/60 text-xs"
+      />
     </section>
   );
 }

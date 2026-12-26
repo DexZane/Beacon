@@ -2102,4 +2102,187 @@ func TestQueryNodesMetricsSummaryAcrossRollupsAndBounds(t *testing.T) {
 	}
 }
 
+func TestRollupMetrics5mConcurrentBackfill(t *testing.T) {
+	t.Run("TaintedRetryPreservesBackfilledPoints", func(t *testing.T) {
+		st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+		if err != nil {
+			t.Fatalf("open ts.db: %v", err)
+		}
+		defer st.Close()
+
+		baseTS := int64(1_700_000_100) // aligned to 300s
+		st.EnqueueMetrics([]MetricRow{
+			{NodeID: "node-a", TS: baseTS + 10, CPU: 20.0, RAMUsed: 1000, DiskUsed: 5000, NetInBps: 100, NetOutBps: 200, NetTotalIn: 1000, NetTotalOut: 2000, Load1: 0.4, Uptime: 100, TCPConns: 5, UDPConns: 2},
+			{NodeID: "node-b", TS: baseTS + 20, CPU: 40.0, RAMUsed: 2000, DiskUsed: 6000, NetInBps: 300, NetOutBps: 400, NetTotalIn: 3000, NetTotalOut: 4000, Load1: 0.8, Uptime: 200, TCPConns: 8, UDPConns: 3},
+		})
+		if err := st.Flush(); err != nil {
+			t.Fatalf("initial flush: %v", err)
+		}
+
+		var scanCalls atomic.Int32
+		st.onRollup5mScan = func(lo, hi int64) {
+			if scanCalls.Add(1) == 1 {
+				st.EnqueueMetrics([]MetricRow{
+					{NodeID: "node-a", TS: lo + 100, CPU: 80.0, RAMUsed: 3000, DiskUsed: 7000, NetInBps: 500, NetOutBps: 600, NetTotalIn: 5000, NetTotalOut: 6000, Load1: 1.6, Uptime: 300, TCPConns: 25, UDPConns: 9},
+					{NodeID: "node-c", TS: lo + 150, CPU: 60.0, RAMUsed: 4000, DiskUsed: 8000, NetInBps: 700, NetOutBps: 800, NetTotalIn: 7000, NetTotalOut: 8000, Load1: 1.2, Uptime: 400, TCPConns: 12, UDPConns: 4},
+				})
+				if err := st.Flush(); err != nil {
+					t.Errorf("backfill flush: %v", err)
+				}
+			}
+		}
+
+		if err := st.RollupMetricsBefore(baseTS + rollup5mWindowSec); err != nil {
+			t.Fatalf("RollupMetricsBefore: %v", err)
+		}
+		if got := scanCalls.Load(); got != 2 {
+			t.Fatalf("expected 2 scans (initial + 1 tainted retry), got %d", got)
+		}
+
+		if rem := dumpMetricTable(t, st, "metric_points"); len(rem) != 0 {
+			t.Fatalf("expected 0 remaining raw rows, got %d: %+v", len(rem), rem)
+		}
+		got5m := dumpMetricTable(t, st, "metric_points_5m")
+		if len(got5m) != 3 {
+			t.Fatalf("expected 3 rolled-up nodes, got %d: %+v", len(got5m), got5m)
+		}
+		byNode := make(map[string]MetricRow, len(got5m))
+		for _, r := range got5m {
+			byNode[r.NodeID] = r
+		}
+		na := byNode["node-a"]
+		if math.Abs(na.CPU-50.0) > 1e-9 || na.RAMUsed != 2000 || na.TCPConns != 25 || na.UDPConns != 9 || na.NetTotalIn != 5000 || na.Uptime != 300 {
+			t.Fatalf("node-a backfill not merged into 5m bucket: %+v", na)
+		}
+		nb := byNode["node-b"]
+		if math.Abs(nb.CPU-40.0) > 1e-9 || nb.TCPConns != 8 {
+			t.Fatalf("node-b unexpected 5m bucket: %+v", nb)
+		}
+		nc := byNode["node-c"]
+		if math.Abs(nc.CPU-60.0) > 1e-9 || nc.TCPConns != 12 || nc.RAMUsed != 4000 {
+			t.Fatalf("node-c backfilled node missing or wrong: %+v", nc)
+		}
+	})
+
+	t.Run("ContinuousBackfillFallsBackInLock", func(t *testing.T) {
+		st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+		if err != nil {
+			t.Fatalf("open ts.db: %v", err)
+		}
+		defer st.Close()
+
+		baseTS := int64(1_700_000_100)
+		st.EnqueueMetric(MetricRow{NodeID: "node-a", TS: baseTS + 10, CPU: 10.0, TCPConns: 1})
+		if err := st.Flush(); err != nil {
+			t.Fatalf("initial flush: %v", err)
+		}
+
+		var scanCalls atomic.Int32
+		st.onRollup5mScan = func(lo, hi int64) {
+			n := scanCalls.Add(1)
+			st.EnqueueMetrics([]MetricRow{
+				{NodeID: "node-a", TS: lo + 20 + int64(n)*10, CPU: 50.0, TCPConns: int(10 + n)},
+			})
+			if err := st.Flush(); err != nil {
+				t.Errorf("continuous backfill flush %d: %v", n, err)
+			}
+		}
+
+		if err := st.RollupMetricsBefore(baseTS + rollup5mWindowSec); err != nil {
+			t.Fatalf("RollupMetricsBefore: %v", err)
+		}
+		wantScans := int32(maxRollup5mRetries + 1)
+		if got := scanCalls.Load(); got != wantScans {
+			t.Fatalf("expected %d unlocked scans before in-lock fallback, got %d", wantScans, got)
+		}
+		if rem := dumpMetricTable(t, st, "metric_points"); len(rem) != 0 {
+			t.Fatalf("expected 0 remaining raw rows after fallback, got %d", len(rem))
+		}
+		got5m := dumpMetricTable(t, st, "metric_points_5m")
+		if len(got5m) != 1 {
+			t.Fatalf("expected 1 5m row, got %d: %+v", len(got5m), got5m)
+		}
+		// 1 initial row (CPU=10) + wantScans backfilled rows (CPU=50 each).
+		wantCPU := (10.0 + float64(wantScans)*50.0) / float64(1+wantScans)
+		wantTCP := int(10 + wantScans)
+		if math.Abs(got5m[0].CPU-wantCPU) > 1e-9 || got5m[0].TCPConns != wantTCP {
+			t.Fatalf("in-lock fallback mismatch: got cpu=%.4f tcp=%d, want cpu=%.4f tcp=%d", got5m[0].CPU, got5m[0].TCPConns, wantCPU, wantTCP)
+		}
+	})
+
+	t.Run("MultiBatchAndConcurrentGoroutineBackfill", func(t *testing.T) {
+		st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+		if err != nil {
+			t.Fatalf("open ts.db: %v", err)
+		}
+		defer st.Close()
+
+		baseTS := int64(1_700_000_100)
+		const (
+			origNodes = 25 // > rollupWriteNodeBatchSize to exercise multi-batch commits
+			chunks    = 6
+		)
+		var seed []MetricRow
+		for n := 0; n < origNodes; n++ {
+			nid := fmt.Sprintf("orig-%02d", n)
+			for c := 0; c < chunks; c++ {
+				for s := 0; s < 5; s++ {
+					seed = append(seed, MetricRow{
+						NodeID: nid,
+						TS:     baseTS + int64(c*rollup5mWindowSec+s*30),
+						CPU:    float64(10 + n),
+					})
+				}
+			}
+		}
+		st.EnqueueMetrics(seed)
+		if err := st.Flush(); err != nil {
+			t.Fatalf("flush seed: %v", err)
+		}
+
+		const backfillNodes = 12
+		backfillDone := make(chan error, 1)
+		go func() {
+			for i := 0; i < backfillNodes; i++ {
+				c := i % chunks
+				st.EnqueueMetrics([]MetricRow{
+					{
+						NodeID: fmt.Sprintf("backfill-%02d", i),
+						TS:     baseTS + int64(c*rollup5mWindowSec+15),
+						CPU:    75.0,
+					},
+				})
+				if err := st.Flush(); err != nil {
+					backfillDone <- err
+					return
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			backfillDone <- nil
+		}()
+
+		cutoff := baseTS + int64(chunks*rollup5mWindowSec)
+		if err := st.RollupMetricsBefore(cutoff); err != nil {
+			t.Fatalf("RollupMetricsBefore pass 1: %v", err)
+		}
+		if err := <-backfillDone; err != nil {
+			t.Fatalf("concurrent backfill error: %v", err)
+		}
+		// Second pass rolls up any backfill points that arrived after their chunk finished.
+		if err := st.RollupMetricsBefore(cutoff); err != nil {
+			t.Fatalf("RollupMetricsBefore pass 2: %v", err)
+		}
+
+		if rem := dumpMetricTable(t, st, "metric_points"); len(rem) != 0 {
+			t.Fatalf("expected 0 raw rows remaining, got %d", len(rem))
+		}
+		got5m := dumpMetricTable(t, st, "metric_points_5m")
+		wantTotal := origNodes*chunks + backfillNodes
+		if len(got5m) != wantTotal {
+			t.Fatalf("expected %d 5m rows (%d orig + %d backfill), got %d", wantTotal, origNodes*chunks, backfillNodes, len(got5m))
+		}
+	})
+}
+
+
 

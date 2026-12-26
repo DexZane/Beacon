@@ -12,19 +12,39 @@ import (
 	"beacon/internal/protocol"
 )
 
+const (
+	defaultGeoEnrichWorkers   = 4
+	defaultGeoEnrichQueueSize = 256
+	defaultGeoStartupPacing   = 350 * time.Millisecond
+	geoPositiveCacheTTL       = 24 * time.Hour
+	geoNegativeCacheTTL       = 15 * time.Minute
+)
+
+type geoEnrichJob struct {
+	nodeID string
+	ip     string
+}
+
 type geoCacheEntry struct {
 	info      collector.GeoInfo
 	expiresAt time.Time
 }
 
+type geoInflightCall struct {
+	done chan struct{}
+	info collector.GeoInfo
+}
+
 type ipGeoCache struct {
-	mu      sync.Mutex
-	entries map[string]geoCacheEntry
+	mu       sync.Mutex
+	entries  map[string]geoCacheEntry
+	inflight map[string]*geoInflightCall
 }
 
 func newIPGeoCache() *ipGeoCache {
 	return &ipGeoCache{
-		entries: make(map[string]geoCacheEntry),
+		entries:  make(map[string]geoCacheEntry),
+		inflight: make(map[string]*geoInflightCall),
 	}
 }
 
@@ -41,6 +61,13 @@ func (c *ipGeoCache) get(ip string, now time.Time) (collector.GeoInfo, bool) {
 func (c *ipGeoCache) set(ip string, info collector.GeoInfo, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setLocked(ip, info, ttl)
+}
+
+func (c *ipGeoCache) setLocked(ip string, info collector.GeoInfo, ttl time.Duration) {
+	if c.entries == nil {
+		c.entries = make(map[string]geoCacheEntry)
+	}
 	if len(c.entries) > 2048 {
 		now := time.Now()
 		for k, v := range c.entries {
@@ -55,10 +82,93 @@ func (c *ipGeoCache) set(ip string, info collector.GeoInfo, ttl time.Duration) {
 	}
 }
 
-// enrichNodeGeoAsync resolves precise IP geolocation for a node in the background
-// when it has a public IPv4/IPv6 but is missing coordinates (e.g. older agents).
+func (c *ipGeoCache) getOrLookup(ctx context.Context, ip string, fetch func(context.Context, string) collector.GeoInfo) (collector.GeoInfo, bool) {
+	now := time.Now()
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]geoCacheEntry)
+	}
+	if c.inflight == nil {
+		c.inflight = make(map[string]*geoInflightCall)
+	}
+	if ent, ok := c.entries[ip]; ok && !now.After(ent.expiresAt) {
+		c.mu.Unlock()
+		return ent.info, true
+	}
+	if call, ok := c.inflight[ip]; ok {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.info, true
+		case <-ctx.Done():
+			return collector.GeoInfo{}, false
+		}
+	}
+	call := &geoInflightCall{done: make(chan struct{})}
+	c.inflight[ip] = call
+	c.mu.Unlock()
+
+	var info collector.GeoInfo
+	defer func() {
+		c.mu.Lock()
+		delete(c.inflight, ip)
+		call.info = info
+		if info.HasCoords() || info.CountryCode != "" || info.City != "" {
+			c.setLocked(ip, info, geoPositiveCacheTTL)
+		} else if ctx.Err() == nil {
+			// Negative cache for 15 minutes to avoid spamming private/unresolvable IPs.
+			c.setLocked(ip, collector.GeoInfo{}, geoNegativeCacheTTL)
+		}
+		close(call.done)
+		c.mu.Unlock()
+	}()
+
+	info = fetch(ctx, ip)
+	return info, true
+}
+
+func (s *Server) lookupIPGeo(ctx context.Context, ip string, timeout time.Duration) collector.GeoInfo {
+	if s.geoLookupFn != nil {
+		return s.geoLookupFn(ctx, ip, timeout)
+	}
+	return collector.LookupIPGeo(ctx, ip, timeout)
+}
+
+func (s *Server) startGeoEnrichWorkers() {
+	if s.geoQueue == nil {
+		return
+	}
+	workers := s.geoWorkers
+	if workers <= 0 {
+		workers = defaultGeoEnrichWorkers
+	}
+	for i := 0; i < workers; i++ {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			for {
+				select {
+				case <-s.stopCh:
+					return
+				case job := <-s.geoQueue:
+					select {
+					case <-s.stopCh:
+						return
+					default:
+					}
+					ctx, cancel := context.WithTimeout(s.baseContext(), 6*time.Second)
+					s.enrichSingleNodeGeo(ctx, job.nodeID, job.ip)
+					cancel()
+				}
+			}
+		}()
+	}
+}
+
+// enrichNodeGeoAsync queues precise IP geolocation resolution for a node on the
+// bounded background worker pool when it has a public IPv4/IPv6 but is missing coordinates.
 func (s *Server) enrichNodeGeoAsync(nodeID, ipv4, ipv6 string) {
-	if s.demoMode || nodeID == "" {
+	if s.demoMode || nodeID == "" || s.geoQueue == nil {
 		return
 	}
 	targetIP := strings.TrimSpace(ipv4)
@@ -68,11 +178,17 @@ func (s *Server) enrichNodeGeoAsync(nodeID, ipv4, ipv6 string) {
 	if targetIP == "" {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		s.enrichSingleNodeGeo(ctx, nodeID, targetIP)
-	}()
+	select {
+	case <-s.stopCh:
+		return
+	default:
+	}
+	select {
+	case s.geoQueue <- geoEnrichJob{nodeID: nodeID, ip: targetIP}:
+	case <-s.stopCh:
+	default:
+		// Queue is full; drop gracefully to keep agent reconnect handling non-blocking and bounded.
+	}
 }
 
 func (s *Server) enrichAllMissingNodeGeos() {
@@ -82,6 +198,10 @@ func (s *Server) enrichAllMissingNodeGeos() {
 	nodes, err := s.core.ListNodes()
 	if err != nil {
 		return
+	}
+	pacing := s.geoStartupPacing
+	if pacing <= 0 {
+		pacing = defaultGeoStartupPacing
 	}
 	for _, n := range nodes {
 		select {
@@ -99,14 +219,16 @@ func (s *Server) enrichAllMissingNodeGeos() {
 		if ip == "" {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(s.baseContext(), 5*time.Second)
 		s.enrichSingleNodeGeo(ctx, n.ID, ip)
 		cancel()
 		// Gentle pacing to respect free GeoIP endpoint rate limits.
+		timer := time.NewTimer(pacing)
 		select {
 		case <-s.stopCh:
+			timer.Stop()
 			return
-		case <-time.After(350 * time.Millisecond):
+		case <-timer.C:
 		}
 	}
 }
@@ -115,23 +237,19 @@ func (s *Server) enrichSingleNodeGeo(ctx context.Context, nodeID, ip string) {
 	if s.geoCache == nil {
 		return
 	}
-	now := time.Now()
-	info, cached := s.geoCache.get(ip, now)
-	if !cached {
-		info = collector.LookupIPGeo(ctx, ip, 4*time.Second)
-		if info.HasCoords() || info.CountryCode != "" || info.City != "" {
-			s.geoCache.set(ip, info, 24*time.Hour)
-		} else {
-			// Negative cache for 15 minutes to avoid spamming private/unresolvable IPs.
-			s.geoCache.set(ip, collector.GeoInfo{}, 15*time.Minute)
-			return
-		}
-	}
-	if !info.HasCoords() && info.CountryCode == "" && info.City == "" {
+	info, ok := s.geoCache.getOrLookup(ctx, ip, func(lookupCtx context.Context, target string) collector.GeoInfo {
+		return s.lookupIPGeo(lookupCtx, target, 4*time.Second)
+	})
+	if !ok || (!info.HasCoords() && info.CountryCode == "" && info.City == "") {
 		return
 	}
 	if err := s.core.UpdateNodeGeo(nodeID, info.CountryCode, info.City, info.Lat, info.Lon, info.ASN, info.ISP); err == nil {
-		s.hub.InvalidateNodesCache()
+		updated, getErr := s.core.GetNode(nodeID)
+		if getErr == nil && updated != nil {
+			s.hub.UpdateCachedNode(*updated)
+		} else {
+			s.hub.InvalidateNodesCache()
+		}
 	}
 }
 
@@ -158,13 +276,13 @@ func (s *Server) handleRefreshNodeGeo(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	info := collector.LookupIPGeo(ctx, targetIP, 5*time.Second)
+	info := s.lookupIPGeo(ctx, targetIP, 5*time.Second)
 	if !info.HasCoords() && info.CountryCode == "" && info.City == "" {
 		writeErr(w, http.StatusBadRequest, protocol.ErrInvalidArgument, "GeoIP 查询失败或该 IP 为内网地址，请手动填写城市与经纬度")
 		return
 	}
 	if s.geoCache != nil {
-		s.geoCache.set(targetIP, info, 24*time.Hour)
+		s.geoCache.set(targetIP, info, geoPositiveCacheTTL)
 	}
 	if err := s.core.ForceUpdateNodeGeo(id, info.CountryCode, info.City, info.Lat, info.Lon, info.ASN, info.ISP); err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())

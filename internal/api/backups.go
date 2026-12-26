@@ -108,7 +108,7 @@ func (s *Server) asyncUploadRemoteBackup(name, localPath string) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(s.baseContext(), 60*time.Second)
 		defer cancel()
 		if err := backup.Upload(ctx, cfg, name, data); err != nil {
 			log.Printf("remote backup upload failed (%s -> %s): %v", name, cfg.Provider, err)
@@ -119,6 +119,41 @@ func (s *Server) asyncUploadRemoteBackup(name, localPath string) {
 }
 
 func (s *Server) maybeRunScheduledBackup() {
+	s.startScheduledBackup()
+}
+
+func (s *Server) startScheduledBackup() bool {
+	select {
+	case <-s.stopCh:
+		return false
+	default:
+	}
+	s.backupMu.Lock()
+	if s.backupRunning {
+		s.backupMu.Unlock()
+		return false
+	}
+	s.backupRunning = true
+	s.backupMu.Unlock()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			s.backupMu.Lock()
+			s.backupRunning = false
+			s.backupMu.Unlock()
+		}()
+		if s.scheduledBackupFn != nil {
+			s.scheduledBackupFn()
+			return
+		}
+		s.runScheduledBackupPass()
+	}()
+	return true
+}
+
+func (s *Server) runScheduledBackupPass() {
 	initOK, err := s.core.IsInitialized()
 	if err != nil || !initOK {
 		return

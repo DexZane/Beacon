@@ -151,6 +151,14 @@ func (s *Store) ProbeListQueryCount() int64 {
 	return s.listProbesQueries.Load()
 }
 
+// ProbesCacheGen returns the current invalidation generation of the in-memory probes cache.
+func (s *Store) ProbesCacheGen() uint64 {
+	s.probesMu.RLock()
+	gen := s.probesCacheGen
+	s.probesMu.RUnlock()
+	return gen
+}
+
 // DBSizeBytes returns the total on-disk size of core.db plus its WAL/SHM sidecar files.
 func (s *Store) DBSizeBytes() int64 {
 	var total int64
@@ -1698,6 +1706,49 @@ func (s *Store) BatchFlushNodeStates(syncs map[string]NodeSyncState, ledgers map
 	return tx.Commit()
 }
 
+// BatchSaveTrafficLedgers upserts multiple node traffic ledgers in a single write transaction.
+func (s *Store) BatchSaveTrafficLedgers(ledgers map[string]traffic.Ledger) error {
+	if len(ledgers) == 0 {
+		return nil
+	}
+	now := time.Now().Unix()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO node_traffic_ledgers(node_id, period_key, acc_in, acc_out, offset_in, offset_out, last_raw_in, last_raw_out, last_uptime, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(node_id) DO UPDATE SET
+			period_key = excluded.period_key,
+			acc_in = excluded.acc_in,
+			acc_out = excluded.acc_out,
+			offset_in = excluded.offset_in,
+			offset_out = excluded.offset_out,
+			last_raw_in = excluded.last_raw_in,
+			last_raw_out = excluded.last_raw_out,
+			last_uptime = excluded.last_uptime,
+			updated_at = excluded.updated_at
+	`)
+	if err != nil {
+		return err
+	}
+	for nid, l := range ledgers {
+		if _, err := stmt.Exec(nid, l.PeriodKey, l.AccIn, l.AccOut, l.OffsetIn, l.OffsetOut, l.LastRawIn, l.LastRawOut, l.LastUptime, now); err != nil {
+			_ = stmt.Close()
+			return err
+		}
+	}
+	_ = stmt.Close()
+
+	return tx.Commit()
+}
+
 func (s *Store) UpdateNodeSync(nodeID string, syncedVersion int, lastSeen int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -2447,6 +2498,140 @@ func (s *Store) UpdateAlertRule(r protocol.AlertRule) (bool, error) {
 	}
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
+}
+
+// BatchUpsertDeclarative upserts normalized probe tasks and alert rules in a single
+// write transaction using ON CONFLICT(id) DO UPDATE (preserving created_at on existing rows),
+// invalidating probesCache at most once after commit when at least one probe is upserted.
+func (s *Store) BatchUpsertDeclarative(probes []protocol.ProbeTask, rules []protocol.AlertRule) (int, int, error) {
+	if len(probes) == 0 && len(rules) == 0 {
+		return 0, 0, nil
+	}
+	now := time.Now().Unix()
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	probesUpserted := 0
+	if len(probes) > 0 {
+		stmt, err := tx.Prepare(`
+			INSERT INTO probe_tasks(id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				name = excluded.name,
+				kind = excluded.kind,
+				target = excluded.target,
+				ip_family = excluded.ip_family,
+				interval_sec = excluded.interval_sec,
+				timeout_ms = excluded.timeout_ms,
+				selector_json = excluded.selector_json,
+				enabled = excluded.enabled,
+				updated_at = excluded.updated_at
+		`)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, p := range probes {
+			if p.ID == "" {
+				p.ID = "probe-" + RandomHex(5)
+			}
+			if p.CreatedAt == 0 {
+				p.CreatedAt = now
+			}
+			p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
+			if p.IntervalSec <= 0 {
+				p.IntervalSec = 60
+			}
+			if p.TimeoutMs <= 0 {
+				p.TimeoutMs = 3000
+			}
+			if p.Selector.Groups == nil {
+				p.Selector.Groups = []string{}
+			}
+			if p.Selector.Tags == nil {
+				p.Selector.Tags = []string{}
+			}
+			selJSON, _ := json.Marshal(p.Selector)
+			if _, err := stmt.Exec(
+				p.ID, p.Name, p.Kind, p.Target, p.IPFamily, p.IntervalSec, p.TimeoutMs,
+				string(selJSON), boolInt(p.Enabled), p.CreatedAt, now,
+			); err != nil {
+				_ = stmt.Close()
+				return 0, 0, err
+			}
+			probesUpserted++
+		}
+		_ = stmt.Close()
+	}
+
+	rulesUpserted := 0
+	if len(rules) > 0 {
+		stmt, err := tx.Prepare(`
+			INSERT INTO alert_rules(id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, probe_task_id, notify_recovery, enabled, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				name = excluded.name,
+				metric = excluded.metric,
+				operator = excluded.operator,
+				threshold = excluded.threshold,
+				duration_sec = excluded.duration_sec,
+				selector_json = excluded.selector_json,
+				channel_ids_json = excluded.channel_ids_json,
+				probe_task_id = excluded.probe_task_id,
+				notify_recovery = excluded.notify_recovery,
+				enabled = excluded.enabled,
+				updated_at = excluded.updated_at
+		`)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, r := range rules {
+			if r.ID == "" {
+				r.ID = "rule-" + RandomHex(5)
+			}
+			if r.Operator == "" {
+				r.Operator = "gte"
+			}
+			if r.DurationSec < 0 {
+				r.DurationSec = 0
+			}
+			if r.Selector.Groups == nil {
+				r.Selector.Groups = []string{}
+			}
+			if r.Selector.Tags == nil {
+				r.Selector.Tags = []string{}
+			}
+			if r.ChannelIDs == nil {
+				r.ChannelIDs = []string{}
+			}
+			selJSON, _ := json.Marshal(r.Selector)
+			chJSON, _ := json.Marshal(r.ChannelIDs)
+			if _, err := stmt.Exec(
+				r.ID, r.Name, r.Metric, r.Operator, r.Threshold, r.DurationSec,
+				string(selJSON), string(chJSON), strings.TrimSpace(r.ProbeTaskID),
+				boolInt(r.NotifyRecovery), boolInt(r.Enabled), now, now,
+			); err != nil {
+				_ = stmt.Close()
+				return 0, 0, err
+			}
+			rulesUpserted++
+		}
+		_ = stmt.Close()
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	if probesUpserted > 0 {
+		s.invalidateProbesCache()
+	}
+	return probesUpserted, rulesUpserted, nil
 }
 
 func (s *Store) SetAlertRuleEnabled(id string, enabled bool) error {

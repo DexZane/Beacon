@@ -1665,9 +1665,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.InvalidateNodesCache()
 	if patch.TrafficResetDay != nil {
-		for _, id := range patch.IDs {
-			_ = s.hub.SyncTrafficResetDay(id, *patch.TrafficResetDay)
-		}
+		_ = s.hub.SyncTrafficResetDayBatch(patch.IDs, *patch.TrafficResetDay)
 	}
 	if patch.Group != nil || patch.Tags != nil {
 		s.hub.SyncAgents(patch.IDs)

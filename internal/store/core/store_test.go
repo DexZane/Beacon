@@ -1280,3 +1280,305 @@ func BenchmarkQueryAuditLogs100k(b *testing.B) {
 		}
 	})
 }
+
+func TestBatchUpsertDeclarative(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	// Warm probes cache.
+	if _, err := st.ListProbes(); err != nil {
+		t.Fatalf("ListProbes warm: %v", err)
+	}
+	genBefore := st.ProbesCacheGen()
+	queriesBefore := st.ProbeListQueryCount()
+
+	// 1. Empty inputs return early without invalidating probesCache.
+	pu, ru, err := st.BatchUpsertDeclarative(nil, nil)
+	if err != nil || pu != 0 || ru != 0 {
+		t.Fatalf("empty BatchUpsertDeclarative: pu=%d ru=%d err=%v", pu, ru, err)
+	}
+	if st.ProbesCacheGen() != genBefore {
+		t.Fatalf("expected probesCacheGen unchanged on empty batch, got %d vs %d", st.ProbesCacheGen(), genBefore)
+	}
+	if _, err := st.ListProbes(); err != nil {
+		t.Fatalf("ListProbes after empty batch: %v", err)
+	}
+	if st.ProbeListQueryCount() != queriesBefore {
+		t.Fatalf("expected warm probesCache hit after empty batch, query delta=%d", st.ProbeListQueryCount()-queriesBefore)
+	}
+
+	// 2. Create multiple probes and rules in one transaction: probesCache invalidates once.
+	origCreatedAt := int64(1700000000)
+	probes := []protocol.ProbeTask{
+		{ID: "probe-b1", Name: "Probe 1", Kind: "tcp", Target: "1.1.1.1:443", IPFamily: "ipv4", IntervalSec: 30, TimeoutMs: 2000, Enabled: true, CreatedAt: origCreatedAt},
+		{ID: "probe-b2", Name: "Probe 2", Kind: "http", Target: "https://example.com", IPFamily: "auto", IntervalSec: 60, TimeoutMs: 3000, Enabled: true, CreatedAt: origCreatedAt + 1},
+		{ID: "probe-b3", Name: "Probe 3", Kind: "icmp", Target: "8.8.8.8", IPFamily: "ipv6", IntervalSec: 15, TimeoutMs: 1000, Enabled: false, CreatedAt: origCreatedAt + 2},
+	}
+	rules := []protocol.AlertRule{
+		{ID: "rule-b1", Name: "CPU High", Metric: "cpu", Operator: "gte", Threshold: 90, DurationSec: 60, Enabled: true, NotifyRecovery: true},
+		{ID: "rule-b2", Name: "Mem High", Metric: "mem", Operator: "gt", Threshold: 85, DurationSec: 30, Enabled: true},
+	}
+
+	pu, ru, err = st.BatchUpsertDeclarative(probes, rules)
+	if err != nil {
+		t.Fatalf("BatchUpsertDeclarative create: %v", err)
+	}
+	if pu != 3 || ru != 2 {
+		t.Fatalf("expected pu=3 ru=2, got pu=%d ru=%d", pu, ru)
+	}
+	if st.ProbesCacheGen() != genBefore+1 {
+		t.Fatalf("expected exactly 1 probesCache invalidation, got delta=%d", st.ProbesCacheGen()-genBefore)
+	}
+
+	// Capture original alert_rules created_at for rule-b1.
+	var ruleOrigCreatedAt int64
+	if err := st.db.QueryRow(`SELECT created_at FROM alert_rules WHERE id = ?`, "rule-b1").Scan(&ruleOrigCreatedAt); err != nil {
+		t.Fatalf("query rule-b1 created_at: %v", err)
+	}
+	// Backdate rule-b1 created_at so we can prove ON CONFLICT preserves it.
+	const backdatedRuleTS = int64(1699999000)
+	if _, err := st.db.Exec(`UPDATE alert_rules SET created_at = ? WHERE id = ?`, backdatedRuleTS, "rule-b1"); err != nil {
+		t.Fatalf("backdate rule-b1: %v", err)
+	}
+
+	// 3. Update existing rows + duplicate IDs within the same batch.
+	genBefore = st.ProbesCacheGen()
+	updateProbes := []protocol.ProbeTask{
+		{ID: "probe-b1", Name: "Probe 1 Mid", Kind: "tcp", Target: "1.0.0.1:443", IntervalSec: 45, TimeoutMs: 2500, Enabled: true, CreatedAt: origCreatedAt + 9999},
+		{ID: "probe-b1", Name: "Probe 1 Final", Kind: "tls", Target: "1.1.1.1:853", IntervalSec: 20, TimeoutMs: 1500, Enabled: false, CreatedAt: origCreatedAt + 8888},
+		{ID: "probe-b4", Name: "Probe 4 First", Kind: "dns", Target: "9.9.9.9", IntervalSec: 60, TimeoutMs: 3000, Enabled: true, CreatedAt: origCreatedAt + 100},
+		{ID: "probe-b4", Name: "Probe 4 Second", Kind: "dns", Target: "8.8.4.4", IntervalSec: 30, TimeoutMs: 2000, Enabled: true, CreatedAt: origCreatedAt + 200},
+	}
+	updateRules := []protocol.AlertRule{
+		{ID: "rule-b1", Name: "CPU Updated Mid", Metric: "cpu", Operator: "gt", Threshold: 80, DurationSec: 15, Enabled: false},
+		{ID: "rule-b1", Name: "CPU Updated Final", Metric: "cpu", Operator: "gte", Threshold: 95, DurationSec: 120, Enabled: true},
+	}
+	pu, ru, err = st.BatchUpsertDeclarative(updateProbes, updateRules)
+	if err != nil {
+		t.Fatalf("BatchUpsertDeclarative update/dup: %v", err)
+	}
+	if pu != 4 || ru != 2 {
+		t.Fatalf("expected pu=4 ru=2, got pu=%d ru=%d", pu, ru)
+	}
+	if st.ProbesCacheGen() != genBefore+1 {
+		t.Fatalf("expected exactly 1 probesCache invalidation on update batch, got delta=%d", st.ProbesCacheGen()-genBefore)
+	}
+
+	gotP1, err := st.GetProbe("probe-b1")
+	if err != nil || gotP1 == nil {
+		t.Fatalf("GetProbe probe-b1: err=%v p=%+v", err, gotP1)
+	}
+	if gotP1.Name != "Probe 1 Final" || gotP1.Kind != "tls" || gotP1.Target != "1.1.1.1:853" || gotP1.Enabled {
+		t.Fatalf("unexpected probe-b1 after duplicate upsert: %+v", gotP1)
+	}
+	if gotP1.CreatedAt != origCreatedAt {
+		t.Fatalf("expected probe-b1 created_at=%d preserved, got %d", origCreatedAt, gotP1.CreatedAt)
+	}
+
+	gotP4, err := st.GetProbe("probe-b4")
+	if err != nil || gotP4 == nil {
+		t.Fatalf("GetProbe probe-b4: err=%v p=%+v", err, gotP4)
+	}
+	if gotP4.Name != "Probe 4 Second" || gotP4.Target != "8.8.4.4" || gotP4.CreatedAt != origCreatedAt+100 {
+		t.Fatalf("unexpected probe-b4 after in-batch duplicate: %+v", gotP4)
+	}
+
+	var ruleAfterCreatedAt int64
+	if err := st.db.QueryRow(`SELECT created_at FROM alert_rules WHERE id = ?`, "rule-b1").Scan(&ruleAfterCreatedAt); err != nil {
+		t.Fatalf("query rule-b1 created_at after update: %v", err)
+	}
+	if ruleAfterCreatedAt != backdatedRuleTS {
+		t.Fatalf("expected rule-b1 created_at=%d preserved, got %d", backdatedRuleTS, ruleAfterCreatedAt)
+	}
+	allRules, err := st.ListAlertRules()
+	if err != nil {
+		t.Fatalf("ListAlertRules: %v", err)
+	}
+	foundUpdatedRule := false
+	for _, r := range allRules {
+		if r.ID == "rule-b1" {
+			foundUpdatedRule = true
+			if r.Name != "CPU Updated Final" || r.Threshold != 95 || r.DurationSec != 120 || !r.Enabled {
+				t.Fatalf("unexpected rule-b1 after duplicate upsert: %+v", r)
+			}
+		}
+	}
+	if !foundUpdatedRule {
+		t.Fatalf("rule-b1 not found after upsert")
+	}
+
+	// 4. Rules-only batch must NOT invalidate probesCache.
+	if _, err := st.ListProbes(); err != nil {
+		t.Fatalf("ListProbes re-warm: %v", err)
+	}
+	genBefore = st.ProbesCacheGen()
+	queriesBefore = st.ProbeListQueryCount()
+	pu, ru, err = st.BatchUpsertDeclarative(nil, []protocol.AlertRule{
+		{ID: "rule-b3", Name: "Disk High", Metric: "disk", Operator: "gte", Threshold: 90, DurationSec: 60, Enabled: true},
+	})
+	if err != nil || pu != 0 || ru != 1 {
+		t.Fatalf("rules-only BatchUpsertDeclarative: pu=%d ru=%d err=%v", pu, ru, err)
+	}
+	if st.ProbesCacheGen() != genBefore {
+		t.Fatalf("expected probesCacheGen unchanged on rules-only batch, got delta=%d", st.ProbesCacheGen()-genBefore)
+	}
+	if _, err := st.ListProbes(); err != nil {
+		t.Fatalf("ListProbes after rules-only batch: %v", err)
+	}
+	if st.ProbeListQueryCount() != queriesBefore {
+		t.Fatalf("expected warm probesCache hit after rules-only batch, query delta=%d", st.ProbeListQueryCount()-queriesBefore)
+	}
+}
+
+func TestBatchSaveTrafficLedgers(t *testing.T) {
+	st, _ := openTestStore(t)
+
+	// Empty map is a no-op.
+	if err := st.BatchSaveTrafficLedgers(nil); err != nil {
+		t.Fatalf("BatchSaveTrafficLedgers(nil): %v", err)
+	}
+	if err := st.BatchSaveTrafficLedgers(map[string]traffic.Ledger{}); err != nil {
+		t.Fatalf("BatchSaveTrafficLedgers(empty): %v", err)
+	}
+
+	initial := map[string]traffic.Ledger{
+		"node-1": {PeriodKey: "2026-12-01", AccIn: 100, AccOut: 200, OffsetIn: 10, OffsetOut: 20, LastRawIn: 100, LastRawOut: 200, LastUptime: 3600, Initialized: true},
+		"node-2": {PeriodKey: "2026-12-01", AccIn: 300, AccOut: 400, OffsetIn: 30, OffsetOut: 40, LastRawIn: 300, LastRawOut: 400, LastUptime: 7200, Initialized: true},
+	}
+	if err := st.BatchSaveTrafficLedgers(initial); err != nil {
+		t.Fatalf("BatchSaveTrafficLedgers initial: %v", err)
+	}
+
+	loaded, err := st.LoadTrafficLedgers()
+	if err != nil {
+		t.Fatalf("LoadTrafficLedgers: %v", err)
+	}
+	if len(loaded) != 2 || loaded["node-1"].PeriodKey != "2026-12-01" || loaded["node-2"].AccOut != 400 {
+		t.Fatalf("unexpected ledgers after initial save: %+v", loaded)
+	}
+
+	// Update node-1 and insert node-3 in one batch.
+	updated := map[string]traffic.Ledger{
+		"node-1": {PeriodKey: "2026-12-15", AccIn: 150, AccOut: 250, OffsetIn: 10, OffsetOut: 20, LastRawIn: 150, LastRawOut: 250, LastUptime: 4000, Initialized: true},
+		"node-3": {PeriodKey: "2026-12-15", AccIn: 500, AccOut: 600, LastRawIn: 500, LastRawOut: 600, LastUptime: 100, Initialized: true},
+	}
+	if err := st.BatchSaveTrafficLedgers(updated); err != nil {
+		t.Fatalf("BatchSaveTrafficLedgers update: %v", err)
+	}
+	loaded, err = st.LoadTrafficLedgers()
+	if err != nil {
+		t.Fatalf("LoadTrafficLedgers after update: %v", err)
+	}
+	if len(loaded) != 3 || loaded["node-1"].PeriodKey != "2026-12-15" || loaded["node-1"].AccIn != 150 || loaded["node-2"].PeriodKey != "2026-12-01" || loaded["node-3"].AccOut != 600 {
+		t.Fatalf("unexpected ledgers after update save: %+v", loaded)
+	}
+}
+
+func BenchmarkBatchUpsertDeclarative(b *testing.B) {
+	const count = 100
+	probes := make([]protocol.ProbeTask, count)
+	rules := make([]protocol.AlertRule, count)
+	for i := 0; i < count; i++ {
+		probes[i] = protocol.ProbeTask{
+			ID:          fmt.Sprintf("bench-probe-%03d", i),
+			Name:        fmt.Sprintf("Bench Probe %d", i),
+			Kind:        "tcp",
+			Target:      fmt.Sprintf("198.51.100.%d:443", i%250+1),
+			IPFamily:    "auto",
+			IntervalSec: 30,
+			TimeoutMs:   2000,
+			Enabled:     true,
+		}
+		rules[i] = protocol.AlertRule{
+			ID:          fmt.Sprintf("bench-rule-%03d", i),
+			Name:        fmt.Sprintf("Bench Rule %d", i),
+			Metric:      "cpu",
+			Operator:    "gte",
+			Threshold:   90,
+			DurationSec: 60,
+			Enabled:     true,
+		}
+	}
+
+	b.Run("PerItemLoop_100x2", func(b *testing.B) {
+		st, err := Open(filepath.Join(b.TempDir(), "core.db"))
+		if err != nil {
+			b.Fatalf("Open: %v", err)
+		}
+		b.Cleanup(func() { _ = st.Close() })
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			for _, p := range probes {
+				if existing, err := st.GetProbe(p.ID); err == nil && existing != nil {
+					_, _ = st.UpdateProbe(p)
+				} else {
+					_ = st.CreateProbe(p)
+				}
+			}
+			for _, r := range rules {
+				if ok, err := st.UpdateAlertRule(r); err != nil || !ok {
+					_ = st.CreateAlertRule(r)
+				}
+			}
+		}
+	})
+
+	b.Run("BatchUpsertDeclarative_100x2", func(b *testing.B) {
+		st, err := Open(filepath.Join(b.TempDir(), "core.db"))
+		if err != nil {
+			b.Fatalf("Open: %v", err)
+		}
+		b.Cleanup(func() { _ = st.Close() })
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if _, _, err := st.BatchUpsertDeclarative(probes, rules); err != nil {
+				b.Fatalf("BatchUpsertDeclarative: %v", err)
+			}
+		}
+	})
+}
+
+func BenchmarkBatchSaveTrafficLedgers(b *testing.B) {
+	const count = 100
+	ledgers := make(map[string]traffic.Ledger, count)
+	for i := 0; i < count; i++ {
+		ledgers[fmt.Sprintf("bench-node-%03d", i)] = traffic.Ledger{
+			PeriodKey:   "2026-12-15",
+			AccIn:       int64(i * 1024),
+			AccOut:      int64(i * 2048),
+			LastRawIn:   int64(i * 1024),
+			LastRawOut:  int64(i * 2048),
+			LastUptime:  3600,
+			Initialized: true,
+		}
+	}
+
+	b.Run("PerNodeSave_100", func(b *testing.B) {
+		st, err := Open(filepath.Join(b.TempDir(), "core.db"))
+		if err != nil {
+			b.Fatalf("Open: %v", err)
+		}
+		b.Cleanup(func() { _ = st.Close() })
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			for nid, l := range ledgers {
+				if err := st.SaveTrafficLedger(nid, l); err != nil {
+					b.Fatalf("SaveTrafficLedger: %v", err)
+				}
+			}
+		}
+	})
+
+	b.Run("BatchSave_100", func(b *testing.B) {
+		st, err := Open(filepath.Join(b.TempDir(), "core.db"))
+		if err != nil {
+			b.Fatalf("Open: %v", err)
+		}
+		b.Cleanup(func() { _ = st.Close() })
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := st.BatchSaveTrafficLedgers(ledgers); err != nil {
+				b.Fatalf("BatchSaveTrafficLedgers: %v", err)
+			}
+		}
+	})
+}

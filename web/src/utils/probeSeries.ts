@@ -5,6 +5,21 @@ export const EMPTY_ACTIVITY_SERIES: ActivityPoint[] = [];
 
 export const formatLatencyValue = (v: number): string => `${Math.round(v)}`;
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+const probeTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function formatProbeTimestamp(tsSeconds: number): string {
+  const ms = tsSeconds * 1000;
+  if (!Number.isFinite(ms) || Math.abs(ms) > MAX_DATE_MS) {
+    return "Invalid Date";
+  }
+  return probeTimeFormatter.format(ms);
+}
+
 export function buildProbeMatrixSeriesMap(
   matrixRows: readonly ProbeMatrixItem[],
 ): Map<string, ActivityPoint[]> {
@@ -13,10 +28,7 @@ export function buildProbeMatrixSeriesMap(
     map.set(
       row.node_id,
       (row.points ?? []).map((pt) => ({
-        label: new Date(pt.ts * 1000).toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
+        label: formatProbeTimestamp(pt.ts),
         value: pt.latency_ms,
         timeout: pt.latency_ms < 0,
       })),

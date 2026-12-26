@@ -45,6 +45,107 @@ test("probeSeries formats latency values and builds memoizable series maps", () 
   assert.equal(series[1].timeout, true);
   assert.equal(typeof series[0].label, "string");
   assert.ok(series[0].label.length > 0);
+  const expectedLabel0 = new Date(1_700_000_000 * 1000).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const expectedLabel1 = new Date(1_700_000_060 * 1000).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  assert.equal(series[0].label, expectedLabel0);
+  assert.equal(series[1].label, expectedLabel1);
+});
+
+test("probeSeries guards non-finite and out-of-range timestamps without throwing", () => {
+  const rows: ProbeMatrixItem[] = [
+    {
+      node_id: "n-invalid",
+      node_name: "Invalid",
+      avg_ms: 0,
+      loss_pct: 0,
+      points: [
+        { ts: Number.NaN, latency_ms: 10 },
+        { ts: Number.POSITIVE_INFINITY, latency_ms: 20 },
+        { ts: Number.NEGATIVE_INFINITY, latency_ms: 30 },
+        { ts: 1e20, latency_ms: 40 },
+        { ts: 0, latency_ms: 50 },
+      ],
+    },
+  ];
+
+  const series = buildProbeMatrixSeriesMap(rows).get("n-invalid");
+  assert.ok(series);
+  assert.equal(series.length, 5);
+  assert.equal(series[0].label, "Invalid Date");
+  assert.equal(series[1].label, "Invalid Date");
+  assert.equal(series[2].label, "Invalid Date");
+  assert.equal(series[3].label, "Invalid Date");
+  assert.equal(
+    series[4].label,
+    new Date(0).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }),
+  );
+});
+
+test("probeSeries reuses module-level Intl.DateTimeFormat and handles 12000 samples quickly", () => {
+  const probeSeriesSrc = readSrc("utils/probeSeries.ts");
+  assert.match(
+    probeSeriesSrc,
+    /new\s+Intl\.DateTimeFormat\(\s*["']zh-CN["']/,
+    "probeSeries.ts must hoist a module-level Intl.DateTimeFormat('zh-CN', ...)",
+  );
+  assert.doesNotMatch(
+    probeSeriesSrc,
+    /\.toLocaleTimeString\(/,
+    "probeSeries.ts must not call toLocaleTimeString inside buildProbeMatrixSeriesMap",
+  );
+
+  // Verify zero new Intl.DateTimeFormat allocations during buildProbeMatrixSeriesMap
+  const OriginalDateTimeFormat = Intl.DateTimeFormat;
+  let allocations = 0;
+  const SpyDateTimeFormat = function (...args: ConstructorParameters<typeof Intl.DateTimeFormat>) {
+    allocations += 1;
+    return new OriginalDateTimeFormat(...args);
+  } as unknown as typeof Intl.DateTimeFormat;
+  Object.setPrototypeOf(SpyDateTimeFormat, OriginalDateTimeFormat);
+  SpyDateTimeFormat.prototype = OriginalDateTimeFormat.prototype;
+
+  const rowCount = 200;
+  const pointsPerRow = 60; // 12,000 samples total
+  const baseTs = 1_700_000_000;
+  const rows: ProbeMatrixItem[] = Array.from({ length: rowCount }, (_, r) => ({
+    node_id: `node-${r}`,
+    node_name: `Node ${r}`,
+    avg_ms: 35,
+    loss_pct: 0,
+    points: Array.from({ length: pointsPerRow }, (_, p) => ({
+      ts: baseTs + p * 60,
+      latency_ms: p % 25 === 0 ? -1 : 20 + (p % 30),
+    })),
+  }));
+
+  (Intl as { DateTimeFormat: typeof Intl.DateTimeFormat }).DateTimeFormat = SpyDateTimeFormat;
+  let elapsedMs = 0;
+  let seriesMap: Map<string, { label: string; value: number; timeout?: boolean }[]>;
+  try {
+    const start = performance.now();
+    seriesMap = buildProbeMatrixSeriesMap(rows);
+    elapsedMs = performance.now() - start;
+  } finally {
+    (Intl as { DateTimeFormat: typeof Intl.DateTimeFormat }).DateTimeFormat = OriginalDateTimeFormat;
+  }
+
+  assert.equal(allocations, 0, "buildProbeMatrixSeriesMap must not allocate Intl.DateTimeFormat per call");
+  assert.equal(seriesMap.size, rowCount);
+  let totalPoints = 0;
+  for (const pts of seriesMap.values()) {
+    totalPoints += pts.length;
+  }
+  assert.equal(totalPoints, 12_000);
+  assert.ok(
+    elapsedMs < 500,
+    `Expected 12000-sample buildProbeMatrixSeriesMap to finish in <500ms, took ${elapsedMs.toFixed(2)}ms`,
+  );
 });
 
 test("regression: FleetNodeRow memoization boundary receives only stable props", () => {
@@ -221,6 +322,66 @@ test("regression: ProbesView memoizes sparkline inputs and ActivityRibbon is wra
     ribbonSrc,
     /\bmemo\s*\(\s*function\s+ActivityRibbon\b/,
     "ActivityRibbon must be wrapped in React.memo",
+  );
+
+  // [data-tick] spans must render visible at rest (no inline opacity: 0)
+  const tickSpan = ribbonSrc.match(/<span[\s\S]*?data-tick=\{at\}[\s\S]*?>/)?.[0] ?? "";
+  assert.ok(tickSpan.length > 0, "Expected [data-tick] span in ActivityRibbon.tsx");
+  assert.doesNotMatch(
+    tickSpan,
+    /\bopacity\s*:\s*0\b/,
+    "ActivityRibbon [data-tick] spans must render visible at rest without opacity: 0",
+  );
+
+  // ResizeObserver measurement effect must be gated on showRange && engaged,
+  // schedule resize via requestAnimationFrame, batch layout reads before writes,
+  // and clean up rAF, observer, and tick opacity on exit.
+  const resizeEffect =
+    ribbonSrc.match(
+      /useEffect\(\(\)\s*=>\s*\{\s*const el = plot\.current;[\s\S]*?\},\s*\[n,\s*showRange,\s*engaged\]\);/,
+    )?.[0] ?? "";
+  assert.ok(
+    resizeEffect.length > 0,
+    "ActivityRibbon measurement useEffect must depend on [n, showRange, engaged]",
+  );
+  assert.match(
+    resizeEffect,
+    /if\s*\(!el\s*\|\|\s*!stamp\s*\|\|\s*!showRange\s*\|\|\s*!engaged\)\s*return;/,
+    "ActivityRibbon measurement useEffect must return early when !showRange || !engaged",
+  );
+  assert.match(
+    resizeEffect,
+    /requestAnimationFrame\(/,
+    "ActivityRibbon must schedule resize() via requestAnimationFrame",
+  );
+  assert.match(
+    resizeEffect,
+    /cancelAnimationFrame\(/,
+    "ActivityRibbon must cancel pending animation frames on cleanup",
+  );
+  assert.match(
+    resizeEffect,
+    /observer\.disconnect\(\)/,
+    "ActivityRibbon must disconnect ResizeObserver on cleanup",
+  );
+  assert.match(
+    resizeEffect,
+    /for\s*\(const tick of ticks\)\s*tick\.style\.opacity\s*=\s*['"]1['"]/,
+    "ActivityRibbon cleanup must reset tick opacity to 1",
+  );
+
+  // All layout reads (clientWidth, stamp.offsetWidth, tick.offsetWidth) must happen before writing --ac-stamp-half
+  const clientWidthPos = resizeEffect.indexOf("el.clientWidth");
+  const stampWidthPos = resizeEffect.indexOf("stamp.offsetWidth");
+  const tickWidthPos = resizeEffect.indexOf("tick.offsetWidth");
+  const setPropPos = resizeEffect.indexOf("--ac-stamp-half");
+  assert.ok(
+    clientWidthPos >= 0 && stampWidthPos >= 0 && tickWidthPos >= 0 && setPropPos >= 0,
+    "Expected layout reads and --ac-stamp-half write in resizeEffect",
+  );
+  assert.ok(
+    clientWidthPos < setPropPos && stampWidthPos < setPropPos && tickWidthPos < setPropPos,
+    "ActivityRibbon must batch all layout reads before writing --ac-stamp-half",
   );
 });
 

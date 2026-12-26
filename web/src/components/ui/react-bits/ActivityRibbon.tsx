@@ -279,17 +279,22 @@ const ActivityRibbon = memo(function ActivityRibbon({
   useEffect(() => {
     const el = plot.current;
     const stamp = el?.querySelector<HTMLElement>('[data-stamp]');
-    if (!el || !stamp || !showRange) return;
+    if (!el || !stamp || !showRange || !engaged) return;
     const ticks = Array.from(el.querySelectorAll<HTMLElement>('[data-tick]'));
+    let frame = 0;
     const resize = () => {
-      const width = el.clientWidth,
-        half = stamp.offsetWidth / 2;
+      // Batch all DOM layout reads before any style writes to avoid forced reflows.
+      const width = el.clientWidth;
+      const half = stamp.offsetWidth / 2;
+      const tickWidths = ticks.map(tick => tick.offsetWidth);
+
       // Chip is centered on the playhead; clamp by its real half-width so
       // it never overflows the plot (and card) at either edge.
       el.style.setProperty('--ac-stamp-half', `${Math.ceil(half)}px`);
-      const boxes = ticks.map(tick => {
-        const left = Number(tick.dataset.tick) * (width - tick.offsetWidth);
-        return { tick, left, right: left + tick.offsetWidth };
+      const boxes = ticks.map((tick, i) => {
+        const tickWidth = tickWidths[i];
+        const left = Number(tick.dataset.tick) * (width - tickWidth);
+        return { tick, left, right: left + tickWidth };
       });
       layoutLabels.current = f => {
         // Chip only shows while scrubbing/hovering/focused; at rest the
@@ -306,17 +311,23 @@ const ActivityRibbon = memo(function ActivityRibbon({
       };
       layoutLabels.current(progress.current);
     };
-    const observer = new ResizeObserver(resize);
+    const scheduleResize = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        resize();
+      });
+    };
+    const observer = new ResizeObserver(scheduleResize);
     [el, stamp, ...ticks].forEach(target => observer.observe(target));
-    resize();
+    scheduleResize();
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       layoutLabels.current = () => {};
+      for (const tick of ticks) tick.style.opacity = '1';
     };
-  }, [n, showRange]);
-  useEffect(() => {
-    layoutLabels.current(progress.current);
-  }, [engaged]);
+  }, [n, showRange, engaged]);
   useEffect(() => {
     const el = plot.current;
     if (!el) return;
@@ -544,7 +555,7 @@ const ActivityRibbon = memo(function ActivityRibbon({
                   data-tick={at}
                   className="absolute top-[calc(100%+13px)] py-[4px] truncate pointer-events-none text-[color:var(--ac-muted)] max-w-[26%]"
                   key={i}
-                  style={{ left: `${at * 100}%`, transform: `translateX(-${at * 100}%)`, opacity: 0 }}
+                  style={{ left: `${at * 100}%`, transform: `translateX(-${at * 100}%)` }}
                 >
                   {data[i].label}
                 </span>

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -118,6 +119,13 @@ export function ProbesView({
     tags: [],
   });
   const [creating, setCreating] = useState(false);
+  const [newProbeNameError, setNewProbeNameError] = useState<string | null>(null);
+  const [newProbeTargetError, setNewProbeTargetError] = useState<string | null>(null);
+  const [createProbeError, setCreateProbeError] = useState<string | null>(null);
+
+  const newProbeNameRef = useRef<HTMLInputElement>(null);
+  const newProbeTargetRef = useRef<HTMLInputElement>(null);
+  const createProbeErrorId = "create-probe-server-error";
 
   const [matrixRows, setMatrixRows] = useState<ProbeMatrixItem[]>([]);
   const [matrixLoading, setMatrixLoading] = useState(false);
@@ -191,10 +199,26 @@ export function ProbesView({
     };
   }, [active, activeProbe?.id]);
 
+  const resetCreateErrors = () => {
+    setNewProbeNameError(null);
+    setNewProbeTargetError(null);
+    setCreateProbeError(null);
+  };
+
   const handleCreateProbe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProbeName.trim() || !newProbeTarget.trim()) {
-      toast.warning("请填写完整的探测任务名称与目标地址");
+    setCreateProbeError(null);
+    const nextNameErr = !newProbeName.trim() ? "请输入探测任务名称" : null;
+    const nextTargetErr = !newProbeTarget.trim() ? "请输入探测目标地址" : null;
+    setNewProbeNameError(nextNameErr);
+    setNewProbeTargetError(nextTargetErr);
+
+    if (nextNameErr || nextTargetErr) {
+      if (nextNameErr) {
+        newProbeNameRef.current?.focus();
+      } else {
+        newProbeTargetRef.current?.focus();
+      }
       return;
     }
     setCreating(true);
@@ -215,10 +239,11 @@ export function ProbesView({
       setNewProbeIPFamily("auto");
       setNewProbeTarget("");
       setNewProbeSelector({ groups: [], tags: [] });
+      resetCreateErrors();
       setCreateOpen(false);
       toast.success(`探测任务「${task.name}」已创建并下发至 ${matched} 台节点`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "创建探测任务失败");
+      setCreateProbeError(err instanceof Error ? err.message : "创建探测任务失败");
     } finally {
       setCreating(false);
     }
@@ -638,7 +663,13 @@ export function ProbesView({
       <BackhaulMatrixCard active={active} onSelectNode={onSelectNode} />
 
       {/* New Probe Dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) resetCreateErrors();
+        }}
+      >
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>新建声明式网络探测</DialogTitle>
@@ -646,14 +677,22 @@ export function ProbesView({
               创建后将按标签选择器自动匹配并下发至对应在线节点。
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateProbe} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <form onSubmit={handleCreateProbe} noValidate className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
               <FormInputField
+                ref={newProbeNameRef}
                 containerClassName="space-y-1 sm:col-span-2"
                 label="任务名称"
                 value={newProbeName}
-                onChange={(e) => setNewProbeName(e.target.value)}
+                onChange={(e) => {
+                  setNewProbeName(e.target.value);
+                  if (newProbeNameError) setNewProbeNameError(null);
+                  if (createProbeError) setCreateProbeError(null);
+                }}
                 placeholder="例如：东京 ICMP 拨测"
+                error={newProbeNameError}
+                aria-describedby={createProbeError ? createProbeErrorId : undefined}
+                required
                 className="bg-surface/60"
               />
               <FormSelectField
@@ -684,11 +723,19 @@ export function ProbesView({
             </div>
 
             <FormInputField
+              ref={newProbeTargetRef}
               containerClassName="space-y-1"
               label="探测目标地址"
               value={newProbeTarget}
-              onChange={(e) => setNewProbeTarget(e.target.value)}
+              onChange={(e) => {
+                setNewProbeTarget(e.target.value);
+                if (newProbeTargetError) setNewProbeTargetError(null);
+                if (createProbeError) setCreateProbeError(null);
+              }}
               placeholder="例如：1.1.1.1 或 https://example.com/health"
+              error={newProbeTargetError}
+              aria-describedby={createProbeError ? createProbeErrorId : undefined}
+              required
               className="bg-surface/60 font-mono-num"
             />
 
@@ -719,6 +766,19 @@ export function ProbesView({
               nodes={nodes}
               compact
             />
+
+            {createProbeError && (
+              <Alert
+                id={createProbeErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {createProbeError}
+                </AlertDescription>
+              </Alert>
+            )}
 
             <DialogFooter className="-mx-5 -mb-4 mt-2">
               <Button

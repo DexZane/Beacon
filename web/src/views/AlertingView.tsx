@@ -1,6 +1,7 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,14 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  FormField,
+  FormInputField,
+  FormSelectField,
+} from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { SelectItem } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -120,7 +120,17 @@ export function AlertingView({
     tags: [],
   });
   const [createRuleOpen, setCreateRuleOpen] = useState(false);
+  const [creatingRule, setCreatingRule] = useState(false);
+  const [newRuleNameError, setNewRuleNameError] = useState<string | null>(null);
+  const [newRuleExtKeyError, setNewRuleExtKeyError] = useState<string | null>(null);
+  const [newRuleThresholdError, setNewRuleThresholdError] = useState<string | null>(null);
+  const [createRuleError, setCreateRuleError] = useState<string | null>(null);
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null);
+
+  const newRuleNameRef = useRef<HTMLInputElement>(null);
+  const newRuleThresholdRef = useRef<HTMLInputElement>(null);
+  const newRuleExtKeyRef = useRef<HTMLInputElement>(null);
+  const createRuleErrorId = "create-alert-rule-server-error";
   const [deletingRule, setDeletingRule] = useState<AlertRule | null>(null);
   const [quietHours, setQuietHours] = useState(site?.alert_quiet_hours ?? "");
   const [repeatSec, setRepeatSec] = useState(String(site?.alert_repeat_interval_sec ?? 0));
@@ -179,29 +189,47 @@ export function AlertingView({
     newRuleMetricMode === "ping_ms" ||
     newRuleMetricMode === "cert_days";
 
+  const resetCreateRuleErrors = () => {
+    setNewRuleNameError(null);
+    setNewRuleExtKeyError(null);
+    setNewRuleThresholdError(null);
+    setCreateRuleError(null);
+  };
+
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRuleName.trim()) {
-      toast.warning("请输入告警规则名称");
-      return;
-    }
-    let resolvedMetric: AlertMetric;
-    if (newRuleMetricMode === "ext") {
-      const cleanKey = newRuleExtKey.trim();
-      if (!EXT_KEY_RE.test(cleanKey)) {
-        toast.warning("请输入有效的自定义指标键名（仅限字母、数字、._-）");
-        return;
+    setCreateRuleError(null);
+
+    const nextNameErr = !newRuleName.trim() ? "请输入告警规则名称" : null;
+    const cleanKey = newRuleExtKey.trim();
+    const nextExtKeyErr =
+      newRuleMetricMode === "ext" && !EXT_KEY_RE.test(cleanKey)
+        ? "请输入有效的自定义指标键名（仅限字母、数字、._-）"
+        : null;
+    const thresholdTrimmed = newRuleThreshold.trim();
+    const threshold = thresholdTrimmed === "" ? Number.NaN : Number(thresholdTrimmed);
+    const nextThresholdErr = Number.isNaN(threshold) ? "请输入有效的阈值数字" : null;
+
+    setNewRuleNameError(nextNameErr);
+    setNewRuleExtKeyError(nextExtKeyErr);
+    setNewRuleThresholdError(nextThresholdErr);
+
+    if (nextNameErr || nextThresholdErr || nextExtKeyErr) {
+      if (nextNameErr) {
+        newRuleNameRef.current?.focus();
+      } else if (nextThresholdErr) {
+        newRuleThresholdRef.current?.focus();
+      } else {
+        newRuleExtKeyRef.current?.focus();
       }
-      resolvedMetric = `ext:${cleanKey}`;
-    } else {
-      resolvedMetric = newRuleMetricMode;
-    }
-    const threshold = Number(newRuleThreshold);
-    const durationSec = Math.max(0, Number(newRuleDuration) || 0);
-    if (Number.isNaN(threshold)) {
-      toast.warning("请输入有效的阈值数字");
       return;
     }
+
+    const resolvedMetric: AlertMetric =
+      newRuleMetricMode === "ext" ? (`ext:${cleanKey}` as AlertMetric) : newRuleMetricMode;
+    const durationSec = Math.max(0, Number(newRuleDuration) || 0);
+
+    setCreatingRule(true);
     try {
       const rule = await createAlertRule({
         name: newRuleName.trim(),
@@ -221,11 +249,14 @@ export function AlertingView({
       setNewRuleChannelIds([]);
       setNewRuleProbeId("__all__");
       setNewRuleSelector({ groups: [], tags: [] });
+      resetCreateRuleErrors();
       setCreateRuleOpen(false);
       setActiveTab("rules");
       toast.success(`已创建告警规则「${rule.name}」`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "创建规则失败");
+      setCreateRuleError(err instanceof Error ? err.message : "创建规则失败");
+    } finally {
+      setCreatingRule(false);
     }
   };
 
@@ -770,7 +801,13 @@ export function AlertingView({
       </Tabs>
 
       {/* Create Rule Dialog */}
-      <Dialog open={createRuleOpen} onOpenChange={setCreateRuleOpen}>
+      <Dialog
+        open={createRuleOpen}
+        onOpenChange={(open) => {
+          setCreateRuleOpen(open);
+          if (!open) resetCreateRuleErrors();
+        }}
+      >
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>新建声明式告警规则</DialogTitle>
@@ -778,144 +815,177 @@ export function AlertingView({
               支持 9 类指标（含到期预警与扩展指标 ext:*）、渠道路由与声明式节点选择器。
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreateRule} className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <form onSubmit={handleCreateRule} noValidate className="space-y-4 overflow-y-auto px-5 py-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-name" className="text-xs font-medium text-muted-foreground">规则名称</label>
-                <Input
-                  id="new-alert-rule-name"
-                  value={newRuleName}
-                  onChange={(e) => setNewRuleName(e.target.value)}
-                  placeholder="例如：CPU 持续高负载"
-                  className="bg-surface/60 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-metric" className="text-xs font-medium text-muted-foreground">监控指标</label>
-                <Select
-                  value={newRuleMetricMode}
-                  onValueChange={(v) => {
-                    const m = v as BuiltinAlertMetric | "ext";
-                    setNewRuleMetricMode(m);
-                    if (m === "expire_days") {
-                      setNewRuleOp("lte");
-                      setNewRuleThreshold("7");
-                    } else if (m === "cert_days") {
-                      setNewRuleOp("lte");
-                      setNewRuleThreshold("14");
-                    } else if (m === "conntrack_pct") {
-                      setNewRuleOp("gte");
-                      setNewRuleThreshold("80");
-                    } else if (m === "tcp_time_wait") {
-                      setNewRuleOp("gte");
-                      setNewRuleThreshold("2000");
-                    }
-                  }}
-                >
-                  <SelectTrigger id="new-alert-rule-metric" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="cpu">cpu (%)</SelectItem>
-                    <SelectItem value="ram">ram (%)</SelectItem>
-                    <SelectItem value="disk">disk (%)</SelectItem>
-                    <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
-                    <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
-                    <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
-                    <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
-                    <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
-                    <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
-                    <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
-                    <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
-                    <SelectItem value="offline">offline (1)</SelectItem>
-                    <SelectItem value="expire_days">expire_days (天)</SelectItem>
-                    <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
-                    <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <FormInputField
+                id="new-alert-rule-name"
+                ref={newRuleNameRef}
+                containerClassName="space-y-1"
+                label="规则名称"
+                value={newRuleName}
+                onChange={(e) => {
+                  setNewRuleName(e.target.value);
+                  if (newRuleNameError) setNewRuleNameError(null);
+                  if (createRuleError) setCreateRuleError(null);
+                }}
+                placeholder="例如：CPU 持续高负载"
+                error={newRuleNameError}
+                aria-describedby={createRuleError ? createRuleErrorId : undefined}
+                required
+                className="bg-surface/60 text-xs"
+              />
+              <FormSelectField
+                id="new-alert-rule-metric"
+                containerClassName="space-y-1"
+                label="监控指标"
+                value={newRuleMetricMode}
+                onValueChange={(v) => {
+                  const m = v as BuiltinAlertMetric | "ext";
+                  setNewRuleMetricMode(m);
+                  if (m !== "ext" && newRuleExtKeyError) setNewRuleExtKeyError(null);
+                  if (m === "expire_days") {
+                    setNewRuleOp("lte");
+                    setNewRuleThreshold("7");
+                    if (newRuleThresholdError) setNewRuleThresholdError(null);
+                  } else if (m === "cert_days") {
+                    setNewRuleOp("lte");
+                    setNewRuleThreshold("14");
+                    if (newRuleThresholdError) setNewRuleThresholdError(null);
+                  } else if (m === "conntrack_pct") {
+                    setNewRuleOp("gte");
+                    setNewRuleThreshold("80");
+                    if (newRuleThresholdError) setNewRuleThresholdError(null);
+                  } else if (m === "tcp_time_wait") {
+                    setNewRuleOp("gte");
+                    setNewRuleThreshold("2000");
+                    if (newRuleThresholdError) setNewRuleThresholdError(null);
+                  }
+                }}
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="cpu">cpu (%)</SelectItem>
+                <SelectItem value="ram">ram (%)</SelectItem>
+                <SelectItem value="disk">disk (%)</SelectItem>
+                <SelectItem value="traffic_pct">traffic_pct (%)</SelectItem>
+                <SelectItem value="bandwidth_pct">bandwidth_pct (%)</SelectItem>
+                <SelectItem value="tcp_conns">tcp_conns (TCP 活跃连接)</SelectItem>
+                <SelectItem value="udp_conns">udp_conns (UDP 活跃会话)</SelectItem>
+                <SelectItem value="conntrack_pct">conntrack_pct (Conntrack 使用率 %)</SelectItem>
+                <SelectItem value="tcp_time_wait">tcp_time_wait (TIME_WAIT 连接数)</SelectItem>
+                <SelectItem value="ping_loss">ping_loss (%)</SelectItem>
+                <SelectItem value="ping_ms">ping_ms (ms)</SelectItem>
+                <SelectItem value="offline">offline (1)</SelectItem>
+                <SelectItem value="expire_days">expire_days (天)</SelectItem>
+                <SelectItem value="cert_days">cert_days (SSL 剩余天)</SelectItem>
+                <SelectItem value="ext">ext:&lt;key&gt; (自定义)</SelectItem>
+              </FormSelectField>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-op" className="text-xs font-medium text-muted-foreground">比较符</label>
-                <Select
-                  value={newRuleOp}
-                  onValueChange={(v) => setNewRuleOp(v as AlertOperator)}
-                >
-                  <SelectTrigger id="new-alert-rule-op" className="w-full bg-surface/60 font-mono-num text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="gte">≥</SelectItem>
-                    <SelectItem value="gt">&gt;</SelectItem>
-                    <SelectItem value="lte">≤</SelectItem>
-                    <SelectItem value="lt">&lt;</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-threshold" className="text-xs font-medium text-muted-foreground">触发阈值</label>
-                <Input
-                  id="new-alert-rule-threshold"
-                  value={newRuleThreshold}
-                  onChange={(e) => setNewRuleThreshold(e.target.value)}
-                  placeholder="85"
-                  className="bg-surface/60 font-mono-num text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-duration" className="text-xs font-medium text-muted-foreground">防抖秒数</label>
-                <Input
-                  id="new-alert-rule-duration"
-                  value={newRuleDuration}
-                  onChange={(e) => setNewRuleDuration(e.target.value)}
-                  placeholder="30"
-                  className="bg-surface/60 font-mono-num text-xs"
-                />
-              </div>
+              <FormSelectField
+                id="new-alert-rule-op"
+                containerClassName="space-y-1"
+                label="比较符"
+                value={newRuleOp}
+                onValueChange={(v) => setNewRuleOp(v as AlertOperator)}
+                triggerClassName="bg-surface/60 font-mono-num text-xs"
+              >
+                <SelectItem value="gte">≥</SelectItem>
+                <SelectItem value="gt">&gt;</SelectItem>
+                <SelectItem value="lte">≤</SelectItem>
+                <SelectItem value="lt">&lt;</SelectItem>
+              </FormSelectField>
+              <FormInputField
+                id="new-alert-rule-threshold"
+                ref={newRuleThresholdRef}
+                containerClassName="space-y-1"
+                label="触发阈值"
+                value={newRuleThreshold}
+                onChange={(e) => {
+                  setNewRuleThreshold(e.target.value);
+                  if (newRuleThresholdError) setNewRuleThresholdError(null);
+                  if (createRuleError) setCreateRuleError(null);
+                }}
+                placeholder="85"
+                error={newRuleThresholdError}
+                aria-describedby={createRuleError ? createRuleErrorId : undefined}
+                required
+                className="bg-surface/60 font-mono-num text-xs"
+              />
+              <FormInputField
+                id="new-alert-rule-duration"
+                containerClassName="space-y-1"
+                label="防抖秒数"
+                value={newRuleDuration}
+                onChange={(e) => setNewRuleDuration(e.target.value)}
+                placeholder="30"
+                className="bg-surface/60 font-mono-num text-xs"
+              />
             </div>
 
             {newRuleMetricMode === "ext" && (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-surface/60 px-2.5 py-2 text-xs">
-                <span className="font-mono-num text-xs text-muted-foreground">ext:</span>
-                <Input
-                  aria-label="自定义扩展指标键名"
-                  value={newRuleExtKey}
-                  onChange={(e) => setNewRuleExtKey(e.target.value)}
-                  placeholder="指标键名 (如 gpu_temp)"
-                  className="h-7 w-44 bg-card font-mono-num text-xs"
-                />
-                {discoveredExtKeys.slice(0, 6).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setNewRuleExtKey(k)}
-                    className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
+              <FormField
+                id="new-alert-rule-ext-key"
+                label="自定义扩展指标键名"
+                error={newRuleExtKeyError}
+                className="space-y-1.5"
+              >
+                {(field) => (
+                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-surface/60 px-2.5 py-2 text-xs">
+                    <span className="font-mono-num text-xs text-muted-foreground">ext:</span>
+                    <Input
+                      id={field.id}
+                      ref={newRuleExtKeyRef}
+                      value={newRuleExtKey}
+                      onChange={(e) => {
+                        setNewRuleExtKey(e.target.value);
+                        if (newRuleExtKeyError) setNewRuleExtKeyError(null);
+                        if (createRuleError) setCreateRuleError(null);
+                      }}
+                      placeholder="指标键名 (如 gpu_temp)"
+                      aria-invalid={field.ariaInvalid}
+                      aria-describedby={
+                        [field.ariaDescribedBy, createRuleError ? createRuleErrorId : undefined]
+                          .filter(Boolean)
+                          .join(" ") || undefined
+                      }
+                      required
+                      className="h-7 w-44 bg-card font-mono-num text-xs"
+                    />
+                    {discoveredExtKeys.slice(0, 6).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          setNewRuleExtKey(k);
+                          if (newRuleExtKeyError) setNewRuleExtKeyError(null);
+                        }}
+                        className="rounded-sm border border-border bg-card px-1.5 py-0.5 font-mono-num text-xs text-muted-foreground hover:border-primary hover:text-primary"
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </FormField>
             )}
 
             {isProbeMetric && (
-              <div className="space-y-1">
-                <label htmlFor="new-alert-rule-probe" className="text-xs font-medium text-muted-foreground">关联探测任务</label>
-                <Select value={newRuleProbeId} onValueChange={setNewRuleProbeId}>
-                  <SelectTrigger id="new-alert-rule-probe" className="w-full bg-surface/60 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">探测任务: 节点全部任务聚合</SelectItem>
-                    {probes.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        仅监控任务: {p.name} ({p.kind.toUpperCase()})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FormSelectField
+                id="new-alert-rule-probe"
+                containerClassName="space-y-1"
+                label="关联探测任务"
+                value={newRuleProbeId}
+                onValueChange={setNewRuleProbeId}
+                triggerClassName="bg-surface/60 text-xs"
+              >
+                <SelectItem value="__all__">探测任务: 节点全部任务聚合</SelectItem>
+                {probes.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    仅监控任务: {p.name} ({p.kind.toUpperCase()})
+                  </SelectItem>
+                ))}
+              </FormSelectField>
             )}
 
             {channels.length > 0 && (
@@ -949,11 +1019,25 @@ export function AlertingView({
               compact
             />
 
+            {createRuleError && (
+              <Alert
+                id={createRuleErrorId}
+                variant="destructive"
+                role="alert"
+                className="rounded-md border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+              >
+                <AlertDescription className="text-xs text-error">
+                  {createRuleError}
+                </AlertDescription>
+              </Alert>
+            )}
+
             <DialogFooter className="-mx-5 -mb-4 mt-2">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                disabled={creatingRule}
                 onClick={() => setCreateRuleOpen(false)}
               >
                 取消
@@ -961,9 +1045,10 @@ export function AlertingView({
               <Button
                 type="submit"
                 size="sm"
+                disabled={creatingRule}
                 className="bg-primary text-on-primary hover:bg-primary-hover"
               >
-                新增规则
+                {creatingRule ? "创建中..." : "新增规则"}
               </Button>
             </DialogFooter>
           </form>

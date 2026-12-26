@@ -303,3 +303,118 @@ func TestValidateEmailConfig(t *testing.T) {
 		})
 	}
 }
+
+func startStalledSMTPServer(t *testing.T) (host string, port int, closeFn func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen stalled smtp: %v", err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				defer c.Close()
+				// Send greeting, then stall indefinitely without answering EHLO/MAIL.
+				_, _ = c.Write([]byte("220 stalled-smtp.local ESMTP\r\n"))
+				<-stop
+			}(conn)
+		}
+	}()
+	tcpAddr := ln.Addr().(*net.TCPAddr)
+	return tcpAddr.IP.String(), tcpAddr.Port, func() {
+		close(stop)
+		_ = ln.Close()
+		wg.Wait()
+	}
+}
+
+func TestSendEmailEnforcesContextDeadlineOnStalledSMTP(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "")
+	prev := netutil.AllowPrivateWebhooks()
+	netutil.SetAllowPrivateWebhooks(true)
+	t.Cleanup(func() { netutil.SetAllowPrivateWebhooks(prev) })
+
+	host, port, closeSrv := startStalledSMTPServer(t)
+	defer closeSrv()
+
+	n := NewNotifier()
+	ev := protocol.AlertEvent{
+		ID:        "evt-smtp-timeout",
+		RuleName:  "CPU High",
+		NodeID:    "node-1",
+		NodeName:  "HK-01",
+		Status:    "firing",
+		Message:   "CPU 95%",
+		StartedAt: 1765180000,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err := n.sendEmail(ctx, protocol.ChannelConfig{
+		SMTPHost: host,
+		SMTPPort: port,
+		FromAddr: "alerts@example.com",
+		ToAddr:   "ops@example.com",
+	}, ev)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected timeout error from stalled SMTP server, got nil")
+	}
+	if elapsed > 1*time.Second {
+		t.Fatalf("sendEmail did not respect 150ms context deadline (took %v, err=%v)", elapsed, err)
+	}
+}
+
+func TestSendEmailAbortsOnContextCancel(t *testing.T) {
+	t.Setenv("BEACON_ALLOW_PRIVATE_WEBHOOKS", "")
+	prev := netutil.AllowPrivateWebhooks()
+	netutil.SetAllowPrivateWebhooks(true)
+	t.Cleanup(func() { netutil.SetAllowPrivateWebhooks(prev) })
+
+	host, port, closeSrv := startStalledSMTPServer(t)
+	defer closeSrv()
+
+	n := NewNotifier()
+	ev := protocol.AlertEvent{
+		ID:        "evt-smtp-cancel",
+		RuleName:  "CPU High",
+		NodeID:    "node-1",
+		NodeName:  "HK-01",
+		Status:    "firing",
+		Message:   "CPU 95%",
+		StartedAt: 1765180000,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	err := n.sendEmail(ctx, protocol.ChannelConfig{
+		SMTPHost: host,
+		SMTPPort: port,
+		FromAddr: "alerts@example.com",
+		ToAddr:   "ops@example.com",
+	}, ev)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected error on canceled SMTP context, got nil")
+	}
+	if elapsed > 1*time.Second {
+		t.Fatalf("sendEmail did not abort promptly on context cancel (took %v, err=%v)", elapsed, err)
+	}
+}

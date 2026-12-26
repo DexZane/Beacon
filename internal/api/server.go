@@ -33,6 +33,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"beacon/internal/alert"
+	"beacon/internal/collector"
 	"beacon/internal/diag"
 	"beacon/internal/hooks"
 	"beacon/internal/hub"
@@ -186,6 +187,10 @@ type Server struct {
 	ptyIdleTimeout       time.Duration
 	passkeyChallenges    *passkeyChallengeStore
 	geoCache             *ipGeoCache
+	geoQueue             chan geoEnrichJob
+	geoWorkers           int
+	geoStartupPacing     time.Duration
+	geoLookupFn          func(ctx context.Context, ip string, timeout time.Duration) collector.GeoInfo
 	backhaul             *backhaulWatcher
 	uptimeCache          *uptimeCache
 	queryNodesUptime     func(days int) (map[string]protocol.NodeUptimeSummary, error)
@@ -194,14 +199,38 @@ type Server struct {
 	upgradeMu            sync.Mutex
 	upgrading            bool
 	onUpgradeRestart     func(execPath string)
+	backupMu             sync.Mutex
+	backupRunning        bool
+	scheduledBackupFn    func()
 	digestMu             sync.Mutex
+	digestRunning        bool
 	lastDigestSlot       string
+	digestSendFn         func(ctx context.Context, ch core.ChannelRecord, ev protocol.AlertEvent) error
+	scheduledDigestFn    func()
+	evictInterval        time.Duration
+	scheduledInterval    time.Duration
+	onEvict              func(now time.Time)
 	demoMode             bool
 	validateAPITokenFn   func(string) (*protocol.APIToken, error)
 	mux                  *http.ServeMux
+	stopCtx              context.Context
+	stopCancel           context.CancelFunc
 	stopCh               chan struct{}
 	stopOnce             sync.Once
 	wg                   sync.WaitGroup
+}
+
+type serverMaintenanceConfig struct {
+	evictInterval     time.Duration
+	scheduledInterval time.Duration
+	geoWorkers        int
+	geoQueueSize      int
+	geoStartupPacing  time.Duration
+	geoLookupFn       func(ctx context.Context, ip string, timeout time.Duration) collector.GeoInfo
+	digestSendFn      func(ctx context.Context, ch core.ChannelRecord, ev protocol.AlertEvent) error
+	scheduledBackupFn func()
+	scheduledDigestFn func()
+	onEvict           func(now time.Time)
 }
 
 func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWeb ...fs.FS) *Server {
@@ -209,33 +238,77 @@ func NewServer(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, embeddedWe
 	if len(embeddedWeb) > 0 {
 		emb = embeddedWeb[0]
 	}
+	return newServerWithConfig(c, t, h, webDir, emb, serverMaintenanceConfig{})
+}
+
+func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, emb fs.FS, cfg serverMaintenanceConfig) *Server {
+	evictInterval := cfg.evictInterval
+	if evictInterval <= 0 {
+		evictInterval = 2 * time.Minute
+	}
+	scheduledInterval := cfg.scheduledInterval
+	if scheduledInterval <= 0 {
+		scheduledInterval = 15 * time.Minute
+	}
+	geoWorkers := cfg.geoWorkers
+	if geoWorkers <= 0 {
+		geoWorkers = defaultGeoEnrichWorkers
+	}
+	geoQueueSize := cfg.geoQueueSize
+	if geoQueueSize <= 0 {
+		geoQueueSize = defaultGeoEnrichQueueSize
+	}
+	geoStartupPacing := cfg.geoStartupPacing
+	if geoStartupPacing <= 0 {
+		geoStartupPacing = defaultGeoStartupPacing
+	}
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	s := &Server{
-		core:              c,
-		ts:                t,
-		hub:               h,
-		themes:            themes.NewManager(filepath.Join(c.DataDir(), "themes")),
-		webDir:            webDir,
-		embeddedWeb:       emb,
-		loginLimiter:      newLoginRateLimiter(defaultMaxLoginEntries),
+		core:                c,
+		ts:                  t,
+		hub:                 h,
+		themes:              themes.NewManager(filepath.Join(c.DataDir(), "themes")),
+		webDir:              webDir,
+		embeddedWeb:         emb,
+		loginLimiter:        newLoginRateLimiter(defaultMaxLoginEntries),
 		publicLimiter:       newPublicRateLimiter(defaultPublicRatePerMin, defaultPublicBurst, defaultPublicMaxIPs),
 		wsTracker:           newWSConnTracker(defaultWSMaxPerIP, defaultWSMaxGlobal),
 		agentPreAuthTracker: newWSConnTracker(defaultAgentPreAuthMaxPerIP, defaultAgentPreAuthMaxGlobal),
 		sseStreams:          newSSEStreamRegistry(),
-		stepUp:            newStepUpStore(),
-		csrf:              newCSRFStore(),
-		terminalTickets:   newTerminalTicketStore(),
-		ptyIdleTimeout:    defaultPTYIdleTimeout,
-		passkeyChallenges: newPasskeyChallengeStore(),
-		geoCache:          newIPGeoCache(),
-		backhaul:          newBackhaulWatcher(),
-		uptimeCache:       newUptimeCache(defaultUptimeCacheTTL),
-		queryNodesUptime:  t.QueryNodesUptime,
-		mux:               http.NewServeMux(),
-		stopCh:            make(chan struct{}),
+		stepUp:              newStepUpStore(),
+		csrf:                newCSRFStore(),
+		terminalTickets:     newTerminalTicketStore(),
+		ptyIdleTimeout:      defaultPTYIdleTimeout,
+		passkeyChallenges:   newPasskeyChallengeStore(),
+		geoCache:            newIPGeoCache(),
+		geoQueue:            make(chan geoEnrichJob, geoQueueSize),
+		geoWorkers:          geoWorkers,
+		geoStartupPacing:    geoStartupPacing,
+		geoLookupFn:         cfg.geoLookupFn,
+		backhaul:            newBackhaulWatcher(),
+		uptimeCache:         newUptimeCache(defaultUptimeCacheTTL),
+		queryNodesUptime:    t.QueryNodesUptime,
+		scheduledBackupFn:   cfg.scheduledBackupFn,
+		digestSendFn:        cfg.digestSendFn,
+		scheduledDigestFn:   cfg.scheduledDigestFn,
+		evictInterval:       evictInterval,
+		scheduledInterval:   scheduledInterval,
+		onEvict:             cfg.onEvict,
+		mux:                 http.NewServeMux(),
+		stopCtx:             stopCtx,
+		stopCancel:          stopCancel,
+		stopCh:              make(chan struct{}),
 	}
 	s.registerRoutes()
 	s.startMaintenance()
 	return s
+}
+
+func (s *Server) baseContext() context.Context {
+	if s.stopCtx != nil {
+		return s.stopCtx
+	}
+	return context.Background()
 }
 
 // SetThemesDir overrides the external themes directory (defaults to <dataDir>/themes).
@@ -258,27 +331,50 @@ func (s *Server) SetAllowDevCORS(enabled bool) {
 	s.allowDevCORS = enabled
 }
 
+func (s *Server) evictExpiredCaches(now time.Time) {
+	s.loginLimiter.evictExpired(now)
+	s.publicLimiter.evictExpired(now)
+	s.stepUp.evictExpired(now)
+	s.csrf.evictExpired(now)
+	s.terminalTickets.evictExpired(now)
+	s.passkeyChallenges.evictExpired(now)
+	s.uptimeCache.evictExpired(now)
+	if s.onEvict != nil {
+		s.onEvict(now)
+	}
+}
+
 func (s *Server) startMaintenance() {
+	s.startGeoEnrichWorkers()
+
+	// One-shot startup pass to backfill precise IP geo coordinates for existing nodes
+	// without blocking the 2-minute memory eviction ticker.
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		// One-shot startup pass to backfill precise IP geo coordinates for existing nodes.
 		s.enrichAllMissingNodeGeos()
-		ticker := time.NewTicker(2 * time.Minute)
-		backupTicker := time.NewTicker(15 * time.Minute)
+	}()
+
+	evictInterval := s.evictInterval
+	if evictInterval <= 0 {
+		evictInterval = 2 * time.Minute
+	}
+	scheduledInterval := s.scheduledInterval
+	if scheduledInterval <= 0 {
+		scheduledInterval = 15 * time.Minute
+	}
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(evictInterval)
+		backupTicker := time.NewTicker(scheduledInterval)
 		defer ticker.Stop()
 		defer backupTicker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				now := time.Now()
-				s.loginLimiter.evictExpired(now)
-				s.publicLimiter.evictExpired(now)
-				s.stepUp.evictExpired(now)
-				s.csrf.evictExpired(now)
-				s.terminalTickets.evictExpired(now)
-				s.passkeyChallenges.evictExpired(now)
-				s.uptimeCache.evictExpired(now)
+				s.evictExpiredCaches(time.Now())
 			case <-backupTicker.C:
 				s.maybeRunScheduledBackup()
 				s.maybeRunScheduledDigest()
@@ -293,6 +389,9 @@ func (s *Server) startMaintenance() {
 // Close stops background maintenance goroutines owned by Server.
 func (s *Server) Close() {
 	s.stopOnce.Do(func() {
+		if s.stopCancel != nil {
+			s.stopCancel()
+		}
 		close(s.stopCh)
 		s.wg.Wait()
 	})

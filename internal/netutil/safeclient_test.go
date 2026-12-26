@@ -2,8 +2,24 @@ package netutil
 
 import (
 	"net"
+	"net/http"
 	"testing"
+	"time"
 )
+
+func TestNewSafeHTTPClientBoundsMaxConnsPerHost(t *testing.T) {
+	c := NewSafeHTTPClient(5 * time.Second)
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", c.Transport)
+	}
+	if tr.MaxConnsPerHost <= 0 {
+		t.Fatalf("expected finite positive MaxConnsPerHost, got %d", tr.MaxConnsPerHost)
+	}
+	if tr.MaxIdleConnsPerHost <= 0 || tr.MaxIdleConnsPerHost > tr.MaxConnsPerHost {
+		t.Fatalf("expected 0 < MaxIdleConnsPerHost <= MaxConnsPerHost, got idle=%d max=%d", tr.MaxIdleConnsPerHost, tr.MaxConnsPerHost)
+	}
+}
 
 func TestIsBlockedIP(t *testing.T) {
 	blocked := []string{

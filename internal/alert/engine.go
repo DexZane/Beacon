@@ -4,16 +4,24 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"beacon/internal/matcher"
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
+)
+
+const (
+	defaultChannelQueueSize  = 256
+	defaultPerChannelWorkers = 4
+	defaultNotifyTimeout     = 10 * time.Second
 )
 
 var extMetricKeyRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
@@ -86,6 +94,26 @@ type alertStore interface {
 	BatchPersistAlertEvents(created []protocol.AlertEvent, resolvedIDs []string, resolvedAt int64) error
 }
 
+type alertNotifyJob struct {
+	ch core.ChannelRecord
+	ev protocol.AlertEvent
+}
+
+type channelQueue struct {
+	channelID string
+	ch        chan alertNotifyJob
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stopOnce  sync.Once
+	dropped   atomic.Int64
+}
+
+func (cq *channelQueue) stop() {
+	cq.stopOnce.Do(func() {
+		cq.cancel()
+	})
+}
+
 type Engine struct {
 	core            alertStore
 	notifier        *Notifier
@@ -97,27 +125,147 @@ type Engine struct {
 	needsProbeStats bool
 	inFlightPersist int
 	manualResolved  map[string]struct{}
+
+	queueSize      int
+	channelWorkers int
+	notifyTimeout  time.Duration
+	logger         *slog.Logger
+
+	queueMu           sync.RWMutex
+	closed            bool
+	queues            map[string]*channelQueue
+	unsubChannelEvent func()
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stopCh    chan struct{}
+	stopOnce  sync.Once
+	workersWg sync.WaitGroup
+
+	droppedTotal atomic.Int64
 }
 
 func NewEngine(c *core.Store, onEvent func(protocol.AlertEvent)) *Engine {
+	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
-		core:     c,
-		notifier: NewNotifier(),
-		onEvent:  onEvent,
-		states:   make(map[key]*state),
+		core:           c,
+		notifier:       NewNotifier(),
+		onEvent:        onEvent,
+		states:         make(map[key]*state),
+		queueSize:      defaultChannelQueueSize,
+		channelWorkers: defaultPerChannelWorkers,
+		notifyTimeout:  defaultNotifyTimeout,
+		queues:         make(map[string]*channelQueue),
+		ctx:            ctx,
+		cancel:         cancel,
+		stopCh:         make(chan struct{}),
 	}
-	// 启动时恢复数据库中仍处于 firing 状态的告警事件，消除重启后状态分裂与重复触发
-	if active, err := c.ListFiringAlertEvents(); err == nil {
-		for i := range active {
-			ev := active[i]
-			k := key{ruleID: ev.RuleID, nodeID: ev.NodeID}
-			e.states[k] = &state{
-				pendingSince: ev.StartedAt,
-				firingEvent:  &ev,
+	if c != nil {
+		e.unsubChannelEvent = c.OnChannelsChanged(e.onChannelChanged)
+		// 启动时恢复数据库中仍处于 firing 状态的告警事件，消除重启后状态分裂与重复触发
+		if active, err := c.ListFiringAlertEvents(); err == nil {
+			for i := range active {
+				ev := active[i]
+				k := key{ruleID: ev.RuleID, nodeID: ev.NodeID}
+				e.states[k] = &state{
+					pendingSince: ev.StartedAt,
+					firingEvent:  &ev,
+				}
 			}
 		}
 	}
 	return e
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e != nil && e.logger != nil {
+		return e.logger
+	}
+	return slog.Default()
+}
+
+// DroppedCount returns the total number of alert notifications dropped across all channel queues due to saturation.
+func (e *Engine) DroppedCount() int64 {
+	if e == nil {
+		return 0
+	}
+	return e.droppedTotal.Load()
+}
+
+// ChannelDroppedCount returns the number of alert notifications dropped for the specified channel ID.
+func (e *Engine) ChannelDroppedCount(channelID string) int64 {
+	if e == nil {
+		return 0
+	}
+	e.queueMu.RLock()
+	cq := e.queues[channelID]
+	e.queueMu.RUnlock()
+	if cq == nil {
+		return 0
+	}
+	return cq.dropped.Load()
+}
+
+func (e *Engine) onChannelChanged(channelID string, removed bool) {
+	if !removed || channelID == "" {
+		return
+	}
+	e.queueMu.Lock()
+	if cq, ok := e.queues[channelID]; ok {
+		cq.stop()
+		delete(e.queues, channelID)
+	}
+	e.queueMu.Unlock()
+}
+
+func (e *Engine) pruneChannelQueues(channels []core.ChannelRecord) {
+	if e == nil {
+		return
+	}
+	activeIDs := make(map[string]struct{}, len(channels))
+	for _, ch := range channels {
+		if ch.Enabled {
+			activeIDs[ch.ID] = struct{}{}
+		}
+	}
+	e.queueMu.Lock()
+	for id, cq := range e.queues {
+		if _, ok := activeIDs[id]; !ok {
+			cq.stop()
+			delete(e.queues, id)
+		}
+	}
+	e.queueMu.Unlock()
+}
+
+// Close stops all alert channel queues, cancels in-flight notification contexts,
+// and waits for all channel workers to exit.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	e.stopOnce.Do(func() {
+		e.queueMu.Lock()
+		e.closed = true
+		unsub := e.unsubChannelEvent
+		e.unsubChannelEvent = nil
+		for id, cq := range e.queues {
+			cq.stop()
+			delete(e.queues, id)
+		}
+		e.queueMu.Unlock()
+
+		if unsub != nil {
+			unsub()
+		}
+		if e.cancel != nil {
+			e.cancel()
+		}
+		if e.stopCh != nil {
+			close(e.stopCh)
+		}
+		e.workersWg.Wait()
+	})
 }
 
 func (e *Engine) Notifier() *Notifier {
@@ -390,10 +538,105 @@ func lookupProbeStat(
 	return st, ok
 }
 
+func (e *Engine) getOrStartChannelQueue(channelID string) *channelQueue {
+	e.queueMu.RLock()
+	if e.closed {
+		e.queueMu.RUnlock()
+		return nil
+	}
+	cq := e.queues[channelID]
+	e.queueMu.RUnlock()
+	if cq != nil {
+		return cq
+	}
+
+	e.queueMu.Lock()
+	defer e.queueMu.Unlock()
+	if e.closed {
+		return nil
+	}
+	if cq, ok := e.queues[channelID]; ok {
+		return cq
+	}
+	return e.startChannelQueueLocked(channelID)
+}
+
+func (e *Engine) startChannelQueueLocked(channelID string) *channelQueue {
+	qSize := e.queueSize
+	if qSize <= 0 {
+		qSize = defaultChannelQueueSize
+	}
+	workers := e.channelWorkers
+	if workers <= 0 {
+		workers = defaultPerChannelWorkers
+	}
+	if e.queues == nil {
+		e.queues = make(map[string]*channelQueue)
+	}
+	parentCtx := e.ctx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	qCtx, qCancel := context.WithCancel(parentCtx)
+	cq := &channelQueue{
+		channelID: channelID,
+		ch:        make(chan alertNotifyJob, qSize),
+		ctx:       qCtx,
+		cancel:    qCancel,
+	}
+	e.queues[channelID] = cq
+	for i := 0; i < workers; i++ {
+		e.workersWg.Add(1)
+		go e.channelWorker(cq)
+	}
+	return cq
+}
+
+func (e *Engine) channelWorker(cq *channelQueue) {
+	defer e.workersWg.Done()
+	timeout := e.notifyTimeout
+	if timeout <= 0 {
+		timeout = defaultNotifyTimeout
+	}
+	for {
+		select {
+		case <-cq.ctx.Done():
+			return
+		case <-e.stopCh:
+			return
+		default:
+		}
+		select {
+		case <-cq.ctx.Done():
+			return
+		case <-e.stopCh:
+			return
+		case job := <-cq.ch:
+			ctx, cancel := context.WithTimeout(cq.ctx, timeout)
+			if err := e.notifier.Send(ctx, job.ch, job.ev); err != nil {
+				e.log().Warn("alert notify failed",
+					"channel_id", job.ch.ID,
+					"channel_name", job.ch.Name,
+					"channel_kind", job.ch.Kind,
+					"event_id", job.ev.ID,
+					"err", err,
+				)
+			}
+			cancel()
+		}
+	}
+}
+
 func (e *Engine) dispatchNotifications(channels []core.ChannelRecord, rule protocol.AlertRule, ev protocol.AlertEvent) {
-	if len(channels) == 0 {
+	if e == nil || len(channels) == 0 {
 		return
 	}
+	select {
+	case <-e.stopCh:
+		return
+	default:
+	}
+
 	wantSet := make(map[string]struct{}, len(rule.ChannelIDs))
 	for _, cid := range rule.ChannelIDs {
 		wantSet[cid] = struct{}{}
@@ -409,14 +652,41 @@ func (e *Engine) dispatchNotifications(channels []core.ChannelRecord, rule proto
 				continue
 			}
 		}
-		targetCh := ch
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := e.notifier.Send(ctx, targetCh, ev); err != nil {
-				log.Printf("alert notify failed (channel=%s kind=%s event=%s): %v", targetCh.Name, targetCh.Kind, ev.ID, err)
-			}
-		}()
+		cq := e.getOrStartChannelQueue(ch.ID)
+		if cq == nil {
+			return
+		}
+		select {
+		case <-e.stopCh:
+			return
+		case <-cq.ctx.Done():
+			continue
+		default:
+		}
+		job := alertNotifyJob{
+			ch: ch,
+			ev: ev,
+		}
+		select {
+		case <-e.stopCh:
+			return
+		case <-cq.ctx.Done():
+			continue
+		case cq.ch <- job:
+		default:
+			chDrops := cq.dropped.Add(1)
+			totalDrops := e.droppedTotal.Add(1)
+			e.log().Warn("alert channel queue saturated; dropping notification",
+				"channel_id", ch.ID,
+				"channel_name", ch.Name,
+				"channel_kind", ch.Kind,
+				"event_id", ev.ID,
+				"rule_id", rule.ID,
+				"queue_cap", cap(cq.ch),
+				"channel_dropped", chDrops,
+				"total_dropped", totalDrops,
+			)
+		}
 	}
 }
 
@@ -698,6 +968,7 @@ func (e *Engine) EvaluateWithCerts(
 	if needExternalNotify {
 		if chs, err := e.core.ListChannelsWithConfig(); err == nil {
 			channels = chs
+			e.pruneChannelQueues(channels)
 		}
 	}
 

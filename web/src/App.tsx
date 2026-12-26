@@ -1,5 +1,4 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MotionConfig } from "motion/react";
 import { toast } from "sonner";
 import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,7 +18,6 @@ import type { NodeAssetExportItem } from "./components/BackupExportCard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import type { DetailTab } from "./components/NodeDetailDrawer";
 import { PwaLaunchSplash } from "./components/PwaLaunchSplash";
-import { StepUpAuthModal } from "./components/StepUpAuthModal";
 import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
@@ -53,7 +51,6 @@ import {
   computeUniqueTagsKey,
   parseUniqueListKey,
 } from "./utils/selectors";
-import { loginWithPasskey } from "./utils/webauthn";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
 
@@ -126,6 +123,9 @@ const NodeCompareModal = lazy(() =>
 );
 const ThemeStudioModal = lazy(() =>
   import("./components/ThemeStudioModal").then((m) => ({ default: m.ThemeStudioModal })),
+);
+const StepUpAuthModal = lazy(() =>
+  import("./components/StepUpAuthModal").then((m) => ({ default: m.StepUpAuthModal })),
 );
 
 const DOMAIN_ORDER: Domain[] = [
@@ -285,6 +285,28 @@ export default function App() {
 
   const cp = useControlPlane(pauseSnapshot);
   const { t } = useI18n();
+
+  // 按需加载探测任务与主题列表，不阻塞公开状态页首屏 bootstrap
+  useEffect(() => {
+    if (!cp.initialized || cp.bootstrapping) return;
+    if (surface === "console" || selectedNodeId !== null) {
+      void cp.loadProbes().catch(() => {});
+    }
+  }, [cp.initialized, cp.bootstrapping, cp.loadProbes, surface, selectedNodeId]);
+
+  useEffect(() => {
+    if (!cp.initialized || cp.bootstrapping) return;
+    if (themeStudioOpen || (surface === "console" && domain === "system")) {
+      void cp.loadThemes().catch(() => {});
+    }
+  }, [
+    cp.initialized,
+    cp.bootstrapping,
+    cp.loadThemes,
+    surface,
+    domain,
+    themeStudioOpen,
+  ]);
 
   useDocumentTitle({
     surface,
@@ -774,6 +796,8 @@ export default function App() {
             themes={cp.themes}
             nodes={cp.nodes}
             events={cp.events}
+            uptimeMap={cp.uptimeMap}
+            incidents={cp.incidents}
             dark={dark}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
@@ -890,6 +914,7 @@ export default function App() {
           }}
           onPasskeyLogin={async () => {
             try {
+              const { loginWithPasskey } = await import("./utils/webauthn");
               const res = await loginWithPasskey();
               cp.setAuthenticated(true);
               cp.setAdminUsername(res.username);
@@ -1206,52 +1231,51 @@ export default function App() {
   })();
 
   return (
-    <MotionConfig
-      reducedMotion="user"
-      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
-    >
-      <ErrorBoundary label="Beacon 应用">
-        <div inert={splashActive}>
-          <a
-            href={`#${MAIN_CONTENT_ID}`}
-            onClick={(e) => {
-              const main = document.getElementById(MAIN_CONTENT_ID);
-              if (main) {
-                e.preventDefault();
-                main.focus();
-              }
-            }}
-            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
-          >
-            {t("a11y.skipToMain")}
-          </a>
-          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-            {cp.liveAnnouncement}
-          </div>
-          {content}
+    <ErrorBoundary label="Beacon 应用">
+      <div inert={splashActive}>
+        <a
+          href={`#${MAIN_CONTENT_ID}`}
+          onClick={(e) => {
+            const main = document.getElementById(MAIN_CONTENT_ID);
+            if (main) {
+              e.preventDefault();
+              main.focus();
+            }
+          }}
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-primary focus:shadow-md"
+        >
+          {t("a11y.skipToMain")}
+        </a>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {cp.liveAnnouncement}
         </div>
-        <PwaLaunchSplash
-          bootstrapping={cp.bootstrapping}
-          siteName={cp.site.site_name}
-          dark={dark}
-          onActiveChange={setSplashActive}
-        />
-        <StepUpAuthModal
-          open={Boolean(stepUpPrompt)}
-          reason={stepUpPrompt?.reason}
-          passkeyEnabled={cp.passkeyEnabled}
-          onSuccess={() => {
-            const p = stepUpPrompt;
-            setStepUpPrompt(null);
-            p?.resolve(true);
-          }}
-          onCancel={() => {
-            const p = stepUpPrompt;
-            setStepUpPrompt(null);
-            p?.resolve(false);
-          }}
-        />
-      </ErrorBoundary>
-    </MotionConfig>
+        {content}
+      </div>
+      <PwaLaunchSplash
+        bootstrapping={cp.bootstrapping}
+        siteName={cp.site.site_name}
+        dark={dark}
+        onActiveChange={setSplashActive}
+      />
+      {stepUpPrompt && (
+        <Suspense fallback={null}>
+          <StepUpAuthModal
+            open
+            reason={stepUpPrompt.reason}
+            passkeyEnabled={cp.passkeyEnabled}
+            onSuccess={() => {
+              const p = stepUpPrompt;
+              setStepUpPrompt(null);
+              p.resolve(true);
+            }}
+            onCancel={() => {
+              const p = stepUpPrompt;
+              setStepUpPrompt(null);
+              p.resolve(false);
+            }}
+          />
+        </Suspense>
+      )}
+    </ErrorBoundary>
   );
 }

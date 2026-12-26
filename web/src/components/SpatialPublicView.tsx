@@ -30,7 +30,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
-import { fetchNodesUptime } from "../api/client";
+import { fetchNodesUptime, fetchThemes } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
 import type {
   AlertEvent,
@@ -64,6 +64,7 @@ interface SpatialPublicViewProps {
   themes?: ThemeInfo[];
   nodes: NodeItem[];
   events?: AlertEvent[];
+  uptimeMap?: Record<string, NodeUptimeSummary>;
   dark: boolean;
   selectedGroup: string;
   onSelectGroup: (group: string) => void;
@@ -325,9 +326,10 @@ const SpatialPublicNodeCard = memo(function SpatialPublicNodeCard({
 
 export function SpatialPublicView({
   site,
-  themes = [],
+  themes: preloadedThemes,
   nodes,
   events = [],
+  uptimeMap: preloadedUptimeMap,
   dark,
   selectedGroup,
   onSelectGroup,
@@ -340,20 +342,39 @@ export function SpatialPublicView({
 }: SpatialPublicViewProps) {
   usePublicBranding(site);
   const [logoFailed, setLogoFailed] = useState(false);
-  const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const [fallbackThemes, setFallbackThemes] = useState<ThemeInfo[]>([]);
+  const [fallbackUptimeMap, setFallbackUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const themes = preloadedThemes ?? fallbackThemes;
+  const uptimeMap = preloadedUptimeMap ?? fallbackUptimeMap;
+  const hasPreloadedThemes = preloadedThemes !== undefined;
+  const hasPreloadedUptime = preloadedUptimeMap !== undefined;
   const [sortBy, setSortBy] = useState<PublicSortMode>("default");
 
   useEffect(() => {
+    if (hasPreloadedThemes) return;
     let cancelled = false;
-    fetchNodesUptime(30)
+    fetchThemes()
       .then((res) => {
-        if (!cancelled && res) setUptimeMap(res);
+        if (!cancelled && res) setFallbackThemes(res);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasPreloadedThemes]);
+
+  useEffect(() => {
+    if (hasPreloadedUptime) return;
+    const controller = new AbortController();
+    fetchNodesUptime(30, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && res) setFallbackUptimeMap(res);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+    };
+  }, [hasPreloadedUptime]);
 
   const externalThemes = useMemo(() => themes.filter((t) => !t.builtin), [themes]);
   const groupsKey = useMemo(

@@ -517,9 +517,11 @@ export function upgradeNodeAgent(
 
 export function fetchNodesUptime(
   days = 30,
+  signal?: AbortSignal,
 ): Promise<Record<string, NodeUptimeSummary>> {
   return apiFetch<Record<string, NodeUptimeSummary>>(
     `/api/v1/nodes/uptime?days=${days}`,
+    signal ? { signal } : undefined,
   );
 }
 
@@ -716,8 +718,14 @@ export function testRemoteBackup(): Promise<{ status: string; file: string }> {
   });
 }
 
-export function fetchIncidents(limit = 30): Promise<IncidentItem[]> {
-  return apiFetch<IncidentItem[]>(`/api/v1/incidents?limit=${limit}`);
+export function fetchIncidents(
+  limit = 30,
+  signal?: AbortSignal,
+): Promise<IncidentItem[]> {
+  return apiFetch<IncidentItem[]>(
+    `/api/v1/incidents?limit=${limit}`,
+    signal ? { signal } : undefined,
+  );
 }
 
 export function createIncident(input: {

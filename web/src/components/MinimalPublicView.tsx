@@ -102,6 +102,8 @@ interface MinimalPublicViewProps {
   themes?: ThemeInfo[];
   nodes: NodeItem[];
   events: AlertEvent[];
+  uptimeMap?: Record<string, NodeUptimeSummary>;
+  incidents?: IncidentItem[];
   dark: boolean;
   designPref?: DesignPreference;
   resolvedDesign?: DesignSystem;
@@ -986,6 +988,8 @@ export function MinimalPublicView({
   site,
   nodes,
   events,
+  uptimeMap: preloadedUptimeMap,
+  incidents: preloadedIncidents,
   dark,
   designPref = "auto",
   resolvedDesign = "material",
@@ -1006,8 +1010,12 @@ export function MinimalPublicView({
 }: MinimalPublicViewProps) {
   usePublicBranding(site);
   const { locale, toggleLocale, t } = useI18n();
-  const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
-  const [incidents, setIncidents] = useState<IncidentItem[]>([]);
+  const [fallbackUptimeMap, setFallbackUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const [fallbackIncidents, setFallbackIncidents] = useState<IncidentItem[]>([]);
+  const uptimeMap = preloadedUptimeMap ?? fallbackUptimeMap;
+  const incidents = preloadedIncidents ?? fallbackIncidents;
+  const hasPreloadedUptime = preloadedUptimeMap !== undefined;
+  const hasPreloadedIncidents = preloadedIncidents !== undefined;
   const [sortBy, setSortBy] = useState<PublicSortMode>("default");
   const [density, setDensity] = useState<PublicDensityMode>(loadSavedPublicDensity);
 
@@ -1021,21 +1029,26 @@ export function MinimalPublicView({
   };
 
   useEffect(() => {
-    let cancelled = false;
-    fetchNodesUptime(30)
-      .then((res) => {
-        if (!cancelled && res) setUptimeMap(res);
-      })
-      .catch(() => {});
-    fetchIncidents(10)
-      .then((res) => {
-        if (!cancelled && res) setIncidents(res);
-      })
-      .catch(() => {});
+    if (hasPreloadedUptime && hasPreloadedIncidents) return;
+    const controller = new AbortController();
+    if (!hasPreloadedUptime) {
+      fetchNodesUptime(30, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && res) setFallbackUptimeMap(res);
+        })
+        .catch(() => {});
+    }
+    if (!hasPreloadedIncidents) {
+      fetchIncidents(10, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted && res) setFallbackIncidents(res);
+        })
+        .catch(() => {});
+    }
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [hasPreloadedUptime, hasPreloadedIncidents]);
 
   const groupsKey = useMemo(() => {
     const s = new Set<string>();

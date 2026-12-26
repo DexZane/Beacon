@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MotionConfig } from "motion/react";
 import {
   ArrowUpCircle,
   ArrowUpDown,
@@ -1925,7 +1926,10 @@ export function NodeDetailDrawer({
   })() : null;
 
   return (
-    <>
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
+    >
       {isDockedMode ? (
         node ? (
           <aside
@@ -1982,6 +1986,6 @@ export function NodeDetailDrawer({
         }}
       />
     )}
-    </>
+    </MotionConfig>
   );
 }

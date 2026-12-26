@@ -7,7 +7,9 @@ import {
   fetchAlertRules,
   fetchAuditLogs,
   fetchBootstrap,
+  fetchIncidents,
   fetchNodes,
+  fetchNodesUptime,
   fetchProbes,
   fetchThemes,
 } from "../api/client";
@@ -15,7 +17,9 @@ import type {
   AlertEvent,
   AlertRule,
   AuditLogItem,
+  IncidentItem,
   NodeItem,
+  NodeUptimeSummary,
   NotificationChannel,
   ProbeTask,
   SiteSettings,
@@ -86,6 +90,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [events, setEvents] = useState<AlertEvent[]>([]);
+  const [uptimeMap, setUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
+  const [incidents, setIncidents] = useState<IncidentItem[]>([]);
   const [audits, setAudits] = useState<AuditLogItem[]>([]);
   const [auditNextCursor, setAuditNextCursor] = useState(0);
   const [auditHasMore, setAuditHasMore] = useState(false);
@@ -93,18 +99,60 @@ export function useControlPlane(pauseSnapshot: boolean) {
 
   const pauseSnapshotRef = useRef(pauseSnapshot);
   pauseSnapshotRef.current = pauseSnapshot;
+  const probesLoadedRef = useRef(false);
+  const probesPromiseRef = useRef<Promise<void> | null>(null);
+  const themesLoadedRef = useRef(false);
+  const themesPromiseRef = useRef<Promise<void> | null>(null);
 
-  const loadPublicData = useCallback(async () => {
-    const [nextNodes, nextProbes, nextEvents, nextThemes] = await Promise.all([
+  const loadPublicData = useCallback(async (signal?: AbortSignal) => {
+    const [nextNodes, nextEvents, nextUptime, nextIncidents] = await Promise.all([
       fetchNodes(),
-      fetchProbes(),
       fetchAlertEvents(50),
-      fetchThemes().catch(() => BUILTIN_THEMES_FALLBACK),
+      fetchNodesUptime(30, signal).catch(() => null),
+      fetchIncidents(10, signal).catch(() => null),
     ]);
+    if (signal?.aborted) return;
     setNodes(nextNodes ?? []);
-    setProbes(nextProbes ?? []);
     setEvents(nextEvents ?? []);
-    setThemes(nextThemes && nextThemes.length > 0 ? nextThemes : BUILTIN_THEMES_FALLBACK);
+    if (nextUptime !== null) {
+      setUptimeMap(nextUptime ?? {});
+    }
+    if (nextIncidents !== null) {
+      setIncidents(nextIncidents ?? []);
+    }
+  }, []);
+
+  const loadProbes = useCallback(async (force = false) => {
+    if (!force && probesLoadedRef.current) return;
+    if (probesPromiseRef.current) return probesPromiseRef.current;
+    const promise = fetchProbes()
+      .then((nextProbes) => {
+        setProbes(nextProbes ?? []);
+        probesLoadedRef.current = true;
+      })
+      .finally(() => {
+        probesPromiseRef.current = null;
+      });
+    probesPromiseRef.current = promise;
+    return promise;
+  }, []);
+
+  const loadThemes = useCallback(async (force = false) => {
+    if (!force && themesLoadedRef.current) return;
+    if (themesPromiseRef.current) return themesPromiseRef.current;
+    const promise = fetchThemes()
+      .then((nextThemes) => {
+        setThemes(nextThemes && nextThemes.length > 0 ? nextThemes : BUILTIN_THEMES_FALLBACK);
+        themesLoadedRef.current = true;
+      })
+      .catch(() => {
+        setThemes(BUILTIN_THEMES_FALLBACK);
+      })
+      .finally(() => {
+        themesPromiseRef.current = null;
+      });
+    themesPromiseRef.current = promise;
+    return promise;
   }, []);
 
   const loadAdminData = useCallback(async () => {
@@ -143,10 +191,11 @@ export function useControlPlane(pauseSnapshot: boolean) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        // 并行发起 bootstrap 与公开数据拉取，消除首屏串行 RTT 瀑布流
-        const publicDataPromise = loadPublicData().catch(() => undefined);
+        // 并行发起 bootstrap 与公开首屏数据（含 uptime/incidents）拉取，消除首屏串行 RTT 瀑布流
+        const publicDataPromise = loadPublicData(controller.signal).catch(() => undefined);
         const boot = await fetchBootstrap();
         if (cancelled) return;
         setInitialized(boot.initialized);
@@ -157,6 +206,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
         setDemoMode(Boolean(boot.demo_mode));
         setPasskeyEnabled(Boolean(boot.passkey_enabled));
         if (!boot.initialized) {
+          controller.abort();
           if (window.location.pathname !== "/setup") {
             window.history.replaceState({}, "", "/setup");
           }
@@ -179,6 +229,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [loadPublicData, loadAdminData]);
 
@@ -313,6 +364,10 @@ export function useControlPlane(pauseSnapshot: boolean) {
     setChannels,
     events,
     setEvents,
+    uptimeMap,
+    setUptimeMap,
+    incidents,
+    setIncidents,
     audits,
     setAudits,
     auditNextCursor,
@@ -322,6 +377,8 @@ export function useControlPlane(pauseSnapshot: boolean) {
     activeEnrollToken,
     setActiveEnrollToken,
     loadPublicData,
+    loadProbes,
+    loadThemes,
     loadAdminData,
   };
 }

@@ -26,7 +26,7 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import { motion } from "motion/react";
+import { MotionConfig, motion } from "motion/react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -696,6 +696,10 @@ export function ConsoleLayout({
   const isApple = resolvedDesign === "apple";
 
   return (
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
+    >
     <TooltipProvider delayDuration={120}>
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
@@ -1326,5 +1330,6 @@ export function ConsoleLayout({
       </div>
     </div>
     </TooltipProvider>
+    </MotionConfig>
   );
 }

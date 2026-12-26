@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"beacon/internal/protocol"
@@ -152,6 +153,15 @@ func (s *Server) buildDigestEvent(periodLabel string) (protocol.AlertEvent, erro
 	}, nil
 }
 
+const digestSendConcurrency = 4
+
+func (s *Server) sendDigestChannel(ctx context.Context, ch core.ChannelRecord, ev protocol.AlertEvent) error {
+	if s.digestSendFn != nil {
+		return s.digestSendFn(ctx, ch, ev)
+	}
+	return s.hub.Alerts().Notifier().Send(ctx, ch, ev)
+}
+
 func (s *Server) sendDigestToChannels(ctx context.Context, periodLabel string, channelIDs []string) (int, error) {
 	ev, err := s.buildDigestEvent(periodLabel)
 	if err != nil {
@@ -168,8 +178,7 @@ func (s *Server) sendDigestToChannels(ctx context.Context, periodLabel string, c
 		}
 	}
 
-	sent := 0
-	var lastErr error
+	targets := make([]core.ChannelRecord, 0, len(channels))
 	for _, ch := range channels {
 		if !ch.Enabled {
 			continue
@@ -177,8 +186,42 @@ func (s *Server) sendDigestToChannels(ctx context.Context, periodLabel string, c
 		if len(filter) > 0 && !filter[ch.ID] {
 			continue
 		}
-		if err := s.hub.Alerts().Notifier().Send(ctx, ch, ev); err != nil {
-			lastErr = err
+		targets = append(targets, ch)
+	}
+	if len(targets) == 0 {
+		return 0, nil
+	}
+
+	limit := digestSendConcurrency
+	if len(targets) < limit {
+		limit = len(targets)
+	}
+	sem := make(chan struct{}, limit)
+	results := make([]error, len(targets))
+	var wg sync.WaitGroup
+	for i, ch := range targets {
+		idx := i
+		channel := ch
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[idx] = ctx.Err()
+				return
+			}
+			defer func() { <-sem }()
+			results[idx] = s.sendDigestChannel(ctx, channel, ev)
+		}()
+	}
+	wg.Wait()
+
+	sent := 0
+	var lastErr error
+	for _, sendErr := range results {
+		if sendErr != nil {
+			lastErr = sendErr
 			continue
 		}
 		sent++
@@ -190,6 +233,41 @@ func (s *Server) sendDigestToChannels(ctx context.Context, periodLabel string, c
 }
 
 func (s *Server) maybeRunScheduledDigest() {
+	s.startScheduledDigest()
+}
+
+func (s *Server) startScheduledDigest() bool {
+	select {
+	case <-s.stopCh:
+		return false
+	default:
+	}
+	s.digestMu.Lock()
+	if s.digestRunning {
+		s.digestMu.Unlock()
+		return false
+	}
+	s.digestRunning = true
+	s.digestMu.Unlock()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			s.digestMu.Lock()
+			s.digestRunning = false
+			s.digestMu.Unlock()
+		}()
+		if s.scheduledDigestFn != nil {
+			s.scheduledDigestFn()
+			return
+		}
+		s.runScheduledDigestPass()
+	}()
+	return true
+}
+
+func (s *Server) runScheduledDigestPass() {
 	initOK, err := s.core.IsInitialized()
 	if err != nil || !initOK {
 		return
@@ -239,7 +317,7 @@ func (s *Server) maybeRunScheduledDigest() {
 	s.lastDigestSlot = slotKey
 	s.digestMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(s.baseContext(), 20*time.Second)
 	defer cancel()
 	if sent, err := s.sendDigestToChannels(ctx, periodLabel, cfg.DigestChannelIDs); err == nil && sent > 0 {
 		s.recordAudit("system", "system.digest_send", "system", slotKey, fmt.Sprintf("自动推送%s运营汇总至 %d 个通知渠道", periodLabel, sent))

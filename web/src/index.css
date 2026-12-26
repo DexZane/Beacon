@@ -314,8 +314,8 @@ html[data-design="apple"] {
   --surface-dim: #e5e5ea;
   --surface-container: #ececf1;
   --muted: rgba(118, 118, 128, 0.12);
-  --muted-fg: #6e6e73;
-  --text-secondary: #6e6e73;
+  --muted-fg: #5c5c61;
+  --text-secondary: #5c5c61;
   --text-muted: #5c5c61;
   --border: rgba(0, 0, 0, 0.08);
   --border-subtle: rgba(0, 0, 0, 0.05);
@@ -689,6 +689,12 @@ html[data-design="apple"] [data-slot="dialog-content"] {
     0 32px 84px rgba(15, 23, 42, 0.2),
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
     inset 0 -0.5px 0 rgba(255, 255, 255, 0.4);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  html[data-design="apple"] [data-slot="dialog-content"] {
+    background: #fcfcff;
+  }
 }
 
 html.dark[data-design="apple"] [data-slot="dialog-content"] {

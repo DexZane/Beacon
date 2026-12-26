@@ -1018,7 +1018,7 @@ export function ConsoleLayout({
                 >
                   <Icon className="h-4 w-4" />
                   {showFiringBadge && (
-                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-error px-1 font-mono-num text-[10px] font-semibold text-white">
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-error px-1 font-mono-num text-[10px] font-semibold text-on-error">
                       {firingCount > 99 ? "99+" : firingCount}
                     </span>
                   )}

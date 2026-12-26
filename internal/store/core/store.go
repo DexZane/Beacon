@@ -53,10 +53,13 @@ type Store struct {
 	probesCacheGen      uint64
 	listNodesQueries    atomic.Int64
 	listProbesQueries   atomic.Int64
-	hookChangeMu        sync.RWMutex
-	hookChangeNextID    uint64
-	hookChangeListeners map[uint64]func(hookID string, removed bool)
-	eventHooksVersion   atomic.Uint64
+	hookChangeMu           sync.RWMutex
+	hookChangeNextID       uint64
+	hookChangeListeners    map[uint64]func(hookID string, removed bool)
+	eventHooksVersion      atomic.Uint64
+	channelChangeMu        sync.RWMutex
+	channelChangeNextID    uint64
+	channelChangeListeners map[uint64]func(channelID string, removed bool)
 	hookDeliveryInserts map[string]int
 	hookDeliveryPrunes  atomic.Int64
 	hookDeliveryWrites  atomic.Int64
@@ -103,7 +106,8 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 		dbPath:              dbPath,
 		dataDir:             filepath.Dir(dbPath),
 		secretKey:           secretKey,
-		hookChangeListeners: make(map[uint64]func(hookID string, removed bool)),
+		hookChangeListeners:    make(map[uint64]func(hookID string, removed bool)),
+		channelChangeListeners: make(map[uint64]func(channelID string, removed bool)),
 		hookDeliveryInserts: make(map[string]int),
 		stopCh:              make(chan struct{}),
 	}
@@ -2534,6 +2538,41 @@ func (s *Store) GetChannelWithConfig(id string) (*ChannelRecord, error) {
 	return &rec, nil
 }
 
+// OnChannelsChanged registers a callback invoked after CreateChannel, UpdateChannel,
+// SetChannelEnabled, or DeleteChannel succeeds. removed is true when the channel
+// was deleted or disabled. Returns an unsubscribe function.
+func (s *Store) OnChannelsChanged(fn func(channelID string, removed bool)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.channelChangeMu.Lock()
+	s.channelChangeNextID++
+	id := s.channelChangeNextID
+	if s.channelChangeListeners == nil {
+		s.channelChangeListeners = make(map[uint64]func(channelID string, removed bool))
+	}
+	s.channelChangeListeners[id] = fn
+	s.channelChangeMu.Unlock()
+
+	return func() {
+		s.channelChangeMu.Lock()
+		delete(s.channelChangeListeners, id)
+		s.channelChangeMu.Unlock()
+	}
+}
+
+func (s *Store) notifyChannelsChanged(channelID string, removed bool) {
+	s.channelChangeMu.RLock()
+	listeners := make([]func(string, bool), 0, len(s.channelChangeListeners))
+	for _, fn := range s.channelChangeListeners {
+		listeners = append(listeners, fn)
+	}
+	s.channelChangeMu.RUnlock()
+	for _, fn := range listeners {
+		fn(channelID, removed)
+	}
+}
+
 func (s *Store) CreateChannel(name, kind string, cfg protocol.ChannelConfig) (protocol.NotificationChannel, error) {
 	id := "ch-" + RandomHex(5)
 	hint := DeriveChannelHint(kind, cfg)
@@ -2554,6 +2593,7 @@ func (s *Store) CreateChannel(name, kind string, cfg protocol.ChannelConfig) (pr
 	if err != nil {
 		return protocol.NotificationChannel{}, err
 	}
+	s.notifyChannelsChanged(id, false)
 	return protocol.NotificationChannel{
 		ID:         id,
 		Name:       name,
@@ -2611,6 +2651,7 @@ func (s *Store) UpdateChannel(id, name, kind string, enabled *bool, cfg protocol
 	if err != nil {
 		return nil, err
 	}
+	s.notifyChannelsChanged(id, !en)
 	return &protocol.NotificationChannel{
 		ID:         id,
 		Name:       name,
@@ -2622,16 +2663,24 @@ func (s *Store) UpdateChannel(id, name, kind string, enabled *bool, cfg protocol
 
 func (s *Store) SetChannelEnabled(id string, enabled bool) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`UPDATE notification_channels SET enabled = ? WHERE id = ?`, boolInt(enabled), id)
-	return err
+	s.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.notifyChannelsChanged(id, !enabled)
+	return nil
 }
 
 func (s *Store) DeleteChannel(id string) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM notification_channels WHERE id = ?`, id)
-	return err
+	s.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.notifyChannelsChanged(id, true)
+	return nil
 }
 
 func (s *Store) ListAlertEvents(limit int) ([]protocol.AlertEvent, error) {

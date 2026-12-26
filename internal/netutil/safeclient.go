@@ -97,6 +97,8 @@ func NewSafeHTTPClient(timeout time.Duration) *http.Client {
 		DialContext:           SafeDialContext(dialer),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+		MaxConnsPerHost:       16,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,

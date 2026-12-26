@@ -362,6 +362,9 @@ func (h *Hub) Close() {
 	close(h.stopCh)
 	h.wg.Wait()
 	_ = h.FlushDirty()
+	if h.alerts != nil {
+		h.alerts.Close()
+	}
 	if h.hooks != nil {
 		h.hooks.Close()
 	}

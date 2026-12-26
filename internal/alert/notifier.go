@@ -241,6 +241,24 @@ func (n *Notifier) sendTelegram(ctx context.Context, cfg protocol.ChannelConfig,
 	return nil
 }
 
+const defaultSMTPTimeout = 8 * time.Second
+
+// applyConnContextDeadline applies ctx's deadline (or a fallback timeout when ctx has none)
+// to conn and immediately expires the connection deadline if ctx is canceled mid-command.
+func applyConnContextDeadline(ctx context.Context, conn net.Conn, fallback time.Duration) func() {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else if fallback > 0 {
+		_ = conn.SetDeadline(time.Now().Add(fallback))
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+	return func() {
+		stop()
+	}
+}
+
 func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev protocol.AlertEvent) error {
 	if hasHeaderControlChars(cfg.SMTPHost) {
 		return fmt.Errorf("%w: smtp_host 包含非法控制字符", ErrInvalidEmailConfig)
@@ -298,13 +316,15 @@ func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev
 		auth = smtp.PlainAuth("", strings.TrimSpace(cfg.SMTPUser), cfg.SMTPPass, host)
 	}
 
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	dialer := &net.Dialer{Timeout: defaultSMTPTimeout}
 	safeDial := netutil.SafeDialContext(dialer)
 	if port == 465 {
 		conn, err := safeDial(ctx, "tcp", addr)
 		if err != nil {
 			return err
 		}
+		stopDeadline := applyConnContextDeadline(ctx, conn, defaultSMTPTimeout)
+		defer stopDeadline()
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: host})
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
@@ -347,6 +367,8 @@ func (n *Notifier) sendEmail(ctx context.Context, cfg protocol.ChannelConfig, ev
 	if err != nil {
 		return err
 	}
+	stopDeadline := applyConnContextDeadline(ctx, conn, defaultSMTPTimeout)
+	defer stopDeadline()
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		_ = conn.Close()

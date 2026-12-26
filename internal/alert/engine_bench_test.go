@@ -3,10 +3,13 @@ package alert
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
@@ -53,6 +56,8 @@ func BenchmarkEvaluateAlertStorm(b *testing.B) {
 	}
 
 	eng := NewEngine(cs, func(ev protocol.AlertEvent) {})
+	eng.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	defer eng.Close()
 	eng.notifier.client = &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
@@ -121,6 +126,7 @@ func BenchmarkEvaluateCertDays(b *testing.B) {
 	}
 
 	eng := NewEngine(cs, nil)
+	defer eng.Close()
 
 	const (
 		nodeCount = 100
@@ -151,4 +157,64 @@ func BenchmarkEvaluateCertDays(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		eng.EvaluateWithCerts(nodes, nil, nil, certStats)
 	}
+}
+
+func BenchmarkDispatchNotificationsBurst(b *testing.B) {
+	cs, err := core.Open(filepath.Join(b.TempDir(), "core.db"))
+	if err != nil {
+		b.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+
+	eng := NewEngine(cs, nil)
+	eng.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	defer eng.Close()
+	eng.notifier.client = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("ok")),
+			}, nil
+		}),
+	}
+
+	channels := make([]core.ChannelRecord, 4)
+	for i := range channels {
+		channels[i] = core.ChannelRecord{
+			NotificationChannel: protocol.NotificationChannel{
+				ID:      fmt.Sprintf("ch-bench-%d", i),
+				Name:    fmt.Sprintf("Bench-%d", i),
+				Kind:    "webhook",
+				Enabled: true,
+			},
+			Config: protocol.ChannelConfig{
+				WebhookURL: fmt.Sprintf("https://example.invalid/bench-%d", i),
+			},
+		}
+	}
+	rule := protocol.AlertRule{ID: "rule-bench", Name: "Bench"}
+	ev := protocol.AlertEvent{
+		ID:        "evt-bench",
+		RuleID:    rule.ID,
+		RuleName:  rule.Name,
+		NodeID:    "node-01",
+		NodeName:  "Node-01",
+		Status:    "firing",
+		StartedAt: time.Now().Unix(),
+	}
+
+	// Warm up per-channel worker pools.
+	eng.dispatchNotifications(channels, rule, ev)
+
+	peakGoroutines := runtime.NumGoroutine()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		eng.dispatchNotifications(channels, rule, ev)
+		if g := runtime.NumGoroutine(); g > peakGoroutines {
+			peakGoroutines = g
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(peakGoroutines), "peak_goroutines")
 }

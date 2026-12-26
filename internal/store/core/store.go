@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
@@ -157,6 +158,21 @@ func (s *Store) DBSizeBytes() int64 {
 	return total
 }
 
+const (
+	defaultAuditLogMaxAge  = 90 * 24 * time.Hour
+	defaultAuditLogMaxRows = 50000
+	auditLogPruneBatchSize = 1000
+)
+
+func (s *Store) isStopping() bool {
+	select {
+	case <-s.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Store) startMaintenance() {
 	s.wg.Add(1)
 	go func() {
@@ -167,6 +183,10 @@ func (s *Store) startMaintenance() {
 			select {
 			case <-ticker.C:
 				_, _ = s.CleanupExpiredSessions()
+				if s.isStopping() {
+					return
+				}
+				_, _ = s.PruneAuditLogs(defaultAuditLogMaxAge, defaultAuditLogMaxRows)
 			case <-s.stopCh:
 				return
 			}
@@ -352,9 +372,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   summary          TEXT NOT NULL,
   created_at       INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_created_id ON audit_logs(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action_id ON audit_logs(action COLLATE NOCASE, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_id ON audit_logs(actor COLLATE NOCASE, id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_target_type_id ON audit_logs(target_type, target_id, id DESC);
+DROP INDEX IF EXISTS idx_audit_created;
 
 CREATE TABLE IF NOT EXISTS event_hooks (
   id          TEXT PRIMARY KEY,
@@ -2862,7 +2885,48 @@ type AuditLogFilter struct {
 	ToTS     int64
 }
 
-func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) {
+func asciiToLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// nocasePrefixRange returns [lower, upper) bounds for an indexed SQLite
+// COLLATE NOCASE prefix scan (col COLLATE NOCASE >= lower AND col COLLATE NOCASE < upper).
+// If no exclusive upper bound exists (empty prefix or all utf8.MaxRune), hasUpper is false.
+func nocasePrefixRange(prefix string) (lower, upper string, hasUpper bool) {
+	lower = asciiToLower(prefix)
+	if lower == "" {
+		return "", "", false
+	}
+	for end := len(lower); end > 0; {
+		r, size := utf8.DecodeLastRuneInString(lower[:end])
+		end -= size
+		if r == utf8.MaxRune {
+			continue
+		}
+		var next rune
+		switch {
+		case r == '@':
+			// Under SQLite COLLATE NOCASE, 'A'..'Z' (0x41..0x5A) fold to 'a'..'z' (0x61..0x7A),
+			// so the byte immediately following '@' (0x40) in collation order is '[' (0x5B).
+			next = '['
+		case r == 0xD7FF:
+			// Skip UTF-16 surrogate code points (0xD800..0xDFFF).
+			next = 0xE000
+		default:
+			next = r + 1
+		}
+		return lower, lower[:end] + string(next), true
+	}
+	return lower, "", false
+}
+
+func buildAuditLogsQuery(f AuditLogFilter) (string, []any, int) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 50
@@ -2878,12 +2942,31 @@ func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) 
 		args = append(args, f.BeforeID)
 	}
 	if actor := strings.TrimSpace(f.Actor); actor != "" {
-		conds = append(conds, "LOWER(actor) LIKE ?")
-		args = append(args, "%"+strings.ToLower(actor)+"%")
+		lower, upper, hasUpper := nocasePrefixRange(actor)
+		if hasUpper {
+			conds = append(conds, "actor COLLATE NOCASE >= ? AND actor COLLATE NOCASE < ?")
+			args = append(args, lower, upper)
+		} else {
+			conds = append(conds, "actor COLLATE NOCASE >= ?")
+			args = append(args, lower)
+		}
 	}
+	hasExactAction := false
 	if action := strings.TrimSpace(f.Action); action != "" {
-		conds = append(conds, "LOWER(action) LIKE ?")
-		args = append(args, "%"+strings.ToLower(action)+"%")
+		if strings.Contains(action, ".") {
+			hasExactAction = true
+			conds = append(conds, "action COLLATE NOCASE = ?")
+			args = append(args, action)
+		} else {
+			lower, upper, hasUpper := nocasePrefixRange(action)
+			if hasUpper {
+				conds = append(conds, "action COLLATE NOCASE >= ? AND action COLLATE NOCASE < ?")
+				args = append(args, lower, upper)
+			} else {
+				conds = append(conds, "action COLLATE NOCASE >= ?")
+				args = append(args, lower)
+			}
+		}
 	}
 	if f.FromTS > 0 {
 		conds = append(conds, "created_at >= ?")
@@ -2898,8 +2981,17 @@ func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) 
 	if len(conds) > 0 {
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += " ORDER BY id DESC LIMIT ?"
+	if (f.FromTS > 0 || f.ToTS > 0) && !hasExactAction {
+		query += " ORDER BY created_at DESC, id DESC LIMIT ?"
+	} else {
+		query += " ORDER BY id DESC LIMIT ?"
+	}
 	args = append(args, limit+1)
+	return query, args, limit
+}
+
+func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) {
+	query, args, limit := buildAuditLogsQuery(f)
 
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
@@ -2931,4 +3023,74 @@ func (s *Store) QueryAuditLogs(f AuditLogFilter) (protocol.AuditLogPage, error) 
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// PruneAuditLogs deletes audit_logs rows older than maxAge and trims excess
+// rows beyond maxRows (keeping the most recent rows by id). Non-positive
+// maxAge or maxRows values are treated as no-ops for their respective bounds.
+// Deletions run in small batches acquiring writeMu per batch so concurrent
+// writers are not stalled.
+func (s *Store) PruneAuditLogs(maxAge time.Duration, maxRows int) (int64, error) {
+	var totalDeleted int64
+
+	if maxAge > 0 {
+		cutoff := time.Now().Add(-maxAge).Unix()
+		for !s.isStopping() {
+			s.writeMu.Lock()
+			res, err := s.db.Exec(`
+				DELETE FROM audit_logs
+				WHERE id IN (
+					SELECT id FROM audit_logs
+					WHERE created_at < ?
+					ORDER BY created_at ASC, id ASC
+					LIMIT ?
+				)
+			`, cutoff, auditLogPruneBatchSize)
+			s.writeMu.Unlock()
+			if err != nil {
+				return totalDeleted, err
+			}
+			n, _ := res.RowsAffected()
+			totalDeleted += n
+			if n < auditLogPruneBatchSize {
+				break
+			}
+		}
+	}
+
+	if maxRows > 0 && !s.isStopping() {
+		s.writeMu.Lock()
+		var cutoffID int64
+		err := s.db.QueryRow(`SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1 OFFSET ?`, maxRows).Scan(&cutoffID)
+		s.writeMu.Unlock()
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return totalDeleted, nil
+			}
+			return totalDeleted, err
+		}
+		for !s.isStopping() {
+			s.writeMu.Lock()
+			res, err := s.db.Exec(`
+				DELETE FROM audit_logs
+				WHERE id IN (
+					SELECT id FROM audit_logs
+					WHERE id <= ?
+					ORDER BY id ASC
+					LIMIT ?
+				)
+			`, cutoffID, auditLogPruneBatchSize)
+			s.writeMu.Unlock()
+			if err != nil {
+				return totalDeleted, err
+			}
+			n, _ := res.RowsAffected()
+			totalDeleted += n
+			if n < auditLogPruneBatchSize {
+				break
+			}
+		}
+	}
+
+	return totalDeleted, nil
 }

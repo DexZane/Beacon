@@ -42,7 +42,7 @@ export function PaletteSwitcher({
           className={
             compact
               ? "h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8"
-              : "h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-2.5 text-xs"
+              : "min-h-8 h-auto max-w-full shrink gap-1.5 rounded-full border-border bg-card px-2.5 py-1 text-xs"
           }
           title={`配色方案：${current.name}（点击切换或打开主题工作台）`}
           aria-label={
@@ -54,7 +54,7 @@ export function PaletteSwitcher({
           <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
           {!compact && (
             <>
-              <span className="hidden xl:inline">{current.shortName}</span>
+              <span className="hidden truncate xl:inline">{current.shortName}</span>
               {current.prismGradient ? (
                 <span
                   className="hidden h-2.5 w-7 rounded-full ring-1 ring-black/10 dark:ring-white/20 sm:inline-block"

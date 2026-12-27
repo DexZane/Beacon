@@ -2138,6 +2138,189 @@ async function verifyReflowAndTargetSizes(browser) {
   }
 }
 
+async function verifyTextZoomAndSpacing(browser) {
+  const ZOOM_ROUTES = ["/", "/admin", "/admin/fleet", "/admin/alerting", "/admin/system"];
+  const THEMES = [
+    { id: "material", label: "Material 3" },
+    { id: "apple", label: "Apple Liquid Glass" },
+  ];
+  const TEXT_SPACING_CSS = `
+    * {
+      line-height: 1.5 !important;
+      letter-spacing: 0.12em !important;
+      word-spacing: 0.16em !important;
+    }
+    p {
+      margin-bottom: 2em !important;
+    }
+  `;
+
+  async function assertTabsNotClipped(page, scopeSelector, label) {
+    await page.addStyleTag({ content: TEXT_SPACING_CSS });
+    await page.waitForTimeout(200);
+    const result = await page.evaluate((sel) => {
+      const root = sel ? document.querySelector(sel) : document;
+      if (!root) return { count: 0, clipped: [] };
+      const triggers = Array.from(root.querySelectorAll('[data-slot="tabs-trigger"], [role="tab"]'));
+      const visible = triggers.filter((el) => {
+        const style = window.getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+      });
+      const clipped = [];
+      for (const el of visible) {
+        if (el.scrollHeight > el.clientHeight) {
+          clipped.push({
+            text: (el.textContent || "").trim().slice(0, 40),
+            clientHeight: el.clientHeight,
+            scrollHeight: el.scrollHeight,
+          });
+        }
+      }
+      return { count: visible.length, clipped };
+    }, scopeSelector);
+
+    if (result.count === 0) {
+      throw new Error(`[e2e-a11y] Expected visible TabsTrigger elements on ${label}, found 0`);
+    }
+    if (result.clipped.length > 0) {
+      throw new Error(
+        `[e2e-a11y] SC 1.4.12 tab vertical clipping on ${label}: ${JSON.stringify(result.clipped)}`,
+      );
+    }
+    return result.count;
+  }
+
+  for (const theme of THEMES) {
+    // 1. 200% text zoom (html { font-size: 32px }) at 1280x800
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await ctx.addInitScript((design) => {
+        window.localStorage.setItem("beacon_design_preference", design);
+      }, theme.id);
+      try {
+        const page = await ctx.newPage();
+
+        for (const route of ZOOM_ROUTES) {
+          await page.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+          await waitForAdminReady(page);
+          await page.addStyleTag({ content: "html { font-size: 32px !important; }" });
+          await page.waitForTimeout(250);
+
+          const appliedDesign = await page.evaluate(() => document.documentElement.dataset.design || "material");
+          if (theme.id === "apple" && appliedDesign !== "apple") {
+            throw new Error(`Expected data-design="apple" for ${theme.label} on ${route}, got ${JSON.stringify(appliedDesign)}`);
+          }
+
+          const metrics = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+            fontSize: window.getComputedStyle(document.documentElement).fontSize,
+          }));
+
+          if (metrics.scrollWidth > 1280 || metrics.scrollWidth > metrics.clientWidth) {
+            throw new Error(
+              `[e2e-a11y] 200% text zoom overflow on ${route} (${theme.label}): scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}, fontSize=${metrics.fontSize}`,
+            );
+          }
+
+          if (route.startsWith("/admin")) {
+            const topbarControls = [
+              { name: "command trigger", selector: 'header button[title*="⌘K"]' },
+              { name: "WebSocket status pill", selector: "header [data-ws-status]" },
+              { name: "palette switcher", selector: 'header button[aria-label*="配色方案"]' },
+              { name: "preferences button", selector: 'header button[aria-label="显示与偏好设置"]' },
+              { name: "enroll button", selector: 'header button[aria-label="接入节点"]' },
+            ];
+            for (const ctrl of topbarControls) {
+              const loc = page.locator(ctrl.selector).filter({ has: page.locator("xpath=self::*") });
+              const count = await loc.count();
+              let foundVisible = false;
+              for (let i = 0; i < count; i++) {
+                const candidate = loc.nth(i);
+                if (await candidate.isVisible()) {
+                  foundVisible = true;
+                  const box = await candidate.boundingBox();
+                  if (!box || box.x < -0.5 || box.x + box.width > 1280.5 || box.width <= 0 || box.height <= 0) {
+                    throw new Error(
+                      `[e2e-a11y] 200% zoom topbar ${ctrl.name} outside 1280px viewport on ${route} (${theme.label}): ${JSON.stringify(box)}`,
+                    );
+                  }
+                  break;
+                }
+              }
+              if (!foundVisible) {
+                throw new Error(
+                  `[e2e-a11y] 200% zoom topbar ${ctrl.name} not visible on ${route} (${theme.label})`,
+                );
+              }
+            }
+          }
+
+          if (CAPTURE_SCREENSHOTS) {
+            if (route === "/admin") {
+              await page.screenshot({ path: `/tmp/a11y-zoom200-admin-${theme.id}.png`, fullPage: false });
+            } else if (route === "/") {
+              await page.screenshot({ path: `/tmp/a11y-zoom200-public-${theme.id}.png`, fullPage: false });
+            }
+          }
+        }
+      } finally {
+        await ctx.close();
+      }
+    }
+
+    // 2. WCAG 2.2 SC 1.4.12 text spacing overrides on /admin/alerting, /admin/system, and NodeDetailDrawer
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await ctx.addInitScript((design) => {
+        window.localStorage.setItem("beacon_design_preference", design);
+      }, theme.id);
+      try {
+        const page = await ctx.newPage();
+
+        await page.goto(`${BASE_URL}/admin/alerting`, { waitUntil: "domcontentloaded" });
+        await waitForAdminReady(page);
+        const alertTabCount = await assertTabsNotClipped(page, null, `/admin/alerting (${theme.label})`);
+        if (CAPTURE_SCREENSHOTS) {
+          await page.screenshot({ path: `/tmp/a11y-spacing-alerting-${theme.id}.png`, fullPage: false });
+        }
+
+        await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+        await waitForAdminReady(page);
+        const sysTabCount = await assertTabsNotClipped(page, null, `/admin/system (${theme.label})`);
+        if (CAPTURE_SCREENSHOTS) {
+          await page.screenshot({ path: `/tmp/a11y-spacing-system-${theme.id}.png`, fullPage: false });
+        }
+
+        await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+        await waitForAdminReady(page);
+        const firstNodeTrigger = page
+          .locator("table tbody tr button:visible, [data-slot='card'] button:visible")
+          .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|东京|法兰克福|新加坡|节点/i })
+          .first();
+        if ((await firstNodeTrigger.count()) > 0) {
+          await firstNodeTrigger.click();
+        } else {
+          await page.locator("table tbody tr:visible").first().click();
+        }
+        const drawerTabs = page.locator('[data-slot="tabs-trigger"], [role="tab"]').first();
+        await drawerTabs.waitFor({ state: "visible", timeout: 10000 });
+        const drawerTabCount = await assertTabsNotClipped(page, null, `NodeDetailDrawer (${theme.label})`);
+        if (CAPTURE_SCREENSHOTS) {
+          await page.screenshot({ path: `/tmp/a11y-spacing-drawer-${theme.id}.png`, fullPage: false });
+        }
+
+        console.log(
+          `[e2e-a11y] PASS 200% text zoom & SC 1.4.12 text spacing (${theme.label}): 5/5 routes scrollWidth<=1280, 5/5 topbar controls in-viewport, tabs unclipped (alerting=${alertTabCount}, system=${sysTabCount}, drawer=${drawerTabCount})`,
+        );
+      } finally {
+        await ctx.close();
+      }
+    }
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -2209,6 +2392,7 @@ async function main() {
     await verifyMenuRadioAndAccessibleNames(browser);
     await verifyOverlayFocusAndTabsAccessibility(browser);
     await verifyReflowAndTargetSizes(browser);
+    await verifyTextZoomAndSpacing(browser);
   } finally {
     await browser.close();
   }

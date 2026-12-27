@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LangRegion } from "@/components/ui/lang-region";
 import { FormInputField } from "@/components/ui/form-field";
 import { fetchStepUpStatus, verifyStepUp } from "../api/client";
 import { isWebAuthnSupported, verifyStepUpWithPasskey } from "../utils/webauthn";
@@ -105,7 +106,8 @@ export function StepUpAuthModal({
         }
       }}
     >
-      <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
+      <LangRegion lang="zh-CN" asChild>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -216,6 +218,7 @@ export function StepUpAuthModal({
           </DialogFooter>
         </form>
       </DialogContent>
+      </LangRegion>
     </Dialog>
   );
 }

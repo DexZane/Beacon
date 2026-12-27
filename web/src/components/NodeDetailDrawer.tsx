@@ -42,6 +42,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { LangRegion } from "@/components/ui/lang-region";
 import { Progress } from "@/components/ui/progress";
 import {
   Sheet,
@@ -1984,31 +1985,35 @@ export function NodeDetailDrawer({
     >
       {isDockedMode ? (
         node ? (
-          <aside
-            ref={dockedAsideRef}
-            tabIndex={-1}
-            aria-label={`节点详情：${node.name}`}
-            className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm outline-none 2xl:w-[560px]"
-          >
-            {body}
-          </aside>
+          <LangRegion lang="zh-CN" asChild>
+            <aside
+              ref={dockedAsideRef}
+              tabIndex={-1}
+              aria-label={`节点详情：${node.name}`}
+              className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm outline-none 2xl:w-[560px]"
+            >
+              {body}
+            </aside>
+          </LangRegion>
         ) : null
       ) : (
         <Sheet open={Boolean(node)} onOpenChange={(open) => !open && onClose()}>
-          <SheetContent
-            side="right"
-            onCloseAutoFocus={(e) => {
-              const target = modalReturnFocusRef.current;
-              modalReturnFocusRef.current = null;
-              if (target && target.isConnected && typeof target.focus === "function") {
-                e.preventDefault();
-                target.focus();
-              }
-            }}
-            className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
-          >
-            {body}
-          </SheetContent>
+          <LangRegion lang="zh-CN" asChild>
+            <SheetContent
+              side="right"
+              onCloseAutoFocus={(e) => {
+                const target = modalReturnFocusRef.current;
+                modalReturnFocusRef.current = null;
+                if (target && target.isConnected && typeof target.focus === "function") {
+                  e.preventDefault();
+                  target.focus();
+                }
+              }}
+              className={`w-full gap-0 overflow-hidden rounded-l-2xl p-0 sm:inset-y-3 sm:right-3 sm:h-[calc(100dvh-1.5rem)] sm:max-w-[760px] sm:rounded-2xl sm:border ${spatial ? "spatial-drawer" : ""}`}
+            >
+              {body}
+            </SheetContent>
+          </LangRegion>
         </Sheet>
       )}
 

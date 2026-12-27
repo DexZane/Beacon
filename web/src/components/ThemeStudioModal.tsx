@@ -26,6 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LangRegion } from "@/components/ui/lang-region";
 import { Progress } from "@/components/ui/progress";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import {
@@ -136,7 +137,8 @@ export function ThemeStudioModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-5xl gap-0 overflow-hidden p-0">
+      <LangRegion lang="zh-CN" asChild>
+        <DialogContent className="max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-5xl gap-0 overflow-hidden p-0">
         {/* Studio Header */}
         <DialogHeader className="flex-row flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 pr-12 text-left">
           <div className="flex items-center gap-3">
@@ -618,6 +620,7 @@ export function ThemeStudioModal({
           </div>
         </div>
       </DialogContent>
+      </LangRegion>
     </Dialog>
   );
 }

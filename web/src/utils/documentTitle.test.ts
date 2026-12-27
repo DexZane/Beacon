@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ROUTE_SUPPORTED_LOCALES,
+  resolveDocumentLang,
   resolveDocumentTitle,
+  resolveRouteLangKey,
   resolveRouteTitleKey,
   type DocumentTitleDomain,
 } from "./documentTitle.ts";
@@ -123,4 +126,55 @@ test("resolveDocumentTitle formats localized route title with site name and fall
     }),
     "Admin Sign In · Beacon",
   );
+});
+
+test("resolveRouteLangKey maps route states to language capability keys", () => {
+  assert.equal(
+    resolveRouteLangKey({ surface: "public", domain: "overview", initialized: false, authenticated: false }),
+    "setup",
+  );
+  assert.equal(
+    resolveRouteLangKey({ surface: "public", domain: "fleet", initialized: true, authenticated: false }),
+    "public",
+  );
+  assert.equal(
+    resolveRouteLangKey({ surface: "console", domain: "overview", initialized: true, authenticated: false }),
+    "login",
+  );
+  assert.equal(
+    resolveRouteLangKey({ surface: "console", domain: "overview", initialized: true, authenticated: true }),
+    "overview",
+  );
+  assert.equal(
+    resolveRouteLangKey({ surface: "console", domain: "fleet", initialized: true, authenticated: true }),
+    "fleet",
+  );
+});
+
+test("resolveDocumentLang honors en-US only on translated routes and scopes zh-CN elsewhere", () => {
+  assert.deepEqual(ROUTE_SUPPORTED_LOCALES.public, ["zh-CN", "en-US"]);
+  assert.deepEqual(ROUTE_SUPPORTED_LOCALES.overview, ["zh-CN", "en-US"]);
+
+  // Translated routes honor en-US
+  assert.equal(resolveDocumentLang("en-US", "public"), "en-US");
+  assert.equal(resolveDocumentLang("en-US", "overview"), "en-US");
+  assert.equal(resolveDocumentLang("zh-CN", "public"), "zh-CN");
+  assert.equal(resolveDocumentLang("zh-CN", "overview"), "zh-CN");
+
+  // Untranslated secondary admin routes, login, and setup stay zh-CN even when en-US is preferred
+  const zhOnlyDomains: DocumentTitleDomain[] = [
+    "fleet",
+    "probes",
+    "alerting",
+    "enroll",
+    "security",
+    "audit",
+    "system",
+  ];
+  for (const domain of zhOnlyDomains) {
+    assert.deepEqual(ROUTE_SUPPORTED_LOCALES[domain], ["zh-CN"]);
+    assert.equal(resolveDocumentLang("en-US", domain), "zh-CN");
+  }
+  assert.equal(resolveDocumentLang("en-US", "login"), "zh-CN");
+  assert.equal(resolveDocumentLang("en-US", "setup"), "zh-CN");
 });

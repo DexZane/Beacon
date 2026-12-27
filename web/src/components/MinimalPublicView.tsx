@@ -41,6 +41,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { getInlineLang } from "@/components/ui/lang-region";
 import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
 import StatusMark, {
@@ -72,6 +73,7 @@ import type {
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import {
   COLOR_PALETTES,
+  getColorPaletteLabels,
   isValidColorPalette,
   type ColorPaletteId,
 } from "../utils/colorPalette";
@@ -144,6 +146,8 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
   onSelectNode,
   t,
 }: MinimalPublicNodeCardProps) {
+  const { locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
   const ramPct =
     n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
   const diskPct =
@@ -228,8 +232,11 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                 <span>{statusLabel}</span>
               </Badge>
               {!compact && (
-                <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-                  {n.region || "未知地域"}
+                <span
+                  className="hidden truncate text-xs text-muted-foreground sm:inline"
+                  lang={getInlineLang(`${n.region ?? ""} ${n.group ?? ""} ${n.isp ?? ""}`, documentLang)}
+                >
+                  {n.region || (isEn ? "Unknown region" : "未知地域")}
                   {n.group ? ` · ${n.group}` : ""}
                   {formatBandwidth(n.bandwidth_mbps) ? ` · ${formatBandwidth(n.bandwidth_mbps)}` : ""}
                   {n.isp ? ` · ${n.isp}` : n.asn ? ` · ${n.asn}` : ""}
@@ -237,7 +244,9 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
               )}
             </div>
             <span className="shrink-0 whitespace-nowrap font-mono-num text-xs text-muted-foreground">
-              {compact ? formatUptime(n.live.uptime) : `${t("public.uptime")} ${formatUptime(n.live.uptime)}`}
+              {compact
+                ? formatUptime(n.live.uptime, locale)
+                : `${t("public.uptime")} ${formatUptime(n.live.uptime, locale)}`}
             </span>
           </div>
 
@@ -297,7 +306,9 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             {/* Right Column: Speed → Connections → Monthly Quota */}
             <div className={compact ? "flex min-w-0 flex-col justify-center space-y-1.5 border-t border-border/70 pt-2" : "flex min-w-0 flex-col justify-center space-y-2.5 border-t border-border/70 pt-2.5 sm:border-t-0 sm:pt-0 sm:pl-4"}>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span className="shrink-0 text-xs text-muted-foreground">实时速率</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {isEn ? "Live Speed" : "实时速率"}
+                </span>
                 <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 text-sm font-semibold text-foreground">
                   <span className="inline-flex items-center gap-0.5">
                     <ArrowDown className="size-3.5 text-metric-net-in" />
@@ -313,11 +324,15 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
               {showConns && (
                 <div
                   className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
-                  title="当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                  title={
+                    isEn
+                      ? "Active network connections on this node (TCP ESTABLISHED / active UDP sessions)"
+                      : "当前节点独立网络命名空间活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                  }
                 >
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-metric-conns">
                     <Cable className="size-3.5 shrink-0" />
-                    <span>活跃连接</span>
+                    <span>{isEn ? "Active Conns" : "活跃连接"}</span>
                   </span>
                   <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-sm text-foreground">
                     <span>
@@ -329,7 +344,11 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                     </span>
                     {ctMax > 0 && ctPct >= 80 && (
                       <span
-                        title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                        title={
+                          isEn
+                            ? `Conntrack utilization ${ctPct}% (${ctUsed}/${ctMax})`
+                            : `Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`
+                        }
                         className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
                           ctPct >= 90 ? "bg-error/15 text-error" : "bg-warning/15 text-warning"
                         }`}
@@ -357,7 +376,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                     <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-metric-traffic">
                       <Network className="size-3.5 shrink-0" />
                       <span>
-                        {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type)})
+                        {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type, locale)})
                       </span>
                     </span>
                     <span className="min-w-0 truncate text-xs font-semibold text-foreground">
@@ -379,7 +398,10 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
             <div className="flex items-center justify-between rounded-lg bg-surface/75 px-2.5 py-1 font-mono-num text-xs">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <Microchip className="size-3 shrink-0 text-metric-ram" />
-                <span>GPU <strong className="text-foreground">{gpu.count}×</strong> · 显存 {gpu.vramPct}%</span>
+                <span>
+                  GPU <strong className="text-foreground">{gpu.count}×</strong> ·{" "}
+                  {isEn ? "VRAM" : "显存"} {gpu.vramPct}%
+                </span>
               </span>
               <span className={gpu.maxTemp >= 80 ? "text-error" : gpu.maxTemp >= 65 ? "text-warning" : "text-success"}>
                 {gpu.maxTemp.toFixed(0)}°C
@@ -460,7 +482,7 @@ export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactM
   maskConns,
   onSelectNode,
 }: MinimalPublicCompactMobileRowProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const ramPct =
     n.mem_total > 0 ? Math.min(100, (n.live.ram_used / n.mem_total) * 100) : 0;
   const diskPct =
@@ -516,7 +538,7 @@ export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactM
               {upPct}
             </span>
           ) : (
-            formatUptime(n.live.uptime)
+            formatUptime(n.live.uptime, locale)
           )}
         </span>
       </div>
@@ -751,6 +773,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   onSelectNode,
   t,
 }: MinimalPublicCompactListProps) {
+  const { locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
+  const ungroupedLabel = isEn ? "Ungrouped" : "未分组";
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const toggleColSort = (col: PublicSortMode) =>
@@ -759,7 +784,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   const groupedNodes = useMemo(() => {
     const map = new Map<string, NodeItem[]>();
     for (const n of nodes) {
-      const key = n.group?.trim() || "未分组";
+      const key = n.group?.trim() || ungroupedLabel;
       const arr = map.get(key);
       if (arr) arr.push(n);
       else map.set(key, [n]);
@@ -768,10 +793,10 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
       const online = items.filter((n) => n.status !== "offline").length;
       return { group, items, online };
     });
-  }, [nodes]);
+  }, [nodes, ungroupedLabel]);
 
   const showGroupHeaders =
-    groupedNodes.length > 1 || (groupedNodes.length === 1 && groupedNodes[0].group !== "未分组");
+    groupedNodes.length > 1 || (groupedNodes.length === 1 && groupedNodes[0].group !== ungroupedLabel);
   const allCollapsed =
     groupedNodes.length > 0 && groupedNodes.every((g) => collapsedGroups[g.group]);
 
@@ -798,7 +823,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
       {showGroupHeaders && groupedNodes.length > 1 && (
         <div className="flex items-center justify-between border-b border-border bg-surface/50 px-3.5 py-1.5 text-xs text-muted-foreground">
           <span>
-            共 {groupedNodes.length} 个分组 · {nodes.length} 台节点
+            {isEn
+              ? `${groupedNodes.length} groups · ${nodes.length} nodes`
+              : `共 ${groupedNodes.length} 个分组 · ${nodes.length} 台节点`}
           </span>
           <button
             type="button"
@@ -806,7 +833,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
             onClick={toggleAllGroups}
             className="inline-flex min-h-6 min-w-6 items-center font-medium text-primary hover:underline"
           >
-            {allCollapsed ? "全部展开" : "全部折叠"}
+            {allCollapsed
+              ? isEn ? "Expand All" : "全部展开"
+              : isEn ? "Collapse All" : "全部折叠"}
           </button>
         </div>
       )}
@@ -831,10 +860,10 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                     ) : (
                       <ChevronDown className="size-3.5 text-muted-foreground" />
                     )}
-                    <span>{group}</span>
+                    <span lang={getInlineLang(group, documentLang)}>{group}</span>
                   </span>
                   <span className="font-mono-num text-[11px] font-normal text-muted-foreground">
-                    {online}/{items.length} 在线
+                    {online}/{items.length} {t("public.online")}
                   </span>
                 </button>
               )}
@@ -863,7 +892,9 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
           </TableCaption>
           <TableHeader className="[&_tr]:border-border">
             <TableRow className="border-b border-border bg-surface/80 text-[11px] font-medium text-muted-foreground hover:bg-surface/80">
-              <TableHead className="h-auto py-2.5 pl-4 pr-3 text-muted-foreground">节点</TableHead>
+              <TableHead className="h-auto py-2.5 pl-4 pr-3 text-muted-foreground">
+                {t("public.table.node")}
+              </TableHead>
               <SortableTableHead
                 className="h-auto w-[96px] px-2.5 py-2.5 text-muted-foreground"
                 sortDirection={sortBy === "cpu" ? "descending" : "none"}
@@ -889,7 +920,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 </span>
               </TableHead>
               <TableHead className="h-auto px-2.5 py-2.5 text-right text-muted-foreground">
-                实时速率
+                {isEn ? "Live Speed" : "实时速率"}
               </TableHead>
               {!maskConns && (
                 <SortableTableHead
@@ -900,7 +931,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                   icon={<Cable className="size-3" aria-hidden="true" />}
                   buttonClassName={sortBy === "conns" ? undefined : "text-metric-conns"}
                 >
-                  活跃连接
+                  {isEn ? "Active Conns" : "活跃连接"}
                 </SortableTableHead>
               )}
               <SortableTableHead
@@ -911,7 +942,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 icon={<Network className="size-3" aria-hidden="true" />}
                 buttonClassName={sortBy === "traffic" ? undefined : "text-metric-traffic"}
               >
-                月度配额
+                {isEn ? "Monthly Quota" : "月度配额"}
               </SortableTableHead>
               <SortableTableHead
                 className="h-auto py-2.5 pl-2.5 pr-4 text-muted-foreground"
@@ -919,7 +950,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                 sortDirection={sortBy === "uptime" ? "descending" : "none"}
                 onSort={() => toggleColSort("uptime")}
               >
-                30日可用
+                {isEn ? "30d Uptime" : "30日可用"}
               </SortableTableHead>
             </TableRow>
           </TableHeader>
@@ -952,13 +983,13 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
                             ) : (
                               <ChevronDown className="size-3.5 text-muted-foreground" />
                             )}
-                            <span>{group}</span>
+                            <span lang={getInlineLang(group, documentLang)}>{group}</span>
                           </button>
                           <span className="font-mono-num text-[11px] text-muted-foreground">
                             <strong className={online === items.length ? "text-success" : "text-warning"}>
                               {online}
                             </strong>
-                            /{items.length} 在线
+                            /{items.length} {t("public.online")}
                           </span>
                         </div>
                       </td>
@@ -1014,7 +1045,8 @@ export function MinimalPublicView({
   const storeNodes = useNodes();
   const nodes = nodesProp ?? storeNodes;
   usePublicBranding(site);
-  const { locale, toggleLocale, t } = useI18n();
+  const { locale, documentLang, toggleLocale, t } = useI18n();
+  const isEn = locale === "en-US";
   const [fallbackUptimeMap, setFallbackUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});
   const [fallbackIncidents, setFallbackIncidents] = useState<IncidentItem[]>([]);
   const uptimeMap = preloadedUptimeMap ?? fallbackUptimeMap;
@@ -1231,12 +1263,16 @@ export function MinimalPublicView({
                   size="sm"
                   onClick={onCycleDesignPref}
                   className="h-8 gap-1.5 whitespace-nowrap rounded-full border-border bg-card px-3 text-xs"
-                  title={`浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / LiquidGlass）`}
+                  title={
+                    isEn
+                      ? `Browser engine: ${browserLabel || "Auto"} · Click to cycle (Auto / Material 3 / LiquidGlass)`
+                      : `浏览器内核: ${browserLabel || "自动"} · 点击切换（自动 / Material 3 极简 / LiquidGlass）`
+                  }
                 >
                   <Layers className="h-3.5 w-3.5 text-primary" />
                   <span>
                     {designPref === "auto"
-                      ? `自动 · ${resolvedDesign === "apple" ? "LiquidGlass" : "Material 3"}`
+                      ? `${isEn ? "Auto" : "自动"} · ${resolvedDesign === "apple" ? "LiquidGlass" : "Material 3"}`
                       : designPref === "apple"
                         ? "LiquidGlass"
                         : "Material 3"}
@@ -1250,9 +1286,14 @@ export function MinimalPublicView({
                 size="sm"
                 onClick={toggleLocale}
                 className="h-8 rounded-full border-border bg-card px-2.5 font-mono-num text-xs"
-                title={locale === "zh-CN" ? "Switch to English" : "切换为简体中文"}
+                title={locale === "zh-CN" ? "Switch to English" : "Switch to Simplified Chinese"}
+                aria-label={locale === "zh-CN" ? "Switch to English" : "Switch to Chinese"}
               >
-                {locale === "zh-CN" ? "EN" : "中"}
+                {locale === "zh-CN" ? (
+                  <span lang="en-US">EN</span>
+                ) : (
+                  <span lang="zh-CN">中</span>
+                )}
               </Button>
 
               <Button
@@ -1261,7 +1302,7 @@ export function MinimalPublicView({
                 size="icon"
                 onClick={onToggleDark}
                 className="h-8 w-8 rounded-full border-border bg-card"
-                aria-label="切换明暗主题"
+                aria-label={dark ? t("public.theme.toLightAria") : t("public.theme.toDarkAria")}
               >
                 {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </Button>
@@ -1276,15 +1317,15 @@ export function MinimalPublicView({
                     variant="outline"
                     size="icon"
                     className="h-8 w-8 rounded-full border-border bg-card"
-                    title="外观与语言"
-                    aria-label="外观与语言"
+                    title={isEn ? "Appearance & Language" : "外观与语言"}
+                    aria-label={isEn ? "Appearance & Language" : "外观与语言"}
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56 text-xs">
                   <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                    外观与语言
+                    {isEn ? "Appearance & Language" : "外观与语言"}
                   </DropdownMenuLabel>
                   {onSelectColorPalette && (
                     <>
@@ -1298,16 +1339,17 @@ export function MinimalPublicView({
                       >
                         {COLOR_PALETTES.map((p) => {
                           const active = p.id === colorPalette;
+                          const labels = getColorPaletteLabels(p, locale);
                           return (
                             <DropdownMenuRadioItem
                               key={p.id}
                               value={p.id}
-                              title={p.name}
+                              title={labels.name}
                               className={`cursor-pointer justify-between py-1.5 pr-2 pl-8 text-xs [&>span:first-child]:text-primary ${
                                 active ? "bg-primary/10 font-medium text-primary" : ""
                               }`}
                             >
-                              <span>{p.shortName}</span>
+                              <span>{labels.shortName}</span>
                               <span
                                 className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                                 style={{
@@ -1325,20 +1367,22 @@ export function MinimalPublicView({
                   {onOpenThemeStudio && (
                     <DropdownMenuItem onClick={onOpenThemeStudio}>
                       <Sparkles className="size-3.5 text-primary" />
-                      <span>主题工作台</span>
+                      <span>{t("sidebar.themeStudio")}</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem onClick={onToggleDark}>
                     {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                    <span>{dark ? "切换为浅色模式" : "切换为暗色模式"}</span>
+                    <span>
+                      {dark ? t("topbar.theme.switchToLight") : t("topbar.theme.switchToDark")}
+                    </span>
                   </DropdownMenuItem>
                   {onCycleDesignPref && (
                     <DropdownMenuItem onClick={onCycleDesignPref}>
                       <Layers className="size-3.5 text-primary" />
                       <span>
-                        风格：
+                        {isEn ? "Style: " : "风格："}
                         {designPref === "auto"
-                          ? `自动 (${resolvedDesign === "apple" ? "LiquidGlass" : "M3"})`
+                          ? `${isEn ? "Auto" : "自动"} (${resolvedDesign === "apple" ? "LiquidGlass" : "M3"})`
                           : designPref === "apple"
                             ? "LiquidGlass"
                             : "Material 3"}
@@ -1347,7 +1391,17 @@ export function MinimalPublicView({
                   )}
                   <DropdownMenuItem onClick={toggleLocale}>
                     <Globe className="size-3.5" />
-                    <span>{locale === "zh-CN" ? "语言：简体中文 → EN" : "Language: English → 中"}</span>
+                    <span>
+                      {locale === "zh-CN" ? (
+                        <>
+                          语言：简体中文 → <span lang="en-US">EN</span>
+                        </>
+                      ) : (
+                        <>
+                          Language: English → <span lang="zh-CN">中</span>
+                        </>
+                      )}
+                    </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1388,13 +1442,18 @@ export function MinimalPublicView({
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-                    <span>{inc.title}</span>
+                    <span lang={getInlineLang(inc.title, documentLang)}>{inc.title}</span>
                     <span className="font-mono-num text-[11px] uppercase opacity-80">
                       {inc.status} · {formatDateTime(inc.updated_at)}
                     </span>
                   </div>
                   {inc.body && (
-                    <p className="mt-1 whitespace-pre-wrap text-foreground/85">{inc.body}</p>
+                    <p
+                      className="mt-1 whitespace-pre-wrap text-foreground/85"
+                      lang={getInlineLang(inc.body, documentLang)}
+                    >
+                      {inc.body}
+                    </p>
                   )}
                 </div>
               ))}
@@ -1414,14 +1473,21 @@ export function MinimalPublicView({
                   <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                   <span className="text-warning">
                     {summary.offline > 0
-                      ? `${summary.offline} 台节点离线`
-                      : `${summary.firing} 项告警触发中`}
+                      ? isEn
+                        ? `${summary.offline} node${summary.offline > 1 ? "s" : ""} offline`
+                        : `${summary.offline} 台节点离线`
+                      : isEn
+                        ? `${summary.firing} active alert${summary.firing > 1 ? "s" : ""}`
+                        : `${summary.firing} 项告警触发中`}
                   </span>
                 </>
               )}
             </div>
             {site.description && (
-              <span className="truncate text-xs text-muted-foreground">
+              <span
+                className="truncate text-xs text-muted-foreground"
+                lang={getInlineLang(site.description, documentLang)}
+              >
                 {site.description}
               </span>
             )}
@@ -1473,7 +1539,7 @@ export function MinimalPublicView({
                   <EmptyMedia variant="icon">
                     <Server className="size-4" />
                   </EmptyMedia>
-                  <EmptyTitle className="text-sm">当前筛选条件下暂无匹配节点</EmptyTitle>
+                  <EmptyTitle className="text-sm">{t("public.empty.noMatchTitle")}</EmptyTitle>
                 </EmptyHeader>
               </Empty>
             </CardContent>
@@ -1538,11 +1604,16 @@ export function MinimalPublicView({
                           }`}
                         />
                         <span className="font-medium text-foreground">{ev.node_name}</span>
-                        <span className="text-muted-foreground">{ev.message}</span>
+                        <span
+                          className="text-muted-foreground"
+                          lang={getInlineLang(ev.message, documentLang)}
+                        >
+                          {ev.message}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2 font-mono-num text-muted-foreground">
                         <span className={firing ? "text-error" : "text-success"}>
-                          {firing ? "告警中" : "已恢复"}
+                          {firing ? t("public.incident.firing") : t("public.incident.resolved")}
                         </span>
                         <span>·</span>
                         <span>{formatDateTime(ev.resolved_at || ev.started_at)}</span>

@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LangRegion } from "@/components/ui/lang-region";
 import { migrateNodeData, refreshNodeGeo } from "../api/client";
 import { useNodeById, useNodes } from "../stores/telemetryStore";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
@@ -316,7 +317,8 @@ export function NodeEditModal({
         if (!open && !saving) onClose();
       }}
     >
-      <DialogContent className="max-w-2xl">
+      <LangRegion lang="zh-CN" asChild>
+        <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>编辑节点配置 · {node?.name}</DialogTitle>
           <DialogDescription className="flex items-center gap-1.5 font-mono-num">
@@ -472,6 +474,7 @@ export function NodeEditModal({
           </DialogFooter>
         </form>
       </DialogContent>
+      </LangRegion>
     </Dialog>
   );
 }

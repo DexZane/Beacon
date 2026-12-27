@@ -271,12 +271,25 @@ export function useControlPlane(pauseSnapshot: boolean) {
           msg.event,
           ...prev.filter((e) => e.id !== msg.event.id),
         ]);
+        const isEn = typeof document !== "undefined" && document.documentElement.lang === "en-US";
         if (msg.event.status === "firing") {
-          setLiveAnnouncement(`告警触发：${msg.event.node_name} · ${msg.event.rule_name}`);
+          setLiveAnnouncement(
+            isEn
+              ? `Alert triggered: ${msg.event.node_name} · ${msg.event.rule_name}`
+              : `告警触发：${msg.event.node_name} · ${msg.event.rule_name}`,
+          );
           toast.warning(`${msg.event.node_name} · ${msg.event.rule_name}`);
         } else {
-          setLiveAnnouncement(`告警恢复：${msg.event.node_name} · ${msg.event.rule_name}`);
-          toast.success(`${msg.event.node_name} · ${msg.event.rule_name} 已恢复`);
+          setLiveAnnouncement(
+            isEn
+              ? `Alert resolved: ${msg.event.node_name} · ${msg.event.rule_name}`
+              : `告警恢复：${msg.event.node_name} · ${msg.event.rule_name}`,
+          );
+          toast.success(
+            isEn
+              ? `${msg.event.node_name} · ${msg.event.rule_name} resolved`
+              : `${msg.event.node_name} · ${msg.event.rule_name} 已恢复`,
+          );
         }
       } else if (msg.type === "audit") {
         setAudits((prev) => [

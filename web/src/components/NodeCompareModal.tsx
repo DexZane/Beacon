@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LangRegion } from "@/components/ui/lang-region";
 import { fetchNodeMetrics } from "../api/client";
 import { useNodes } from "../stores/telemetryStore";
 import type { MetricPoint, NodeItem } from "../types/contract";
@@ -188,7 +189,8 @@ export function NodeCompareModal({
         if (!next) onClose();
       }}
     >
-      <DialogContent className="max-w-4xl">
+      <LangRegion lang="zh-CN" asChild>
+        <DialogContent className="max-w-4xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <GitCompareArrows className="size-4 text-primary" />
@@ -333,6 +335,7 @@ export function NodeCompareModal({
           )}
         </div>
       </DialogContent>
+      </LangRegion>
     </Dialog>
   );
 }

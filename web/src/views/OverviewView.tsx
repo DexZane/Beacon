@@ -62,6 +62,7 @@ import { useReducedMotion } from "../hooks/useReducedMotion";
 import { useNodes } from "../stores/telemetryStore";
 import { filterNodesByQuery } from "../utils/selectors";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getInlineLang } from "@/components/ui/lang-region";
 import { isInteractiveTarget } from "@/lib/utils";
 
 const WorldMapCard = lazy(() =>
@@ -132,7 +133,8 @@ export function OverviewView({
     () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
     [searchFilteredNodesProp, nodes, normalizedQuery],
   );
-  const { t } = useI18n();
+  const { t, locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const isSmUp = useMediaQuery(MEDIA_QUERY_SM);
   const prefersReducedMotion = useReducedMotion();
@@ -171,10 +173,10 @@ export function OverviewView({
         className="h-6 gap-1 rounded-full px-2 text-[11px]"
       >
         <Minimize2 className="size-3" />
-        <span>收起至侧栏</span>
+        <span>{isEn ? "Collapse" : "收起至侧栏"}</span>
       </Button>
     ),
-    [],
+    [isEn],
   );
 
   const expandMapHeaderAction = useMemo(
@@ -185,13 +187,13 @@ export function OverviewView({
         variant="outline"
         onClick={() => setMapExpanded(true)}
         className="h-6 gap-1 rounded-full px-2 text-[11px]"
-        title="展开全宽地图"
+        title={isEn ? "Expand full-width map" : "展开全宽地图"}
       >
         <Maximize2 className="size-3" />
-        <span>全宽</span>
+        <span>{isEn ? "Expand" : "全宽"}</span>
       </Button>
     ),
-    [],
+    [isEn],
   );
 
   const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
@@ -365,7 +367,9 @@ export function OverviewView({
           <p className="mt-0.5 text-xs text-muted-foreground">
             {timeWindow === "Live"
               ? t("overview.liveSub")
-              : `窗口均值统计 · 过去 ${timeWindow}`}
+              : isEn
+                ? `Window average · Last ${timeWindow}`
+                : `窗口均值统计 · 过去 ${timeWindow}`}
           </p>
         </div>
 
@@ -393,7 +397,7 @@ export function OverviewView({
           {loadingHist && (
             <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>采样中</span>
+              <span>{isEn ? "Sampling" : "采样中"}</span>
             </span>
           )}
 
@@ -446,7 +450,9 @@ export function OverviewView({
               >
                 {metrics.offlineCount === 0
                   ? t("overview.kpi.allOnline")
-                  : `${metrics.offlineCount} 台离线`}
+                  : isEn
+                    ? `${metrics.offlineCount} offline`
+                    : `${metrics.offlineCount} 台离线`}
               </span>
               <button
                 type="button"
@@ -458,7 +464,13 @@ export function OverviewView({
                 }`}
               >
                 {metrics.firingCount > 0 && <AlertCircle className="h-3 w-3 shrink-0" />}
-                <span>{metrics.firingCount === 0 ? "0 告警" : `${metrics.firingCount} 告警`}</span>
+                <span>
+                  {isEn
+                    ? `${metrics.firingCount} ${metrics.firingCount === 1 ? "alert" : "alerts"}`
+                    : metrics.firingCount === 0
+                      ? "0 告警"
+                      : `${metrics.firingCount} 告警`}
+                </span>
               </button>
             </div>
           </CardContent>
@@ -506,7 +518,9 @@ export function OverviewView({
                 <span className="truncate">{t("overview.kpi.throughput")}</span>
               </span>
               <span className="whitespace-nowrap font-mono-num text-[11px] text-muted-foreground sm:text-xs">
-                {probes.length} 探测
+                {isEn
+                  ? `${probes.length} ${probes.length === 1 ? "probe" : "probes"}`
+                  : `${probes.length} 探测`}
               </span>
             </div>
             <div className="mt-1.5 space-y-1 font-mono-num sm:mt-2">
@@ -542,7 +556,9 @@ export function OverviewView({
               <span className="truncate">{t("overview.kpi.billing")}</span>
               {billingSummary.expiringSoon.length > 0 ? (
                 <span className="whitespace-nowrap rounded-full bg-error/10 px-1.5 py-0.5 text-[10px] font-medium text-error sm:px-2 sm:text-[11px]">
-                  {billingSummary.expiringSoon.length} 临期
+                  {isEn
+                    ? `${billingSummary.expiringSoon.length} due`
+                    : `${billingSummary.expiringSoon.length} 临期`}
                 </span>
               ) : (
                 <Coins className="h-3.5 w-3.5 shrink-0 text-muted-foreground sm:h-4 sm:w-4" />
@@ -555,19 +571,25 @@ export function OverviewView({
                     <span>¥</span>
                     <SlidingNumber value={billingSummary.monthlyCnyTotal} decimalPlaces={2} />
                   </span>
-                  <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">/月</span>
+                  <span className="whitespace-nowrap text-[11px] text-muted-foreground sm:text-xs">
+                    {isEn ? "/mo" : "/月"}
+                  </span>
                 </>
               ) : (
                 <span className="text-sm font-semibold text-muted-foreground sm:text-lg">
-                  未配置
+                  {isEn ? "Not set" : "未配置"}
                 </span>
               )}
             </div>
             <div className="mt-2 flex items-center justify-between gap-1 text-[11px] sm:mt-2.5 sm:gap-2 sm:text-xs">
               <span className="truncate font-mono-num text-muted-foreground">
                 {billingSummary.pricedNodeCount > 0
-                  ? `年 ¥${billingSummary.yearlyCnyTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`
-                  : `${billingSummary.trafficWarnings.length} 预警`}
+                  ? isEn
+                    ? `Yr ¥${billingSummary.yearlyCnyTotal.toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+                    : `年 ¥${billingSummary.yearlyCnyTotal.toLocaleString("zh-CN", { maximumFractionDigits: 0 })}`
+                  : isEn
+                    ? `${billingSummary.trafficWarnings.length} warnings`
+                    : `${billingSummary.trafficWarnings.length} 预警`}
               </span>
               <span className="shrink-0 whitespace-nowrap font-medium text-primary">
                 {t("overview.kpi.viewDetail")}
@@ -591,12 +613,15 @@ export function OverviewView({
             >
               <CalendarClock className="size-3.5 shrink-0" />
               <span>
-                {billingSummary.expiringSoon.length} 台临期：
-                {billingSummary.expiringSoon
-                  .slice(0, 2)
-                  .map((x) => x.node.name)
-                  .join("、")}
-                {billingSummary.expiringSoon.length > 2 ? " 等" : ""}
+                {isEn
+                  ? `${billingSummary.expiringSoon.length} due: ${billingSummary.expiringSoon
+                      .slice(0, 2)
+                      .map((x) => x.node.name)
+                      .join(", ")}${billingSummary.expiringSoon.length > 2 ? " …" : ""}`
+                  : `${billingSummary.expiringSoon.length} 台临期：${billingSummary.expiringSoon
+                      .slice(0, 2)
+                      .map((x) => x.node.name)
+                      .join("、")}${billingSummary.expiringSoon.length > 2 ? " 等" : ""}`}
               </span>
             </button>
           )}
@@ -607,7 +632,11 @@ export function OverviewView({
               className="inline-flex items-center gap-1.5 rounded-full border border-error/35 bg-error/10 px-3 py-1 font-medium text-error transition-colors hover:bg-error/15"
             >
               <Flame className="size-3.5 shrink-0" />
-              <span>{billingSummary.trafficWarnings.length} 台流量预警</span>
+              <span>
+                {isEn
+                  ? `${billingSummary.trafficWarnings.length} traffic warnings`
+                  : `${billingSummary.trafficWarnings.length} 台流量预警`}
+              </span>
             </button>
           )}
           {gpuSummary && (
@@ -619,13 +648,17 @@ export function OverviewView({
               <span className="inline-flex items-center gap-1 font-medium text-primary">
                 <Microchip className="size-3.5 shrink-0" />
                 <span>
-                  GPU {gpuSummary.gpuNodes}台/{gpuSummary.totalCards}卡
+                  {isEn
+                    ? `GPU ${gpuSummary.gpuNodes}n/${gpuSummary.totalCards}c`
+                    : `GPU ${gpuSummary.gpuNodes}台/${gpuSummary.totalCards}卡`}
                 </span>
               </span>
               <span className="text-muted-foreground">
-                显存 {(gpuSummary.usedMB / 1024).toFixed(1)}/{(gpuSummary.totalMB / 1024).toFixed(1)}G ({gpuSummary.pct}%)
+                {isEn ? "VRAM" : "显存"} {(gpuSummary.usedMB / 1024).toFixed(1)}/{(gpuSummary.totalMB / 1024).toFixed(1)}G ({gpuSummary.pct}%)
               </span>
-              <span className="text-success">空闲 {gpuSummary.idleCards}</span>
+              <span className="text-success">
+                {isEn ? `Idle ${gpuSummary.idleCards}` : `空闲 ${gpuSummary.idleCards}`}
+              </span>
               <span
                 className={
                   gpuSummary.maxTemp >= 80
@@ -675,7 +708,9 @@ export function OverviewView({
             <div>
               <CardTitle className="text-sm font-semibold">{t("overview.snapshot")}</CardTitle>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                展示 {searchFilteredNodes.length} 台主机运行与配额使用情况
+                {isEn
+                  ? `Status and quota usage for ${searchFilteredNodes.length} hosts`
+                  : `展示 ${searchFilteredNodes.length} 台主机运行与配额使用情况`}
               </p>
             </div>
             <Button
@@ -692,7 +727,13 @@ export function OverviewView({
             {searchFilteredNodes.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
                 <p className="text-sm font-medium text-foreground">
-                  {searchQuery ? `未找到匹配 “${searchQuery}” 的节点` : "暂未接入任何主机"}
+                  {searchQuery
+                    ? isEn
+                      ? `No nodes matching "${searchQuery}"`
+                      : `未找到匹配 “${searchQuery}” 的节点`
+                    : isEn
+                      ? "No hosts enrolled yet"
+                      : "暂未接入任何主机"}
                 </p>
                 {searchQuery && (
                   <Button
@@ -702,7 +743,7 @@ export function OverviewView({
                     onClick={onClearSearch}
                     className="h-7 rounded-full text-xs"
                   >
-                    清除筛选条件
+                    {isEn ? "Clear filter" : "清除筛选条件"}
                   </Button>
                 )}
               </div>
@@ -725,10 +766,12 @@ export function OverviewView({
               /* Desktop Snapshot Table (natural canvas scroll + sticky header) */
               <div>
                 <Table containerClassName="overflow-x-auto beacon-scroll">
-                  <TableCaption className="sr-only">节点实时状态快照列表</TableCaption>
+                  <TableCaption className="sr-only">{t("overview.tableCaption")}</TableCaption>
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
-                      <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
+                      <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">
+                        {t("overview.col.node")}
+                      </TableHead>
                       <TableHead className="w-[74px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Cpu className="size-3.5 text-metric-cpu" />
@@ -738,19 +781,19 @@ export function OverviewView({
                       <TableHead className="w-[74px] whitespace-nowrap text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <MemoryStick className="size-3.5 text-metric-ram" />
-                          <span>内存</span>
+                          <span>{t("overview.col.ram")}</span>
                         </span>
                       </TableHead>
                       <TableHead className="w-[108px] whitespace-nowrap text-right text-xs font-medium">
                         <span className="inline-flex items-center justify-end gap-1">
                           <ArrowUpDown className="size-3.5 text-metric-net-in" />
-                          <span>实时速率</span>
+                          <span>{isEn ? "Live Rate" : "实时速率"}</span>
                         </span>
                       </TableHead>
                       <TableHead className="w-[138px] whitespace-nowrap pr-4 text-xs font-medium">
                         <span className="inline-flex items-center gap-1">
                           <Network className="size-3.5 text-metric-traffic" />
-                          <span>月度流量</span>
+                          <span>{isEn ? "Monthly Traffic" : "月度流量"}</span>
                         </span>
                       </TableHead>
                     </TableRow>
@@ -821,7 +864,9 @@ export function OverviewView({
                   <CheckCircle2 className="h-7 w-7 text-success" />
                   <p className="text-sm font-medium text-foreground">{t("overview.noEvents")}</p>
                   <p className="text-xs text-muted-foreground">
-                    所有监控规则与探针指标均处于正常阈值内
+                    {isEn
+                      ? "All monitoring rules and probe metrics are within normal thresholds"
+                      : "所有监控规则与探针指标均处于正常阈值内"}
                   </p>
                 </div>
               ) : (
@@ -843,7 +888,10 @@ export function OverviewView({
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-xs font-semibold text-foreground">
+                              <span
+                                className="truncate text-xs font-semibold text-foreground"
+                                lang={getInlineLang(ev.rule_name, documentLang)}
+                              >
                                 {ev.rule_name}
                               </span>
                               <Badge
@@ -854,11 +902,23 @@ export function OverviewView({
                                     : "bg-success/10 text-success"
                                 }`}
                               >
-                                {isFiring ? "告警中" : "已恢复"}
+                                {isFiring
+                                  ? isEn
+                                    ? "Firing"
+                                    : "告警中"
+                                  : isEn
+                                    ? "Resolved"
+                                    : "已恢复"}
                               </Badge>
                             </div>
                             <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {ev.node_name} · {ev.message}
+                              <span lang={getInlineLang(ev.node_name, documentLang)}>
+                                {ev.node_name}
+                              </span>
+                              {" · "}
+                              <span lang={getInlineLang(ev.message, documentLang)}>
+                                {ev.message}
+                              </span>
                             </div>
                             <div className="mt-1 font-mono-num text-xs text-text-muted">
                               {formatDateTime(ev.resolved_at || ev.started_at)}
@@ -882,26 +942,35 @@ export function OverviewView({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Coins className="size-4 text-primary" />
-              <span>资产价值、到期与流量耗尽明细</span>
+              <span>
+                {isEn ? "Assets, Renewals & Traffic Exhaustion" : "资产价值、到期与流量耗尽明细"}
+              </span>
             </DialogTitle>
             <DialogDescription className="font-mono-num text-xs">
               {billingSummary.pricedNodeCount > 0
-                ? `已配置计费 ${billingSummary.pricedNodeCount} 台 · 月均估算 ¥${billingSummary.monthlyCnyTotal.toFixed(2)} · 年均估算 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
-                : "暂未配置节点计费信息，可在节点编辑中设置价格与到期时间"}
+                ? isEn
+                  ? `${billingSummary.pricedNodeCount} billed nodes · Est. ¥${billingSummary.monthlyCnyTotal.toFixed(2)}/mo · Est. ¥${billingSummary.yearlyCnyTotal.toFixed(0)}/yr`
+                  : `已配置计费 ${billingSummary.pricedNodeCount} 台 · 月均估算 ¥${billingSummary.monthlyCnyTotal.toFixed(2)} · 年均估算 ¥${billingSummary.yearlyCnyTotal.toFixed(0)}`
+                : isEn
+                  ? "No node billing configured yet. Set pricing and expiry in node settings."
+                  : "暂未配置节点计费信息，可在节点编辑中设置价格与到期时间"}
             </DialogDescription>
           </DialogHeader>
 
           <div className="max-h-[65vh] space-y-4 overflow-y-auto beacon-scroll px-5 py-3 text-xs">
             {billingSummary.byCurrency.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground">分币种月均：</span>
+                <span className="text-muted-foreground">
+                  {isEn ? "Monthly by currency:" : "分币种月均："}
+                </span>
                 {billingSummary.byCurrency.map((item) => (
                   <span
                     key={item.currency}
                     className="whitespace-nowrap rounded-full border border-border bg-surface px-2.5 py-0.5 font-mono-num text-foreground"
                   >
                     {currencySymbol(item.currency)}
-                    {item.monthly.toFixed(2)}/月
+                    {item.monthly.toFixed(2)}
+                    {isEn ? "/mo" : "/月"}
                   </span>
                 ))}
               </div>
@@ -912,11 +981,15 @@ export function OverviewView({
               <div className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
                   <CalendarClock className="size-3.5 text-warning" />
-                  <span>30 天内到期 / 已过期 ({billingSummary.expiringSoon.length})</span>
+                  <span>
+                    {isEn
+                      ? `Expiring within 30d / Expired (${billingSummary.expiringSoon.length})`
+                      : `30 天内到期 / 已过期 (${billingSummary.expiringSoon.length})`}
+                  </span>
                 </div>
                 <div className="space-y-1.5">
                   {billingSummary.expiringSoon.map(({ node, expired }) => {
-                    const exp = formatExpiry(node.expired_at);
+                    const exp = formatExpiry(node.expired_at, locale);
                     const canRenew = Boolean(onRenewNode) && (node.billing_cycle ?? 30) > 0;
                     return (
                       <div
@@ -931,7 +1004,12 @@ export function OverviewView({
                           }}
                           className="min-w-0 flex-1 text-left hover:text-primary"
                         >
-                          <div className="truncate font-medium text-foreground">{node.name}</div>
+                          <div
+                            className="truncate font-medium text-foreground"
+                            lang={getInlineLang(node.name, documentLang)}
+                          >
+                            {node.name}
+                          </div>
                           <div
                             className={`mt-0.5 font-mono-num text-[11px] ${
                               expired ? "text-error" : "text-warning"
@@ -952,7 +1030,7 @@ export function OverviewView({
                             <RefreshCw
                               className={`size-3 ${renewingId === node.id ? "animate-spin" : ""}`}
                             />
-                            已续期
+                            {isEn ? "Renewed" : "已续期"}
                           </Button>
                         )}
                       </div>
@@ -967,7 +1045,11 @@ export function OverviewView({
               <div className="space-y-2 rounded-xl border border-border bg-surface/50 p-3">
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
                   <Flame className="size-3.5 text-error" />
-                  <span>流量耗尽预警 ({billingSummary.trafficWarnings.length})</span>
+                  <span>
+                    {isEn
+                      ? `Traffic Exhaustion Warnings (${billingSummary.trafficWarnings.length})`
+                      : `流量耗尽预警 (${billingSummary.trafficWarnings.length})`}
+                  </span>
                 </div>
                 <div className="space-y-1.5">
                   {billingSummary.trafficWarnings.map(({ node, forecast }) => (
@@ -981,21 +1063,34 @@ export function OverviewView({
                       className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left transition-colors hover:border-primary/40"
                     >
                       <div className="min-w-0 truncate">
-                        <span className="font-medium text-foreground">{node.name}</span>
+                        <span
+                          className="font-medium text-foreground"
+                          lang={getInlineLang(node.name, documentLang)}
+                        >
+                          {node.name}
+                        </span>
                         <span className="ml-2 font-mono-num text-muted-foreground">
-                          日均 {formatBytes(forecast.dailyAvgBytes)}/天
+                          {isEn
+                            ? `Avg ${formatBytes(forecast.dailyAvgBytes)}/d`
+                            : `日均 ${formatBytes(forecast.dailyAvgBytes)}/天`}
                         </span>
                       </div>
                       <div className="shrink-0 whitespace-nowrap font-mono-num">
                         {forecast.daysUntilExhausted === 0 ? (
-                          <span className="font-semibold text-error">已用尽</span>
+                          <span className="font-semibold text-error">
+                            {isEn ? "Exhausted" : "已用尽"}
+                          </span>
                         ) : forecast.daysUntilExhausted > 0 ? (
                           <span className="font-semibold text-warning">
-                            约 {forecast.daysUntilExhausted} 天耗尽 ({forecast.projectedPct}%)
+                            {isEn
+                              ? `~${forecast.daysUntilExhausted}d left (${forecast.projectedPct}%)`
+                              : `约 ${forecast.daysUntilExhausted} 天耗尽 (${forecast.projectedPct}%)`}
                           </span>
                         ) : (
                           <span className="text-muted-foreground">
-                            预计 {forecast.projectedPct}%
+                            {isEn
+                              ? `Est. ${forecast.projectedPct}%`
+                              : `预计 ${forecast.projectedPct}%`}
                           </span>
                         )}
                       </div>
@@ -1008,18 +1103,22 @@ export function OverviewView({
             {/* 单机资产明细表 */}
             <div className="space-y-2">
               <div className="font-medium text-foreground">
-                单机资产与续费明细 ({pricedOrExpiringNodes.length})
+                {isEn
+                  ? `Per-Node Assets & Renewals (${pricedOrExpiringNodes.length})`
+                  : `单机资产与续费明细 (${pricedOrExpiringNodes.length})`}
               </div>
               {pricedOrExpiringNodes.length === 0 ? (
                 <div className="rounded-xl border border-border bg-surface/40 px-4 py-6 text-center text-muted-foreground">
-                  暂无已录入价格或到期时间的节点
+                  {isEn
+                    ? "No nodes with pricing or expiry configured"
+                    : "暂无已录入价格或到期时间的节点"}
                 </div>
               ) : !isSmUp ? (
                 /* Mobile stacked asset rows (zero horizontal overflow) */
                 <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
                     {pricedOrExpiringNodes.map((n) => {
-                      const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
-                      const exp = formatExpiry(n.expired_at);
+                      const priceText = formatPrice(n.price, n.currency, n.billing_cycle, locale);
+                      const exp = formatExpiry(n.expired_at, locale);
                       return (
                         <button
                           key={n.id}
@@ -1032,9 +1131,14 @@ export function OverviewView({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium text-foreground">
-                              {n.name}
+                              <span lang={getInlineLang(n.name, documentLang)}>{n.name}</span>
                               {n.region ? (
-                                <span className="ml-1 text-muted-foreground">({n.region})</span>
+                                <span
+                                  className="ml-1 text-muted-foreground"
+                                  lang={getInlineLang(n.region, documentLang)}
+                                >
+                                  ({n.region})
+                                </span>
                               ) : null}
                             </div>
                             <div
@@ -1042,13 +1146,19 @@ export function OverviewView({
                                 exp.urgent ? "text-warning" : "text-muted-foreground"
                               }`}
                             >
-                              {exp.dateStr ? `${exp.dateStr} · ${exp.label}` : "未设到期"}
+                              {exp.dateStr
+                                ? `${exp.dateStr} · ${exp.label}`
+                                : isEn
+                                  ? "No expiry"
+                                  : "未设到期"}
                             </div>
                           </div>
                           <div className="shrink-0 text-right font-mono-num">
                             <div className="font-medium text-foreground">{priceText || "--"}</div>
                             {n.auto_renew ? (
-                              <div className="text-[10px] text-muted-foreground">自动续费</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {isEn ? "Auto-renew" : "自动续费"}
+                              </div>
                             ) : null}
                           </div>
                         </button>
@@ -1059,18 +1169,26 @@ export function OverviewView({
                 /* Desktop asset table */
                 <div className="overflow-x-auto rounded-xl border border-border">
                     <Table>
-                    <TableCaption className="sr-only">节点计费与到期资产明细</TableCaption>
+                    <TableCaption className="sr-only">
+                      {isEn ? "Node billing and expiry asset details" : "节点计费与到期资产明细"}
+                    </TableCaption>
                     <TableHeader>
                       <TableRow className="bg-surface/60 hover:bg-surface/60">
-                        <TableHead className="whitespace-nowrap pl-3 text-xs">节点</TableHead>
-                        <TableHead className="whitespace-nowrap text-xs">计费金额</TableHead>
-                        <TableHead className="whitespace-nowrap pr-3 text-right text-xs">到期时间</TableHead>
+                        <TableHead className="whitespace-nowrap pl-3 text-xs">
+                          {t("overview.col.node")}
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap text-xs">
+                          {isEn ? "Billing" : "计费金额"}
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap pr-3 text-right text-xs">
+                          {isEn ? "Expiry" : "到期时间"}
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {pricedOrExpiringNodes.map((n) => {
-                        const priceText = formatPrice(n.price, n.currency, n.billing_cycle);
-                        const exp = formatExpiry(n.expired_at);
+                        const priceText = formatPrice(n.price, n.currency, n.billing_cycle, locale);
+                        const exp = formatExpiry(n.expired_at, locale);
                         return (
                           <TableRow
                             key={n.id}
@@ -1091,9 +1209,19 @@ export function OverviewView({
                                 }}
                                 className="inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center rounded-sm text-left font-medium text-foreground outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
                               >
-                                <span className="truncate">{n.name}</span>
+                                <span
+                                  className="truncate"
+                                  lang={getInlineLang(n.name, documentLang)}
+                                >
+                                  {n.name}
+                                </span>
                                 {n.region ? (
-                                  <span className="ml-1.5 shrink-0 text-muted-foreground">({n.region})</span>
+                                  <span
+                                    className="ml-1.5 shrink-0 text-muted-foreground"
+                                    lang={getInlineLang(n.region, documentLang)}
+                                  >
+                                    ({n.region})
+                                  </span>
                                 ) : null}
                               </button>
                             </TableCell>
@@ -1101,7 +1229,7 @@ export function OverviewView({
                               {priceText || "--"}
                               {n.auto_renew ? (
                                 <span className="ml-1.5 rounded-full bg-surface px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                  自动续费
+                                  {isEn ? "Auto-renew" : "自动续费"}
                                 </span>
                               ) : null}
                             </TableCell>
@@ -1130,7 +1258,7 @@ export function OverviewView({
               className="rounded-full"
               onClick={() => setBillingDialogOpen(false)}
             >
-              关闭
+              {t("common.close")}
             </Button>
           </DialogFooter>
         </DialogContent>

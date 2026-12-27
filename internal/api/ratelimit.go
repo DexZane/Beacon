@@ -123,6 +123,7 @@ func (l *publicRateLimiter) evictExpiredLocked(now time.Time) int {
 func isPublicRateLimitedPath(path string) bool {
 	if path == "/api/v1/nodes" ||
 		path == "/api/v1/nodes/uptime" ||
+		path == "/api/v1/nodes/metrics/summary" ||
 		path == "/api/v1/probes" ||
 		path == "/api/v1/alerts/events" ||
 		path == "/api/v1/incidents" ||

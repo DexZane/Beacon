@@ -64,6 +64,26 @@ func (s *Store) MigrateNodeHistory(sourceID, targetID string) error {
 	`, targetID, sourceID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM metric_summary_5m WHERE node_id = ?`, targetID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO metric_summary_5m(
+			bucket_ts, node_id, sample_count, cpu_sum, ram_used_sum, net_in_sum, net_out_sum
+		)
+		SELECT CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
+		       node_id,
+		       COUNT(*),
+		       TOTAL(cpu),
+		       TOTAL(ram_used),
+		       TOTAL(net_in_bps),
+		       TOTAL(net_out_bps)
+		FROM metric_points
+		WHERE node_id = ?
+		GROUP BY bucket_ts, node_id
+	`, targetID); err != nil {
+		return err
+	}
 
 	return tx.Commit()
 }

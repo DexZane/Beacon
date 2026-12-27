@@ -2410,5 +2410,271 @@ func TestRollupMetrics5mConcurrentBackfill(t *testing.T) {
 	})
 }
 
+func TestMetricSummary5mParitySingleMultiBackfillAndOverwrite(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	baseTS := int64(1_700_001_600) // aligned to 300s and 3600s
+
+	// 1. Single-bucket writes for n1 (3 samples in bucket baseTS).
+	st.EnqueueMetrics([]MetricRow{
+		{NodeID: "n1", TS: baseTS + 10, CPU: 10, RAMUsed: 1000, NetInBps: 100, NetOutBps: 200},
+		{NodeID: "n1", TS: baseTS + 20, CPU: 20, RAMUsed: 2000, NetInBps: 300, NetOutBps: 400},
+		{NodeID: "n1", TS: baseTS + 30, CPU: 60, RAMUsed: 3000, NetInBps: 500, NetOutBps: 600},
+	})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush single-bucket: %v", err)
+	}
+
+	// 2. Multi-bucket writes for n1 (1 sample in bucket baseTS+600) and n2 (2 samples across buckets).
+	st.EnqueueMetrics([]MetricRow{
+		{NodeID: "n1", TS: baseTS + 605, CPU: 30, RAMUsed: 6000, NetInBps: 700, NetOutBps: 800},
+		{NodeID: "n2", TS: baseTS + 100, CPU: 40, RAMUsed: 4000, NetInBps: 1000, NetOutBps: 2000},
+		{NodeID: "n2", TS: baseTS + 3300, CPU: 80, RAMUsed: 8000, NetInBps: 3000, NetOutBps: 4000},
+	})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush multi-bucket: %v", err)
+	}
+
+	// 3. Backfill replay with duplicate timestamps (identical values): must NOT inflate sample_count.
+	st.EnqueueMetrics([]MetricRow{
+		{NodeID: "n1", TS: baseTS + 10, CPU: 10, RAMUsed: 1000, NetInBps: 100, NetOutBps: 200},
+		{NodeID: "n1", TS: baseTS + 20, CPU: 20, RAMUsed: 2000, NetInBps: 300, NetOutBps: 400},
+	})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush duplicate backfill: %v", err)
+	}
+
+	// 4. Duplicate timestamp with updated values (overwrite) + same-batch duplicate for a new timestamp.
+	st.EnqueueMetrics([]MetricRow{
+		// Overwrite existing n1@(baseTS+30): CPU 60->90, RAM 3000->6000, NetIn 500->800, NetOut 600->1200
+		{NodeID: "n1", TS: baseTS + 30, CPU: 90, RAMUsed: 6000, NetInBps: 800, NetOutBps: 1200},
+		// Same-batch duplicate for new timestamp n2@(baseTS+1800): second row must win with sample_count +1
+		{NodeID: "n2", TS: baseTS + 1800, CPU: 10, RAMUsed: 1000, NetInBps: 100, NetOutBps: 100},
+		{NodeID: "n2", TS: baseTS + 1800, CPU: 60, RAMUsed: 6000, NetInBps: 2000, NetOutBps: 3000},
+	})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush overwrite + same-batch dup: %v", err)
+	}
+
+	// Compare QueryNodesMetricsSummary (served from metric_summary_5m for 1h window) against direct raw metric_points averages.
+	summaries, err := st.QueryNodesMetricsSummary(baseTS, baseTS+3600)
+	if err != nil {
+		t.Fatalf("QueryNodesMetricsSummary: %v", err)
+	}
+
+	rows, err := st.db.Query(`
+		SELECT node_id, COUNT(*), AVG(cpu), AVG(ram_used), AVG(net_in_bps), AVG(net_out_bps)
+		FROM metric_points
+		WHERE ts >= ? AND ts <= ?
+		GROUP BY node_id
+	`, baseTS, baseTS+3600)
+	if err != nil {
+		t.Fatalf("query raw metric_points: %v", err)
+	}
+	defer rows.Close()
+
+	rawCount := 0
+	for rows.Next() {
+		var nid string
+		var cnt int64
+		var cpuAvg, ramAvg, inAvg, outAvg float64
+		if err := rows.Scan(&nid, &cnt, &cpuAvg, &ramAvg, &inAvg, &outAvg); err != nil {
+			t.Fatalf("scan raw: %v", err)
+		}
+		rawCount++
+		got, ok := summaries[nid]
+		if !ok {
+			t.Fatalf("missing node %s in summary", nid)
+		}
+		if got.SampleCount != cnt ||
+			math.Abs(got.CPUAvg-cpuAvg) > 1e-9 ||
+			math.Abs(got.RAMUsedAvg-ramAvg) > 1e-9 ||
+			math.Abs(got.NetInBpsAvg-inAvg) > 1e-9 ||
+			math.Abs(got.NetOutBpsAvg-outAvg) > 1e-9 {
+			t.Fatalf("node %s mismatch:\n  got:  %+v\n  want: cnt=%d cpu=%.6f ram=%.6f in=%.6f out=%.6f",
+				nid, got, cnt, cpuAvg, ramAvg, inAvg, outAvg)
+		}
+	}
+	if rawCount != 2 || len(summaries) != 2 {
+		t.Fatalf("expected 2 nodes, raw=%d summary=%d", rawCount, len(summaries))
+	}
+}
+
+func TestMetricSummary5mMigrationBackfillAndPrune(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ts.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+
+	now := (time.Now().Unix() / 300) * 300
+	oldTS := now - 20*86400
+	recentTS := now - 600
+
+	// Simulate a pre-migration database: insert raw metric_points directly and clear metric_summary_5m + meta flag.
+	insertRaw := `
+		INSERT INTO metric_points(
+			node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+			net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+		) VALUES (?, ?, ?, ?, 0, ?, ?, 0, 0, 0.5, 100, 1, 1)
+	`
+	if _, err := st.db.Exec(insertRaw, "n1", oldTS+10, 80.0, 8000, 800, 900); err != nil {
+		t.Fatalf("insert old raw: %v", err)
+	}
+	if _, err := st.db.Exec(insertRaw, "n1", recentTS+10, 20.0, 2000, 200, 300); err != nil {
+		t.Fatalf("insert recent raw 1: %v", err)
+	}
+	if _, err := st.db.Exec(insertRaw, "n1", recentTS+20, 40.0, 4000, 400, 500); err != nil {
+		t.Fatalf("insert recent raw 2: %v", err)
+	}
+	if _, err := st.db.Exec(`DELETE FROM metric_summary_5m`); err != nil {
+		t.Fatalf("clear metric_summary_5m: %v", err)
+	}
+	if _, err := st.db.Exec(`DELETE FROM ts_meta WHERE key = 'metric_summary_5m_backfilled'`); err != nil {
+		t.Fatalf("clear meta flag: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close ts.db: %v", err)
+	}
+
+	// Re-open: migrate() must backfill metric_summary_5m from existing metric_points.
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("re-open ts.db: %v", err)
+	}
+	defer st2.Close()
+
+	var bucketRows int
+	if err := st2.db.QueryRow(`SELECT COUNT(*) FROM metric_summary_5m`).Scan(&bucketRows); err != nil {
+		t.Fatalf("count metric_summary_5m: %v", err)
+	}
+	if bucketRows != 2 {
+		t.Fatalf("expected 2 backfilled buckets in metric_summary_5m, got %d", bucketRows)
+	}
+
+	got, err := st2.QueryNodesMetricsSummary(recentTS-3600, now)
+	if err != nil {
+		t.Fatalf("QueryNodesMetricsSummary after backfill: %v", err)
+	}
+	n1 := got["n1"]
+	if n1.SampleCount != 2 || math.Abs(n1.CPUAvg-30.0) > 1e-9 || math.Abs(n1.RAMUsedAvg-3000.0) > 1e-9 {
+		t.Fatalf("unexpected backfilled summary for n1: %+v", n1)
+	}
+
+	// Prune with 7-day metric TTL: oldTS bucket must be removed while recentTS bucket remains.
+	if err := st2.Prune(7*24*time.Hour, 7*24*time.Hour); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if err := st2.db.QueryRow(`SELECT COUNT(*) FROM metric_summary_5m`).Scan(&bucketRows); err != nil {
+		t.Fatalf("count metric_summary_5m after prune: %v", err)
+	}
+	if bucketRows != 1 {
+		t.Fatalf("expected 1 remaining bucket in metric_summary_5m after prune, got %d", bucketRows)
+	}
+}
+
+func TestMetricSummary5mQueryPlanArchivePruningAndQueryMetricsDisjoint(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	toTS := int64(1_700_002_800) // aligned to 3600s
+	for tsVal := toTS - 86400; tsVal <= toTS; tsVal += 300 {
+		st.EnqueueMetric(MetricRow{
+			NodeID:    "n1",
+			TS:        tsVal,
+			CPU:       25.0,
+			RAMUsed:   2 << 30,
+			DiskUsed:  10 << 30,
+			NetInBps:  1000,
+			NetOutBps: 2000,
+			Load1:     0.5,
+		})
+	}
+	if err := st.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	// 1. EXPLAIN QUERY PLAN for 1h and 24h summary queries must confirm covering primary-key scan on metric_summary_5m.
+	for _, tc := range []struct {
+		name string
+		from int64
+		to   int64
+	}{
+		{name: "1h", from: toTS - 3600, to: toTS},
+		{name: "24h", from: toTS - 86400, to: toTS},
+	} {
+		fromBucket := alignBucketFloor(tc.from, rollup5mBucketSec)
+		toBucket := alignBucketFloor(tc.to, rollup5mBucketSec)
+		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+metricSummary5mAggSQL(), fromBucket, toBucket)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN %s: %v", tc.name, err)
+		}
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				_ = rows.Close()
+				t.Fatalf("scan plan %s: %v", tc.name, err)
+			}
+			lines = append(lines, detail)
+		}
+		_ = rows.Close()
+		joined := strings.Join(lines, " | ")
+		if !strings.Contains(joined, "SEARCH metric_summary_5m USING PRIMARY KEY") {
+			t.Fatalf("%s: expected covering PRIMARY KEY search on metric_summary_5m, got: %s", tc.name, joined)
+		}
+		if strings.Contains(joined, "metric_points") {
+			t.Fatalf("%s: plan must not scan metric_points, got: %s", tc.name, joined)
+		}
+
+		// Verify QueryNodesMetricsSummary executes exactly 1 SQLite scan (pruning empty archive tables).
+		qBefore := st.MetricsSummaryQueryCount()
+		res, err := st.QueryNodesMetricsSummary(tc.from, tc.to)
+		if err != nil {
+			t.Fatalf("QueryNodesMetricsSummary %s: %v", tc.name, err)
+		}
+		if delta := st.MetricsSummaryQueryCount() - qBefore; delta != 1 {
+			t.Fatalf("%s: expected exactly 1 summary query, got %d", tc.name, delta)
+		}
+		if math.Abs(res["n1"].CPUAvg-25.0) > 1e-9 {
+			t.Fatalf("%s: unexpected cpu avg: %+v", tc.name, res["n1"])
+		}
+	}
+
+	// 2. Verify QueryMetrics returns unchanged series output and never reads metric_summary_5m.
+	ptsBefore, err := st.QueryMetrics("n1", 8<<30, 100<<30, toTS-3600, toTS, 300)
+	if err != nil {
+		t.Fatalf("QueryMetrics before: %v", err)
+	}
+	if len(ptsBefore) == 0 {
+		t.Fatalf("expected non-empty QueryMetrics series")
+	}
+	// Mutate metric_summary_5m to a sentinel value; QueryMetrics must remain completely unaffected.
+	if _, err := st.db.Exec(`UPDATE metric_summary_5m SET cpu_sum = 999999, sample_count = 1`); err != nil {
+		t.Fatalf("mutate metric_summary_5m: %v", err)
+	}
+	ptsAfter, err := st.QueryMetrics("n1", 8<<30, 100<<30, toTS-3600, toTS, 300)
+	if err != nil {
+		t.Fatalf("QueryMetrics after: %v", err)
+	}
+	if len(ptsAfter) != len(ptsBefore) {
+		t.Fatalf("QueryMetrics length changed: %d vs %d", len(ptsAfter), len(ptsBefore))
+	}
+	for i := range ptsBefore {
+		if ptsBefore[i] != ptsAfter[i] {
+			t.Fatalf("QueryMetrics point[%d] changed: got %+v want %+v", i, ptsAfter[i], ptsBefore[i])
+		}
+	}
+}
+
+
 
 

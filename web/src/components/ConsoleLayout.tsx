@@ -246,6 +246,7 @@ function SidebarContent({
                 size="icon"
                 onClick={onToggleCollapse}
                 aria-label={t("sidebar.collapse")}
+                aria-expanded={!compact}
                 className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <PanelLeftClose className="h-4 w-4" />
@@ -481,6 +482,7 @@ function SidebarContent({
                     size="icon"
                     onClick={onToggleCollapse}
                     aria-label={t("sidebar.expand")}
+                    aria-expanded={!compact}
                     className="h-8 w-8 text-muted-foreground hover:text-foreground"
                   >
                     <PanelLeftOpen className="h-4 w-4" />

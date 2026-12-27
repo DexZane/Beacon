@@ -1,8 +1,8 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowDownWideNarrow, Check, Grid3x3, LayoutGrid, Link2, List, Search, X } from "lucide-react";
+import { ArrowDownWideNarrow, Check, Grid3x3, LayoutGrid, Link2, List } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import {
   Select,
   SelectContent,
@@ -118,6 +118,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               type="button"
               size="xs"
               variant={sortBy === "conns" ? "default" : "outline"}
+              aria-pressed={sortBy === "conns"}
               onClick={() => onSortChange(sortBy === "conns" ? "default" : "conns")}
               title="按单机 TCP+UDP 活跃连接数降序排列"
               className={`h-8 shrink-0 gap-1 rounded-full px-3 text-xs ${
@@ -130,27 +131,16 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               <span>{sortBy === "conns" ? "连接数降序" : "按连接数"}</span>
             </Button>
           )}
-          <div className="relative flex-1 sm:w-64 sm:flex-none">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="text"
-              aria-label="搜索节点、地区或标签"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="搜索节点、地区或标签..."
-              className="h-9 w-full rounded-full border-border bg-card/80 pr-8 pl-8 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange("")}
-                aria-label="清空搜索"
-                className="absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            aria-label="搜索节点、地区或标签"
+            value={searchQuery}
+            onValueChange={onSearchChange}
+            clearLabel="清空搜索"
+            placeholder="搜索节点、地区或标签..."
+            containerClassName="flex-1 sm:w-64 sm:flex-none"
+            iconClassName="left-3"
+            className="h-9 w-full rounded-full border-border bg-card/80 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
+          />
         </div>
       </div>
     );
@@ -284,27 +274,17 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             </SelectContent>
           </Select>
         )}
-        <div className="relative min-w-[140px] flex-1 sm:w-60 sm:flex-none">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-text-muted" />
-          <Input
-            type="text"
-            aria-label="搜索节点、地区或标签"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索节点、地区或标签..."
-            className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 pr-8 pl-8 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange("")}
-              aria-label="清空搜索"
-              className="absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-text-muted hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          aria-label="搜索节点、地区或标签"
+          value={searchQuery}
+          onValueChange={onSearchChange}
+          clearLabel="清空搜索"
+          placeholder="搜索节点、地区或标签..."
+          containerClassName="min-w-[140px] flex-1 sm:w-60 sm:flex-none"
+          iconClassName="left-3 text-text-muted"
+          clearButtonClassName="text-text-muted"
+          className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
+        />
       </div>
     </div>
   );

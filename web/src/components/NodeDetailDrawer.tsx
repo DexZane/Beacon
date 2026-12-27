@@ -1473,6 +1473,13 @@ export function NodeDetailDrawer({
                             : loadMetric === "ram"
                               ? "内存占用"
                               : "磁盘占用";
+                        const historyMetricSummary =
+                          loadMetric === "net"
+                            ? `下行 ${formatBytes(inBps, true)} (${inShare.toFixed(1)}%)，上行 ${formatBytes(outBps, true)} (${outShare.toFixed(1)}%)`
+                            : loadMetric === "conns"
+                              ? `TCP ${tcpAt} (${tcpShare.toFixed(1)}%)，UDP ${udpAt} (${udpShare.toFixed(1)}%)，总连接 ${totalConns}`
+                              : `${primaryLabel} ${primaryPct.toFixed(1)}%`;
+                        const historySliderValueText = `${formatDateTime(activeHistoryPoint.ts)}，${historyMetricSummary}（${effectiveHistoryIdx + 1}/${sortedHistory.length}）`;
 
                         return (
                           <div className="space-y-3 rounded-xl border border-border-subtle bg-surface/65 p-3.5">
@@ -1520,6 +1527,7 @@ export function NodeDetailDrawer({
                                 <input
                                   type="range"
                                   aria-label="滑动查看历史时刻占比"
+                                  aria-valuetext={historySliderValueText}
                                   min={0}
                                   max={maxHistoryIdx}
                                   value={effectiveHistoryIdx}

@@ -2321,6 +2321,238 @@ async function verifyTextZoomAndSpacing(browser) {
   }
 }
 
+async function verifySemanticStatesCaptionsAndSearchInputs(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await ctx.newPage();
+
+    // 1. Named admin tables (<caption class="sr-only">) on /admin, /admin/fleet, /admin/alerting
+    for (const route of ["/admin", "/admin/fleet", "/admin/alerting"]) {
+      await page.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(page);
+      const tableCheck = await page.evaluate(() => {
+        const tables = Array.from(document.querySelectorAll("table"));
+        const unnamed = [];
+        const named = [];
+        for (const t of tables) {
+          const rect = t.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const cap = t.querySelector("caption");
+          const capText = (cap?.textContent || "").trim();
+          const ariaLabel = (t.getAttribute("aria-label") || "").trim();
+          if (!capText && !ariaLabel) {
+            unnamed.push(t.outerHTML.slice(0, 120));
+          } else {
+            named.push(capText || ariaLabel);
+          }
+        }
+        return { unnamed, named };
+      });
+      if (tableCheck.unnamed.length > 0) {
+        throw new Error(
+          `[e2e-a11y] ${route}: found ${tableCheck.unnamed.length} unnamed table(s): ${JSON.stringify(tableCheck.unnamed)}`,
+        );
+      }
+      if (tableCheck.named.length > 0) {
+        console.log(
+          `[e2e-a11y] PASS named admin table(s) on ${route}: ${JSON.stringify(tableCheck.named)}`,
+        );
+      }
+    }
+
+    // 2. FleetView: aria-pressed on status pills, 24x24px search clear button, and NodeDetailDrawer aria-valuetext
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const statusPills = page.locator("button[aria-pressed]");
+    const pillCount = await statusPills.count();
+    if (pillCount < 3) {
+      throw new Error(`Expected >=3 status pills with aria-pressed on /admin/fleet, found ${pillCount}`);
+    }
+    const allPill = statusPills.filter({ hasText: "全部" }).first();
+    const onlinePill = statusPills.filter({ hasText: "在线" }).first();
+    if ((await allPill.getAttribute("aria-pressed")) !== "true") {
+      throw new Error(`Expected "全部" status pill aria-pressed="true" initially`);
+    }
+    await onlinePill.click();
+    await page.waitForTimeout(150);
+    if ((await onlinePill.getAttribute("aria-pressed")) !== "true") {
+      throw new Error(`Expected "在线" status pill aria-pressed="true" after click`);
+    }
+    if ((await allPill.getAttribute("aria-pressed")) !== "false") {
+      throw new Error(`Expected "全部" status pill aria-pressed="false" after clicking "在线"`);
+    }
+    await allPill.click();
+    await page.waitForTimeout(150);
+
+    // Verify no button combines aria-pressed and aria-expanded
+    const conflictingButtons = await page.locator("button[aria-pressed][aria-expanded]").count();
+    if (conflictingButtons > 0) {
+      throw new Error(`Found ${conflictingButtons} button(s) combining aria-pressed and aria-expanded on /admin/fleet`);
+    }
+
+    // Verify FleetView SearchInput clear button is >= 24x24px
+    const fleetSearch = page.locator('input[aria-label="搜索节点名称、IP或标签"]').first();
+    await fleetSearch.fill("tokyo");
+    await page.waitForTimeout(150);
+    const fleetClearBtn = page.locator('button[aria-label="清空筛选"]').first();
+    await fleetClearBtn.waitFor({ state: "visible", timeout: 5000 });
+    const fleetClearBox = await fleetClearBtn.boundingBox();
+    if (!fleetClearBox || fleetClearBox.width < 24 || fleetClearBox.height < 24) {
+      throw new Error(
+        `Expected FleetView search clear button >= 24x24px, got ${JSON.stringify(fleetClearBox)}`,
+      );
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-fleet-search.png", fullPage: false });
+    }
+    await fleetClearBtn.click();
+    await page.waitForTimeout(150);
+    if ((await fleetSearch.inputValue()) !== "") {
+      throw new Error("Expected FleetView search input to clear after clicking clear button");
+    }
+
+    // Verify ConsoleLayout sidebar collapse/expand aria-expanded
+    const collapseBtn = page.locator('aside button[aria-expanded="true"]').first();
+    if ((await collapseBtn.count()) > 0) {
+      await collapseBtn.click();
+      await page.waitForTimeout(250);
+      const expandBtn = page.locator('aside button[aria-expanded="false"]').first();
+      await expandBtn.waitFor({ state: "visible", timeout: 5000 });
+      await expandBtn.click();
+      await page.waitForTimeout(250);
+      await page.locator('aside button[aria-expanded="true"]').first().waitFor({ state: "visible", timeout: 5000 });
+    }
+
+    // Verify NodeDetailDrawer telemetry range slider aria-valuetext updates dynamically
+    const firstRow = page.locator("table tbody tr").first();
+    if ((await firstRow.count()) > 0) {
+      await firstRow.click();
+      await page.waitForTimeout(500);
+      const historyTab = page.locator('[role="tab"]').filter({ hasText: /负载|历史/ }).first();
+      if ((await historyTab.count()) > 0) {
+        await historyTab.click();
+        await page.waitForTimeout(600);
+      }
+      const slider = page.locator('input[type="range"][aria-label="滑动查看历史时刻占比"]').first();
+      await slider.waitFor({ state: "visible", timeout: 8000 });
+      const initialValueText = await slider.getAttribute("aria-valuetext");
+      if (!initialValueText || initialValueText.trim().length === 0) {
+        throw new Error("Expected NodeDetailDrawer telemetry range slider to have non-empty aria-valuetext");
+      }
+      await slider.evaluate((el) => {
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        nativeSetter?.call(el, "0");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await page.waitForTimeout(200);
+      const updatedValueText = await slider.getAttribute("aria-valuetext");
+      if (!updatedValueText || updatedValueText === initialValueText) {
+        throw new Error(
+          `Expected NodeDetailDrawer slider aria-valuetext to update on scrub: before="${initialValueText}", after="${updatedValueText}"`,
+        );
+      }
+      console.log(
+        `[e2e-a11y] PASS NodeDetailDrawer slider aria-valuetext: "${initialValueText}" -> "${updatedValueText}"`,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+    }
+
+    // 3. AuditLogPanel: 24x24px search clear button
+    await page.goto(`${BASE_URL}/admin/audit`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const auditSearch = page.locator('input[aria-label="搜索审计日志关键词"]').first();
+    await auditSearch.fill("login");
+    await page.waitForTimeout(150);
+    const auditClearBtn = page.locator('button[aria-label="清空关键词"]').first();
+    await auditClearBtn.waitFor({ state: "visible", timeout: 5000 });
+    const auditClearBox = await auditClearBtn.boundingBox();
+    if (!auditClearBox || auditClearBox.width < 24 || auditClearBox.height < 24) {
+      throw new Error(
+        `Expected AuditLogPanel search clear button >= 24x24px, got ${JSON.stringify(auditClearBox)}`,
+      );
+    }
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-audit-search.png", fullPage: false });
+    }
+    await auditClearBtn.click();
+    await page.waitForTimeout(150);
+    if ((await auditSearch.inputValue()) !== "") {
+      throw new Error("Expected AuditLogPanel search input to clear after clicking clear button");
+    }
+
+    // 4. SystemView: color palette selector cards aria-pressed
+    await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const brandTab = page.getByRole("tab", { name: /品牌|外观/ });
+    if ((await brandTab.count()) > 0) {
+      await brandTab.first().click();
+      await page.waitForTimeout(400);
+      const pressedCount = await page.locator('button[aria-pressed="true"]').count();
+      const unpressedCount = await page.locator('button[aria-pressed="false"]').count();
+      if (pressedCount < 1 || unpressedCount < 1) {
+        throw new Error(
+          `Expected SystemView/BrandStyleCard selector buttons with aria-pressed true/false, got true=${pressedCount}, false=${unpressedCount}`,
+        );
+      }
+    }
+
+    // 5. PublicFilterBar: 24x24px search clear button
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const publicSearch = page.locator('input[aria-label="搜索节点、地区或标签"]').first();
+    await publicSearch.fill("sg");
+    await page.waitForTimeout(150);
+    const publicClearBtn = page.locator('button[aria-label="清空搜索"]').first();
+    await publicClearBtn.waitFor({ state: "visible", timeout: 5000 });
+    const publicClearBox = await publicClearBtn.boundingBox();
+    if (!publicClearBox || publicClearBox.width < 24 || publicClearBox.height < 24) {
+      throw new Error(
+        `Expected PublicFilterBar search clear button >= 24x24px, got ${JSON.stringify(publicClearBox)}`,
+      );
+    }
+    await publicClearBtn.click();
+    await page.waitForTimeout(150);
+
+    console.log(
+      `[e2e-a11y] PASS semantic states, sr-only captions & SearchInput targets (Fleet=${fleetClearBox.width.toFixed(1)}x${fleetClearBox.height.toFixed(1)}px, Audit=${auditClearBox.width.toFixed(1)}x${auditClearBox.height.toFixed(1)}px, Public=${publicClearBox.width.toFixed(1)}x${publicClearBox.height.toFixed(1)}px)`,
+    );
+  } finally {
+    await ctx.close();
+  }
+
+  // 6. Mobile viewport check: MinimalPublicView mobile group collapse aria-expanded
+  const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const mobilePage = await mobileCtx.newPage();
+    await mobilePage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(mobilePage);
+    const tableModeBtn = mobilePage.locator('button[aria-label="高密度分组表格视图"]');
+    if ((await tableModeBtn.count()) > 0) {
+      await tableModeBtn.click();
+      await mobilePage.waitForTimeout(300);
+      const mobileExpandedBtns = mobilePage.locator('button[aria-expanded]');
+      const count = await mobileExpandedBtns.count();
+      if (count < 2) {
+        throw new Error(`Expected >=2 mobile collapse buttons with aria-expanded on /, found ${count}`);
+      }
+      const firstGroupBtn = mobileExpandedBtns.nth(1);
+      const before = await firstGroupBtn.getAttribute("aria-expanded");
+      await firstGroupBtn.click();
+      await mobilePage.waitForTimeout(150);
+      const after = await firstGroupBtn.getAttribute("aria-expanded");
+      if (before === after) {
+        throw new Error(`Expected mobile group collapse button aria-expanded to toggle, stayed ${before}`);
+      }
+      console.log(`[e2e-a11y] PASS MinimalPublicView mobile aria-expanded (${count} controls, toggled ${before} -> ${after})`);
+    }
+  } finally {
+    await mobileCtx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -2393,6 +2625,7 @@ async function main() {
     await verifyOverlayFocusAndTabsAccessibility(browser);
     await verifyReflowAndTargetSizes(browser);
     await verifyTextZoomAndSpacing(browser);
+    await verifySemanticStatesCaptionsAndSearchInputs(browser);
   } finally {
     await browser.close();
   }

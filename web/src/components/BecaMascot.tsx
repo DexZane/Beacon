@@ -176,6 +176,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
       >
         <button
           type="button"
+          aria-expanded={false}
           onClick={() => toggleCollapse(false)}
           className="apple-glass inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
           title={`展开 ${mascotName}`}
@@ -255,6 +256,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           type="button"
           variant="ghost"
           size="icon-xs"
+          aria-expanded={true}
           onClick={() => toggleCollapse(true)}
           title={`收起 ${mascotName}`}
           aria-label={`收起 ${mascotName}`}
@@ -264,6 +266,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
         </Button>
         <button
           type="button"
+          aria-expanded={bubbleOpen}
           onClick={() => setBubbleOpen((v) => !v)}
           title={`${mascotName} · ${moodMeta.label}（点击查看状态）`}
           className="relative flex size-20 items-center justify-center rounded-2xl transition-transform duration-200 hover:scale-105 active:scale-95 sm:size-28"

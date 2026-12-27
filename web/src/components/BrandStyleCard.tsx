@@ -318,6 +318,7 @@ export function BrandStyleCard({
                 <button
                   key={theme.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() =>
                     void onPatchSite(
                       { public_view_mode: theme.id },
@@ -372,6 +373,7 @@ export function BrandStyleCard({
                   <button
                     key={p.id}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() =>
                       void onPatchSite(
                         { default_palette: p.id },
@@ -519,6 +521,7 @@ export function BrandStyleCard({
                 <button
                   key={mode}
                   type="button"
+                  aria-pressed={bgType === mode}
                   onClick={() => setBgType(mode)}
                   className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                     bgType === mode

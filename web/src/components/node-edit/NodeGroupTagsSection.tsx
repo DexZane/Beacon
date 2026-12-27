@@ -40,6 +40,7 @@ export function NodeGroupTagsSection({
             type="button"
             size="xs"
             variant={group === g ? "default" : "outline"}
+            aria-pressed={group === g}
             onClick={() => onGroupChange(g)}
             className="h-7 px-2.5 text-xs"
           >
@@ -68,6 +69,7 @@ export function NodeGroupTagsSection({
               type="button"
               size="xs"
               variant={active ? "default" : "outline"}
+              aria-pressed={active}
               onClick={() => onToggleTag(t)}
               className="h-6 px-2 text-xs"
             >

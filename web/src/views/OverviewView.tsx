@@ -46,6 +46,7 @@ import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -715,6 +716,7 @@ export function OverviewView({
               /* Desktop Snapshot Table (natural canvas scroll + sticky header) */
               <div>
                 <Table containerClassName="overflow-x-auto beacon-scroll">
+                  <TableCaption className="sr-only">节点实时状态快照列表</TableCaption>
                   <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                     <TableRow className="bg-surface/80 hover:bg-surface/80">
                       <TableHead className="whitespace-nowrap pl-4 text-xs font-medium">节点</TableHead>
@@ -1048,6 +1050,7 @@ export function OverviewView({
                 /* Desktop asset table */
                 <div className="overflow-x-auto rounded-xl border border-border">
                     <Table>
+                    <TableCaption className="sr-only">节点计费与到期资产明细</TableCaption>
                     <TableHeader>
                       <TableRow className="bg-surface/60 hover:bg-surface/60">
                         <TableHead className="whitespace-nowrap pl-3 text-xs">节点</TableHead>

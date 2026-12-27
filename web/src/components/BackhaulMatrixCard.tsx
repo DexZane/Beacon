@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -291,6 +292,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
         /* Desktop 3-carrier matrix table */
         <div>
             <Table containerClassName="max-h-[420px] overflow-auto beacon-scroll">
+              <TableCaption className="sr-only">三网回程线路质量矩阵</TableCaption>
               <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                 <TableRow className="bg-surface/80 hover:bg-surface/80">
                   <TableHead className="whitespace-nowrap pl-4 text-xs font-medium text-muted-foreground">

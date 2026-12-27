@@ -570,6 +570,7 @@ export function SystemView({
                           <button
                             key={item.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => onSelectColorPalette(item.id)}
                             className={`flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-colors ${
                               active

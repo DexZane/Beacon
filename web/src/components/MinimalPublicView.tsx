@@ -801,6 +801,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
           </span>
           <button
             type="button"
+            aria-expanded={!allCollapsed}
             onClick={toggleAllGroups}
             className="inline-flex min-h-6 min-w-6 items-center font-medium text-primary hover:underline"
           >
@@ -819,6 +820,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
               {showGroupHeaders && (
                 <button
                   type="button"
+                  aria-expanded={!collapsed}
                   onClick={() => toggleGroup(group)}
                   className="flex w-full items-center justify-between bg-surface/65 px-3.5 py-2 text-left text-xs font-semibold text-foreground"
                 >

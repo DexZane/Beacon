@@ -203,6 +203,7 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
                   <button
                     key={ch.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleChannel(ch.id)}
                     className={`rounded-md border px-2.5 py-1 text-xs transition ${
                       active

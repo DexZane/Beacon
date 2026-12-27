@@ -100,7 +100,8 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 		siteUpdated = true
 	}
 
-	probesUpserted := 0
+	now := time.Now().Unix()
+	validProbes := make([]protocol.ProbeTask, 0, len(cfg.Probes))
 	for _, p := range cfg.Probes {
 		p.Name = strings.TrimSpace(p.Name)
 		p.Target = strings.TrimSpace(p.Target)
@@ -125,25 +126,16 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 		if p.TimeoutMs <= 0 {
 			p.TimeoutMs = 3000
 		}
-		if p.ID != "" {
-			if existing, err := s.core.GetProbe(p.ID); err == nil && existing != nil {
-				if ok, err := s.core.UpdateProbe(p); err == nil && ok {
-					probesUpserted++
-				}
-				continue
-			}
-		} else {
+		if p.ID == "" {
 			p.ID = "probe-" + core.RandomHex(5)
 		}
 		if p.CreatedAt == 0 {
-			p.CreatedAt = time.Now().Unix()
+			p.CreatedAt = now
 		}
-		if err := s.core.CreateProbe(p); err == nil {
-			probesUpserted++
-		}
+		validProbes = append(validProbes, p)
 	}
 
-	rulesUpserted := 0
+	validRules := make([]protocol.AlertRule, 0, len(cfg.AlertRules))
 	for _, rule := range cfg.AlertRules {
 		rule.Name = strings.TrimSpace(rule.Name)
 		if rule.Name == "" || !alert.IsValidMetric(rule.Metric) {
@@ -157,17 +149,16 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 		if rule.DurationSec < 0 {
 			rule.DurationSec = 0
 		}
-		if rule.ID != "" {
-			if ok, err := s.core.UpdateAlertRule(rule); err == nil && ok {
-				rulesUpserted++
-				continue
-			}
-		} else {
+		if rule.ID == "" {
 			rule.ID = "rule-" + core.RandomHex(5)
 		}
-		if err := s.core.CreateAlertRule(rule); err == nil {
-			rulesUpserted++
-		}
+		validRules = append(validRules, rule)
+	}
+
+	probesUpserted, rulesUpserted, err := s.core.BatchUpsertDeclarative(validProbes, validRules)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
 	}
 
 	if probesUpserted > 0 {

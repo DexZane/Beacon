@@ -1206,6 +1206,45 @@ func (h *Hub) SyncTrafficResetDay(nodeID string, resetDay int) error {
 	return h.core.SaveTrafficLedger(nodeID, prev)
 }
 
+// SyncTrafficResetDayBatch aligns multiple existing node ledgers' PeriodKey in one lock
+// acquisition and persists all changed ledgers in a single batch transaction.
+func (h *Hub) SyncTrafficResetDayBatch(nodeIDs []string, resetDay int) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	pk := traffic.PeriodKey(time.Now(), resetDay)
+
+	h.mu.Lock()
+	var changed map[string]traffic.Ledger
+	for _, nodeID := range nodeIDs {
+		prev, ok := h.ledgers[nodeID]
+		if !ok || !prev.Initialized || prev.PeriodKey == pk {
+			continue
+		}
+		prev.PeriodKey = pk
+		h.ledgers[nodeID] = prev
+		delete(h.dirtyLedgers, nodeID)
+		if changed == nil {
+			changed = make(map[string]traffic.Ledger)
+		}
+		changed[nodeID] = prev
+	}
+	h.mu.Unlock()
+
+	if len(changed) == 0 {
+		return nil
+	}
+	if err := h.core.BatchSaveTrafficLedgers(changed); err != nil {
+		h.mu.Lock()
+		for nid := range changed {
+			h.dirtyLedgers[nid] = struct{}{}
+		}
+		h.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
 func filterEnabledProbes(probes []protocol.ProbeTask) []protocol.ProbeTask {
 	enabled := make([]protocol.ProbeTask, 0, len(probes))
 	for _, p := range probes {

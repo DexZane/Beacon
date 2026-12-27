@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"beacon/internal/protocol"
 	"beacon/internal/store/core"
 	"beacon/internal/store/ts"
+	"beacon/internal/traffic"
 )
 
 func newTestHub(t *testing.T) (*Hub, *core.Store, *ts.Store) {
@@ -695,4 +697,163 @@ func TestUpdateCachedNode(t *testing.T) {
 	if sseAuthed != nil || ssePublic != nil {
 		t.Fatalf("expected SSE frames to be cleared on cold cache update")
 	}
+}
+
+func TestSyncTrafficResetDayBatch(t *testing.T) {
+	h, cs, _ := newTestHub(t)
+
+	// Empty nodeIDs is a no-op.
+	if err := h.SyncTrafficResetDayBatch(nil, 15); err != nil {
+		t.Fatalf("SyncTrafficResetDayBatch(nil): %v", err)
+	}
+
+	targetDay := 15
+	targetPK := traffic.PeriodKey(time.Now(), targetDay)
+	oldPK := "1999-01-01"
+
+	h.mu.Lock()
+	h.ledgers["node-1"] = traffic.Ledger{PeriodKey: oldPK, AccIn: 100, AccOut: 200, Initialized: true}
+	h.ledgers["node-2"] = traffic.Ledger{PeriodKey: oldPK, AccIn: 300, AccOut: 400, Initialized: true}
+	h.ledgers["node-already"] = traffic.Ledger{PeriodKey: targetPK, AccIn: 50, AccOut: 60, Initialized: true}
+	h.ledgers["node-uninit"] = traffic.Ledger{PeriodKey: oldPK, Initialized: false}
+	h.dirtyLedgers["node-1"] = struct{}{}
+	h.dirtyLedgers["node-2"] = struct{}{}
+	h.mu.Unlock()
+
+	// Duplicate IDs, unknown ID, unchanged ID, and uninitialized ID should all be handled cleanly.
+	ids := []string{"node-1", "node-2", "node-1", "node-already", "node-uninit", "node-missing"}
+	if err := h.SyncTrafficResetDayBatch(ids, targetDay); err != nil {
+		t.Fatalf("SyncTrafficResetDayBatch: %v", err)
+	}
+
+	h.mu.RLock()
+	l1 := h.ledgers["node-1"]
+	l2 := h.ledgers["node-2"]
+	lUninit := h.ledgers["node-uninit"]
+	_, dirty1 := h.dirtyLedgers["node-1"]
+	_, dirty2 := h.dirtyLedgers["node-2"]
+	h.mu.RUnlock()
+
+	if l1.PeriodKey != targetPK || l2.PeriodKey != targetPK {
+		t.Fatalf("expected node-1 and node-2 PeriodKey=%q, got %q and %q", targetPK, l1.PeriodKey, l2.PeriodKey)
+	}
+	if lUninit.PeriodKey != oldPK {
+		t.Fatalf("expected uninitialized ledger unchanged, got %q", lUninit.PeriodKey)
+	}
+	if dirty1 || dirty2 {
+		t.Fatalf("expected dirtyLedgers cleared after successful batch save, got dirty1=%v dirty2=%v", dirty1, dirty2)
+	}
+
+	persisted, err := cs.LoadTrafficLedgers()
+	if err != nil {
+		t.Fatalf("LoadTrafficLedgers: %v", err)
+	}
+	if len(persisted) != 2 || persisted["node-1"].PeriodKey != targetPK || persisted["node-2"].PeriodKey != targetPK {
+		t.Fatalf("unexpected persisted ledgers: %+v", persisted)
+	}
+
+	// Verify failure recovery: when BatchSaveTrafficLedgers fails, affected node IDs are re-marked dirty for FlushDirty retry.
+	failDir := t.TempDir()
+	csFail, err := core.Open(filepath.Join(failDir, "core.db"))
+	if err != nil {
+		t.Fatalf("open fail core.db: %v", err)
+	}
+	tsFail, err := ts.Open(filepath.Join(failDir, "ts.db"))
+	if err != nil {
+		_ = csFail.Close()
+		t.Fatalf("open fail ts.db: %v", err)
+	}
+	hFail := New(csFail, tsFail)
+	t.Cleanup(func() {
+		hFail.Close()
+		_ = tsFail.Close()
+	})
+	hFail.mu.Lock()
+	hFail.ledgers["node-1"] = traffic.Ledger{PeriodKey: oldPK, AccIn: 100, AccOut: 200, Initialized: true}
+	hFail.ledgers["node-2"] = traffic.Ledger{PeriodKey: oldPK, AccIn: 300, AccOut: 400, Initialized: true}
+	hFail.mu.Unlock()
+	if err := csFail.Close(); err != nil {
+		t.Fatalf("close core store to simulate write failure: %v", err)
+	}
+	err = hFail.SyncTrafficResetDayBatch([]string{"node-1", "node-2", "node-missing"}, targetDay)
+	if err == nil {
+		t.Fatalf("expected error from SyncTrafficResetDayBatch after closing core store")
+	}
+	hFail.mu.RLock()
+	_, dirty1 = hFail.dirtyLedgers["node-1"]
+	_, dirty2 = hFail.dirtyLedgers["node-2"]
+	_, dirtyMissing := hFail.dirtyLedgers["node-missing"]
+	hFail.mu.RUnlock()
+	if !dirty1 || !dirty2 || dirtyMissing {
+		t.Fatalf("expected affected nodes re-marked in dirtyLedgers on failure, got dirty1=%v dirty2=%v dirtyMissing=%v", dirty1, dirty2, dirtyMissing)
+	}
+}
+
+func BenchmarkSyncTrafficResetDayBatch(b *testing.B) {
+	const count = 100
+	nodeIDs := make([]string, count)
+	for i := 0; i < count; i++ {
+		nodeIDs[i] = fmt.Sprintf("bench-node-%03d", i)
+	}
+
+	newBenchHub := func(b *testing.B) *Hub {
+		b.Helper()
+		dir := b.TempDir()
+		cs, err := core.Open(filepath.Join(dir, "core.db"))
+		if err != nil {
+			b.Fatalf("open core.db: %v", err)
+		}
+		tsStore, err := ts.Open(filepath.Join(dir, "ts.db"))
+		if err != nil {
+			_ = cs.Close()
+			b.Fatalf("open ts.db: %v", err)
+		}
+		h := New(cs, tsStore)
+		b.Cleanup(func() {
+			h.Close()
+			_ = tsStore.Close()
+			_ = cs.Close()
+		})
+		h.mu.Lock()
+		for i, id := range nodeIDs {
+			h.ledgers[id] = traffic.Ledger{
+				PeriodKey:   "1999-01-01",
+				AccIn:       int64(i * 1000),
+				AccOut:      int64(i * 2000),
+				Initialized: true,
+			}
+		}
+		h.mu.Unlock()
+		return h
+	}
+
+	b.Run("PerNodeLoop_100", func(b *testing.B) {
+		h := newBenchHub(b)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			day := 1
+			if i%2 == 1 {
+				day = 15
+			}
+			for _, id := range nodeIDs {
+				if err := h.SyncTrafficResetDay(id, day); err != nil {
+					b.Fatalf("SyncTrafficResetDay: %v", err)
+				}
+			}
+		}
+	})
+
+	b.Run("Batch_100", func(b *testing.B) {
+		h := newBenchHub(b)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			day := 1
+			if i%2 == 1 {
+				day = 15
+			}
+			if err := h.SyncTrafficResetDayBatch(nodeIDs, day); err != nil {
+				b.Fatalf("SyncTrafficResetDayBatch: %v", err)
+			}
+		}
+	})
 }

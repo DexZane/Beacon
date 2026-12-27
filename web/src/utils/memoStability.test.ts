@@ -387,11 +387,13 @@ test("regression: ProbesView memoizes sparkline inputs and ActivityRibbon is wra
 
 test("regression: App groups/allTags, ProbesView match stats, and OverviewView billing are structurally gated", () => {
   const appSrc = readSrc("App.tsx");
+  const storeSrc = readSrc("stores/telemetryStore.ts");
   const probesSrc = readSrc("views/ProbesView.tsx");
   const overviewSrc = readSrc("views/OverviewView.tsx");
 
-  assert.match(appSrc, /computeUniqueGroupsKey\(cp\.nodes\)/);
-  assert.match(appSrc, /computeUniqueTagsKey\(cp\.nodes\)/);
+  assert.match(appSrc, /useNodeGroupsAndTags\(\)/);
+  assert.match(storeSrc, /computeUniqueGroupsKey\(/);
+  assert.match(storeSrc, /computeUniqueTagsKey\(/);
   assert.doesNotMatch(appSrc, /Array\.from\(new Set\(cp\.nodes\.map/);
   assert.doesNotMatch(appSrc, /Array\.from\(new Set\(cp\.nodes\.flatMap/);
 

@@ -53,8 +53,14 @@ export interface NodeAssetExportItem {
   auto_renew?: boolean;
 }
 
+import {
+  getTelemetryNodes,
+  useNodeCount,
+  useNodeNavList,
+} from "../stores/telemetryStore";
+
 interface BackupExportCardProps {
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   site: SiteSettings;
   onPatchSite: (patch: Partial<SiteSettings>, successMsg?: string) => Promise<void>;
   onDownloadBackup: () => Promise<void>;
@@ -64,12 +70,15 @@ interface BackupExportCardProps {
 }
 
 export function BackupExportCard({
-  nodes,
+  nodes: nodesProp,
   site,
   onPatchSite,
   onDownloadBackup,
   onImportAssets,
 }: BackupExportCardProps) {
+  const storeNodeCount = useNodeCount();
+  const storeNodeNav = useNodeNavList();
+  const nodeCount = nodesProp ? nodesProp.length : storeNodeCount;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const declarativeInputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +237,8 @@ export function BackupExportCard({
   };
 
   const handleExportJson = () => {
-    const payload: NodeAssetExportItem[] = nodes.map((n) => ({
+    const currentNodes = nodesProp ?? getTelemetryNodes();
+    const payload: NodeAssetExportItem[] = currentNodes.map((n) => ({
       id: n.id,
       name: n.name,
       group: n.group,
@@ -282,9 +292,10 @@ export function BackupExportCard({
   };
 
   const matchedCount = previewItems
-    ? previewItems.filter((item) =>
-        nodes.some((n) => n.id === item.id || (item.name && n.name === item.name)),
-      ).length
+    ? previewItems.filter((item) => {
+        const list = nodesProp ?? storeNodeNav;
+        return list.some((n) => n.id === item.id || (item.name && n.name === item.name));
+      }).length
     : 0;
 
   const handleConfirmImport = async () => {
@@ -372,11 +383,11 @@ export function BackupExportCard({
             type="button"
             size="sm"
             variant="outline"
-            disabled={nodes.length === 0}
+            disabled={nodeCount === 0}
             onClick={handleExportJson}
           >
             <Download className="size-3.5" />
-            <span>导出节点资产 JSON ({nodes.length})</span>
+            <span>导出节点资产 JSON ({nodeCount})</span>
           </Button>
           <Button
             type="button"

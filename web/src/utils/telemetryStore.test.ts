@@ -1,0 +1,824 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  Profiler,
+  act,
+  createElement,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
+import { createRoot } from "react-dom/client";
+import {
+  createTelemetryStore,
+  useDiscoveredExtKeys,
+  useMutedNodeCount,
+  useNodeById,
+  useNodeCount,
+  useNodeExists,
+  useNodeGroupsAndTags,
+  useNodeNavList,
+  useNodes,
+  type SnapshotNode,
+  type TelemetryStore,
+} from "../stores/telemetryStore.ts";
+import type {
+  AlertEvent,
+  AlertRule,
+  AuditLogItem,
+  NodeItem,
+  ProbeTask,
+} from "../types/contract.ts";
+import { matchesSelector } from "./format.ts";
+import { filterNodesByQuery } from "./selectors.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webSrcDir = path.resolve(__dirname, "..");
+
+function readSrc(relPath: string): string {
+  return fs.readFileSync(path.join(webSrcDir, relPath), "utf8");
+}
+
+function makeNode(id: string, overrides: Partial<NodeItem> = {}): NodeItem {
+  return {
+    id,
+    name: `node-${id}`,
+    group: "prod",
+    tags: ["edge", "linux"],
+    region: "JP",
+    os: "linux",
+    arch: "amd64",
+    cpu_cores: 4,
+    mem_total: 8 * 1024 ** 3,
+    disk_total: 80 * 1024 ** 3,
+    status: "online",
+    last_seen_at: 1_700_000_000,
+    traffic_limit: 1000 * 1024 ** 3,
+    traffic_limit_type: "sum",
+    traffic_reset_day: 1,
+    quota_used: 100 * 1024 ** 3,
+    quota_pct: 10,
+    period_in: 50 * 1024 ** 3,
+    period_out: 50 * 1024 ** 3,
+    config_version: 1,
+    synced_version: 1,
+    muted_until: 0,
+    live: {
+      cpu: 15,
+      ram_used: 2 * 1024 ** 3,
+      disk_used: 20 * 1024 ** 3,
+      net_in_bps: 100_000,
+      net_out_bps: 50_000,
+      uptime: 3600,
+      load1: 0.4,
+      tcp_conns: 42,
+      udp_conns: 5,
+      ext: { temp_c: 45, queue_depth: 2 },
+    },
+    ...overrides,
+  };
+}
+
+function makeSnapshot(node: NodeItem, tick: number): SnapshotNode {
+  return {
+    id: node.id,
+    status: node.status,
+    quota_used: node.quota_used + tick * 1024,
+    quota_pct: node.quota_pct,
+    period_in: (node.period_in ?? 0) + tick * 512,
+    period_out: (node.period_out ?? 0) + tick * 512,
+    synced_version: node.synced_version,
+    last_seen_at: node.last_seen_at + tick * 2,
+    live: {
+      ...node.live,
+      cpu: 20 + tick * 3,
+      ram_used: (2 + tick * 0.1) * 1024 ** 3,
+      net_in_bps: 200_000 + tick * 10_000,
+      net_out_bps: 100_000 + tick * 5_000,
+      tcp_conns: 50 + tick,
+    },
+  };
+}
+
+/**
+ * Minimal DOM host for running real React 19 createRoot + Profiler + useSyncExternalStore
+ * inside node:test without adding external test dependencies.
+ */
+interface MiniNode {
+  nodeType: number;
+  tagName?: string;
+  nodeValue?: string;
+  parentNode: MiniNode | null;
+  childNodes: MiniNode[];
+  ownerDocument: MiniDocument;
+  style: Record<string, string>;
+  attributes: Map<string, string>;
+  listeners: Map<string, Set<(...args: unknown[]) => void>>;
+  appendChild: (child: MiniNode) => MiniNode;
+  removeChild: (child: MiniNode) => MiniNode;
+  insertBefore: (child: MiniNode, before: MiniNode | null) => MiniNode;
+  setAttribute: (k: string, v: string) => void;
+  removeAttribute: (k: string) => void;
+  getAttribute: (k: string) => string | null;
+  addEventListener: (type: string, fn: (...args: unknown[]) => void) => void;
+  removeEventListener: (type: string, fn: (...args: unknown[]) => void) => void;
+  textContent: string;
+}
+
+interface MiniDocument {
+  nodeType: number;
+  defaultView: unknown;
+  body: MiniNode;
+  activeElement: MiniNode | null;
+  createElement: (tag: string) => MiniNode;
+  createElementNS: (_ns: string, tag: string) => MiniNode;
+  createTextNode: (text: string) => MiniNode;
+  createComment: (text: string) => MiniNode;
+  addEventListener: () => void;
+  removeEventListener: () => void;
+}
+
+function createMiniDom() {
+  const windowListeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  const addListenerCounts = new Map<string, number>();
+  const removeListenerCounts = new Map<string, number>();
+
+  const makeEl = (doc: MiniDocument, nodeType: number, tag?: string, value?: string): MiniNode => {
+    const node: MiniNode = {
+      nodeType,
+      tagName: tag?.toUpperCase(),
+      nodeValue: value,
+      parentNode: null,
+      childNodes: [],
+      ownerDocument: doc,
+      style: {},
+      attributes: new Map(),
+      listeners: new Map(),
+      appendChild(child: MiniNode) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = node;
+        node.childNodes.push(child);
+        return child;
+      },
+      removeChild(child: MiniNode) {
+        const idx = node.childNodes.indexOf(child);
+        if (idx >= 0) {
+          node.childNodes.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      },
+      insertBefore(child: MiniNode, before: MiniNode | null) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = node;
+        if (!before) {
+          node.childNodes.push(child);
+        } else {
+          const idx = node.childNodes.indexOf(before);
+          if (idx >= 0) node.childNodes.splice(idx, 0, child);
+          else node.childNodes.push(child);
+        }
+        return child;
+      },
+      setAttribute(k: string, v: string) {
+        node.attributes.set(k, String(v));
+      },
+      removeAttribute(k: string) {
+        node.attributes.delete(k);
+      },
+      getAttribute(k: string) {
+        return node.attributes.get(k) ?? null;
+      },
+      addEventListener(type: string, fn: (...args: unknown[]) => void) {
+        let set = node.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          node.listeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: (...args: unknown[]) => void) {
+        node.listeners.get(type)?.delete(fn);
+      },
+      get textContent(): string {
+        if (node.nodeType === 3) return node.nodeValue ?? "";
+        return node.childNodes.map((c) => c.textContent).join("");
+      },
+      set textContent(v: string) {
+        if (node.nodeType === 3) {
+          node.nodeValue = String(v);
+        } else {
+          node.childNodes = [];
+          if (v) {
+            node.appendChild(doc.createTextNode(String(v)));
+          }
+        }
+      },
+    };
+    return node;
+  };
+
+  const win: Record<string, unknown> = {
+    addEventListener(type: string, fn: (...args: unknown[]) => void) {
+      addListenerCounts.set(type, (addListenerCounts.get(type) ?? 0) + 1);
+      let set = windowListeners.get(type);
+      if (!set) {
+        set = new Set();
+        windowListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: (...args: unknown[]) => void) {
+      removeListenerCounts.set(type, (removeListenerCounts.get(type) ?? 0) + 1);
+      windowListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event: { type: string }) {
+      const set = windowListeners.get(event.type);
+      if (!set) return;
+      for (const fn of set) fn(event);
+    },
+  };
+
+  const doc: MiniDocument = {
+    nodeType: 9,
+    defaultView: win,
+    body: null as unknown as MiniNode,
+    activeElement: null,
+    createElement: (tag: string) => makeEl(doc, 1, tag),
+    createElementNS: (_ns: string, tag: string) => makeEl(doc, 1, tag),
+    createTextNode: (text: string) => makeEl(doc, 3, undefined, text),
+    createComment: (text: string) => makeEl(doc, 8, undefined, text),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  doc.body = makeEl(doc, 1, "body");
+  win.document = doc;
+
+  return {
+    window: win,
+    document: doc,
+    container: makeEl(doc, 1, "div"),
+    addListenerCounts,
+    removeListenerCounts,
+  };
+}
+
+async function withMiniDom(fn: (dom: ReturnType<typeof createMiniDom>) => Promise<void> | void) {
+  const dom = createMiniDom();
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const prevActEnv = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+  const prevIframe = (globalThis as Record<string, unknown>).HTMLIFrameElement;
+  const prevHtmlEl = (globalThis as Record<string, unknown>).HTMLElement;
+
+  class StubHTMLElement {}
+  class StubHTMLIFrameElement extends StubHTMLElement {}
+  dom.window.HTMLElement = StubHTMLElement;
+  dom.window.HTMLIFrameElement = StubHTMLIFrameElement;
+
+  (globalThis as Record<string, unknown>).window = dom.window;
+  (globalThis as Record<string, unknown>).document = dom.document;
+  (globalThis as Record<string, unknown>).HTMLIFrameElement = StubHTMLIFrameElement;
+  (globalThis as Record<string, unknown>).HTMLElement = StubHTMLElement;
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+  try {
+    await fn(dom);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+    if (prevIframe === undefined) delete (globalThis as Record<string, unknown>).HTMLIFrameElement;
+    else (globalThis as Record<string, unknown>).HTMLIFrameElement = prevIframe;
+    if (prevHtmlEl === undefined) delete (globalThis as Record<string, unknown>).HTMLElement;
+    else (globalThis as Record<string, unknown>).HTMLElement = prevHtmlEl;
+    if (prevActEnv === undefined) {
+      delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    } else {
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  }
+}
+
+test("telemetryStore preserves referential stability for structural selectors across 10 live snapshot ticks", () => {
+  const store = createTelemetryStore();
+  const n1 = makeNode("n1", { group: "prod", tags: ["edge", "asia"] });
+  const n2 = makeNode("n2", { group: "staging", tags: ["eu"] });
+  store.setNodes([n1, n2]);
+
+  const initialGroupsAndTags = store.getGroupsAndTags();
+  const initialExtKeys = store.getDiscoveredExtKeys();
+  const initialNavList = store.getNodeNavList();
+  const initialCount = store.getNodeCount();
+  const initialMuted = store.getMutedNodeCount();
+
+  let metaNotifications = 0;
+  let liveNotifications = 0;
+  let n1Notifications = 0;
+  let n2Notifications = 0;
+
+  store.subscribeMeta(() => metaNotifications++);
+  store.subscribeLive(() => liveNotifications++);
+  store.subscribeNode("n1", () => n1Notifications++);
+  store.subscribeNode("n2", () => n2Notifications++);
+
+  for (let tick = 1; tick <= 10; tick++) {
+    // Only n1 changes telemetry; n2 stays unchanged
+    const res = store.applySnapshot([makeSnapshot(n1, tick)], 1_700_000_000 + tick * 2);
+    assert.equal(res.hasUnknownNode, false);
+    assert.equal(res.changed, true);
+  }
+
+  assert.equal(liveNotifications, 10, "live subscribers should receive all 10 telemetry ticks");
+  assert.equal(n1Notifications, 10, "n1 subscriber should receive all 10 ticks for n1");
+  assert.equal(n2Notifications, 0, "n2 subscriber should receive 0 ticks when only n1 changes");
+  assert.equal(metaNotifications, 0, "meta subscribers must receive 0 ticks when metadata is unchanged");
+
+  assert.equal(store.getNodeCount(), initialCount);
+  assert.equal(store.getMutedNodeCount(), initialMuted);
+  assert.equal(store.getGroupsAndTags(), initialGroupsAndTags);
+  assert.equal(store.getDiscoveredExtKeys(), initialExtKeys);
+  assert.equal(store.getNodeNavList(), initialNavList);
+});
+
+test("telemetryStore notifies meta subscribers when structural metadata, mute status, or live.ext keys change and flags unknown nodes", () => {
+  const store = createTelemetryStore();
+  const n1 = makeNode("n1", { group: "prod", tags: ["edge"], muted_until: 0 });
+  store.setNodes([n1]);
+
+  let metaNotifications = 0;
+  store.subscribeMeta(() => metaNotifications++);
+
+  // 1. Unknown node in snapshot triggers hasUnknownNode
+  const unknownRes = store.applySnapshot([
+    makeSnapshot(makeNode("n-new"), 1),
+  ]);
+  assert.equal(unknownRes.hasUnknownNode, true);
+  assert.equal(metaNotifications, 0);
+
+  // 2. Adding a new live.ext key invalidates discoveredExtKeys
+  const extBefore = store.getDiscoveredExtKeys();
+  const snapWithNewExt = makeSnapshot(n1, 2);
+  snapWithNewExt.live = {
+    ...snapWithNewExt.live,
+    ext: { ...snapWithNewExt.live.ext, disk_iops: 512 },
+  };
+  store.applySnapshot([snapWithNewExt]);
+  assert.equal(metaNotifications, 1);
+  assert.notEqual(store.getDiscoveredExtKeys(), extBefore);
+  assert.deepEqual(store.getDiscoveredExtKeys(), ["disk_iops", "queue_depth", "temp_c"]);
+
+  // 3. Muting a node invalidates mutedNodeCount
+  store.setNodes((prev) =>
+    prev.map((n) => (n.id === "n1" ? { ...n, muted_until: Math.floor(Date.now() / 1000) + 7200 } : n)),
+  );
+  assert.equal(store.getMutedNodeCount(), 1);
+  assert.equal(metaNotifications, 2);
+
+  // 4. Changing group/tags invalidates groupsAndTags
+  const gtBefore = store.getGroupsAndTags();
+  store.setNodes((prev) =>
+    prev.map((n) => (n.id === "n1" ? { ...n, group: "canary", tags: ["canary-tag"] } : n)),
+  );
+  assert.notEqual(store.getGroupsAndTags(), gtBefore);
+  assert.deepEqual(store.getGroupsAndTags(), {
+    groups: ["canary"],
+    allTags: ["canary-tag"],
+  });
+  assert.equal(metaNotifications, 3);
+});
+
+test("React Profiler: 10 consecutive 2-second snapshot frames cause 0 re-renders in App, ConsoleLayout, AuditView, SecurityView, EnrollView, SystemView, and AlertEventsTable", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const n1 = makeNode("n1");
+    const n2 = makeNode("n2", { group: "staging", tags: ["eu"] });
+    store.setNodes([n1, n2]);
+
+    const commits: Record<string, number> = {
+      App: 0,
+      ConsoleLayout: 0,
+      AuditView: 0,
+      SecurityView: 0,
+      EnrollView: 0,
+      SystemView: 0,
+      AlertEventsTable: 0,
+    };
+
+    const onRender = (id: string) => {
+      commits[id] = (commits[id] ?? 0) + 1;
+    };
+
+    const MockConsoleLayout = ({ nodeCount, children }: { nodeCount: number; children: ReactNode }) =>
+      createElement(
+        Profiler,
+        { id: "ConsoleLayout", onRender },
+        createElement("div", { "data-count": String(nodeCount) }, children),
+      );
+
+    const MockAuditView = () =>
+      createElement(Profiler, { id: "AuditView", onRender }, createElement("div", null, "audit"));
+
+    const MockSecurityView = () =>
+      createElement(Profiler, { id: "SecurityView", onRender }, createElement("div", null, "security"));
+
+    const MockEnrollView = ({ groups, allTags }: { groups: string[]; allTags: string[] }) =>
+      createElement(
+        Profiler,
+        { id: "EnrollView", onRender },
+        createElement("div", null, `${groups.length}:${allTags.length}`),
+      );
+
+    const MockSystemView = ({ storeRef }: { storeRef: TelemetryStore }) => {
+      const count = useNodeCount(storeRef);
+      return createElement(
+        Profiler,
+        { id: "SystemView", onRender },
+        createElement("div", null, `system:${count}`),
+      );
+    };
+
+    const MockAlertEventsTable = memo(function MockAlertEventsTable({
+      events,
+    }: {
+      events: AlertEvent[];
+    }) {
+      return createElement(
+        Profiler,
+        { id: "AlertEventsTable", onRender },
+        createElement("div", null, `events:${events.length}`),
+      );
+    });
+
+    const MockAlertingView = ({
+      storeRef,
+      events,
+    }: {
+      storeRef: TelemetryStore;
+      events: AlertEvent[];
+    }) => {
+      const mutedCount = useMutedNodeCount(storeRef);
+      const extKeys = useDiscoveredExtKeys(storeRef);
+      return createElement(
+        "div",
+        null,
+        createElement("span", null, `${mutedCount}:${extKeys.length}`),
+        createElement(MockAlertEventsTable, { events }),
+      );
+    };
+
+    const staticEvents: AlertEvent[] = [];
+
+    const MockApp = ({ storeRef }: { storeRef: TelemetryStore }) => {
+      const nodeCount = useNodeCount(storeRef);
+      const { groups, allTags } = useNodeGroupsAndTags(storeRef);
+      const hasSelected = useNodeExists(null, storeRef);
+      return createElement(
+        Profiler,
+        { id: "App", onRender },
+        createElement(
+          MockConsoleLayout,
+          { nodeCount },
+          createElement(MockAuditView),
+          createElement(MockSecurityView),
+          createElement(MockEnrollView, { groups, allTags }),
+          createElement(MockSystemView, { storeRef }),
+          createElement(MockAlertingView, { storeRef, events: staticEvents }),
+          hasSelected ? createElement("div", null, "drawer") : null,
+        ),
+      );
+    };
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(MockApp, { storeRef: store }));
+    });
+
+    // Record initial mount commits (each component mounted exactly once)
+    for (const key of Object.keys(commits)) {
+      assert.equal(commits[key], 1, `${key} should mount once`);
+    }
+
+    // Dispatch 10 consecutive 2-second snapshot frames
+    for (let tick = 1; tick <= 10; tick++) {
+      await act(async () => {
+        store.applySnapshot([makeSnapshot(n1, tick), makeSnapshot(n2, tick)], 1_700_000_000 + tick * 2);
+      });
+    }
+
+    // Confirm 0 re-renders across all 7 non-telemetry surfaces
+    for (const key of Object.keys(commits)) {
+      assert.equal(
+        commits[key],
+        1,
+        `${key} must perform 0 re-renders across 10 live telemetry snapshots (got ${commits[key] - 1})`,
+      );
+    }
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("NodeDetailDrawer pattern: 10 consecutive snapshots attach window keydown once and compute matchedProbes, matchedRules, and timeline once while updating live CPU/RAM/network immediately", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const n1 = makeNode("n1", { name: "tokyo-01", group: "prod", tags: ["edge", "jp"] });
+    const n2 = makeNode("n2", { name: "singapore-01", group: "prod", tags: ["edge", "sg"] });
+    store.setNodes([n1, n2]);
+
+    const probes: ProbeTask[] = [
+      {
+        id: "p1",
+        name: "ICMP JP",
+        kind: "icmp",
+        target: "1.1.1.1",
+        interval_sec: 60,
+        timeout_ms: 3000,
+        selector: { groups: ["prod"], tags: ["jp"] },
+        enabled: true,
+      },
+    ];
+    const rules: AlertRule[] = [
+      {
+        id: "r1",
+        name: "High CPU",
+        metric: "cpu",
+        operator: "gte",
+        threshold: 85,
+        duration_sec: 30,
+        selector: { groups: ["prod"], tags: [] },
+        channel_ids: [],
+        notify_recovery: true,
+        enabled: true,
+      },
+    ];
+    const events: AlertEvent[] = [
+      {
+        id: "e1",
+        rule_id: "r1",
+        rule_name: "High CPU",
+        node_id: "n1",
+        node_name: "tokyo-01",
+        status: "firing",
+        message: "CPU > 85%",
+        started_at: 1_700_000_000,
+      },
+    ];
+    const audits: AuditLogItem[] = [
+      {
+        id: 1,
+        actor: "admin",
+        action: "node.patch",
+        target_id: "n1",
+        summary: "updated tokyo-01",
+        ip: "127.0.0.1",
+        created_at: 1_700_000_010,
+      },
+    ];
+
+    let matchedProbesComputes = 0;
+    let matchedRulesComputes = 0;
+    let timelineComputes = 0;
+    const EMPTY_TAGS: string[] = [];
+
+    const DrawerHarness = ({ nodeId }: { nodeId: string }) => {
+      const node = useNodeById(nodeId, store);
+      const navList = useNodeNavList(store);
+      const currentNodeId = node?.id ?? null;
+      const currentNodeName = node?.name ?? "";
+      const currentNodeGroup = node?.group ?? "";
+      const currentNodeTagsKey = node ? node.tags.join("\x1d") : "";
+      const currentNodeTags = useMemo(
+        () => (currentNodeTagsKey ? currentNodeTagsKey.split("\x1d") : EMPTY_TAGS),
+        [currentNodeTagsKey],
+      );
+
+      const navRef = useRef({ navList, currentNodeId });
+      navRef.current = { navList, currentNodeId };
+
+      useEffect(() => {
+        if (!currentNodeId) return;
+        const onKeyDown = () => {
+          void navRef.current;
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+      }, [currentNodeId]);
+
+      const matchedProbes = useMemo(() => {
+        matchedProbesComputes++;
+        return currentNodeId
+          ? probes.filter((p) =>
+              matchesSelector({ group: currentNodeGroup, tags: currentNodeTags }, p.selector),
+            )
+          : [];
+      }, [currentNodeId, currentNodeGroup, currentNodeTags]);
+
+      const matchedRules = useMemo(() => {
+        matchedRulesComputes++;
+        return currentNodeId
+          ? rules.filter((r) =>
+              matchesSelector({ group: currentNodeGroup, tags: currentNodeTags }, r.selector),
+            )
+          : [];
+      }, [currentNodeId, currentNodeGroup, currentNodeTags]);
+
+      const timeline = useMemo(() => {
+        timelineComputes++;
+        if (!currentNodeId) return [];
+        return [
+          ...events.filter((e) => e.node_id === currentNodeId),
+          ...audits.filter(
+            (a) => a.target_id === currentNodeId || a.summary.includes(currentNodeName),
+          ),
+        ];
+      }, [currentNodeId, currentNodeName]);
+
+      return createElement(
+        "div",
+        null,
+        `cpu=${node?.live.cpu ?? 0}|ram=${node?.live.ram_used ?? 0}|net=${node?.live.net_in_bps ?? 0}|p=${matchedProbes.length}|r=${matchedRules.length}|t=${timeline.length}`,
+      );
+    };
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(DrawerHarness, { nodeId: "n1" }));
+    });
+
+    assert.equal(dom.addListenerCounts.get("keydown"), 1);
+    assert.equal(dom.removeListenerCounts.get("keydown") ?? 0, 0);
+    assert.equal(matchedProbesComputes, 1);
+    assert.equal(matchedRulesComputes, 1);
+    assert.equal(timelineComputes, 1);
+
+    for (let tick = 1; tick <= 10; tick++) {
+      await act(async () => {
+        store.applySnapshot([makeSnapshot(n1, tick)], 1_700_000_000 + tick * 2);
+      });
+      const expectedCpu = 20 + tick * 3;
+      const expectedRam = (2 + tick * 0.1) * 1024 ** 3;
+      const expectedNet = 200_000 + tick * 10_000;
+      assert.equal(
+        dom.container.textContent,
+        `cpu=${expectedCpu}|ram=${expectedRam}|net=${expectedNet}|p=1|r=1|t=2`,
+      );
+    }
+
+    assert.equal(
+      dom.addListenerCounts.get("keydown"),
+      1,
+      "window keydown listener must be attached exactly once across 10 snapshots",
+    );
+    assert.equal(
+      dom.removeListenerCounts.get("keydown") ?? 0,
+      0,
+      "window keydown listener must not be torn down across 10 snapshots",
+    );
+    assert.equal(matchedProbesComputes, 1, "matchedProbes must compute once across 10 snapshots");
+    assert.equal(matchedRulesComputes, 1, "matchedRules must compute once across 10 snapshots");
+    assert.equal(timelineComputes, 1, "timeline must compute once across 10 snapshots");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("OverviewView and FleetView live subscribers reflect updated CPU, RAM, and network values immediately on snapshot arrival", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const n1 = makeNode("n1", { name: "tokyo-01" });
+    store.setNodes([n1]);
+
+    const LiveTelemetryViews = () => {
+      const nodes = useNodes(store);
+      const filtered = filterNodesByQuery(nodes, "tokyo");
+      const first = filtered[0];
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "section",
+          null,
+          `overview:${first.live.cpu}:${first.live.ram_used}:${first.live.net_in_bps}:${first.live.net_out_bps}`,
+        ),
+        createElement(
+          "section",
+          null,
+          `fleet:${first.live.cpu}:${first.live.ram_used}:${first.live.net_in_bps}:${first.live.net_out_bps}`,
+        ),
+      );
+    };
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(LiveTelemetryViews));
+    });
+
+    const snap = makeSnapshot(n1, 5);
+    await act(async () => {
+      store.applySnapshot([snap]);
+    });
+
+    const expectedMetrics = `${snap.live.cpu}:${snap.live.ram_used}:${snap.live.net_in_bps}:${snap.live.net_out_bps}`;
+    assert.ok(dom.container.textContent.includes(`overview:${expectedMetrics}`));
+    assert.ok(dom.container.textContent.includes(`fleet:${expectedMetrics}`));
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("regression: App.tsx must not subscribe directly to live nodes array, and views/drawer preserve telemetry decoupling invariants", () => {
+  const appSrc = readSrc("App.tsx");
+  const controlPlaneSrc = readSrc("hooks/useControlPlane.ts");
+  const alertingSrc = readSrc("views/AlertingView.tsx");
+  const alertTableSrc = readSrc("components/AlertEventsTable.tsx");
+  const drawerSrc = readSrc("components/NodeDetailDrawer.tsx");
+  const systemSrc = readSrc("views/SystemView.tsx");
+  const backupSrc = readSrc("components/BackupExportCard.tsx");
+
+  // App.tsx must NOT subscribe to live nodes or reference cp.nodes
+  assert.doesNotMatch(
+    appSrc,
+    /\buseNodes\s*\(/,
+    "App.tsx must not subscribe directly to useNodes()",
+  );
+  assert.doesNotMatch(
+    appSrc,
+    /\bcp\.nodes\b/,
+    "App.tsx must not read live cp.nodes array",
+  );
+  assert.match(appSrc, /\buseNodeCount\s*\(/, "App.tsx must subscribe to useNodeCount()");
+  assert.match(
+    appSrc,
+    /\buseNodeGroupsAndTags\s*\(/,
+    "App.tsx must subscribe to useNodeGroupsAndTags()",
+  );
+  assert.match(
+    appSrc,
+    /selectedNodeId !== null/,
+    "App.tsx must mount NodeDetailDrawer only when selectedNodeId is non-null",
+  );
+  assert.match(
+    appSrc,
+    /renderActiveDomainView\s*\(/,
+    "App.tsx must render only the active view inside TransitionPanel",
+  );
+
+  // useControlPlane must route live nodes to telemetryStore, not root useState
+  assert.doesNotMatch(
+    controlPlaneSrc,
+    /useState<NodeItem\[\]>/,
+    "useControlPlane.ts must not keep live nodes in root React state",
+  );
+  assert.match(
+    controlPlaneSrc,
+    /applyTelemetrySnapshot\(/,
+    "useControlPlane.ts must dispatch snapshot frames to telemetryStore",
+  );
+  assert.match(
+    controlPlaneSrc,
+    /pauseSnapshotRef\.current/,
+    "useControlPlane.ts must preserve pauseSnapshot gating",
+  );
+  assert.match(
+    controlPlaneSrc,
+    /visibilityState === "hidden"/,
+    "useControlPlane.ts must preserve hidden-tab snapshot buffering",
+  );
+  assert.match(
+    controlPlaneSrc,
+    /hasUnknownNode/,
+    "useControlPlane.ts must preserve unknown-node refresh fetch",
+  );
+
+  // AlertingView must subscribe only to structural metadata selectors and AlertEventsTable must be memoized
+  assert.match(alertingSrc, /\buseMutedNodeCount\s*\(/);
+  assert.match(alertingSrc, /\buseDiscoveredExtKeys\s*\(/);
+  assert.doesNotMatch(alertingSrc, /\buseNodes\s*\(/);
+  assert.match(alertTableSrc, /\bmemo\s*\(\s*function\s+AlertEventsTable\b/);
+
+  // NodeDetailDrawer must subscribe via useNodeById and key keydown/memos on stable metadata
+  assert.match(drawerSrc, /\buseNodeById\s*\(/);
+  assert.match(drawerSrc, /\buseNodeNavList\s*\(/);
+  assert.match(drawerSrc, /window\.addEventListener\("keydown",\s*onKeyDown\)[\s\S]*?\},\s*\[currentNodeId\]\)/);
+  assert.match(drawerSrc, /\[currentNodeId,\s*currentNodeGroup,\s*currentNodeTags,\s*probes\]/);
+  assert.match(drawerSrc, /\[currentNodeId,\s*currentNodeGroup,\s*currentNodeTags,\s*rules\]/);
+  assert.match(drawerSrc, /\[currentNodeId,\s*currentNodeName,\s*remoteTimeline,\s*events,\s*audits\]/);
+
+  // SystemView and BackupExportCard must not subscribe to live nodes
+  assert.doesNotMatch(systemSrc, /\buseNodes\s*\(/);
+  assert.doesNotMatch(backupSrc, /\buseNodes\s*\(/);
+  assert.match(backupSrc, /\buseNodeCount\s*\(/);
+});

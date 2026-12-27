@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import StatusMark from "@/components/ui/react-bits/StatusMark";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,7 @@ interface AlertEventsTableProps {
   onResolveEvent: (eventId: string) => void;
 }
 
-export function AlertEventsTable({
+export const AlertEventsTable = memo(function AlertEventsTable({
   events,
   onSelectNode,
   onToggleMute,
@@ -180,4 +181,4 @@ export function AlertEventsTable({
       )}
     </Card>
   );
-}
+});

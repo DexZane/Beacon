@@ -60,7 +60,7 @@ type SystemSection = "general" | "branding" | "backup";
 interface SystemViewProps {
   site: SiteSettings;
   themes: ThemeInfo[];
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   appVer?: string;
   colorPalette?: ColorPaletteId;
   onSelectColorPalette?: (next: ColorPaletteId) => void;

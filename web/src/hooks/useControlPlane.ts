@@ -13,12 +13,16 @@ import {
   fetchProbes,
   fetchThemes,
 } from "../api/client";
+import {
+  applyTelemetrySnapshot,
+  setTelemetryNodes,
+  type SnapshotNode,
+} from "../stores/telemetryStore";
 import type {
   AlertEvent,
   AlertRule,
   AuditLogItem,
   IncidentItem,
-  NodeItem,
   NodeUptimeSummary,
   NotificationChannel,
   ProbeTask,
@@ -85,7 +89,6 @@ export function useControlPlane(pauseSnapshot: boolean) {
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [site, setSite] = useState<SiteSettings>(DEFAULT_SITE);
   const [themes, setThemes] = useState<ThemeInfo[]>(BUILTIN_THEMES_FALLBACK);
-  const [nodes, setNodes] = useState<NodeItem[]>([]);
   const [probes, setProbes] = useState<ProbeTask[]>([]);
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
@@ -112,7 +115,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
       fetchIncidents(10, signal).catch(() => null),
     ]);
     if (signal?.aborted) return;
-    setNodes(nextNodes ?? []);
+    setTelemetryNodes(nextNodes ?? []);
     setEvents(nextEvents ?? []);
     if (nextUptime !== null) {
       setUptimeMap(nextUptime ?? {});
@@ -234,62 +237,13 @@ export function useControlPlane(pauseSnapshot: boolean) {
   }, [loadPublicData, loadAdminData]);
 
   useEffect(() => {
-    type SnapshotNode = Extract<
-      Parameters<Parameters<typeof connectStream>[0]>[0],
-      { type: "snapshot" }
-    >["nodes"][number];
-
     let pendingSnapshot: SnapshotNode[] | null = null;
 
     const applySnapshot = (incomingNodes: SnapshotNode[]) => {
-      let hasUnknownNode = false;
-      setNodes((prev) => {
-        const byId = new Map(incomingNodes.map((n) => [n.id, n]));
-        const prevIds = new Set(prev.map((n) => n.id));
-        for (const incoming of incomingNodes) {
-          if (!prevIds.has(incoming.id)) {
-            hasUnknownNode = true;
-          }
-        }
-        if (prev.length === 0 && incomingNodes.length > 0) {
-          hasUnknownNode = true;
-          return prev;
-        }
-        let anyChanged = false;
-        const next = prev.map((n) => {
-          const snap = byId.get(n.id);
-          if (!snap) return n;
-          if (
-            n.status === snap.status &&
-            n.last_seen_at === snap.last_seen_at &&
-            n.quota_used === snap.quota_used &&
-            n.synced_version === snap.synced_version &&
-            n.live.cpu === snap.live.cpu &&
-            n.live.ram_used === snap.live.ram_used &&
-            n.live.net_in_bps === snap.live.net_in_bps &&
-            n.live.net_out_bps === snap.live.net_out_bps &&
-            n.live.tcp_conns === snap.live.tcp_conns
-          ) {
-            return n;
-          }
-          anyChanged = true;
-          return {
-            ...n,
-            status: snap.status,
-            quota_used: snap.quota_used,
-            quota_pct: snap.quota_pct,
-            period_in: snap.period_in,
-            period_out: snap.period_out,
-            synced_version: snap.synced_version,
-            last_seen_at: snap.last_seen_at,
-            live: snap.live,
-          };
-        });
-        return anyChanged ? next : prev;
-      });
+      const { hasUnknownNode } = applyTelemetrySnapshot(incomingNodes);
       if (hasUnknownNode) {
         void fetchNodes()
-          .then((fresh) => setNodes(fresh ?? []))
+          .then((fresh) => setTelemetryNodes(fresh ?? []))
           .catch(() => {});
       }
     };
@@ -354,8 +308,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
     setSite,
     themes,
     setThemes,
-    nodes,
-    setNodes,
+    setNodes: setTelemetryNodes,
     probes,
     setProbes,
     rules,

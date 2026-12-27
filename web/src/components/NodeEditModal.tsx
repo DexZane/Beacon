@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { migrateNodeData, refreshNodeGeo } from "../api/client";
+import { useNodeById, useNodes } from "../stores/telemetryStore";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { NodeBasicSection, PRESET_REGION_CODES } from "./node-edit/NodeBasicSection";
 import { NodeBillingSection } from "./node-edit/NodeBillingSection";
@@ -20,7 +21,8 @@ import { NodeTrafficSection } from "./node-edit/NodeTrafficSection";
 import { OsIcon } from "./OsIcon";
 
 interface NodeEditModalProps {
-  node: NodeItem | null;
+  nodeId?: string | null;
+  node?: NodeItem | null;
   allNodes?: NodeItem[];
   onClose: () => void;
   onSave: (nodeId: string, patch: NodePatch) => Promise<void>;
@@ -45,7 +47,18 @@ function dateInputToUnix(val: string): number {
   return Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000);
 }
 
-export function NodeEditModal({ node, allNodes = [], onClose, onSave, onMigrated }: NodeEditModalProps) {
+export function NodeEditModal({
+  nodeId = null,
+  node: nodeProp,
+  allNodes: allNodesProp,
+  onClose,
+  onSave,
+  onMigrated,
+}: NodeEditModalProps) {
+  const storeNode = useNodeById(nodeId);
+  const storeAllNodes = useNodes();
+  const node = nodeProp !== undefined ? nodeProp : storeNode;
+  const allNodes = allNodesProp ?? storeAllNodes;
   const [saving, setSaving] = useState(false);
   const [migrateSourceId, setMigrateSourceId] = useState("");
   const [deleteSourceAfterMigrate, setDeleteSourceAfterMigrate] = useState(false);

@@ -29,6 +29,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { useNodes } from "../stores/telemetryStore";
 import type { NodeItem } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import type { ColorPaletteId } from "../utils/colorPalette";
@@ -37,7 +38,7 @@ import type { Domain, SurfaceMode } from "./ConsoleLayout";
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   designPref?: DesignPreference;
   resolvedDesign?: DesignSystem;
   colorPalette?: ColorPaletteId;
@@ -67,7 +68,7 @@ interface PaletteItem {
 export function CommandPalette({
   open,
   onOpenChange,
-  nodes,
+  nodes: nodesProp,
   designPref = "auto",
   resolvedDesign = "material",
   colorPalette = "rainbow",
@@ -82,6 +83,8 @@ export function CommandPalette({
   onOpenCompare,
   onQuickFilterFleet,
 }: CommandPaletteProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
   const { nodeItems, navItems, actionItems } = useMemo(() => {
     const closeAnd = (fn: () => void) => () => {
       onOpenChange(false);

@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fetchNodeMetrics } from "../api/client";
+import { useNodes } from "../stores/telemetryStore";
 import type { MetricPoint, NodeItem } from "../types/contract";
 import { formatBytes } from "../utils/format";
 import { AreaChart, type ChartSeries } from "./AreaChart";
@@ -24,7 +25,7 @@ import { RegionFlag } from "./RegionFlag";
 
 interface NodeCompareModalProps {
   open: boolean;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   initialNodeIds?: string[];
   onClose: () => void;
 }
@@ -59,10 +60,12 @@ function extractMetric(pt: MetricPoint, metric: CompareMetric): number {
 
 export function NodeCompareModal({
   open,
-  nodes,
+  nodes: nodesProp,
   initialNodeIds,
   onClose,
 }: NodeCompareModalProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [metric, setMetric] = useState<CompareMetric>("cpu");
   const [hours, setHours] = useState<1 | 4 | 24>(4);

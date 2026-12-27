@@ -40,6 +40,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
+import { useNodes } from "../stores/telemetryStore";
 import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../utils/batchAsync";
 import {
   batchPatchNodes,
@@ -52,7 +53,7 @@ import { FleetMobileNodeCard } from "../components/FleetMobileNodeCard";
 import { FleetNodeRow } from "../components/FleetNodeRow";
 import type { NodeItem } from "../types/contract";
 import type { TrafficForecastCache } from "../utils/forecast";
-import { sortFleetNodes } from "../utils/selectors";
+import { filterNodesByQuery, sortFleetNodes } from "../utils/selectors";
 
 const BatchOpsModal = lazy(() =>
   import("../components/BatchOpsModal").then((m) => ({ default: m.BatchOpsModal })),
@@ -76,8 +77,9 @@ export interface FleetPresetFilter {
 }
 
 interface FleetViewProps {
-  nodes: NodeItem[];
-  searchFilteredNodes: NodeItem[];
+  nodes?: NodeItem[];
+  searchFilteredNodes?: NodeItem[];
+  searchQuery?: string;
   groups: string[];
   allTags: string[];
   serverVersion: string;
@@ -132,8 +134,9 @@ function loadFleetPrefs(): {
 }
 
 export function FleetView({
-  nodes,
-  searchFilteredNodes,
+  nodes: nodesProp,
+  searchFilteredNodes: searchFilteredNodesProp,
+  searchQuery = "",
   groups,
   allTags,
   serverVersion,
@@ -144,6 +147,13 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const searchFilteredNodes = useMemo(
+    () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
+    [searchFilteredNodesProp, nodes, normalizedQuery],
+  );
   usePageShellScrollChrome({ stickySubbar: true });
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const initialPrefs = useMemo(() => loadFleetPrefs(), []);

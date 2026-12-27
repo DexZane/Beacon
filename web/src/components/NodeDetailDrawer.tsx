@@ -72,6 +72,11 @@ import {
   runNodeOps,
   upgradeNodeAgent,
 } from "../api/client";
+import {
+  useNodeById,
+  useNodeNavList,
+  type NodeNavEntry,
+} from "../stores/telemetryStore";
 import { computeTrafficForecast } from "../utils/forecast";
 import {
   computeBandwidthPct,
@@ -106,8 +111,9 @@ const NodeTerminalModal = lazy(() =>
 );
 
 interface NodeDetailDrawerProps {
-  node: NodeItem | null;
-  nodes?: NodeItem[];
+  nodeId?: string | null;
+  node?: NodeItem | null;
+  nodes?: readonly NodeNavEntry[];
   probes: ProbeTask[];
   rules: AlertRule[];
   events: AlertEvent[];
@@ -130,6 +136,7 @@ interface NodeDetailDrawerProps {
 export type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
 
 const PROBE_SERIES_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"] as const;
+const EMPTY_TAGS: string[] = [];
 
 const formatNetValue = (v: number) => formatBytes(v, true);
 const formatConnsValue = (v: number) => `${Math.round(v)}`;
@@ -148,8 +155,9 @@ function operatorSymbol(op: string): string {
 }
 
 export function NodeDetailDrawer({
-  node,
-  nodes = [],
+  nodeId: nodeIdProp = null,
+  node: nodeProp,
+  nodes: nodesProp,
   probes,
   rules,
   events,
@@ -168,6 +176,18 @@ export function NodeDetailDrawer({
   onEditNode,
   onDeleteNode,
 }: NodeDetailDrawerProps) {
+  const storeNode = useNodeById(nodeIdProp);
+  const storeNavList = useNodeNavList();
+  const node = nodeProp !== undefined ? nodeProp : storeNode;
+  const nodes = nodesProp ?? storeNavList;
+  const currentNodeId = node?.id ?? null;
+  const currentNodeName = node?.name ?? "";
+  const currentNodeGroup = node?.group ?? "";
+  const currentNodeTagsKey = node ? node.tags.join("\x1d") : "";
+  const currentNodeTags = useMemo(
+    () => (currentNodeTagsKey ? currentNodeTagsKey.split("\x1d") : EMPTY_TAGS),
+    [currentNodeTagsKey],
+  );
   const [internalTab, setInternalTab] = useState<DetailTab>(activeTab ?? "realtime");
   const tab = activeTab ?? internalTab;
   const setTab = (next: DetailTab) => {
@@ -230,13 +250,37 @@ export function NodeDetailDrawer({
   };
 
   const nodeIndex = useMemo(
-    () => (node && nodes.length > 1 ? nodes.findIndex((n) => n.id === node.id) : -1),
-    [node, nodes],
+    () => (currentNodeId && nodes.length > 1 ? nodes.findIndex((n) => n.id === currentNodeId) : -1),
+    [currentNodeId, nodes],
   );
   const prevNode =
     nodeIndex > 0 ? nodes[nodeIndex - 1] : nodeIndex === 0 ? nodes[nodes.length - 1] : null;
   const nextNode =
     nodeIndex >= 0 && nodes.length > 1 ? nodes[(nodeIndex + 1) % nodes.length] : null;
+
+  const hasNode = currentNodeId !== null;
+  const keydownStateRef = useRef({
+    isDockedMode,
+    terminalOpen,
+    confirmDeleteOpen,
+    actionsMenuOpen,
+    navLength: nodes.length,
+    prevNodeId: prevNode?.id ?? null,
+    nextNodeId: nextNode?.id ?? null,
+    onClose,
+    onSelectNode,
+  });
+  keydownStateRef.current = {
+    isDockedMode,
+    terminalOpen,
+    confirmDeleteOpen,
+    actionsMenuOpen,
+    navLength: nodes.length,
+    prevNodeId: prevNode?.id ?? null,
+    nextNodeId: nextNode?.id ?? null,
+    onClose,
+    onSelectNode,
+  };
 
   useEffect(() => {
     if (activeTab === undefined) {
@@ -246,10 +290,10 @@ export function NodeDetailDrawer({
     setConfirmDeleteOpen(false);
     setTerminalOpen(false);
     setActionsMenuOpen(false);
-  }, [node?.id, readOnly]);
+  }, [currentNodeId, readOnly]);
 
   useLayoutEffect(() => {
-    const isModalOpen = !isDockedMode && Boolean(node);
+    const isModalOpen = !isDockedMode && hasNode;
     if (isModalOpen && !wasModalOpenRef.current) {
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (active && active !== document.body) {
@@ -257,7 +301,7 @@ export function NodeDetailDrawer({
       }
     }
     wasModalOpenRef.current = isModalOpen;
-  }, [isDockedMode, node]);
+  }, [isDockedMode, hasNode]);
 
   useEffect(() => {
     if (!isDockedOpen) return;
@@ -281,19 +325,20 @@ export function NodeDetailDrawer({
     if (!aside.contains(document.activeElement)) {
       aside.focus({ preventScroll: true });
     }
-  }, [isDockedOpen, node?.id]);
+  }, [isDockedOpen, currentNodeId]);
 
   useEffect(() => {
-    if (!node) return;
+    if (!currentNodeId) return;
     const interactiveRoleSelector =
       '[role="tab"], [role="tablist"], [role="menu"], [role="menubar"], [role="slider"], [role="listbox"], [role="radiogroup"], [role="combobox"]';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      if (isDockedMode && e.key === "Escape") {
+      const state = keydownStateRef.current;
+      if (state.isDockedMode && e.key === "Escape") {
         if (
-          terminalOpen ||
-          confirmDeleteOpen ||
-          actionsMenuOpen ||
+          state.terminalOpen ||
+          state.confirmDeleteOpen ||
+          state.actionsMenuOpen ||
           Boolean(
             document.querySelector(
               '[role="menu"][data-state="open"], [role="listbox"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
@@ -303,10 +348,10 @@ export function NodeDetailDrawer({
           return;
         }
         e.preventDefault();
-        onClose();
+        state.onClose();
         return;
       }
-      if (!onSelectNode || nodes.length < 2 || terminalOpen) return;
+      if (!state.onSelectNode || state.navLength < 2 || state.terminalOpen) return;
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -319,28 +364,17 @@ export function NodeDetailDrawer({
       ) {
         return;
       }
-      if (e.key === "ArrowLeft" && prevNode) {
+      if (e.key === "ArrowLeft" && state.prevNodeId) {
         e.preventDefault();
-        onSelectNode(prevNode.id);
-      } else if (e.key === "ArrowRight" && nextNode) {
+        state.onSelectNode(state.prevNodeId);
+      } else if (e.key === "ArrowRight" && state.nextNodeId) {
         e.preventDefault();
-        onSelectNode(nextNode.id);
+        state.onSelectNode(state.nextNodeId);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    node,
-    nodes.length,
-    onSelectNode,
-    prevNode,
-    nextNode,
-    terminalOpen,
-    confirmDeleteOpen,
-    actionsMenuOpen,
-    isDockedMode,
-    onClose,
-  ]);
+  }, [currentNodeId]);
 
   useEffect(() => {
     setPinnedHistoryIdx(null);
@@ -565,19 +599,29 @@ export function NodeDetailDrawer({
   const activeHistoryPoint = sortedHistory[effectiveHistoryIdx] ?? null;
 
   const matchedProbes = useMemo(
-    () => (node ? probes.filter((p) => matchesSelector(node, p.selector)) : []),
-    [node, probes],
+    () =>
+      currentNodeId
+        ? probes.filter((p) =>
+            matchesSelector({ group: currentNodeGroup, tags: currentNodeTags }, p.selector),
+          )
+        : [],
+    [currentNodeId, currentNodeGroup, currentNodeTags, probes],
   );
   const matchedRules = useMemo(
-    () => (node ? rules.filter((r) => matchesSelector(node, r.selector)) : []),
-    [node, rules],
+    () =>
+      currentNodeId
+        ? rules.filter((r) =>
+            matchesSelector({ group: currentNodeGroup, tags: currentNodeTags }, r.selector),
+          )
+        : [],
+    [currentNodeId, currentNodeGroup, currentNodeTags, rules],
   );
 
   const timeline = useMemo<TimelineItem[]>(() => {
-    if (!node) return [];
+    if (!currentNodeId) return [];
     if (remoteTimeline !== null) return remoteTimeline;
     const nodeEvents: TimelineItem[] = events
-      .filter((e) => e.node_id === node.id)
+      .filter((e) => e.node_id === currentNodeId)
       .map((e) => ({
         id: e.id,
         kind: "alert",
@@ -587,7 +631,7 @@ export function NodeDetailDrawer({
         ts: e.status === "resolved" && e.resolved_at ? e.resolved_at : e.started_at,
       }));
     const nodeAudits: TimelineItem[] = audits
-      .filter((a) => a.target_id === node.id || a.summary.includes(node.name))
+      .filter((a) => a.target_id === currentNodeId || a.summary.includes(currentNodeName))
       .map((a) => ({
         id: `audit-${a.id}`,
         kind: "audit",
@@ -597,7 +641,7 @@ export function NodeDetailDrawer({
         ts: a.created_at,
       }));
     return [...nodeEvents, ...nodeAudits].sort((a, b) => b.ts - a.ts);
-  }, [node, remoteTimeline, events, audits]);
+  }, [currentNodeId, currentNodeName, remoteTimeline, events, audits]);
 
   const ramPct =
     node && node.mem_total > 0 ? (node.live.ram_used / node.mem_total) * 100 : 0;

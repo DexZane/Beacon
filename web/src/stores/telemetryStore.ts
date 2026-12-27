@@ -1,0 +1,441 @@
+import { useCallback, useSyncExternalStore } from "react";
+import type { NodeItem, WsStreamMessage } from "../types/contract.ts";
+import {
+  computeUniqueGroupsKey,
+  computeUniqueTagsKey,
+  parseUniqueListKey,
+} from "../utils/selectors.ts";
+
+export type SnapshotNode = Extract<
+  WsStreamMessage,
+  { type: "snapshot" }
+>["nodes"][number];
+
+export interface NodeGroupsAndTags {
+  readonly groups: string[];
+  readonly allTags: string[];
+}
+
+export interface NodeNavEntry {
+  readonly id: string;
+  readonly name: string;
+}
+
+export type NodesUpdater = NodeItem[] | ((prev: NodeItem[]) => NodeItem[]);
+
+type Listener = () => void;
+
+const NOOP_UNSUBSCRIBE = () => {};
+
+function computeDiscoveredExtKeys(nodes: readonly NodeItem[]): {
+  key: string;
+  keys: string[];
+} {
+  const seen = new Set<string>();
+  for (const n of nodes) {
+    if (n.live?.ext) {
+      for (const k of Object.keys(n.live.ext)) {
+        seen.add(k);
+      }
+    }
+  }
+  const keys = Array.from(seen).sort();
+  return { key: keys.join("\x1f"), keys };
+}
+
+function computeNodeNavList(nodes: readonly NodeItem[]): {
+  key: string;
+  entries: NodeNavEntry[];
+} {
+  let key = "";
+  const entries: NodeNavEntry[] = [];
+  for (const n of nodes) {
+    key += `${n.id}\x1f${n.name}\x1e`;
+    entries.push({ id: n.id, name: n.name });
+  }
+  return { key, entries };
+}
+
+function computeMutedCount(nodes: readonly NodeItem[], nowUnix: number): number {
+  let count = 0;
+  for (const n of nodes) {
+    if (n.muted_until > nowUnix) count++;
+  }
+  return count;
+}
+
+export interface TelemetryStore {
+  getNodes: () => NodeItem[];
+  getNodeById: (nodeId: string) => NodeItem | null;
+  hasNode: (nodeId: string) => boolean;
+  getNodeCount: () => number;
+  getGroupsAndTags: () => NodeGroupsAndTags;
+  getMutedNodeCount: () => number;
+  getDiscoveredExtKeys: () => string[];
+  getNodeNavList: () => readonly NodeNavEntry[];
+  subscribeLive: (listener: Listener) => () => void;
+  subscribeNode: (nodeId: string, listener: Listener) => () => void;
+  subscribeMeta: (listener: Listener) => () => void;
+  setNodes: (nextOrUpdater: NodesUpdater) => void;
+  applySnapshot: (
+    incomingNodes: readonly SnapshotNode[],
+    nowUnix?: number,
+  ) => { hasUnknownNode: boolean; changed: boolean };
+  reset: () => void;
+}
+
+export function createTelemetryStore(): TelemetryStore {
+  let nodes: NodeItem[] = [];
+  let nodesById = new Map<string, NodeItem>();
+
+  let nodeCount = 0;
+  let groupsKey = "[]";
+  let allTagsKey = "[]";
+  let groupsAndTags: NodeGroupsAndTags = { groups: [], allTags: [] };
+  let mutedNodeCount = 0;
+  let discoveredExtKeysKey = "";
+  let discoveredExtKeys: string[] = [];
+  let nodeNavListKey = "";
+  let nodeNavList: readonly NodeNavEntry[] = [];
+
+  const liveListeners = new Set<Listener>();
+  const metaListeners = new Set<Listener>();
+  const nodeListeners = new Map<string, Set<Listener>>();
+
+  const notifyListeners = (listeners: Set<Listener>) => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const notifyNodeIds = (changedIds: Iterable<string>) => {
+    for (const id of changedIds) {
+      const set = nodeListeners.get(id);
+      if (set) {
+        notifyListeners(set);
+      }
+    }
+  };
+
+  const recomputeMetadata = (
+    nextNodes: readonly NodeItem[],
+    nowUnix: number,
+  ): boolean => {
+    let metaChanged = false;
+
+    if (nextNodes.length !== nodeCount) {
+      nodeCount = nextNodes.length;
+      metaChanged = true;
+    }
+
+    const nextGroupsKey = computeUniqueGroupsKey(nextNodes);
+    const nextTagsKey = computeUniqueTagsKey(nextNodes);
+    if (nextGroupsKey !== groupsKey || nextTagsKey !== allTagsKey) {
+      groupsKey = nextGroupsKey;
+      allTagsKey = nextTagsKey;
+      groupsAndTags = {
+        groups: parseUniqueListKey(nextGroupsKey),
+        allTags: parseUniqueListKey(nextTagsKey),
+      };
+      metaChanged = true;
+    }
+
+    const nextMutedCount = computeMutedCount(nextNodes, nowUnix);
+    if (nextMutedCount !== mutedNodeCount) {
+      mutedNodeCount = nextMutedCount;
+      metaChanged = true;
+    }
+
+    const nextExt = computeDiscoveredExtKeys(nextNodes);
+    if (nextExt.key !== discoveredExtKeysKey) {
+      discoveredExtKeysKey = nextExt.key;
+      discoveredExtKeys = nextExt.keys;
+      metaChanged = true;
+    }
+
+    const nextNav = computeNodeNavList(nextNodes);
+    if (nextNav.key !== nodeNavListKey) {
+      nodeNavListKey = nextNav.key;
+      nodeNavList = nextNav.entries;
+      metaChanged = true;
+    }
+
+    return metaChanged;
+  };
+
+  const setNodes = (nextOrUpdater: NodesUpdater) => {
+    const nextNodes =
+      typeof nextOrUpdater === "function" ? nextOrUpdater(nodes) : nextOrUpdater;
+    if (nextNodes === nodes) return;
+
+    const prevById = nodesById;
+    const nextById = new Map<string, NodeItem>();
+    const changedIds = new Set<string>();
+
+    for (const n of nextNodes) {
+      nextById.set(n.id, n);
+      if (prevById.get(n.id) !== n) {
+        changedIds.add(n.id);
+      }
+    }
+    for (const prevId of prevById.keys()) {
+      if (!nextById.has(prevId)) {
+        changedIds.add(prevId);
+      }
+    }
+
+    nodes = nextNodes;
+    nodesById = nextById;
+
+    const metaChanged = recomputeMetadata(
+      nextNodes,
+      Math.floor(Date.now() / 1000),
+    );
+
+    notifyListeners(liveListeners);
+    if (changedIds.size > 0) {
+      notifyNodeIds(changedIds);
+    }
+    if (metaChanged) {
+      notifyListeners(metaListeners);
+    }
+  };
+
+  const applySnapshot = (
+    incomingNodes: readonly SnapshotNode[],
+    nowUnix = Math.floor(Date.now() / 1000),
+  ): { hasUnknownNode: boolean; changed: boolean } => {
+    let hasUnknownNode = false;
+    const byId = new Map<string, SnapshotNode>();
+    for (const incoming of incomingNodes) {
+      byId.set(incoming.id, incoming);
+      if (!nodesById.has(incoming.id)) {
+        hasUnknownNode = true;
+      }
+    }
+
+    if (nodes.length === 0 && incomingNodes.length > 0) {
+      return { hasUnknownNode: true, changed: false };
+    }
+
+    let anyChanged = false;
+    const changedIds: string[] = [];
+    const nextById = new Map<string, NodeItem>();
+
+    const nextNodes = nodes.map((n) => {
+      const snap = byId.get(n.id);
+      if (!snap) {
+        nextById.set(n.id, n);
+        return n;
+      }
+      if (
+        n.status === snap.status &&
+        n.last_seen_at === snap.last_seen_at &&
+        n.quota_used === snap.quota_used &&
+        n.synced_version === snap.synced_version &&
+        n.live.cpu === snap.live.cpu &&
+        n.live.ram_used === snap.live.ram_used &&
+        n.live.net_in_bps === snap.live.net_in_bps &&
+        n.live.net_out_bps === snap.live.net_out_bps &&
+        n.live.tcp_conns === snap.live.tcp_conns
+      ) {
+        nextById.set(n.id, n);
+        return n;
+      }
+      anyChanged = true;
+      const updated: NodeItem = {
+        ...n,
+        status: snap.status,
+        quota_used: snap.quota_used,
+        quota_pct: snap.quota_pct,
+        period_in: snap.period_in,
+        period_out: snap.period_out,
+        synced_version: snap.synced_version,
+        last_seen_at: snap.last_seen_at,
+        live: snap.live,
+      };
+      nextById.set(n.id, updated);
+      changedIds.push(n.id);
+      return updated;
+    });
+
+    if (!anyChanged) {
+      return { hasUnknownNode, changed: false };
+    }
+
+    nodes = nextNodes;
+    nodesById = nextById;
+
+    const metaChanged = recomputeMetadata(nextNodes, nowUnix);
+
+    notifyListeners(liveListeners);
+    if (changedIds.length > 0) {
+      notifyNodeIds(changedIds);
+    }
+    if (metaChanged) {
+      notifyListeners(metaListeners);
+    }
+
+    return { hasUnknownNode, changed: true };
+  };
+
+  const reset = () => {
+    const prevIds = Array.from(nodesById.keys());
+    nodes = [];
+    nodesById = new Map<string, NodeItem>();
+    const metaChanged = recomputeMetadata(nodes, Math.floor(Date.now() / 1000));
+    notifyListeners(liveListeners);
+    if (prevIds.length > 0) {
+      notifyNodeIds(prevIds);
+    }
+    if (metaChanged) {
+      notifyListeners(metaListeners);
+    }
+  };
+
+  return {
+    getNodes: () => nodes,
+    getNodeById: (nodeId: string) => nodesById.get(nodeId) ?? null,
+    hasNode: (nodeId: string) => nodesById.has(nodeId),
+    getNodeCount: () => nodeCount,
+    getGroupsAndTags: () => groupsAndTags,
+    getMutedNodeCount: () => mutedNodeCount,
+    getDiscoveredExtKeys: () => discoveredExtKeys,
+    getNodeNavList: () => nodeNavList,
+    subscribeLive: (listener: Listener) => {
+      liveListeners.add(listener);
+      return () => {
+        liveListeners.delete(listener);
+      };
+    },
+    subscribeNode: (nodeId: string, listener: Listener) => {
+      let set = nodeListeners.get(nodeId);
+      if (!set) {
+        set = new Set<Listener>();
+        nodeListeners.set(nodeId, set);
+      }
+      set.add(listener);
+      return () => {
+        const current = nodeListeners.get(nodeId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          nodeListeners.delete(nodeId);
+        }
+      };
+    },
+    subscribeMeta: (listener: Listener) => {
+      metaListeners.add(listener);
+      return () => {
+        metaListeners.delete(listener);
+      };
+    },
+    setNodes,
+    applySnapshot,
+    reset,
+  };
+}
+
+export const defaultTelemetryStore = createTelemetryStore();
+
+export function getTelemetryNodes(): NodeItem[] {
+  return defaultTelemetryStore.getNodes();
+}
+
+export function getTelemetryNodeById(nodeId: string): NodeItem | null {
+  return defaultTelemetryStore.getNodeById(nodeId);
+}
+
+export function setTelemetryNodes(nextOrUpdater: NodesUpdater): void {
+  defaultTelemetryStore.setNodes(nextOrUpdater);
+}
+
+export function applyTelemetrySnapshot(
+  incomingNodes: readonly SnapshotNode[],
+  nowUnix?: number,
+): { hasUnknownNode: boolean; changed: boolean } {
+  return defaultTelemetryStore.applySnapshot(incomingNodes, nowUnix);
+}
+
+export function resetTelemetryStore(): void {
+  defaultTelemetryStore.reset();
+}
+
+export function useNodes(store: TelemetryStore = defaultTelemetryStore): NodeItem[] {
+  return useSyncExternalStore(store.subscribeLive, store.getNodes, store.getNodes);
+}
+
+export function useNodeById(
+  nodeId: string | null,
+  store: TelemetryStore = defaultTelemetryStore,
+): NodeItem | null {
+  const subscribe = useCallback(
+    (listener: Listener) =>
+      nodeId ? store.subscribeNode(nodeId, listener) : NOOP_UNSUBSCRIBE,
+    [nodeId, store],
+  );
+  const getSnapshot = useCallback(
+    () => (nodeId ? store.getNodeById(nodeId) : null),
+    [nodeId, store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useNodeExists(
+  nodeId: string | null,
+  store: TelemetryStore = defaultTelemetryStore,
+): boolean {
+  const getSnapshot = useCallback(
+    () => (nodeId ? store.hasNode(nodeId) : false),
+    [nodeId, store],
+  );
+  return useSyncExternalStore(store.subscribeMeta, getSnapshot, getSnapshot);
+}
+
+export function useNodeCount(store: TelemetryStore = defaultTelemetryStore): number {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getNodeCount,
+    store.getNodeCount,
+  );
+}
+
+export function useNodeGroupsAndTags(
+  store: TelemetryStore = defaultTelemetryStore,
+): NodeGroupsAndTags {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getGroupsAndTags,
+    store.getGroupsAndTags,
+  );
+}
+
+export function useMutedNodeCount(
+  store: TelemetryStore = defaultTelemetryStore,
+): number {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getMutedNodeCount,
+    store.getMutedNodeCount,
+  );
+}
+
+export function useDiscoveredExtKeys(
+  store: TelemetryStore = defaultTelemetryStore,
+): string[] {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getDiscoveredExtKeys,
+    store.getDiscoveredExtKeys,
+  );
+}
+
+export function useNodeNavList(
+  store: TelemetryStore = defaultTelemetryStore,
+): readonly NodeNavEntry[] {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getNodeNavList,
+    store.getNodeNavList,
+  );
+}

@@ -34,6 +34,7 @@ import {
 } from "../api/client";
 import { BackhaulMatrixCard } from "../components/BackhaulMatrixCard";
 import { SelectorEditor } from "../components/SelectorEditor";
+import { useNodes } from "../stores/telemetryStore";
 
 const ProbeEditModal = lazy(() =>
   import("../components/ProbeEditModal").then((m) => ({ default: m.ProbeEditModal })),
@@ -60,7 +61,7 @@ import {
 
 interface ProbesViewProps {
   active: boolean;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   probes: ProbeTask[];
   normalizedQuery: string;
   onProbesChange: (updater: (prev: ProbeTask[]) => ProbeTask[]) => void;
@@ -95,12 +96,14 @@ function latencyTier(avgMs: number, lossPct: number) {
 
 export function ProbesView({
   active,
-  nodes,
+  nodes: nodesProp,
   probes,
   normalizedQuery,
   onProbesChange,
   onSelectNode,
 }: ProbesViewProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
   const [probeKindFilter, setProbeKindFilter] = useState<"all" | ProbeKind>("all");
   const [taskSearch, setTaskSearch] = useState("");
   const [selectedProbeId, setSelectedProbeId] = useState<string>("");

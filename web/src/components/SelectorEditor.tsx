@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Layers, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useNodes } from "../stores/telemetryStore";
 import type { NodeItem, SelectorRule } from "../types/contract";
 import { PRESET_GROUPS, PRESET_TAGS, matchesSelector } from "../utils/format";
 import { TagMultiSelect } from "./TagMultiSelect";
@@ -9,16 +10,18 @@ import { TagMultiSelect } from "./TagMultiSelect";
 interface SelectorEditorProps {
   value: SelectorRule;
   onChange: (next: SelectorRule) => void;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   compact?: boolean;
 }
 
 export function SelectorEditor({
   value,
   onChange,
-  nodes,
+  nodes: nodesProp,
   compact = false,
 }: SelectorEditorProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
   const allGroups = useMemo(
     () =>
       Array.from(

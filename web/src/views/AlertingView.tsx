@@ -45,6 +45,10 @@ import {
 import { AlertEventsTable } from "../components/AlertEventsTable";
 import { SelectorEditor } from "../components/SelectorEditor";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
+import {
+  useDiscoveredExtKeys,
+  useMutedNodeCount,
+} from "../stores/telemetryStore";
 
 const AlertRuleEditModal = lazy(() =>
   import("../components/AlertRuleEditModal").then((m) => ({ default: m.AlertRuleEditModal })),
@@ -78,7 +82,7 @@ const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 interface AlertingViewProps {
   site?: SiteSettings;
   onSiteChange?: (site: SiteSettings) => void;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   probes: ProbeTask[];
   rules: AlertRule[];
   channels: NotificationChannel[];
@@ -95,7 +99,7 @@ interface AlertingViewProps {
 export function AlertingView({
   site,
   onSiteChange,
-  nodes,
+  nodes: nodesProp,
   probes,
   rules,
   channels,
@@ -153,15 +157,17 @@ export function AlertingView({
     }
   };
 
-  const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodes]);
+  const storeMutedCount = useMutedNodeCount();
+  const storeDiscoveredExtKeys = useDiscoveredExtKeys();
   const firingEvents = useMemo(
     () => events.filter((e) => e.status === "firing"),
     [events],
   );
-  const mutedCount = useMemo(
-    () => nodes.filter((n) => n.muted_until > nowUnix).length,
-    [nodes, nowUnix],
-  );
+  const mutedCount = useMemo(() => {
+    if (!nodesProp) return storeMutedCount;
+    const now = Math.floor(Date.now() / 1000);
+    return nodesProp.filter((n) => n.muted_until > now).length;
+  }, [nodesProp, storeMutedCount]);
   const enabledRulesCount = useMemo(() => rules.filter((r) => r.enabled).length, [rules]);
   const enabledChannelsCount = useMemo(
     () => channels.filter((c) => c.enabled).length,
@@ -176,14 +182,15 @@ export function AlertingView({
     [probes],
   );
   const discoveredExtKeys = useMemo(() => {
+    if (!nodesProp) return storeDiscoveredExtKeys;
     const keys = new Set<string>();
-    for (const n of nodes) {
+    for (const n of nodesProp) {
       if (n.live?.ext) {
         for (const k of Object.keys(n.live.ext)) keys.add(k);
       }
     }
     return Array.from(keys).sort();
-  }, [nodes]);
+  }, [nodesProp, storeDiscoveredExtKeys]);
 
   const isProbeMetric =
     newRuleMetricMode === "ping_loss" ||
@@ -1014,12 +1021,14 @@ export function AlertingView({
               </div>
             )}
 
-            <SelectorEditor
-              value={newRuleSelector}
-              onChange={setNewRuleSelector}
-              nodes={nodes}
-              compact
-            />
+            {createRuleOpen && (
+              <SelectorEditor
+                value={newRuleSelector}
+                onChange={setNewRuleSelector}
+                nodes={nodesProp}
+                compact
+              />
+            )}
 
             {createRuleError && (
               <Alert
@@ -1061,7 +1070,7 @@ export function AlertingView({
         <Suspense fallback={null}>
           <AlertRuleEditModal
             rule={editingRule}
-            nodes={nodes}
+            nodes={nodesProp}
             probes={probes}
             channels={channels}
             onClose={() => setEditingRule(null)}

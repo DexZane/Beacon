@@ -9,7 +9,7 @@ import {
 import { cn } from '@/lib/utils';
 
 export type TransitionPanelProps = {
-  children: React.ReactNode[];
+  children: React.ReactNode | React.ReactNode[];
   className?: string;
   transition?: Transition;
   activeIndex: number;
@@ -24,6 +24,7 @@ export function TransitionPanel({
   activeIndex,
   ...motionProps
 }: TransitionPanelProps) {
+  const activeChild = Array.isArray(children) ? children[activeIndex] : children;
   return (
     <div className={cn('relative', className)}>
       <AnimatePresence
@@ -40,7 +41,7 @@ export function TransitionPanel({
           exit='exit'
           {...motionProps}
         >
-          {children[activeIndex]}
+          {activeChild}
         </motion.div>
       </AnimatePresence>
     </div>

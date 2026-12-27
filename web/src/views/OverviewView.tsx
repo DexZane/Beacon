@@ -59,6 +59,8 @@ import { OverviewMobileNodeCard } from "../components/OverviewMobileNodeCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { MEDIA_QUERY_MD, MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { useReducedMotion } from "../hooks/useReducedMotion";
+import { useNodes } from "../stores/telemetryStore";
+import { filterNodesByQuery } from "../utils/selectors";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isInteractiveTarget } from "@/lib/utils";
 
@@ -92,8 +94,8 @@ export type OverviewTimeWindow = "15m" | "1h" | "6h" | "24h" | "Live";
 interface OverviewViewProps {
   active: boolean;
   site: SiteSettings;
-  nodes: NodeItem[];
-  searchFilteredNodes: NodeItem[];
+  nodes?: NodeItem[];
+  searchFilteredNodes?: NodeItem[];
   probes: ProbeTask[];
   events: AlertEvent[];
   searchQuery: string;
@@ -109,8 +111,8 @@ interface OverviewViewProps {
 
 export function OverviewView({
   active,
-  nodes,
-  searchFilteredNodes,
+  nodes: nodesProp,
+  searchFilteredNodes: searchFilteredNodesProp,
   probes,
   events,
   searchQuery,
@@ -123,6 +125,13 @@ export function OverviewView({
   onOpenCompare,
   onNavigateDomain,
 }: OverviewViewProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const searchFilteredNodes = useMemo(
+    () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
+    [searchFilteredNodesProp, nodes, normalizedQuery],
+  );
   const { t } = useI18n();
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
   const isSmUp = useMediaQuery(MEDIA_QUERY_SM);

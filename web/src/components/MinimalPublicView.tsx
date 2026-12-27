@@ -60,6 +60,7 @@ import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import { useI18n } from "../i18n";
+import { useNodes } from "../stores/telemetryStore";
 import type {
   AlertEvent,
   IncidentItem,
@@ -100,7 +101,7 @@ import {
 interface MinimalPublicViewProps {
   site: SiteSettings;
   themes?: ThemeInfo[];
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   events: AlertEvent[];
   uptimeMap?: Record<string, NodeUptimeSummary>;
   incidents?: IncidentItem[];
@@ -988,7 +989,7 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
 
 export function MinimalPublicView({
   site,
-  nodes,
+  nodes: nodesProp,
   events,
   uptimeMap: preloadedUptimeMap,
   incidents: preloadedIncidents,
@@ -1010,6 +1011,8 @@ export function MinimalPublicView({
   topBanner,
   topBannerLabel,
 }: MinimalPublicViewProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
   usePublicBranding(site);
   const { locale, toggleLocale, t } = useI18n();
   const [fallbackUptimeMap, setFallbackUptimeMap] = useState<Record<string, NodeUptimeSummary>>({});

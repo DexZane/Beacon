@@ -22,6 +22,13 @@ import type { Domain, SurfaceMode } from "./components/ConsoleLayout";
 import { useControlPlane } from "./hooks/useControlPlane";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
 import { useI18n } from "./i18n";
+import {
+  getTelemetryNodeById,
+  getTelemetryNodes,
+  useNodeCount,
+  useNodeExists,
+  useNodeGroupsAndTags,
+} from "./stores/telemetryStore";
 import type { NodeItem, NodePatch } from "./types/contract";
 import {
   DEFAULT_BATCH_CONCURRENCY,
@@ -51,11 +58,6 @@ import {
   loadSavedFontRoundness,
   type FontFamilyId,
 } from "./utils/typography";
-import {
-  computeUniqueGroupsKey,
-  computeUniqueTagsKey,
-  parseUniqueListKey,
-} from "./utils/selectors";
 import type { FleetPresetFilter } from "./views/FleetView";
 import type { OverviewTimeWindow } from "./views/OverviewView";
 
@@ -535,52 +537,20 @@ export default function App() {
     window.location.assign(`/themes/${encodeURIComponent(mode)}/`);
   };
 
-  const selectedNode = useMemo(
-    () => cp.nodes.find((n) => n.id === selectedNodeId) ?? null,
-    [cp.nodes, selectedNodeId],
-  );
-  const editingNode = useMemo(
-    () => cp.nodes.find((n) => n.id === editingNodeId) ?? null,
-    [cp.nodes, editingNodeId],
-  );
-  const groupsKey = useMemo(
-    () => computeUniqueGroupsKey(cp.nodes),
-    [cp.nodes],
-  );
-  const groups = useMemo(
-    () => parseUniqueListKey(groupsKey),
-    [groupsKey],
-  );
-  const allTagsKey = useMemo(
-    () => computeUniqueTagsKey(cp.nodes),
-    [cp.nodes],
-  );
-  const allTags = useMemo(
-    () => parseUniqueListKey(allTagsKey),
-    [allTagsKey],
-  );
+  const nodeCount = useNodeCount();
+  const { groups, allTags } = useNodeGroupsAndTags();
+  const hasSelectedNode = useNodeExists(selectedNodeId);
+  const hasEditingNode = useNodeExists(editingNodeId);
   const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  const searchFilteredNodes = useMemo(() => {
-    if (!normalizedQuery) return cp.nodes;
-    return cp.nodes.filter(
-      (n) =>
-        n.name.toLowerCase().includes(normalizedQuery) ||
-        n.group.toLowerCase().includes(normalizedQuery) ||
-        n.region.toLowerCase().includes(normalizedQuery) ||
-        (n.ipv4 ?? "").toLowerCase().includes(normalizedQuery) ||
-        n.tags.some((t) => t.toLowerCase().includes(normalizedQuery)),
-    );
-  }, [cp.nodes, normalizedQuery]);
 
   const firingCount = useMemo(
     () => cp.events.filter((e) => e.status === "firing").length,
     [cp.events],
   );
 
-  const handleToggleMute = async (nodeId: string) => {
+  const handleToggleMute = useCallback(async (nodeId: string) => {
     const now = Math.floor(Date.now() / 1000);
-    const target = cp.nodes.find((n) => n.id === nodeId);
+    const target = getTelemetryNodeById(nodeId);
     const nextMuted = target && target.muted_until > now ? 0 : now + 7200;
     try {
       await batchPatchNodes({ ids: [nodeId], muted_until: nextMuted });
@@ -597,7 +567,7 @@ export default function App() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "操作失败");
     }
-  };
+  }, [cp.setNodes]);
 
   const handleSaveNode = async (nodeId: string, patch: NodePatch) => {
     try {
@@ -632,7 +602,8 @@ export default function App() {
     const updatedMap = new Map<string, NodeItem>();
     const nodeById = new Map<string, NodeItem>();
     const nodeByName = new Map<string, NodeItem>();
-    for (const node of cp.nodes) {
+    const currentNodes = getTelemetryNodes();
+    for (const node of currentNodes) {
       nodeById.set(node.id, node);
       if (node.name && !nodeByName.has(node.name)) {
         nodeByName.set(node.name, node);
@@ -686,17 +657,17 @@ export default function App() {
     return { updated, skipped };
   };
 
-  const handleDeleteNode = async (nodeId: string) => {
-    const target = cp.nodes.find((n) => n.id === nodeId);
+  const handleDeleteNode = useCallback(async (nodeId: string) => {
+    const target = getTelemetryNodeById(nodeId);
     try {
       await deleteNode(nodeId);
       cp.setNodes((prev) => prev.filter((n) => n.id !== nodeId));
-      if (selectedNodeId === nodeId) setSelectedNodeId(null);
+      setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
       toast.success(`已移除节点「${target?.name ?? nodeId}」`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "移除节点失败");
     }
-  };
+  }, [cp.setNodes]);
 
   const handleOpenCompare = useCallback((initialIds?: string[]) => {
     setCompareInitialIds(initialIds);
@@ -778,7 +749,6 @@ export default function App() {
           <CommandPalette
             open={commandOpen}
             onOpenChange={setCommandOpen}
-            nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
             colorPalette={colorPalette}
@@ -816,7 +786,6 @@ export default function App() {
             topBannerLabel={t("landmark.demoBanner")}
             site={cp.site}
             themes={cp.themes}
-            nodes={cp.nodes}
             events={cp.events}
             uptimeMap={cp.uptimeMap}
             incidents={cp.incidents}
@@ -838,28 +807,28 @@ export default function App() {
             onOpenConsole={() => navigateSurface("console")}
           />
         </Suspense>
-        <Suspense fallback={null}>
-          <NodeDetailDrawer
-            node={selectedNode}
-            nodes={cp.nodes}
-            probes={cp.probes}
-            rules={cp.rules}
-            events={cp.events}
-            audits={cp.audits}
-            serverVersion={cp.appVer}
-            readOnly
-            maskIp={cp.site.mask_ip_on_public}
-            onClose={() => setSelectedNodeId(null)}
-            onSelectNode={setSelectedNodeId}
-            onToggleMute={handleToggleMute}
-          />
-        </Suspense>
+        {selectedNodeId !== null && (
+          <Suspense fallback={null}>
+            <NodeDetailDrawer
+              nodeId={selectedNodeId}
+              probes={cp.probes}
+              rules={cp.rules}
+              events={cp.events}
+              audits={cp.audits}
+              serverVersion={cp.appVer}
+              readOnly
+              maskIp={cp.site.mask_ip_on_public}
+              onClose={() => setSelectedNodeId(null)}
+              onSelectNode={setSelectedNodeId}
+              onToggleMute={handleToggleMute}
+            />
+          </Suspense>
+        )}
         {commandOpen && (
           <Suspense fallback={null}>
             <CommandPalette
               open={commandOpen}
               onOpenChange={setCommandOpen}
-              nodes={cp.nodes}
               designPref={designPref}
               resolvedDesign={resolvedDesign}
               colorPalette={colorPalette}
@@ -956,7 +925,6 @@ export default function App() {
           <CommandPalette
             open={commandOpen}
             onOpenChange={setCommandOpen}
-            nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
             colorPalette={colorPalette}
@@ -988,36 +956,153 @@ export default function App() {
     });
   };
 
-  const consoleDetailNode = (
-    <ErrorBoundary label="节点详情" compact>
-      <Suspense fallback={null}>
-        <NodeDetailDrawer
-          node={selectedNode}
-          nodes={cp.nodes}
-          probes={cp.probes}
-          rules={cp.rules}
-          events={cp.events}
-          audits={cp.audits}
-          serverVersion={cp.appVer}
-          docked={useDockedDetail}
-          onToggleDocked={toggleDetailDocked}
-          activeTab={drawerTab}
-          onTabChange={setDrawerTab}
-          onClose={() => {
-            setSelectedNodeId(null);
-            setDrawerTab("realtime");
-          }}
-          onSelectNode={setSelectedNodeId}
-          onToggleMute={handleToggleMute}
-          onEditNode={(id) => {
-            setSelectedNodeId(null);
-            setEditingNodeId(id);
-          }}
-          onDeleteNode={handleDeleteNode}
-        />
-      </Suspense>
-    </ErrorBoundary>
-  );
+  const consoleDetailNode =
+    selectedNodeId !== null ? (
+      <ErrorBoundary label="节点详情" compact>
+        <Suspense fallback={null}>
+          <NodeDetailDrawer
+            nodeId={selectedNodeId}
+            probes={cp.probes}
+            rules={cp.rules}
+            events={cp.events}
+            audits={cp.audits}
+            serverVersion={cp.appVer}
+            docked={useDockedDetail}
+            onToggleDocked={toggleDetailDocked}
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            onClose={() => {
+              setSelectedNodeId(null);
+              setDrawerTab("realtime");
+            }}
+            onSelectNode={setSelectedNodeId}
+            onToggleMute={handleToggleMute}
+            onEditNode={(id) => {
+              setSelectedNodeId(null);
+              setEditingNodeId(id);
+            }}
+            onDeleteNode={handleDeleteNode}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    ) : null;
+
+  const renderActiveDomainView = () => {
+    switch (domain) {
+      case "overview":
+        return (
+          <OverviewView
+            key="overview"
+            active={surface === "console" && domain === "overview"}
+            site={cp.site}
+            probes={cp.probes}
+            events={cp.events}
+            searchQuery={searchQuery}
+            serverVersion={cp.appVer}
+            timeWindow={timeWindow}
+            onTimeWindowChange={setTimeWindow}
+            onClearSearch={() => setSearchQuery("")}
+            onSelectNode={setSelectedNodeId}
+            onRenewNode={handleRenewNode}
+            onOpenCompare={() => handleOpenCompare()}
+            onNavigateDomain={setDomain}
+          />
+        );
+      case "fleet":
+        return (
+          <FleetView
+            key="fleet"
+            searchQuery={searchQuery}
+            groups={groups}
+            allTags={allTags}
+            serverVersion={cp.appVer}
+            presetFilter={fleetPresetFilter}
+            onNodesChange={cp.setNodes}
+            onClearSearch={() => setSearchQuery("")}
+            onSelectNode={setSelectedNodeId}
+            onEditNode={setEditingNodeId}
+            onOpenCompare={handleOpenCompare}
+            onNavigateSystem={() => setDomain("enroll")}
+          />
+        );
+      case "probes":
+        return (
+          <ProbesView
+            key="probes"
+            active={surface === "console" && domain === "probes"}
+            probes={cp.probes}
+            normalizedQuery={normalizedQuery}
+            onProbesChange={cp.setProbes}
+            onSelectNode={setSelectedNodeId}
+          />
+        );
+      case "alerting":
+        return (
+          <AlertingView
+            key="alerting"
+            site={cp.site}
+            onSiteChange={cp.setSite}
+            probes={cp.probes}
+            rules={cp.rules}
+            channels={cp.channels}
+            events={cp.events}
+            onRulesChange={cp.setRules}
+            onChannelsChange={cp.setChannels}
+            onEventsChange={cp.setEvents}
+            onSelectNode={setSelectedNodeId}
+            onToggleMute={handleToggleMute}
+          />
+        );
+      case "enroll":
+        return (
+          <EnrollView
+            key="enroll"
+            authenticated={cp.authenticated}
+            initialized={cp.initialized}
+            groups={groups}
+            allTags={allTags}
+            probes={cp.probes}
+            activeEnrollToken={cp.activeEnrollToken}
+            onEnrollTokenChange={cp.setActiveEnrollToken}
+          />
+        );
+      case "security":
+        return (
+          <SecurityView
+            key="security"
+            adminUsername={cp.adminUsername}
+            appVer={cp.appVer}
+          />
+        );
+      case "audit":
+        return (
+          <AuditView
+            key="audit"
+            audits={cp.audits}
+            auditNextCursor={cp.auditNextCursor}
+            auditHasMore={cp.auditHasMore}
+            normalizedQuery={normalizedQuery}
+            onAuditsReplace={cp.replaceAudits}
+            onAuditsAppend={cp.appendAudits}
+          />
+        );
+      case "system":
+        return (
+          <SystemView
+            key="system"
+            site={cp.site}
+            themes={cp.themes}
+            appVer={cp.appVer}
+            colorPalette={colorPalette}
+            onSelectColorPalette={handleSelectColorPalette}
+            onOpenThemeStudio={() => setThemeStudioOpen(true)}
+            onSiteChange={cp.setSite}
+            onThemesChange={cp.setThemes}
+            onImportAssets={handleImportAssets}
+          />
+        );
+    }
+  };
 
   return (
     <>
@@ -1042,7 +1127,7 @@ export default function App() {
         wsConnected={cp.wsConnected}
         appVer={cp.appVer}
         adminUsername={cp.adminUsername}
-        nodeCount={cp.nodes.length}
+        nodeCount={nodeCount}
         probeCount={cp.probes.length}
         firingCount={firingCount}
         searchQuery={searchQuery}
@@ -1051,7 +1136,7 @@ export default function App() {
         onOpenCommandPalette={() => setCommandOpen(true)}
         onNavigateSurface={navigateSurface}
         onLogout={() => void handleLogout()}
-        rightPanel={useDockedDetail && selectedNode ? consoleDetailNode : null}
+        rightPanel={useDockedDetail && hasSelectedNode ? consoleDetailNode : null}
       >
         <Suspense
           fallback={
@@ -1072,113 +1157,17 @@ export default function App() {
           transition={{ duration: 0.22, ease: "easeOut" }}
           variants={PANEL_VARIANTS}
         >
-          {[
-            <OverviewView
-              key="overview"
-              active={surface === "console" && domain === "overview"}
-              site={cp.site}
-              nodes={cp.nodes}
-              searchFilteredNodes={searchFilteredNodes}
-              probes={cp.probes}
-              events={cp.events}
-              searchQuery={searchQuery}
-              serverVersion={cp.appVer}
-              timeWindow={timeWindow}
-              onTimeWindowChange={setTimeWindow}
-              onClearSearch={() => setSearchQuery("")}
-              onSelectNode={setSelectedNodeId}
-              onRenewNode={handleRenewNode}
-              onOpenCompare={() => handleOpenCompare()}
-              onNavigateDomain={setDomain}
-            />,
-            <FleetView
-              key="fleet"
-              nodes={cp.nodes}
-              searchFilteredNodes={searchFilteredNodes}
-              groups={groups}
-              allTags={allTags}
-              serverVersion={cp.appVer}
-              presetFilter={fleetPresetFilter}
-              onNodesChange={cp.setNodes}
-              onClearSearch={() => setSearchQuery("")}
-              onSelectNode={setSelectedNodeId}
-              onEditNode={setEditingNodeId}
-              onOpenCompare={handleOpenCompare}
-              onNavigateSystem={() => setDomain("enroll")}
-            />,
-            <ProbesView
-              key="probes"
-              active={surface === "console" && domain === "probes"}
-              nodes={cp.nodes}
-              probes={cp.probes}
-              normalizedQuery={normalizedQuery}
-              onProbesChange={cp.setProbes}
-              onSelectNode={setSelectedNodeId}
-            />,
-            <AlertingView
-              key="alerting"
-              site={cp.site}
-              onSiteChange={cp.setSite}
-              nodes={cp.nodes}
-              probes={cp.probes}
-              rules={cp.rules}
-              channels={cp.channels}
-              events={cp.events}
-              onRulesChange={cp.setRules}
-              onChannelsChange={cp.setChannels}
-              onEventsChange={cp.setEvents}
-              onSelectNode={setSelectedNodeId}
-              onToggleMute={handleToggleMute}
-            />,
-            <EnrollView
-              key="enroll"
-              authenticated={cp.authenticated}
-              initialized={cp.initialized}
-              groups={groups}
-              allTags={allTags}
-              probes={cp.probes}
-              activeEnrollToken={cp.activeEnrollToken}
-              onEnrollTokenChange={cp.setActiveEnrollToken}
-            />,
-            <SecurityView
-              key="security"
-              adminUsername={cp.adminUsername}
-              appVer={cp.appVer}
-            />,
-            <AuditView
-              key="audit"
-              audits={cp.audits}
-              auditNextCursor={cp.auditNextCursor}
-              auditHasMore={cp.auditHasMore}
-              normalizedQuery={normalizedQuery}
-              onAuditsReplace={cp.replaceAudits}
-              onAuditsAppend={cp.appendAudits}
-            />,
-            <SystemView
-              key="system"
-              site={cp.site}
-              themes={cp.themes}
-              nodes={cp.nodes}
-              appVer={cp.appVer}
-              colorPalette={colorPalette}
-              onSelectColorPalette={handleSelectColorPalette}
-              onOpenThemeStudio={() => setThemeStudioOpen(true)}
-              onSiteChange={cp.setSite}
-              onThemesChange={cp.setThemes}
-              onImportAssets={handleImportAssets}
-            />,
-          ]}
+          {renderActiveDomainView()}
         </TransitionPanel>
         </Suspense>
       </ConsoleLayout>
       </Suspense>
 
       {!useDockedDetail && consoleDetailNode}
-      {editingNode && (
+      {hasEditingNode && editingNodeId !== null && (
         <Suspense fallback={null}>
           <NodeEditModal
-            node={editingNode}
-            allNodes={cp.nodes}
+            nodeId={editingNodeId}
             onClose={() => setEditingNodeId(null)}
             onSave={handleSaveNode}
             onMigrated={cp.loadPublicData}
@@ -1189,7 +1178,6 @@ export default function App() {
         <Suspense fallback={null}>
           <NodeCompareModal
             open={compareOpen}
-            nodes={cp.nodes}
             initialNodeIds={compareInitialIds}
             onClose={() => setCompareOpen(false)}
           />
@@ -1200,7 +1188,6 @@ export default function App() {
           <CommandPalette
             open={commandOpen}
             onOpenChange={setCommandOpen}
-            nodes={cp.nodes}
             designPref={designPref}
             resolvedDesign={resolvedDesign}
             colorPalette={colorPalette}

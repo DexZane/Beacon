@@ -28,13 +28,14 @@ import type {
   ProbeTask,
   SelectorRule,
 } from "../types/contract";
+import { useDiscoveredExtKeys } from "../stores/telemetryStore";
 import { SelectorEditor } from "./SelectorEditor";
 
 const EXT_KEY_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
 
 interface AlertRuleEditModalProps {
   rule: AlertRule | null;
-  nodes: NodeItem[];
+  nodes?: NodeItem[];
   probes: ProbeTask[];
   channels: NotificationChannel[];
   onClose: () => void;
@@ -85,7 +86,9 @@ export function AlertRuleEditModal({
   const thresholdRef = useRef<HTMLInputElement>(null);
   const submitErrorId = "alert-rule-edit-server-error";
 
+  const storeDiscoveredExtKeys = useDiscoveredExtKeys();
   const discoveredExtKeys = useMemo(() => {
+    if (!nodes) return storeDiscoveredExtKeys;
     const keys = new Set<string>();
     for (const n of nodes) {
       if (n.live?.ext) {
@@ -93,7 +96,7 @@ export function AlertRuleEditModal({
       }
     }
     return Array.from(keys).sort();
-  }, [nodes]);
+  }, [nodes, storeDiscoveredExtKeys]);
 
   useEffect(() => {
     if (!rule) return;

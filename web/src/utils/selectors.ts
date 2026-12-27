@@ -81,6 +81,21 @@ export function parseUniqueListKey(key: string): string[] {
   return JSON.parse(key) as string[];
 }
 
+export function filterNodesByQuery(
+  nodes: readonly NodeItem[],
+  normalizedQuery: string,
+): NodeItem[] {
+  if (!normalizedQuery) return nodes as NodeItem[];
+  return nodes.filter(
+    (n) =>
+      n.name.toLowerCase().includes(normalizedQuery) ||
+      n.group.toLowerCase().includes(normalizedQuery) ||
+      n.region.toLowerCase().includes(normalizedQuery) ||
+      (n.ipv4 ?? "").toLowerCase().includes(normalizedQuery) ||
+      n.tags.some((t) => t.toLowerCase().includes(normalizedQuery)),
+  );
+}
+
 export function computeProbeMatchNodesKey(nodes: readonly NodeItem[]): string {
   let out = "";
   for (const n of nodes) {

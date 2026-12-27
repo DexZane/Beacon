@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw, Route } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +15,9 @@ import {
 import { fetchNodesBackhaul, refreshNodesBackhaul } from "../api/client";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import type { BackhaulOverviewResponse, BackhaulRouteEntry } from "../types/contract";
+import { startVisibilityGatedInterval } from "../utils/batchAsync";
 import { formatDateTime } from "../utils/format";
+import { isAbortError } from "../utils/historicalSummary";
 import { RegionFlag } from "./RegionFlag";
 
 interface BackhaulMatrixCardProps {
@@ -63,29 +65,70 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
   const [loading, setLoading] = useState(false);
   const [triggering, setTriggering] = useState(false);
 
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const refreshTimerRef = useRef<number | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  const clearRefreshTimer = useCallback(() => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+  }, []);
+
   const load = useCallback(async (silent = false) => {
+    if (silent && inFlightRef.current) return;
+    if (!silent) {
+      abortControllerRef.current?.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    inFlightRef.current = true;
     if (!silent) setLoading(true);
     try {
-      const res = await fetchNodesBackhaul();
+      const res = await fetchNodesBackhaul(controller.signal);
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       setData(res);
-    } catch {
-      if (!silent) setData(null);
+    } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
+      if (!silent && abortControllerRef.current === controller) setData(null);
     } finally {
-      if (!silent) setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        inFlightRef.current = false;
+        if (!silent) setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      clearRefreshTimer();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
+      setLoading(false);
+      return;
+    }
     void load();
-  }, [active, load]);
+    return () => {
+      clearRefreshTimer();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      inFlightRef.current = false;
+    };
+  }, [active, clearRefreshTimer, load]);
 
   useEffect(() => {
     if (!active || !data?.running) return;
-    const timer = window.setInterval(() => {
-      void load(true);
-    }, 3000);
-    return () => window.clearInterval(timer);
+    return startVisibilityGatedInterval({
+      intervalMs: 3000,
+      onTick: () => {
+        void load(true);
+      },
+    });
   }, [active, data?.running, load]);
 
   const handleRefreshAll = async () => {
@@ -93,6 +136,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
     setTriggering(true);
     try {
       const res = await refreshNodesBackhaul();
+      if (!activeRef.current) return;
       if (res.started) {
         toast.success("已触发全机群三网回程检测，结果将自动刷新");
         setData((prev) =>
@@ -103,7 +147,13 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
       } else {
         toast.info("三网回程检测正在进行中，请稍候");
       }
-      window.setTimeout(() => void load(true), 1800);
+      clearRefreshTimer();
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        if (activeRef.current && document.visibilityState === "visible") {
+          void load(true);
+        }
+      }, 1800);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "触发三网回程检测失败");
     } finally {

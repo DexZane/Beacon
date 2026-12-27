@@ -24,6 +24,11 @@ import { useDocumentTitle } from "./hooks/useDocumentTitle";
 import { useI18n } from "./i18n";
 import type { NodeItem, NodePatch } from "./types/contract";
 import {
+  DEFAULT_BATCH_CONCURRENCY,
+  groupByKey,
+  runWithConcurrency,
+} from "./utils/batchAsync";
+import {
   detectBrowserEngine,
   resolveDesignSystem,
   type DesignPreference,
@@ -625,38 +630,55 @@ export default function App() {
     let updated = 0;
     let skipped = 0;
     const updatedMap = new Map<string, NodeItem>();
+    const nodeById = new Map<string, NodeItem>();
+    const nodeByName = new Map<string, NodeItem>();
+    for (const node of cp.nodes) {
+      nodeById.set(node.id, node);
+      if (node.name && !nodeByName.has(node.name)) {
+        nodeByName.set(node.name, node);
+      }
+    }
+
+    const matched: Array<{ target: NodeItem; item: NodeAssetExportItem }> = [];
     for (const item of items) {
-      const target = cp.nodes.find(
-        (n) => n.id === item.id || (item.name && n.name === item.name),
-      );
+      const target =
+        nodeById.get(item.id) ?? (item.name ? nodeByName.get(item.name) : undefined);
       if (!target) {
         skipped++;
         continue;
       }
-      try {
-        const res = await patchNode(target.id, {
-          name: item.name || target.name,
-          group: item.group || target.group,
-          tags: item.tags,
-          region: item.region || target.region,
-          provider: item.provider,
-          remark: item.remark,
-          sort_order: item.sort_order,
-          traffic_limit: item.traffic_limit,
-          traffic_limit_type: item.traffic_limit_type,
-          traffic_reset_day: item.traffic_reset_day,
-          billing_cycle: item.billing_cycle,
-          price: item.price,
-          currency: item.currency,
-          expired_at: item.expired_at,
-          auto_renew: item.auto_renew,
-        });
-        updatedMap.set(res.id, res);
-        updated++;
-      } catch {
-        skipped++;
-      }
+      matched.push({ target, item });
     }
+
+    const groups = groupByKey(matched, (entry) => entry.target.id);
+    await runWithConcurrency(groups, DEFAULT_BATCH_CONCURRENCY, async (group) => {
+      for (const { target, item } of group) {
+        try {
+          const res = await patchNode(target.id, {
+            name: item.name || target.name,
+            group: item.group || target.group,
+            tags: item.tags,
+            region: item.region || target.region,
+            provider: item.provider,
+            remark: item.remark,
+            sort_order: item.sort_order,
+            traffic_limit: item.traffic_limit,
+            traffic_limit_type: item.traffic_limit_type,
+            traffic_reset_day: item.traffic_reset_day,
+            billing_cycle: item.billing_cycle,
+            price: item.price,
+            currency: item.currency,
+            expired_at: item.expired_at,
+            auto_renew: item.auto_renew,
+          });
+          updatedMap.set(res.id, res);
+          updated++;
+        } catch {
+          skipped++;
+        }
+      }
+    });
+
     if (updatedMap.size > 0) {
       cp.setNodes((prev) => prev.map((n) => updatedMap.get(n.id) ?? n));
       toast.success(`已成功导入 ${updated} 台节点资产配置`);

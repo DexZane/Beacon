@@ -525,8 +525,11 @@ export function fetchNodesUptime(
   );
 }
 
-export function fetchNodesBackhaul(): Promise<BackhaulOverviewResponse> {
-  return apiFetch<BackhaulOverviewResponse>("/api/v1/nodes/backhaul");
+export function fetchNodesBackhaul(signal?: AbortSignal): Promise<BackhaulOverviewResponse> {
+  return apiFetch<BackhaulOverviewResponse>(
+    "/api/v1/nodes/backhaul",
+    signal ? { signal } : undefined,
+  );
 }
 
 export function refreshNodesBackhaul(): Promise<{ started: boolean; running: boolean }> {
@@ -1035,10 +1038,14 @@ function buildAuditQueryString(query?: AuditLogQuery, extra?: Record<string, str
   return qs ? `?${qs}` : "";
 }
 
-export async function fetchAuditLogs(query: AuditLogQuery | number = 50): Promise<AuditLogPage> {
+export async function fetchAuditLogs(
+  query: AuditLogQuery | number = 50,
+  signal?: AbortSignal,
+): Promise<AuditLogPage> {
   const q: AuditLogQuery = typeof query === "number" ? { limit: query } : query;
   const raw = await apiFetch<AuditLogPage | AuditLogItem[]>(
     `/api/v1/audit-logs${buildAuditQueryString(q)}`,
+    signal ? { signal } : undefined,
   );
   if (Array.isArray(raw)) {
     return { items: raw, next_cursor: 0, has_more: false };

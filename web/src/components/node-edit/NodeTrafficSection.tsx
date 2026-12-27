@@ -176,6 +176,7 @@ export function NodeTrafficSection({
                 type="button"
                 size="xs"
                 variant={Number(bandwidthMbps) === val ? "default" : "outline"}
+                aria-pressed={Number(bandwidthMbps) === val}
                 onClick={() => onBandwidthMbpsChange(String(val))}
                 className="h-8 px-2 font-mono-num text-xs"
               >

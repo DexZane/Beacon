@@ -27,6 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -653,6 +654,7 @@ export function AlertingView({
               /* Desktop Table */
               <div>
               <Table containerClassName="max-h-[500px] overflow-auto beacon-scroll">
+                <TableCaption className="sr-only">告警规则列表</TableCaption>
                 <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                   <TableRow className="bg-surface/80 hover:bg-surface/80">
                     <TableHead className="pl-4 text-xs font-medium text-muted-foreground">规则名称</TableHead>

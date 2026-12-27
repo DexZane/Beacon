@@ -137,6 +137,7 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
                 type="button"
                 size="xs"
                 variant={kind === k ? "outline" : "ghost"}
+                aria-pressed={kind === k}
                 onClick={() => handleKindChange(k)}
                 className={kind === k ? "bg-card text-primary shadow-2xs" : ""}
               >

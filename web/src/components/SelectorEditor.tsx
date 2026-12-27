@@ -75,6 +75,7 @@ export function SelectorEditor({
                 type="button"
                 size="xs"
                 variant={active ? "default" : "outline"}
+                aria-pressed={active}
                 onClick={() => toggleGroup(g)}
                 className="h-6 px-2 text-xs"
               >

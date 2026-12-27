@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -103,6 +104,7 @@ export function AlertEventsTable({
         /* Desktop Table */
         <div>
         <Table containerClassName="max-h-[540px] overflow-auto beacon-scroll">
+        <TableCaption className="sr-only">告警事件记录列表</TableCaption>
         <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
           <TableRow className="bg-surface hover:bg-surface">
             <TableHead className="pl-4 text-xs text-text-secondary">状态</TableHead>

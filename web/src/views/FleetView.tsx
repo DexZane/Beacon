@@ -7,9 +7,7 @@ import {
   GitCompareArrows,
   Network,
   RefreshCw,
-  Search,
   Server,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -23,7 +21,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { usePageShellScrollChrome } from "@/components/ui/page-shell";
 import {
   Select,
@@ -35,6 +33,7 @@ import {
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -449,6 +448,7 @@ export function FleetView({
               <button
                 key={pill.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() =>
                   setFleetStatus((prev) =>
                     prev === pill.key && pill.key !== "__all__" ? "__all__" : pill.key,
@@ -523,26 +523,15 @@ export function FleetView({
       {/* Single-Row Sticky Filter Bar (Local Search + Group/Tag/Sort, no duplicate status select) */}
       <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 backdrop-blur-sm">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <div className="relative min-w-[160px] flex-1 sm:w-56 sm:flex-none">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="搜索节点名称、IP或标签"
-              value={fleetSearch}
-              onChange={(e) => setFleetSearch(e.target.value)}
-              placeholder="搜索名称、IP或标签"
-              className="h-8 rounded-full bg-surface/60 pl-8 pr-7 text-xs"
-            />
-            {fleetSearch && (
-              <button
-                type="button"
-                onClick={() => setFleetSearch("")}
-                aria-label="清空筛选"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            aria-label="搜索节点名称、IP或标签"
+            value={fleetSearch}
+            onValueChange={setFleetSearch}
+            clearLabel="清空筛选"
+            placeholder="搜索名称、IP或标签"
+            containerClassName="min-w-[160px] flex-1 sm:w-56 sm:flex-none"
+            className="h-8 rounded-full bg-surface/60 text-xs"
+          />
 
           <Select value={fleetGroup} onValueChange={setFleetGroup}>
             <SelectTrigger
@@ -703,6 +692,7 @@ export function FleetView({
           /* Desktop Table (natural canvas scroll) */
           <div>
           <Table containerClassName="overflow-x-auto beacon-scroll">
+            <TableCaption className="sr-only">基础设施节点列表</TableCaption>
             <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
               <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="w-10 pl-4">

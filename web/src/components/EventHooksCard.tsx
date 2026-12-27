@@ -475,6 +475,7 @@ export function EventHooksCard() {
                         type="button"
                         size="xs"
                         variant={logsOpen ? "default" : "outline"}
+                        aria-expanded={logsOpen}
                         onClick={() => handleToggleLogs(hook.id)}
                       >
                         <History className="size-3" />

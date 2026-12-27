@@ -1,9 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { getInlineLang } from "@/components/ui/lang-region";
 import { Progress } from "@/components/ui/progress";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { isInteractiveTarget } from "@/lib/utils";
+import { useI18n } from "../i18n";
 import type { NodeItem } from "../types/contract";
 import { formatBytes, trafficTypeLabel } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
@@ -18,16 +20,16 @@ interface OverviewNodeRowProps {
   onLocate: (id: string) => void;
 }
 
-function statusMeta(status: NodeItem["status"]) {
+function statusMeta(status: NodeItem["status"], isEn: boolean) {
   switch (status) {
     case "online":
-      return { dot: "bg-success", label: "在线", tone: "text-success" };
+      return { dot: "bg-success", label: isEn ? "Online" : "在线", tone: "text-success" };
     case "grace":
-      return { dot: "bg-warning", label: "宽限", tone: "text-warning" };
+      return { dot: "bg-warning", label: isEn ? "Grace" : "宽限", tone: "text-warning" };
     case "muted":
-      return { dot: "bg-muted-foreground", label: "已静默", tone: "text-muted-foreground" };
+      return { dot: "bg-muted-foreground", label: isEn ? "Muted" : "已静默", tone: "text-muted-foreground" };
     default:
-      return { dot: "bg-error", label: "离线", tone: "text-error" };
+      return { dot: "bg-error", label: isEn ? "Offline" : "离线", tone: "text-error" };
   }
 }
 
@@ -39,7 +41,9 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
   onHover,
   onLocate,
 }: OverviewNodeRowProps) {
-  const sp = statusMeta(n.status);
+  const { locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
+  const sp = statusMeta(n.status, isEn);
   const prevStatusRef = useRef(n.status);
   const [flashClass, setFlashClass] = useState("");
   useEffect(() => {
@@ -92,7 +96,9 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               aria-hidden="true"
             />
             <RegionFlag region={n.region} size="sm" />
-            <span className="truncate">{n.name}</span>
+            <span className="truncate" lang={getInlineLang(n.name, documentLang)}>
+              {n.name}
+            </span>
           </button>
           <span className="hidden shrink-0 2xl:inline-flex">
             <AgentVersionBadge
@@ -105,8 +111,8 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
             type="button"
             variant="ghost"
             size="icon-xs"
-            title="在地图上定位"
-            aria-label={`在地图上定位 ${n.name}`}
+            title={isEn ? "Locate on map" : "在地图上定位"}
+            aria-label={isEn ? `Locate ${n.name} on map` : `在地图上定位 ${n.name}`}
             onClick={(e) => {
               e.stopPropagation();
               onLocate(n.id);
@@ -117,8 +123,12 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
           </Button>
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap pl-3.5 text-[11px] text-muted-foreground">
-          <span>{n.region || "默认区"}</span>
-          {n.group && <span>· {n.group}</span>}
+          <span lang={n.region ? getInlineLang(n.region, documentLang) : undefined}>
+            {n.region || (isEn ? "Default" : "默认区")}
+          </span>
+          {n.group && (
+            <span lang={getInlineLang(n.group, documentLang)}>· {n.group}</span>
+          )}
           <span className={`font-medium ${sp.tone}`}>· {sp.label}</span>
         </div>
       </TableCell>
@@ -141,7 +151,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
           <Progress
             value={ramPct}
             variant="ram"
-            aria-label={`${n.name} 内存`}
+            aria-label={isEn ? `${n.name} RAM` : `${n.name} 内存`}
             className="h-1"
           />
         </div>
@@ -167,7 +177,11 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               return (
                 <div
                   className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-metric-conns"
-                  title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                  title={
+                    isEn
+                      ? "Active connections (TCP ESTABLISHED / UDP active)"
+                      : "活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
+                  }
                 >
                   <span>
                     T {n.live.net_conns?.tcp_established ?? n.live.tcp_conns ?? 0} · U{" "}
@@ -175,7 +189,11 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
                   </span>
                   {ctMax > 0 && ctPct >= 80 && (
                     <span
-                      title={`Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`}
+                      title={
+                        isEn
+                          ? `Conntrack usage ${ctPct}% (${ctUsed}/${ctMax})`
+                          : `Conntrack 使用率 ${ctPct}% (${ctUsed}/${ctMax})`
+                      }
                       className={`font-semibold ${ctPct >= 90 ? "text-error" : "text-warning"}`}
                     >
                       CT{ctPct}%
@@ -191,12 +209,17 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         {unlimited ? (
           <div className="whitespace-nowrap">
             <div className="text-foreground">{formatBytes(periodUsed)}</div>
-            <div className="text-[11px] text-muted-foreground">不限配额</div>
+            <div className="text-[11px] text-muted-foreground">
+              {isEn ? "Unlimited" : "不限配额"}
+            </div>
           </div>
         ) : (
           <div className="w-[122px] space-y-1 whitespace-nowrap">
             <div className="flex items-center justify-between gap-1.5 text-[11px]">
-              <span className="truncate text-foreground" title={`${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${trafficTypeLabel(n.traffic_limit_type)})`}>
+              <span
+                className="truncate text-foreground"
+                title={`${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${trafficTypeLabel(n.traffic_limit_type, locale)})`}
+              >
                 {formatBytes(n.quota_used)}
                 <span className="text-muted-foreground">/{formatBytes(n.traffic_limit)}</span>
               </span>
@@ -207,7 +230,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
             <Progress
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
-              aria-label={`${n.name} 流量配额`}
+              aria-label={isEn ? `${n.name} traffic quota` : `${n.name} 流量配额`}
               className="h-1"
             />
           </div>

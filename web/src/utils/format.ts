@@ -1,5 +1,7 @@
 import type { TrafficLimitType } from "../types/contract";
 
+export type FormatLocale = "zh-CN" | "en-US";
+
 export function formatBytes(bytes: number, perSec = false): string {
   const v = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -37,11 +39,16 @@ export function computeBandwidthPct(
   return Math.round((peakBps / capBps) * 1000) / 10;
 }
 
-export function formatUptime(sec: number): string {
+export function formatUptime(sec: number, locale: FormatLocale = "zh-CN"): string {
   const s = Math.max(0, Math.floor(sec));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
+  if (locale === "en-US") {
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+  }
   if (d > 0) return `${d}天${h}时`;
   if (h > 0) return `${h}时${m}分`;
   return `${m}分`;
@@ -67,7 +74,22 @@ export function formatDateTime(tsSec: number): string {
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function trafficTypeLabel(t: TrafficLimitType): string {
+export function trafficTypeLabel(t: TrafficLimitType, locale: FormatLocale = "zh-CN"): string {
+  if (locale === "en-US") {
+    switch (t) {
+      case "max":
+        return "Max";
+      case "min":
+        return "Min";
+      case "up":
+        return "Upload";
+      case "down":
+        return "Download";
+      case "sum":
+      default:
+        return "Total";
+    }
+  }
   switch (t) {
     case "max":
       return "取大";
@@ -130,7 +152,27 @@ export function currencySymbol(currency?: string): string {
   }
 }
 
-export function billingCycleLabel(days?: number): string {
+export function billingCycleLabel(days?: number, locale: FormatLocale = "zh-CN"): string {
+  if (locale === "en-US") {
+    switch (days) {
+      case 0:
+        return "One-time";
+      case 30:
+        return "mo";
+      case 90:
+        return "qtr";
+      case 180:
+        return "6mo";
+      case 365:
+        return "yr";
+      case 730:
+        return "2yr";
+      case 1095:
+        return "3yr";
+      default:
+        return days ? `${days}d` : "mo";
+    }
+  }
   switch (days) {
     case 0:
       return "一次性";
@@ -155,15 +197,16 @@ export function formatPrice(
   price?: number,
   currency?: string,
   billingCycle?: number,
+  locale: FormatLocale = "zh-CN",
 ): string {
   if (!price || price <= 0) return "";
   const sym = currencySymbol(currency);
   const num = Number.isInteger(price) ? String(price) : price.toFixed(2).replace(/\.?0+$/, "");
-  if (billingCycle === 0) return `${sym}${num} 一次性`;
-  return `${sym}${num}/${billingCycleLabel(billingCycle)}`;
+  if (billingCycle === 0) return `${sym}${num} ${billingCycleLabel(0, locale)}`;
+  return `${sym}${num}/${billingCycleLabel(billingCycle, locale)}`;
 }
 
-export function formatExpiry(expiredAt?: number): {
+export function formatExpiry(expiredAt?: number, locale: FormatLocale = "zh-CN"): {
   label: string;
   dateStr: string;
   daysLeft: number | null;
@@ -171,15 +214,22 @@ export function formatExpiry(expiredAt?: number): {
   expired: boolean;
 } {
   if (!expiredAt || expiredAt <= 0) {
-    return { label: "未设置", dateStr: "", daysLeft: null, urgent: false, expired: false };
+    return {
+      label: locale === "en-US" ? "Not set" : "未设置",
+      dateStr: "",
+      daysLeft: null,
+      urgent: false,
+      expired: false,
+    };
   }
   const d = new Date(expiredAt * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
   const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const diffDays = Math.ceil((expiredAt * 1000 - Date.now()) / 86400000);
   if (diffDays < 0) {
+    const overdue = Math.abs(diffDays);
     return {
-      label: `已过期 ${Math.abs(diffDays)} 天`,
+      label: locale === "en-US" ? `Expired ${overdue}d ago` : `已过期 ${overdue} 天`,
       dateStr,
       daysLeft: diffDays,
       urgent: true,
@@ -187,10 +237,16 @@ export function formatExpiry(expiredAt?: number): {
     };
   }
   if (diffDays === 0) {
-    return { label: "今日到期", dateStr, daysLeft: 0, urgent: true, expired: false };
+    return {
+      label: locale === "en-US" ? "Expires today" : "今日到期",
+      dateStr,
+      daysLeft: 0,
+      urgent: true,
+      expired: false,
+    };
   }
   return {
-    label: `剩 ${diffDays} 天`,
+    label: locale === "en-US" ? `${diffDays}d left` : `剩 ${diffDays} 天`,
     dateStr,
     daysLeft: diffDays,
     urgent: diffDays <= 7,

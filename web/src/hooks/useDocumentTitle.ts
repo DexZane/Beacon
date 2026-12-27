@@ -1,7 +1,11 @@
 import { useEffect } from "react";
 import type { Domain, SurfaceMode } from "../components/ConsoleLayout";
 import { useI18n } from "../i18n";
-import { resolveDocumentTitle } from "../utils/documentTitle";
+import {
+  resolveDocumentLang,
+  resolveDocumentTitle,
+  resolveRouteLangKey,
+} from "../utils/documentTitle";
 
 export interface UseDocumentTitleOptions {
   surface: SurfaceMode;
@@ -18,17 +22,25 @@ export function useDocumentTitle({
   authenticated,
   siteName,
 }: UseDocumentTitleOptions): void {
-  const { locale, t } = useI18n();
+  const { locale, setDocumentLang, tForLocale } = useI18n();
 
   useEffect(() => {
-    document.documentElement.lang = locale;
+    const routeKey = resolveRouteLangKey({
+      surface,
+      domain,
+      initialized,
+      authenticated,
+    });
+    const resolvedLang = resolveDocumentLang(locale, routeKey);
+    document.documentElement.lang = resolvedLang;
+    setDocumentLang(resolvedLang);
     document.title = resolveDocumentTitle({
       surface,
       domain,
       initialized,
       authenticated,
       siteName,
-      t,
+      t: (key, fallback) => tForLocale(resolvedLang, key, fallback),
     });
-  }, [surface, domain, initialized, authenticated, siteName, locale, t]);
+  }, [surface, domain, initialized, authenticated, siteName, locale, setDocumentLang, tForLocale]);
 }

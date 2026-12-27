@@ -10,8 +10,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { LangRegion } from "@/components/ui/lang-region";
+import { useI18n } from "../i18n";
 import {
   COLOR_PALETTES,
+  getColorPaletteLabels,
   getColorPaletteMeta,
   isValidColorPalette,
   type ColorPaletteId,
@@ -30,7 +33,9 @@ export function PaletteSwitcher({
   onOpenThemeStudio,
   compact = false,
 }: PaletteSwitcherProps) {
+  const { locale } = useI18n();
   const current = getColorPaletteMeta(palette);
+  const currentLabels = getColorPaletteLabels(current, locale);
 
   return (
     <DropdownMenu>
@@ -44,17 +49,25 @@ export function PaletteSwitcher({
               ? "h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8"
               : "min-h-8 h-auto max-w-full shrink gap-1.5 rounded-full border-border bg-card px-2.5 py-1 text-xs"
           }
-          title={`配色方案：${current.name}（点击切换或打开主题工作台）`}
+          title={
+            locale === "en-US"
+              ? `Color palette: ${currentLabels.name} (click to switch or open Theme Studio)`
+              : `配色方案：${currentLabels.name}（点击切换或打开主题工作台）`
+          }
           aria-label={
             compact
-              ? `切换配色方案，当前为${current.name}`
-              : `${current.shortName}，切换配色方案`
+              ? locale === "en-US"
+                ? `Switch color palette, current: ${currentLabels.name}`
+                : `切换配色方案，当前为${currentLabels.name}`
+              : locale === "en-US"
+                ? `${currentLabels.shortName}, switch color palette`
+                : `${currentLabels.shortName}，切换配色方案`
           }
         >
           <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
           {!compact && (
             <>
-              <span className="hidden truncate xl:inline">{current.shortName}</span>
+              <span className="hidden truncate xl:inline">{currentLabels.shortName}</span>
               {current.prismGradient ? (
                 <span
                   className="hidden h-2.5 w-7 rounded-full ring-1 ring-black/10 dark:ring-white/20 sm:inline-block"
@@ -76,9 +89,10 @@ export function PaletteSwitcher({
           )}
         </Button>
       </DropdownMenuTrigger>
+      <LangRegion lang={locale} asChild>
       <DropdownMenuContent align="end" className="w-68 p-1.5 text-xs">
         <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-          系统配色方案（含明暗双模）
+          {locale === "en-US" ? "Color Palettes (Light & Dark)" : "系统配色方案（含明暗双模）"}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
@@ -91,6 +105,7 @@ export function PaletteSwitcher({
         >
           {COLOR_PALETTES.map((item) => {
             const active = item.id === palette;
+            const labels = getColorPaletteLabels(item, locale);
             return (
               <DropdownMenuRadioItem
                 key={item.id}
@@ -101,7 +116,7 @@ export function PaletteSwitcher({
               >
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className={`font-medium ${active ? "text-primary" : "text-foreground"}`}>
-                    {item.name}
+                    {labels.name}
                   </span>
                   <div className="flex items-center gap-1" aria-hidden="true">
                     {item.prismGradient ? (
@@ -121,7 +136,7 @@ export function PaletteSwitcher({
                   </div>
                 </div>
                 <span className="line-clamp-1 text-[11px] text-muted-foreground">
-                  {item.description}
+                  {labels.description}
                 </span>
               </DropdownMenuRadioItem>
             );
@@ -136,12 +151,17 @@ export function PaletteSwitcher({
             >
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="size-3.5" />
-                <span>打开主题工作台（字体 / 圆润度 / 预览）</span>
+                <span>
+                  {locale === "en-US"
+                    ? "Open Theme Studio (Fonts / Roundness / Preview)"
+                    : "打开主题工作台（字体 / 圆润度 / 预览）"}
+                </span>
               </span>
             </DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>
+      </LangRegion>
     </DropdownMenu>
   );
 }

@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { LangRegion } from "@/components/ui/lang-region";
 import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
@@ -291,7 +292,7 @@ export default function App() {
     surface === "console" && domain === "overview" && timeWindow !== "Live";
 
   const cp = useControlPlane(pauseSnapshot);
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   // 按需加载探测任务与主题列表，不阻塞公开状态页首屏 bootstrap
   useEffect(() => {
@@ -773,7 +774,7 @@ export default function App() {
 
   const demoBanner = cp.demoMode ? (
     <div className="relative z-40 border-b border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-center text-xs font-medium text-amber-800 backdrop-blur dark:text-amber-300">
-      只读演示沙盒模式（6 台全球模拟节点每 3 秒实时遥测 · 所有写操作与配置变更均已拦截）
+      {t("topbar.demoBanner")}
     </div>
   ) : null;
 
@@ -1240,8 +1241,9 @@ export default function App() {
   })();
 
   return (
-    <ErrorBoundary label="Beacon 应用">
+    <ErrorBoundary label="Beacon">
       <div inert={splashActive}>
+        <LangRegion lang={locale} asChild>
         <a
           href={`#${MAIN_CONTENT_ID}`}
           onClick={(e) => {
@@ -1255,6 +1257,7 @@ export default function App() {
         >
           {t("a11y.skipToMain")}
         </a>
+        </LangRegion>
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {cp.liveAnnouncement}
         </div>

@@ -694,7 +694,7 @@ function AreaChartInner({
                 />
                 <span className="text-muted-foreground">{v.label}</span>
                 <span className="font-mono-num font-semibold text-foreground">
-                  {v.value === null ? "丢包" : fmtVal(v.value)}
+                  {v.value === null ? (locale === "en-US" ? "Loss" : "丢包") : fmtVal(v.value)}
                 </span>
               </span>
             ))}
@@ -702,7 +702,7 @@ function AreaChartInner({
               <button
                 type="button"
                 onClick={() => setHoverData(null)}
-                aria-label="关闭读数"
+                aria-label={locale === "en-US" ? "Close readout" : "关闭读数"}
                 className="ml-0.5 rounded px-1 text-muted-foreground hover:text-foreground"
               >
                 ×
@@ -883,7 +883,7 @@ function AreaChartInner({
                   {v.label}
                 </span>
                 <span className="font-mono-num font-medium text-foreground">
-                  {v.value === null ? "丢包" : fmtVal(v.value)}
+                  {v.value === null ? (locale === "en-US" ? "Loss" : "丢包") : fmtVal(v.value)}
                 </span>
               </div>
             ))}

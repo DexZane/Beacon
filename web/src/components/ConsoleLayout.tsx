@@ -62,6 +62,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { LangRegion } from "@/components/ui/lang-region";
 import { PageShell } from "@/components/ui/page-shell";
 import StatusMark from "@/components/ui/react-bits/StatusMark";
 import {
@@ -195,7 +196,7 @@ function SidebarContent({
     : "border-border";
   const versionLabel = formatAppVersion(appVer);
   const updateTooltip = hasUpdate && latestVersion
-    ? `发现新版本 ${latestVersion}，点击更新`
+    ? `${t("topbar.updateNewTitle")} ${latestVersion}${t("topbar.updateNewTitleSuffix")}`
     : `${t("sidebar.checkUpdate")} (${versionLabel})`;
 
   return (
@@ -706,6 +707,7 @@ export function ConsoleLayout({
     <div className="min-h-dvh w-full bg-background text-foreground">
       <div className="flex min-h-dvh w-full">
       {/* Desktop Navigation Drawer (M3 Tonal Docked vs Apple Floating 24px Liquid Glass) */}
+      <LangRegion lang={locale} asChild>
       <aside
         aria-label={t("sidebar.aria.desktop")}
         className={`hidden shrink-0 flex-col transition-[width] duration-200 lg:flex ${
@@ -741,8 +743,10 @@ export function ConsoleLayout({
           t={t}
         />
       </aside>
+      </LangRegion>
 
       {/* Tablet Medium Breakpoint Navigation Rail (768px - 1023px) */}
+      <LangRegion lang={locale} asChild>
       <aside
         aria-label={t("sidebar.aria.tablet")}
         className={`hidden w-16 shrink-0 flex-col items-center md:flex lg:hidden ${
@@ -772,6 +776,7 @@ export function ConsoleLayout({
           t={t}
         />
       </aside>
+      </LangRegion>
 
       {/* Main Content Area */}
       <PageShell
@@ -779,9 +784,11 @@ export function ConsoleLayout({
         className="flex min-w-0 flex-1 flex-col"
         topBanner={topBanner}
         topBannerLabel={topBannerLabel}
+        topBannerLang={locale}
         header={
           <>
         {/* Top App Bar (M3 Solid Tonal Bar vs Apple Floating Liquid Glass Pill) */}
+        <LangRegion lang={locale} asChild>
         <header
           className={`sticky z-30 flex min-h-14 h-auto shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 ${
             hasRightPanel ? "sm:px-4" : "sm:px-6"
@@ -830,8 +837,8 @@ export function ConsoleLayout({
                 className={`h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8 ${
                   hasRightPanel ? "2xl:hidden" : "lg:hidden"
                 }`}
-                title="搜索节点或命令 (⌘K)"
-                aria-label="搜索节点或命令"
+                title={`${t("topbar.search")} (⌘K)`}
+                aria-label={t("topbar.searchAria")}
               >
                 <Search className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </Button>
@@ -841,7 +848,7 @@ export function ConsoleLayout({
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
-                title="打开全局命令与快速跳转 (⌘K)"
+                title={`${t("topbar.searchAria")} (⌘K)`}
                 className={`hidden min-h-8 h-auto min-w-0 max-w-full shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
                   hasRightPanel
                     ? "w-[min(11rem,24vw)] 2xl:inline-flex"
@@ -850,7 +857,7 @@ export function ConsoleLayout({
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">搜索节点、探测或跳转...</span>
+                  <span className="truncate">{t("topbar.search")}</span>
                 </span>
                 <kbd className="shrink-0 rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px] text-muted-foreground">
                   ⌘K
@@ -901,36 +908,47 @@ export function ConsoleLayout({
                   variant="outline"
                   size="icon"
                   className="h-9 w-9 shrink-0 rounded-full border-border bg-card sm:h-8 sm:w-8"
-                  title="显示与偏好设置"
-                  aria-label="显示与偏好设置"
+                  title={locale === "en-US" ? "Display & Preferences" : "显示与偏好设置"}
+                  aria-label={locale === "en-US" ? "Display & Preferences" : "显示与偏好设置"}
                 >
                   <SlidersHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 </Button>
               </DropdownMenuTrigger>
+              <LangRegion lang={locale} asChild>
               <DropdownMenuContent align="end" className="w-56 text-xs">
                 <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                  显示与偏好
+                  {locale === "en-US" ? "Display & Preferences" : "显示与偏好"}
                 </DropdownMenuLabel>
                 {onOpenThemeStudio && (
                   <DropdownMenuItem onClick={onOpenThemeStudio}>
                     <Sparkles className="size-3.5 text-primary" />
-                    <span>主题工作台（彩虹 / Allo 字体）</span>
+                    <span>
+                      {locale === "en-US"
+                        ? "Theme Studio (Rainbow / Allo)"
+                        : "主题工作台（彩虹 / Allo 字体）"}
+                    </span>
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onClick={onToggleDark}>
                   {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-                  <span>{dark ? "切换为浅色模式" : "切换为暗色模式"}</span>
+                  <span>
+                    {dark ? t("topbar.theme.switchToLight") : t("topbar.theme.switchToDark")}
+                  </span>
                 </DropdownMenuItem>
                 {onCycleDesignPref && (
                   <DropdownMenuItem
                     onClick={onCycleDesignPref}
-                    title={`浏览器内核: ${browserLabel || "自动"}`}
+                    title={
+                      locale === "en-US"
+                        ? `Browser engine: ${browserLabel || "Auto"}`
+                        : `浏览器内核: ${browserLabel || "自动"}`
+                    }
                   >
                     <Layers className="size-3.5 text-primary" />
                     <span>
-                      风格：
+                      {locale === "en-US" ? "Style: " : "风格："}
                       {designPref === "auto"
-                        ? `自动 (${resolvedDesign === "apple" ? "LiquidGlass" : "M3"})`
+                        ? `${locale === "en-US" ? "Auto" : "自动"} (${resolvedDesign === "apple" ? "LiquidGlass" : "M3"})`
                         : designPref === "apple"
                           ? "LiquidGlass"
                           : "Material 3"}
@@ -939,14 +957,25 @@ export function ConsoleLayout({
                 )}
                 <DropdownMenuItem onClick={toggleLocale}>
                   <Globe className="size-3.5" />
-                  <span>{locale === "zh-CN" ? "语言：简体中文 → EN" : "Language: English → 中"}</span>
+                  <span>
+                    {locale === "zh-CN" ? (
+                      <>
+                        语言：简体中文 → <span lang="en-US">EN</span>
+                      </>
+                    ) : (
+                      <>
+                        Language: English → <span lang="zh-CN">中</span>
+                      </>
+                    )}
+                  </span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => onNavigateSurface("public")}>
                   <ExternalLink className="size-3.5" />
-                  <span>查看公开状态页</span>
+                  <span>{t("topbar.publicPage")}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
+              </LangRegion>
             </DropdownMenu>
 
             <Button
@@ -956,16 +985,20 @@ export function ConsoleLayout({
               className={`min-h-9 h-auto max-w-full shrink gap-1 rounded-full bg-primary p-0 text-xs font-medium text-on-primary hover:bg-primary-hover sm:min-h-8 sm:py-1 ${
                 hasRightPanel ? "w-9 sm:w-8 2xl:w-auto 2xl:px-3.5" : "w-9 sm:w-auto sm:px-3.5"
               }`}
-              title="接入节点"
-              aria-label="接入节点"
+              title={t("topbar.enroll")}
+              aria-label={t("topbar.enroll")}
             >
               <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-              <span className={`hidden ${hasRightPanel ? "2xl:inline" : "sm:inline"}`}>接入节点</span>
+              <span className={`hidden ${hasRightPanel ? "2xl:inline" : "sm:inline"}`}>
+                {t("topbar.enroll")}
+              </span>
             </Button>
           </div>
         </header>
+        </LangRegion>
 
         {showWsOfflineBanner && (
+          <LangRegion lang={locale} asChild>
           <div
             role="region"
             aria-label={t("landmark.connectionStatus")}
@@ -993,6 +1026,7 @@ export function ConsoleLayout({
               </Button>
             </Alert>
           </div>
+          </LangRegion>
         )}
           </>
         }
@@ -1000,8 +1034,9 @@ export function ConsoleLayout({
         afterMain={
           <>
         {/* Mobile Bottom Navigation Bar (<768px) */}
+        <LangRegion lang={locale} asChild>
         <nav
-          aria-label="移动端主导航"
+          aria-label={t("nav.mobilePrimaryAria")}
           className={isApple
             ? "apple-glass fixed inset-x-4 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex items-center justify-around rounded-[28px] border border-white/75 px-2 py-1.5 shadow-xl dark:border-white/15 md:hidden"
             : "fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-border bg-[var(--md-sys-color-surface-container)] px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] md:hidden"}
@@ -1077,9 +1112,11 @@ export function ConsoleLayout({
             </span>
           </button>
         </nav>
+        </LangRegion>
 
         {/* Mobile More Navigation Drawer (Vaul swipe-to-dismiss) */}
         <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+          <LangRegion lang={locale} asChild>
           <DrawerContent className="max-h-[85dvh] pb-[max(1rem,env(safe-area-inset-bottom))]">
             <DrawerHeader className="border-b border-border px-5 py-3 text-left">
               <div className="flex items-center gap-2.5">
@@ -1088,7 +1125,7 @@ export function ConsoleLayout({
                 </div>
                 <div className="min-w-0 text-left">
                   <DrawerTitle className="truncate text-sm font-semibold">
-                    {site.site_name || "Beacon 观测台"}
+                    {site.site_name || t("nav.brandTitle")}
                   </DrawerTitle>
                   <DrawerDescription className="font-mono-num text-xs">
                     {adminUsername || "admin"} · {formatAppVersion(appVer)}
@@ -1193,6 +1230,7 @@ export function ConsoleLayout({
               </div>
             </div>
           </DrawerContent>
+          </LangRegion>
         </Drawer>
           </>
         }
@@ -1210,6 +1248,7 @@ export function ConsoleLayout({
           setUpdateDialogOpen(open);
         }}
       >
+        <LangRegion lang="zh-CN" asChild>
         <DialogContent
           className="max-w-md"
           showCloseButton={upgradePhase !== "downloading" && upgradePhase !== "restarting"}
@@ -1334,6 +1373,7 @@ export function ConsoleLayout({
             </Button>
           </DialogFooter>
         </DialogContent>
+        </LangRegion>
       </Dialog>
       </div>
     </div>

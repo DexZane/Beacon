@@ -23,6 +23,7 @@ import worldAtlas from "world-atlas/countries-110m.json";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { getInlineLang } from "@/components/ui/lang-region";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   Sheet,
@@ -150,7 +151,8 @@ export const WorldMapCard = memo(function WorldMapCard({
   compact = false,
   headerAction,
 }: WorldMapCardProps) {
-  const { t, locale } = useI18n();
+  const { t, locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
   const mapTitleId = useId();
   const mapInstructionsId = useId();
   const prefersReducedMotion = useReducedMotion();
@@ -449,11 +451,14 @@ export const WorldMapCard = memo(function WorldMapCard({
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
 
-  const topologyKey = useMemo(() => computeTopologyKey(nodes), [nodes]);
+  const topologyKey = useMemo(
+    () => `${computeTopologyKey(nodes)}|${locale}`,
+    [nodes, locale],
+  );
 
   const { topologyClusters, preciseCount } = useMemo(() => {
     const { clusters: nextClusters, preciseCount: nextPreciseCount } =
-      buildTopologyClusters(nodesRef.current, (coords) => MAP_MODEL.projection(coords));
+      buildTopologyClusters(nodesRef.current, (coords) => MAP_MODEL.projection(coords), locale);
     return { topologyClusters: nextClusters, preciseCount: nextPreciseCount };
   }, [topologyKey]);
 
@@ -555,21 +560,31 @@ export const WorldMapCard = memo(function WorldMapCard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <Globe2 className="size-4 shrink-0 text-primary" />
-            <h2 className="truncate text-sm font-semibold text-foreground">全球节点地理分布</h2>
+            <h2 className="truncate text-sm font-semibold text-foreground">
+              {t("map.cardTitle")}
+            </h2>
             <Badge
               variant="outline"
               className="shrink-0 rounded-full font-mono-num text-[11px] text-muted-foreground"
             >
-              {clusters.length} 区域 · {nodes.length} 节点
+              {isEn
+                ? `${clusters.length} regions · ${nodes.length} nodes`
+                : `${clusters.length} 区域 · ${nodes.length} 节点`}
             </Badge>
             {!compact && preciseCount > 0 && (
               <Badge
                 variant="secondary"
                 className="hidden rounded-full bg-primary/10 px-2 py-0 text-[10px] font-medium text-primary sm:inline-flex"
-                title="已根据节点公网 IP 自动解析城市级经纬度坐标"
+                title={
+                  isEn
+                    ? "City-level coordinates resolved from node public IP"
+                    : "已根据节点公网 IP 自动解析城市级经纬度坐标"
+                }
               >
                 <MapPin className="mr-0.5 size-2.5" />
-                IP 精准定位 ({preciseCount}/{nodes.length})
+                {isEn
+                  ? `IP Geo (${preciseCount}/${nodes.length})`
+                  : `IP 精准定位 (${preciseCount}/${nodes.length})`}
               </Badge>
             )}
           </div>
@@ -585,7 +600,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                     <circle cx="8" cy="8" r="6.2" fill="#ffffff" />
                     <circle cx="8" cy="8" r="4.2" fill="#2563eb" />
                   </svg>
-                  全在线
+                  {isEn ? "All Online" : "全在线"}
                 </span>
                 <span className="inline-flex items-center gap-1.5" data-map-legend="partial">
                   <svg
@@ -596,7 +611,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                     <polygon points="8,1 15,8 8,15 1,8" fill="#ffffff" />
                     <polygon points="8,3.2 12.8,8 8,12.8 3.2,8" fill="#d97706" />
                   </svg>
-                  部分离线
+                  {isEn ? "Partial" : "部分离线"}
                 </span>
                 <span className="inline-flex items-center gap-1.5" data-map-legend="offline">
                   <svg
@@ -614,7 +629,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                       fill="none"
                     />
                   </svg>
-                  全离线
+                  {isEn ? "All Offline" : "全离线"}
                 </span>
               </>
             )}
@@ -1059,7 +1074,9 @@ export const WorldMapCard = memo(function WorldMapCard({
                         variant="secondary"
                         className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
                       >
-                        {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                        {isEn
+                          ? `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} online`
+                          : `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} 在线`}
                       </Badge>
                     </div>
                     <Button
@@ -1068,7 +1085,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                       size="icon-xs"
                       onClick={() => setSelectedClusterId(null)}
                       className="text-muted-foreground hover:bg-surface hover:text-foreground"
-                      aria-label="关闭节点选择列表"
+                      aria-label={isEn ? "Close node selector" : "关闭节点选择列表"}
                     >
                       <X className="size-3.5" aria-hidden="true" />
                     </Button>
@@ -1105,12 +1122,18 @@ export const WorldMapCard = memo(function WorldMapCard({
                               <span className="sr-only">
                                 {t(`public.status.${nodeStatus}`)}
                               </span>
-                              <span className="truncate font-medium text-foreground">
+                              <span
+                                className="truncate font-medium text-foreground"
+                                lang={getInlineLang(n.name, documentLang)}
+                              >
                                 {n.name}
                               </span>
                             </div>
                             {subInfo && (
-                              <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
+                              <div
+                                className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground"
+                                lang={getInlineLang(subInfo, documentLang)}
+                              >
                                 {subInfo}
                               </div>
                             )}
@@ -1159,13 +1182,17 @@ export const WorldMapCard = memo(function WorldMapCard({
                           {selectedCluster.countryCode ? ` (${selectedCluster.countryCode})` : ""}
                         </SheetTitle>
                         <SheetDescription className="sr-only">
-                          {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                          {isEn
+                            ? `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} online`
+                            : `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} 在线`}
                         </SheetDescription>
                         <Badge
                           variant="secondary"
                           className="rounded-full px-1.5 py-0 font-mono-num text-[10px] text-primary"
                         >
-                          {selectedCluster.onlineCount}/{selectedCluster.nodes.length} 在线
+                          {isEn
+                            ? `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} online`
+                            : `${selectedCluster.onlineCount}/${selectedCluster.nodes.length} 在线`}
                         </Badge>
                       </div>
                       <Button
@@ -1174,7 +1201,7 @@ export const WorldMapCard = memo(function WorldMapCard({
                         size="icon-xs"
                         onClick={() => setSelectedClusterId(null)}
                         className="text-muted-foreground hover:bg-surface hover:text-foreground"
-                        aria-label="关闭节点选择列表"
+                        aria-label={isEn ? "Close node selector" : "关闭节点选择列表"}
                       >
                         <X className="size-3.5" aria-hidden="true" />
                       </Button>
@@ -1211,12 +1238,18 @@ export const WorldMapCard = memo(function WorldMapCard({
                                 <span className="sr-only">
                                   {t(`public.status.${nodeStatus}`)}
                                 </span>
-                                <span className="truncate font-medium text-foreground">
+                                <span
+                                  className="truncate font-medium text-foreground"
+                                  lang={getInlineLang(n.name, documentLang)}
+                                >
                                   {n.name}
                                 </span>
                               </div>
                               {subInfo && (
-                                <div className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground">
+                                <div
+                                  className="mt-0.5 truncate pl-3.5 font-mono-num text-[10px] text-muted-foreground"
+                                  lang={getInlineLang(subInfo, documentLang)}
+                                >
                                   {subInfo}
                                 </div>
                               )}
@@ -1249,7 +1282,9 @@ export const WorldMapCard = memo(function WorldMapCard({
                   {hoveredCluster.countryCode ? ` (${hoveredCluster.countryCode})` : ""}
                 </span>
                 <span className="font-mono-num text-[11px] text-primary">
-                  {hoveredCluster.onlineCount}/{hoveredCluster.nodes.length} 在线
+                  {isEn
+                    ? `${hoveredCluster.onlineCount}/${hoveredCluster.nodes.length} online`
+                    : `${hoveredCluster.onlineCount}/${hoveredCluster.nodes.length} 在线`}
                 </span>
               </div>
               <div className="mt-1.5 space-y-1 text-[11px] text-muted-foreground">
@@ -1273,7 +1308,9 @@ export const WorldMapCard = memo(function WorldMapCard({
                         <span className="sr-only">
                           {t(`public.status.${nodeStatus}`)}
                         </span>
-                        <span className="truncate">{n.name}</span>
+                        <span className="truncate" lang={getInlineLang(n.name, documentLang)}>
+                          {n.name}
+                        </span>
                       </span>
                       <span className="shrink-0 font-mono-num text-muted-foreground">
                         CPU {Math.round(n.live?.cpu ?? 0)}%
@@ -1283,14 +1320,20 @@ export const WorldMapCard = memo(function WorldMapCard({
                 })}
                 {hoveredCluster.nodes.length > 5 && (
                   <div className="pt-0.5 text-[10px] text-muted-foreground">
-                    +{hoveredCluster.nodes.length - 5} 台更多节点
+                    {isEn
+                      ? `+${hoveredCluster.nodes.length - 5} more nodes`
+                      : `+${hoveredCluster.nodes.length - 5} 台更多节点`}
                   </div>
                 )}
               </div>
               <div className="mt-1.5 border-t border-border/60 pt-1 text-[10px] text-primary/90">
                 {hoveredCluster.nodes.length > 1
-                  ? `点击标记展开全部 ${hoveredCluster.nodes.length} 台 VPS 选择列表`
-                  : "点击标记查看节点详情"}
+                  ? isEn
+                    ? `Click marker to view all ${hoveredCluster.nodes.length} nodes`
+                    : `点击标记展开全部 ${hoveredCluster.nodes.length} 台 VPS 选择列表`
+                  : isEn
+                    ? "Click marker to inspect node"
+                    : "点击标记查看节点详情"}
               </div>
             </div>
           )}

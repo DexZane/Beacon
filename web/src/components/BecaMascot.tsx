@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { getInlineLang } from "@/components/ui/lang-region";
+import { useI18n } from "../i18n";
 import { isSafeLogoUrl } from "../hooks/usePublicBranding";
 import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
 
@@ -17,6 +19,8 @@ type MascotMood = "normal" | "warning" | "offline" | "night";
 const COLLAPSE_KEY = "beacon.mascot.collapsed";
 
 export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMascotProps) {
+  const { locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(COLLAPSE_KEY);
@@ -128,33 +132,47 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
 
   const moodMeta = {
     normal: {
-      label: "巡检正常",
+      label: isEn ? "Operational" : "巡检正常",
       dotClass: "bg-success",
       defaultMsg:
         stats.total > 0
-          ? `全部 ${stats.total} 台节点在线运行中`
-          : "控制面已就绪，等待节点接入",
+          ? isEn
+            ? `All ${stats.total} nodes are online and healthy`
+            : `全部 ${stats.total} 台节点在线运行中`
+          : isEn
+            ? "Control plane ready, waiting for nodes"
+            : "控制面已就绪，等待节点接入",
     },
     warning: {
-      label: "状态关注",
+      label: isEn ? "Attention" : "状态关注",
       dotClass: "bg-warning",
       defaultMsg:
         stats.firing > 0
-          ? `当前有 ${stats.firing} 项告警触发中，请留意`
-          : `有 ${stats.grace} 台节点出现心跳波动`,
+          ? isEn
+            ? `${stats.firing} active alert${stats.firing > 1 ? "s" : ""} firing`
+            : `当前有 ${stats.firing} 项告警触发中，请留意`
+          : isEn
+            ? `${stats.grace} node${stats.grace > 1 ? "s" : ""} experiencing heartbeat jitter`
+            : `有 ${stats.grace} 台节点出现心跳波动`,
     },
     offline: {
-      label: "节点离线",
+      label: isEn ? "Node Offline" : "节点离线",
       dotClass: "bg-error",
-      defaultMsg: `检测到 ${stats.offline} 台节点离线，点击下方直达详情`,
+      defaultMsg: isEn
+        ? `${stats.offline} node${stats.offline > 1 ? "s" : ""} offline — click below to inspect`
+        : `检测到 ${stats.offline} 台节点离线，点击下方直达详情`,
     },
     night: {
-      label: "夜间值守",
+      label: isEn ? "Night Watch" : "夜间值守",
       dotClass: "bg-primary",
       defaultMsg:
         stats.total > 0
-          ? `夜深了，${stats.online}/${stats.total} 台节点安静运行中`
-          : "夜间值守中，一切平稳",
+          ? isEn
+            ? `${stats.online}/${stats.total} nodes running quietly overnight`
+            : `夜深了，${stats.online}/${stats.total} 台节点安静运行中`
+          : isEn
+            ? "Night watch active, all calm"
+            : "夜间值守中，一切平稳",
     },
   }[mood];
 
@@ -179,7 +197,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           aria-expanded={false}
           onClick={() => toggleCollapse(false)}
           className="apple-glass inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
-          title={`展开 ${mascotName}`}
+          title={isEn ? `Expand ${mascotName}` : `展开 ${mascotName}`}
         >
           <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
           <Sparkles className="size-3 text-primary" />
@@ -215,16 +233,26 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
               size="icon-xs"
               onClick={() => setBubbleOpen(false)}
               className="text-muted-foreground hover:bg-surface hover:text-foreground"
-              aria-label="关闭气泡"
+              aria-label={isEn ? "Close bubble" : "关闭气泡"}
             >
               <X className="size-3.5" />
             </Button>
           </div>
-          <p className="mt-1.5 leading-relaxed text-muted-foreground">
-            {mood === "normal" || mood === "night"
-              ? site.mascot_greeting?.trim() || moodMeta.defaultMsg
-              : moodMeta.defaultMsg}
-          </p>
+          {(() => {
+            const customGreeting = site.mascot_greeting?.trim();
+            const message =
+              mood === "normal" || mood === "night"
+                ? customGreeting || moodMeta.defaultMsg
+                : moodMeta.defaultMsg;
+            return (
+              <p
+                className="mt-1.5 leading-relaxed text-muted-foreground"
+                lang={getInlineLang(message, documentLang)}
+              >
+                {message}
+              </p>
+            );
+          })()}
           {onSelectNode && stats.attentionNodes.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
               {stats.attentionNodes.slice(0, 3).map((n) => (
@@ -258,8 +286,8 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           size="icon-xs"
           aria-expanded={true}
           onClick={() => toggleCollapse(true)}
-          title={`收起 ${mascotName}`}
-          aria-label={`收起 ${mascotName}`}
+          title={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
+          aria-label={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
           className="apple-glass absolute -right-1 -top-1 z-10 border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
         >
           <ChevronDown className="size-3" />
@@ -268,7 +296,11 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           type="button"
           aria-expanded={bubbleOpen}
           onClick={() => setBubbleOpen((v) => !v)}
-          title={`${mascotName} · ${moodMeta.label}（点击查看状态）`}
+          title={
+            isEn
+              ? `${mascotName} · ${moodMeta.label} (click for status)`
+              : `${mascotName} · ${moodMeta.label}（点击查看状态）`
+          }
           className="relative flex size-20 items-center justify-center rounded-2xl transition-transform duration-200 hover:scale-105 active:scale-95 sm:size-28"
         >
           <img

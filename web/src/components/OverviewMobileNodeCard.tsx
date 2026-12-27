@@ -1,7 +1,9 @@
 import { memo } from "react";
 import { ArrowDown, ArrowUp, Cpu, MapPin, MemoryStick } from "lucide-react";
+import { getInlineLang } from "@/components/ui/lang-region";
 import { Progress } from "@/components/ui/progress";
 import { isInteractiveTarget } from "@/lib/utils";
+import { useI18n } from "../i18n";
 import type { NodeItem } from "../types/contract";
 import { formatBytes } from "../utils/format";
 import { RegionFlag } from "./RegionFlag";
@@ -15,16 +17,16 @@ export interface OverviewMobileNodeCardProps {
   onLocate: (id: string) => void;
 }
 
-function statusPill(status: NodeItem["status"]) {
+function statusPill(status: NodeItem["status"], isEn: boolean) {
   switch (status) {
     case "online":
-      return { dot: "bg-success", label: "在线", tone: "text-success" };
+      return { dot: "bg-success", label: isEn ? "Online" : "在线", tone: "text-success" };
     case "grace":
-      return { dot: "bg-warning", label: "宽限", tone: "text-warning" };
+      return { dot: "bg-warning", label: isEn ? "Grace" : "宽限", tone: "text-warning" };
     case "muted":
-      return { dot: "bg-muted-foreground", label: "已静默", tone: "text-muted-foreground" };
+      return { dot: "bg-muted-foreground", label: isEn ? "Muted" : "已静默", tone: "text-muted-foreground" };
     default:
-      return { dot: "bg-error", label: "离线", tone: "text-error" };
+      return { dot: "bg-error", label: isEn ? "Offline" : "离线", tone: "text-error" };
   }
 }
 
@@ -36,7 +38,9 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
   onHoverLeave,
   onLocate,
 }: OverviewMobileNodeCardProps) {
-  const sp = statusPill(n.status);
+  const { locale, documentLang } = useI18n();
+  const isEn = locale === "en-US";
+  const sp = statusPill(n.status, isEn);
   const ramPct =
     n.mem_total > 0
       ? Math.min(100, (n.live.ram_used / n.mem_total) * 100)
@@ -68,15 +72,18 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
           className="flex min-h-6 min-w-0 cursor-pointer items-center gap-2 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <RegionFlag region={n.region} size="sm" />
-          <span className="truncate text-sm font-medium text-foreground">
+          <span
+            className="truncate text-sm font-medium text-foreground"
+            lang={getInlineLang(n.name, documentLang)}
+          >
             {n.name}
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            title="在地图上定位"
-            aria-label={`在地图上定位 ${n.name}`}
+            title={isEn ? "Locate on map" : "在地图上定位"}
+            aria-label={isEn ? `Locate ${n.name} on map` : `在地图上定位 ${n.name}`}
             onClick={(e) => {
               e.stopPropagation();
               onLocate(n.id);
@@ -115,7 +122,7 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
           <Progress
             value={ramPct}
             variant="ram"
-            aria-label={`${n.name} 内存`}
+            aria-label={isEn ? `${n.name} RAM` : `${n.name} 内存`}
             className="mt-1 h-1"
           />
         </div>
@@ -133,8 +140,12 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
         <span>
-          {n.region || "默认区"}
-          {n.group ? ` · ${n.group}` : ""}
+          <span lang={n.region ? getInlineLang(n.region, documentLang) : undefined}>
+            {n.region || (isEn ? "Default" : "默认区")}
+          </span>
+          {n.group ? (
+            <span lang={getInlineLang(n.group, documentLang)}>{` · ${n.group}`}</span>
+          ) : null}
           {n.status !== "offline" &&
             (n.live.net_conns != null ||
               (n.live.tcp_conns ?? 0) > 0 ||
@@ -143,7 +154,9 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
         </span>
         <span>
           {unlimited
-            ? `月用 ${formatBytes(periodUsed)}`
+            ? isEn
+              ? `Monthly ${formatBytes(periodUsed)}`
+              : `月用 ${formatBytes(periodUsed)}`
             : `${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${n.quota_pct.toFixed(0)}%)`}
         </span>
       </div>

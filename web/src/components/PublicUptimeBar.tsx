@@ -1,6 +1,8 @@
 import { memo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertTriangle, Info, Megaphone } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { getInlineLang } from "@/components/ui/lang-region";
+import { useI18n, type Locale } from "../i18n";
 import type { NodeUptimeSummary, SiteSettings } from "../types/contract";
 
 interface PublicAnnouncementBannerProps {
@@ -8,6 +10,7 @@ interface PublicAnnouncementBannerProps {
 }
 
 export const PublicAnnouncementBanner = memo(function PublicAnnouncementBanner({ site }: PublicAnnouncementBannerProps) {
+  const { documentLang } = useI18n();
   const msg = site.announcement?.trim();
   if (!msg) return null;
 
@@ -27,7 +30,10 @@ export const PublicAnnouncementBanner = memo(function PublicAnnouncementBanner({
       className={`rounded-xl px-4 py-3 text-xs leading-relaxed ${styles}`}
     >
       <Icon className="size-4 shrink-0" />
-      <AlertDescription className="min-w-0 text-xs font-medium text-foreground">
+      <AlertDescription
+        className="min-w-0 text-xs font-medium text-foreground"
+        lang={getInlineLang(msg, documentLang)}
+      >
         {msg}
       </AlertDescription>
     </Alert>
@@ -38,19 +44,26 @@ interface PublicUptimeBarProps {
   uptime?: NodeUptimeSummary;
 }
 
-function getUptimeStatusText(pct: number): string {
+function getUptimeStatusText(pct: number, locale: Locale): string {
+  if (locale === "en-US") {
+    if (pct < 0) return "No samples";
+    if (pct >= 99) return "Operational";
+    if (pct >= 95) return "Degraded";
+    return "Outage";
+  }
   if (pct < 0) return "无采样数据";
   if (pct >= 99) return "运行正常";
   if (pct >= 95) return "轻微波动";
   return "存在中断";
 }
 
-function formatUptimeDaySummary(day: { date: string; pct: number }): string {
-  if (day.pct < 0) return `${day.date} · 无采样`;
-  return `${day.date} · ${day.pct.toFixed(2)}% (${getUptimeStatusText(day.pct)})`;
+function formatUptimeDaySummary(day: { date: string; pct: number }, locale: Locale): string {
+  if (day.pct < 0) return `${day.date} · ${locale === "en-US" ? "No data" : "无采样"}`;
+  return `${day.date} · ${day.pct.toFixed(2)}% (${getUptimeStatusText(day.pct, locale)})`;
 }
 
 export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
+  const { locale } = useI18n();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   if (!uptime || !uptime.days || uptime.days.length === 0) return null;
@@ -61,6 +74,8 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
   const selectedDay = clampedActiveIndex !== null ? days[clampedActiveIndex] : null;
   const ariaIndex = clampedActiveIndex ?? days.length - 1;
   const ariaDay = days[ariaIndex];
+  const defaultRangeLabel =
+    locale === "en-US" ? `${days.length}-day uptime` : `${days.length} 天可用性`;
 
   const selectFromPointer = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -96,7 +111,7 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
     <div className="space-y-1 border-t border-border/70 pt-2">
       <div className="flex items-center justify-between gap-2 font-mono-num text-[11px] text-muted-foreground">
         <span className="truncate">
-          {selectedDay ? formatUptimeDaySummary(selectedDay) : `${days.length} 天可用性`}
+          {selectedDay ? formatUptimeDaySummary(selectedDay, locale) : defaultRangeLabel}
         </span>
         <span className="shrink-0 font-semibold text-foreground">
           {uptime.uptime_30d > 0 ? `${uptime.uptime_30d.toFixed(2)}%` : "--"}
@@ -105,11 +120,11 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
       <div
         role="slider"
         tabIndex={0}
-        aria-label={`${days.length} 天可用性`}
+        aria-label={defaultRangeLabel}
         aria-valuemin={1}
         aria-valuemax={days.length}
         aria-valuenow={ariaIndex + 1}
-        aria-valuetext={formatUptimeDaySummary(ariaDay)}
+        aria-valuetext={formatUptimeDaySummary(ariaDay, locale)}
         onFocus={() =>
           setActiveIndex((cur) =>
             cur !== null ? Math.min(cur, days.length - 1) : days.length - 1,

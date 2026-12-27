@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useI18n } from "@/i18n";
+import { useI18n, type Locale } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export const MAIN_CONTENT_ID = "beacon-main-content";
@@ -56,6 +56,8 @@ export interface PageShellProps {
   topBanner?: ReactNode;
   /** Accessible label for the top banner region landmark. Defaults to localized banner label. */
   topBannerLabel?: string;
+  /** Optional language for the top banner landmark when it differs from documentLang. */
+  topBannerLang?: Locale;
   /** Optional header/banner landmark rendered above <main>. */
   header?: ReactNode;
   /** Optional content rendered after <main> (e.g. mobile nav, drawers, mascot). */
@@ -77,6 +79,7 @@ export function PageShell({
   background,
   topBanner,
   topBannerLabel,
+  topBannerLang,
   header,
   afterMain,
   scrollChrome = "none",
@@ -86,8 +89,10 @@ export function PageShell({
   mainClassName,
   children,
 }: PageShellProps) {
-  const { t } = useI18n();
+  const { documentLang, t } = useI18n();
   const bannerAriaLabel = topBannerLabel || t("landmark.topBanner");
+  const effectiveTopBannerLang =
+    topBannerLang && topBannerLang !== documentLang ? topBannerLang : undefined;
   const [stickySubbarCount, setStickySubbarCount] = useState(0);
   const [bottomToolbarCount, setBottomToolbarCount] = useState(0);
 
@@ -147,7 +152,7 @@ export function PageShell({
       >
         {background}
         {topBanner ? (
-          <div role="region" aria-label={bannerAriaLabel}>
+          <div role="region" aria-label={bannerAriaLabel} lang={effectiveTopBannerLang}>
             {topBanner}
           </div>
         ) : null}

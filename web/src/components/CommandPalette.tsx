@@ -330,6 +330,7 @@ export function CommandPalette({
       title="全局命令面板"
       description="搜索节点、切换视图或执行快捷操作"
       showCloseButton={false}
+      contentLang="zh-CN"
       className="max-w-xl"
     >
       <CommandInput

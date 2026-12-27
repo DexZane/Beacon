@@ -2553,6 +2553,222 @@ async function verifySemanticStatesCaptionsAndSearchInputs(browser) {
   }
 }
 
+async function verifyRouteLangAndLanguageOfParts(browser) {
+  const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+  const SECONDARY_ADMIN_ROUTES = [
+    "/admin/fleet",
+    "/admin/probes",
+    "/admin/alerting",
+    "/admin/enroll",
+    "/admin/security",
+    "/admin/audit",
+    "/admin/system",
+  ];
+
+  async function findUnmarkedCjk(page) {
+    return page.evaluate(() => {
+      const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+      const hasZhAncestor = (el) => {
+        let cur = el;
+        while (cur && cur.nodeType === Node.ELEMENT_NODE) {
+          const lang = (cur.getAttribute("lang") || "").toLowerCase();
+          if (lang.startsWith("zh")) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
+      const isVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") return false;
+        return true;
+      };
+
+      const issues = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const text = (node.nodeValue || "").trim();
+        if (!text || !cjkRe.test(text)) continue;
+        const parent = node.parentElement;
+        if (!parent) continue;
+        if (parent.closest("script, style, noscript")) continue;
+        if (!isVisible(parent)) continue;
+        if (!hasZhAncestor(parent)) {
+          issues.push({
+            type: "text",
+            tag: parent.tagName.toLowerCase(),
+            text: text.slice(0, 80),
+          });
+        }
+      }
+
+      const attrNames = ["aria-label", "title", "placeholder"];
+      for (const el of document.querySelectorAll("*")) {
+        if (!isVisible(el)) continue;
+        if (hasZhAncestor(el)) continue;
+        for (const attr of attrNames) {
+          const val = (el.getAttribute(attr) || "").trim();
+          if (val && cjkRe.test(val)) {
+            issues.push({
+              type: `attr:${attr}`,
+              tag: el.tagName.toLowerCase(),
+              text: val.slice(0, 80),
+            });
+          }
+        }
+      }
+      return issues;
+    });
+  }
+
+  // 1. Verify en-US preference across translated core routes and zh-CN-only admin routes.
+  const enCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await enCtx.addInitScript(() => {
+    window.localStorage.setItem("beacon_locale", "en-US");
+  });
+  const enPage = await enCtx.newPage();
+
+  try {
+    // 1a. Public route `/` in en-US
+    await enPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(enPage);
+
+    const publicLang = await enPage.evaluate(() => document.documentElement.lang);
+    const publicTitle = await enPage.title();
+    if (publicLang !== "en-US") {
+      throw new Error(`Expected <html lang="en-US"> on / with en-US preference, got ${JSON.stringify(publicLang)}`);
+    }
+    if (!publicTitle.includes("Service Status")) {
+      throw new Error(`Expected English document.title on /, got ${JSON.stringify(publicTitle)}`);
+    }
+    const publicCjk = await findUnmarkedCjk(enPage);
+    if (publicCjk.length > 0) {
+      throw new Error(
+        `Found ${publicCjk.length} unmarked CJK node(s)/attribute(s) on / in en-US: ${JSON.stringify(publicCjk.slice(0, 10))}`,
+      );
+    }
+
+    if (CAPTURE_SCREENSHOTS) {
+      await enPage.screenshot({ path: "/tmp/a11y-public-en.png", fullPage: false });
+    }
+
+    // Open NodeDetailDrawer on / and verify lang="zh-CN" boundary
+    const firstNodeCardBtn = enPage.locator('main button[aria-label^="Inspect node "]').first();
+    if ((await firstNodeCardBtn.count()) > 0) {
+      await firstNodeCardBtn.click();
+      await enPage.waitForTimeout(400);
+      const drawerHasZhLang = await enPage.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return false;
+        return Boolean(dialog.closest('[lang="zh-CN"]') || dialog.getAttribute("lang") === "zh-CN");
+      });
+      if (!drawerHasZhLang) {
+        throw new Error('Expected NodeDetailDrawer on / in en-US to carry lang="zh-CN"');
+      }
+      await enPage.keyboard.press("Escape");
+      await enPage.waitForTimeout(250);
+    }
+    console.log(`[e2e-a11y] PASS / in en-US (lang=${publicLang}, title="${publicTitle}", 0 unmarked CJK)`);
+
+    // 1b. Overview route `/admin` in en-US
+    await enPage.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(enPage);
+
+    const overviewLang = await enPage.evaluate(() => document.documentElement.lang);
+    const overviewTitle = await enPage.title();
+    if (overviewLang !== "en-US") {
+      throw new Error(`Expected <html lang="en-US"> on /admin with en-US preference, got ${JSON.stringify(overviewLang)}`);
+    }
+    if (!overviewTitle.includes("Overview")) {
+      throw new Error(`Expected English document.title on /admin, got ${JSON.stringify(overviewTitle)}`);
+    }
+    const overviewCjk = await findUnmarkedCjk(enPage);
+    if (overviewCjk.length > 0) {
+      throw new Error(
+        `Found ${overviewCjk.length} unmarked CJK node(s)/attribute(s) on /admin in en-US: ${JSON.stringify(overviewCjk.slice(0, 10))}`,
+      );
+    }
+
+    if (CAPTURE_SCREENSHOTS) {
+      await enPage.screenshot({ path: "/tmp/a11y-overview-en.png", fullPage: false });
+    }
+
+    // Open CommandPalette and verify lang="zh-CN" boundary
+    const searchBtn = enPage.locator('header button[aria-label*="command palette" i]:visible, header button[aria-label*="Search" i]:visible').first();
+    if ((await searchBtn.count()) > 0) {
+      await searchBtn.click();
+      await enPage.waitForTimeout(300);
+      const cmdHasZh = await enPage.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return false;
+        return Boolean(dialog.closest('[lang="zh-CN"]') || dialog.getAttribute("lang") === "zh-CN");
+      });
+      if (!cmdHasZh) {
+        throw new Error('Expected CommandPalette dialog on /admin in en-US to carry lang="zh-CN"');
+      }
+      await enPage.keyboard.press("Escape");
+      await enPage.waitForTimeout(250);
+    }
+
+    // Open Compare modal and verify lang="zh-CN" boundary
+    const compareBtn = enPage.getByRole("button", { name: /^Compare$/i }).first();
+    if ((await compareBtn.count()) > 0) {
+      await compareBtn.click();
+      await enPage.waitForTimeout(300);
+      const cmpHasZh = await enPage.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return false;
+        return Boolean(dialog.closest('[lang="zh-CN"]') || dialog.getAttribute("lang") === "zh-CN");
+      });
+      if (!cmpHasZh) {
+        throw new Error('Expected NodeCompareModal on /admin in en-US to carry lang="zh-CN"');
+      }
+      await enPage.keyboard.press("Escape");
+      await enPage.waitForTimeout(250);
+    }
+    console.log(`[e2e-a11y] PASS /admin in en-US (lang=${overviewLang}, title="${overviewTitle}", 0 unmarked CJK)`);
+
+    // 1c. All 7 untranslated secondary admin routes must scope <html lang="zh-CN"> and mark English chrome lang="en-US"
+    for (const route of SECONDARY_ADMIN_ROUTES) {
+      await enPage.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(enPage);
+
+      const routeLang = await enPage.evaluate(() => document.documentElement.lang);
+      const routeTitle = await enPage.title();
+      if (routeLang !== "zh-CN") {
+        throw new Error(`Expected <html lang="zh-CN"> on ${route} even with en-US preference, got ${JSON.stringify(routeLang)}`);
+      }
+      if (!CJK_RE.test(routeTitle)) {
+        throw new Error(`Expected Chinese document.title on ${route} when documentLang=zh-CN, got ${JSON.stringify(routeTitle)}`);
+      }
+
+      const chromeLangCheck = await enPage.evaluate(() => {
+        const aside = document.querySelector("aside");
+        const header = document.querySelector("header");
+        return {
+          asideLang: aside?.getAttribute("lang") || aside?.closest("[lang]")?.getAttribute("lang") || null,
+          headerLang: header?.getAttribute("lang") || header?.closest("[lang]")?.getAttribute("lang") || null,
+        };
+      });
+      if (chromeLangCheck.asideLang !== "en-US" || chromeLangCheck.headerLang !== "en-US") {
+        throw new Error(
+          `Expected translated sidebar & header chrome on ${route} to carry lang="en-US", got ${JSON.stringify(chromeLangCheck)}`,
+        );
+      }
+
+      if (CAPTURE_SCREENSHOTS && route === "/admin/fleet") {
+        await enPage.screenshot({ path: "/tmp/a11y-fleet-lang-scoped.png", fullPage: false });
+      }
+    }
+    console.log(
+      `[e2e-a11y] PASS all ${SECONDARY_ADMIN_ROUTES.length} secondary admin routes scope <html lang="zh-CN"> with lang="en-US" chrome`,
+    );
+  } finally {
+    await enCtx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -2626,6 +2842,7 @@ async function main() {
     await verifyReflowAndTargetSizes(browser);
     await verifyTextZoomAndSpacing(browser);
     await verifySemanticStatesCaptionsAndSearchInputs(browser);
+    await verifyRouteLangAndLanguageOfParts(browser);
   } finally {
     await browser.close();
   }

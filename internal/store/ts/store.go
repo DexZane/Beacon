@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,6 +134,7 @@ type Store struct {
 	probeQueries          atomic.Int64
 	probeRawQueries       atomic.Int64
 	probeRollupQueries    atomic.Int64
+	metricQueries         atomic.Int64
 	metricsSummaryQueries atomic.Int64
 }
 
@@ -1282,17 +1284,31 @@ func metricTableMaxSQL(table string) string {
 
 func metricTableBucketAggSQL(table string) string {
 	return `
-		SELECT COUNT(*),
-		       TOTAL(cpu),
-		       TOTAL(ram_used),
-		       TOTAL(disk_used),
-		       TOTAL(net_in_bps),
-		       TOTAL(net_out_bps),
-		       TOTAL(load1),
-		       COALESCE(MAX(tcp_conns), 0),
-		       COALESCE(MAX(udp_conns), 0)
-		FROM ` + table + `
-		WHERE node_id = ? AND ts >= ? AND ts <= ?
+		WITH RECURSIVE buckets(b) AS (
+			SELECT ?
+			UNION ALL
+			SELECT b + ? FROM buckets WHERE b <= ?
+		)
+		SELECT b, (
+			SELECT CASE WHEN COUNT(*) > 0 THEN
+				printf('%d|%.17g|%.17g|%.17g|%.17g|%.17g|%.17g|%d|%d',
+					COUNT(*),
+					TOTAL(cpu),
+					TOTAL(ram_used),
+					TOTAL(disk_used),
+					TOTAL(net_in_bps),
+					TOTAL(net_out_bps),
+					TOTAL(load1),
+					COALESCE(MAX(tcp_conns), 0),
+					COALESCE(MAX(udp_conns), 0)
+				)
+			END
+			FROM ` + table + `
+			WHERE node_id = ?
+			  AND ts >= MAX(b, ?)
+			  AND ts <= MIN(b + ? - 1, ?)
+		)
+		FROM buckets
 	`
 }
 
@@ -1440,51 +1456,124 @@ func metricSliceCapHint(fromTS, toTS, stepSec int64) int {
 	return int(capHint)
 }
 
+// MetricQueryCount returns the cumulative number of SQLite bucket aggregation queries executed by QueryMetrics.
+func (s *Store) MetricQueryCount() int64 {
+	return s.metricQueries.Load()
+}
+
+func parseMetricBucketAgg(raw string) (cnt int64, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum float64, maxTCP, maxUDP int, err error) {
+	nextField := func() (string, error) {
+		i := strings.IndexByte(raw, '|')
+		if i < 0 {
+			f := raw
+			raw = ""
+			return f, nil
+		}
+		f := raw[:i]
+		raw = raw[i+1:]
+		return f, nil
+	}
+	var f string
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if cnt, err = strconv.ParseInt(f, 10, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if cpuSum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if ramSum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if diskSum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if netInSum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if netOutSum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if load1Sum, err = strconv.ParseFloat(f, 64); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	if maxTCP, err = strconv.Atoi(f); err != nil {
+		return
+	}
+	if f, err = nextField(); err != nil {
+		return
+	}
+	maxUDP, err = strconv.Atoi(f)
+	return
+}
+
 func (s *Store) querySingleMetricTable(sp metricTableSpan, nodeID string, memTotal, diskTotal, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error) {
 	if fromTS < 0 {
 		return s.querySingleMetricTableScan(sp.table, nodeID, memTotal, diskTotal, fromTS, toTS, stepSec)
 	}
-	stmt, err := s.db.Prepare(metricTableBucketAggSQL(sp.table))
+	firstBucket := (sp.minTS / stepSec) * stepSec
+	lastBucket := (sp.maxTS / stepSec) * stepSec
+	s.metricQueries.Add(1)
+	rows, err := s.db.Query(
+		metricTableBucketAggSQL(sp.table),
+		firstBucket, stepSec, lastBucket-stepSec,
+		nodeID, fromTS, stepSec, toTS,
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer stmt.Close()
+	defer rows.Close()
 
-	firstBucket := (sp.minTS / stepSec) * stepSec
-	lastBucket := (sp.maxTS / stepSec) * stepSec
 	out := make([]protocol.MetricPoint, 0, metricSliceCapHint(sp.minTS, sp.maxTS, stepSec))
-
-	var cnt int64
-	var cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum float64
-	var maxTCP, maxUDP int
-
-	for b := firstBucket; ; b += stepSec {
-		lo := b
-		if lo < fromTS {
-			lo = fromTS
+	var bucketTS int64
+	var payload sql.NullString
+	for rows.Next() {
+		if err := rows.Scan(&bucketTS, &payload); err != nil {
+			return nil, err
 		}
-		hi := b + stepSec - 1
-		if hi > toTS || hi < b {
-			hi = toTS
+		if !payload.Valid {
+			continue
 		}
-		if err := stmt.QueryRow(nodeID, lo, hi).Scan(
-			&cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
-		); err != nil {
+		cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP, err := parseMetricBucketAgg(payload.String)
+		if err != nil {
 			return nil, err
 		}
 		if cnt > 0 {
-			acc := metricBucketAcc{ts: b}
+			acc := metricBucketAcc{ts: bucketTS}
 			acc.merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
 			out = append(out, acc.toPoint(memTotal, diskTotal))
 		}
-		if b >= lastBucket || b > lastBucket-stepSec {
-			break
-		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func (s *Store) querySingleMetricTableScan(table, nodeID string, memTotal, diskTotal, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error) {
+	s.metricQueries.Add(1)
 	rows, err := s.db.Query(metricTableQuerySQL(table), nodeID, fromTS, toTS)
 	if err != nil {
 		return nil, err
@@ -1529,46 +1618,50 @@ func (s *Store) queryMultiMetricTables(spans []metricTableSpan, nodeID string, m
 	buckets := make([]metricBucketAcc, 0, capHint)
 	idxByTS := make(map[int64]int, capHint)
 
-	var cnt int64
-	var cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum float64
-	var maxTCP, maxUDP int
+	var bucketTS int64
+	var payload sql.NullString
 
 	for _, sp := range spans {
-		stmt, err := s.db.Prepare(metricTableBucketAggSQL(sp.table))
+		firstBucket := (sp.minTS / stepSec) * stepSec
+		lastBucket := (sp.maxTS / stepSec) * stepSec
+		s.metricQueries.Add(1)
+		rows, err := s.db.Query(
+			metricTableBucketAggSQL(sp.table),
+			firstBucket, stepSec, lastBucket-stepSec,
+			nodeID, fromTS, stepSec, toTS,
+		)
 		if err != nil {
 			return nil, err
 		}
-		firstBucket := (sp.minTS / stepSec) * stepSec
-		lastBucket := (sp.maxTS / stepSec) * stepSec
-		for b := firstBucket; ; b += stepSec {
-			lo := b
-			if lo < fromTS {
-				lo = fromTS
-			}
-			hi := b + stepSec - 1
-			if hi > toTS || hi < b {
-				hi = toTS
-			}
-			if err := stmt.QueryRow(nodeID, lo, hi).Scan(
-				&cnt, &cpuSum, &ramSum, &diskSum, &netInSum, &netOutSum, &load1Sum, &maxTCP, &maxUDP,
-			); err != nil {
-				_ = stmt.Close()
+		for rows.Next() {
+			if err := rows.Scan(&bucketTS, &payload); err != nil {
+				_ = rows.Close()
 				return nil, err
 			}
-			if cnt > 0 {
-				idx, ok := idxByTS[b]
-				if !ok {
-					idx = len(buckets)
-					buckets = append(buckets, metricBucketAcc{ts: b})
-					idxByTS[b] = idx
-				}
-				buckets[idx].merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
+			if !payload.Valid {
+				continue
 			}
-			if b >= lastBucket || b > lastBucket-stepSec {
-				break
+			cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP, err := parseMetricBucketAgg(payload.String)
+			if err != nil {
+				_ = rows.Close()
+				return nil, err
 			}
+			if cnt <= 0 {
+				continue
+			}
+			idx, ok := idxByTS[bucketTS]
+			if !ok {
+				idx = len(buckets)
+				buckets = append(buckets, metricBucketAcc{ts: bucketTS})
+				idxByTS[bucketTS] = idx
+			}
+			buckets[idx].merge(cnt, cpuSum, ramSum, diskSum, netInSum, netOutSum, load1Sum, maxTCP, maxUDP)
 		}
-		_ = stmt.Close()
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
 	}
 
 	sort.Slice(buckets, func(i, j int) bool {
@@ -1592,6 +1685,7 @@ func (s *Store) queryMultiMetricTablesScan(spans []metricTableSpan, nodeID strin
 	var tcpConns, udpConns int
 
 	for _, sp := range spans {
+		s.metricQueries.Add(1)
 		rows, err := s.db.Query(metricTableQuerySQL(sp.table), nodeID, fromTS, toTS)
 		if err != nil {
 			return nil, err

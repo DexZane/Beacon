@@ -1384,7 +1384,7 @@ func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
 		}
 	}
 
-	explain := func(name, query string, args ...any) {
+	explain := func(name, table, query string, args ...any) {
 		t.Helper()
 		rows, err := st.db.Query("EXPLAIN QUERY PLAN "+query, args...)
 		if err != nil {
@@ -1401,20 +1401,146 @@ func TestQueryMetricsSingleTierExplainQueryPlan(t *testing.T) {
 			plans = append(plans, detail)
 		}
 		joined := strings.Join(plans, " | ")
-		if !strings.Contains(joined, "SEARCH metric_points USING PRIMARY KEY") {
-			t.Fatalf("%s: expected PRIMARY KEY search on metric_points, got: %s", name, joined)
+		wantSearch := "SEARCH " + table + " USING PRIMARY KEY"
+		if !strings.Contains(joined, wantSearch) {
+			t.Fatalf("%s: expected %q, got: %s", name, wantSearch, joined)
 		}
-		for _, forbidden := range []string{"UNION ALL", "COMPOUND", "USE TEMP B-TREE FOR GROUP BY", "USE TEMP B-TREE FOR ORDER BY"} {
-			if strings.Contains(joined, forbidden) {
-				t.Fatalf("%s: forbidden %q in query plan: %s", name, forbidden, joined)
+		for _, f := range []string{"UNION ALL", "COMPOUND", "USE TEMP B-TREE FOR GROUP BY", "USE TEMP B-TREE FOR ORDER BY"} {
+			if strings.Contains(joined, f) {
+				t.Fatalf("%s: forbidden %q in query plan: %s", name, f, joined)
 			}
 		}
 	}
 
-	explain("minProbe", metricTableMinSQL("metric_points"), "n1", toTS-daySec, toTS)
-	explain("maxProbe", metricTableMaxSQL("metric_points"), "n1", toTS-daySec, toTS)
-	explain("bucketAgg", metricTableBucketAggSQL("metric_points"), "n1", toTS-300, toTS)
-	explain("tableScan", metricTableQuerySQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("minProbe", "metric_points", metricTableMinSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("maxProbe", "metric_points", metricTableMaxSQL("metric_points"), "n1", toTS-daySec, toTS)
+	explain("bucketAgg_raw", "metric_points", metricTableBucketAggSQL("metric_points"), toTS-daySec, int64(300), toTS-300, "n1", toTS-daySec, int64(300), toTS)
+	explain("bucketAgg_5m", "metric_points_5m", metricTableBucketAggSQL("metric_points_5m"), toTS-30*daySec, int64(3600), toTS-3600, "n1", toTS-30*daySec, int64(3600), toTS)
+	explain("bucketAgg_1h", "metric_points_1h", metricTableBucketAggSQL("metric_points_1h"), toTS-90*daySec, int64(86400), toTS-86400, "n1", toTS-90*daySec, int64(86400), toTS)
+	explain("tableScan", "metric_points", metricTableQuerySQL("metric_points"), "n1", toTS-daySec, toTS)
+}
+
+func TestQueryMetricsQueryCountCeiling(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	const (
+		nodeID     = "n1"
+		sparseNode = "n-sparse"
+		memTotal   = int64(4 << 30)
+		diskTotal  = int64(100 << 30)
+		daySec     = int64(86400)
+	)
+	toTS := (int64(1_700_000_000) / 3600) * 3600
+
+	insertRow := func(table string, r MetricRow) {
+		t.Helper()
+		_, err := st.db.Exec(`
+			INSERT INTO `+table+`(
+				node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+				net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, r.NodeID, r.TS, r.CPU, r.RAMUsed, r.DiskUsed, r.NetInBps, r.NetOutBps,
+			r.NetTotalIn, r.NetTotalOut, r.Load1, r.Uptime, r.TCPConns, r.UDPConns)
+		if err != nil {
+			t.Fatalf("insert %s: %v", table, err)
+		}
+	}
+
+	// Dense 3-tier data for nodeID.
+	for off := int64(0); off < daySec; off += 60 {
+		insertRow("metric_points", MetricRow{
+			NodeID: nodeID, TS: toTS - daySec + off,
+			CPU: 25 + float64(off%20), RAMUsed: 1 << 30, DiskUsed: 20 << 30,
+			NetInBps: 1000, NetOutBps: 500, Load1: 0.5, TCPConns: 12, UDPConns: 4,
+		})
+	}
+	for off := int64(0); off < 2*daySec; off += 300 {
+		insertRow("metric_points_5m", MetricRow{
+			NodeID: nodeID, TS: toTS - 15*daySec + off,
+			CPU: 40, RAMUsed: 2 << 30, DiskUsed: 30 << 30,
+			NetInBps: 2000, NetOutBps: 1000, Load1: 0.8, TCPConns: 24, UDPConns: 6,
+		})
+	}
+	for off := int64(0); off < 3*daySec; off += 3600 {
+		insertRow("metric_points_1h", MetricRow{
+			NodeID: nodeID, TS: toTS - 50*daySec + off,
+			CPU: 55, RAMUsed: 3 << 30, DiskUsed: 40 << 30,
+			NetInBps: 3000, NetOutBps: 1500, Load1: 1.1, TCPConns: 36, UDPConns: 8,
+		})
+	}
+
+	// Sparse data for sparseNode (large gaps between populated buckets).
+	insertRow("metric_points", MetricRow{
+		NodeID: sparseNode, TS: toTS - daySec + 120,
+		CPU: 12.5, RAMUsed: 1 << 30, DiskUsed: 10 << 30,
+		NetInBps: 500, NetOutBps: 250, Load1: 0.25, TCPConns: 5, UDPConns: 1,
+	})
+	insertRow("metric_points", MetricRow{
+		NodeID: sparseNode, TS: toTS - 60,
+		CPU: 22.5, RAMUsed: 2 << 30, DiskUsed: 20 << 30,
+		NetInBps: 1500, NetOutBps: 750, Load1: 0.75, TCPConns: 15, UDPConns: 3,
+	})
+	insertRow("metric_points_5m", MetricRow{
+		NodeID: sparseNode, TS: toTS - 15*daySec,
+		CPU: 35.0, RAMUsed: 2 << 30, DiskUsed: 30 << 30,
+		NetInBps: 2500, NetOutBps: 1250, Load1: 0.9, TCPConns: 25, UDPConns: 5,
+	})
+	insertRow("metric_points_1h", MetricRow{
+		NodeID: sparseNode, TS: toTS - 60*daySec,
+		CPU: 50.0, RAMUsed: 3 << 30, DiskUsed: 50 << 30,
+		NetInBps: 3500, NetOutBps: 1750, Load1: 1.4, TCPConns: 45, UDPConns: 9,
+	})
+
+	cases := []struct {
+		name       string
+		nodeID     string
+		fromTS     int64
+		toTS       int64
+		stepSec    int64
+		maxQueries int64
+		wantPoints int // -1 to skip exact length check
+	}{
+		{name: "inverted_range", nodeID: nodeID, fromTS: toTS + 1, toTS: toTS, stepSec: 0, maxQueries: 0, wantPoints: 0},
+		{name: "empty_window", nodeID: nodeID, fromTS: toTS - 80*daySec, toTS: toTS - 70*daySec, stepSec: 0, maxQueries: 0, wantPoints: 0},
+		{name: "single_tier_1h_step0", nodeID: nodeID, fromTS: toTS - 3600, toTS: toTS, stepSec: 0, maxQueries: 1, wantPoints: -1},
+		{name: "single_tier_24h_step0", nodeID: nodeID, fromTS: toTS - daySec, toTS: toTS, stepSec: 0, maxQueries: 1, wantPoints: -1},
+		{name: "single_tier_24h_step1", nodeID: nodeID, fromTS: toTS - daySec, toTS: toTS, stepSec: 1, maxQueries: 1, wantPoints: -1},
+		{name: "single_tier_5m_only", nodeID: nodeID, fromTS: toTS - 15*daySec, toTS: toTS - 13*daySec, stepSec: 0, maxQueries: 1, wantPoints: -1},
+		{name: "single_tier_1h_only", nodeID: nodeID, fromTS: toTS - 50*daySec, toTS: toTS - 47*daySec, stepSec: 0, maxQueries: 1, wantPoints: -1},
+		{name: "single_tier_sparse_step1", nodeID: sparseNode, fromTS: toTS - daySec, toTS: toTS, stepSec: 1, maxQueries: 1, wantPoints: 2},
+		{name: "two_tier_30d_step0", nodeID: nodeID, fromTS: toTS - 30*daySec, toTS: toTS, stepSec: 0, maxQueries: 2, wantPoints: -1},
+		{name: "three_tier_90d_step0", nodeID: nodeID, fromTS: toTS - 90*daySec, toTS: toTS, stepSec: 0, maxQueries: 3, wantPoints: -1},
+		{name: "three_tier_90d_step1", nodeID: nodeID, fromTS: toTS - 90*daySec, toTS: toTS, stepSec: 1, maxQueries: 3, wantPoints: -1},
+		{name: "three_tier_sparse_step1", nodeID: sparseNode, fromTS: toTS - 90*daySec, toTS: toTS, stepSec: 1, maxQueries: 3, wantPoints: 4},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := st.MetricQueryCount()
+			got, err := st.QueryMetrics(tc.nodeID, memTotal, diskTotal, tc.fromTS, tc.toTS, tc.stepSec)
+			if err != nil {
+				t.Fatalf("QueryMetrics: %v", err)
+			}
+			delta := st.MetricQueryCount() - before
+			if delta > tc.maxQueries {
+				t.Fatalf("MetricQueryCount delta = %d, want <= %d", delta, tc.maxQueries)
+			}
+			if tc.maxQueries > 0 && delta == 0 {
+				t.Fatalf("MetricQueryCount delta = 0, expected at least 1 aggregation query")
+			}
+			if tc.wantPoints >= 0 && len(got) != tc.wantPoints {
+				t.Fatalf("returned %d points, want %d", len(got), tc.wantPoints)
+			}
+			want := queryMetricsSQLReference(t, st, tc.nodeID, memTotal, diskTotal, tc.fromTS, tc.toTS, tc.stepSec)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("QueryMetrics parity mismatch: got %+v, want %+v", got, want)
+			}
+		})
+	}
 }
 
 func assertQuantileWithinTolerance(t *testing.T, label string, got, want float64) {

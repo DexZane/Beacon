@@ -299,6 +299,17 @@ CREATE TABLE IF NOT EXISTS uptime_buckets_5m (
   PRIMARY KEY (node_id, bucket_ts)
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS metric_summary_5m (
+  bucket_ts      INTEGER NOT NULL,
+  node_id        TEXT NOT NULL,
+  sample_count   INTEGER NOT NULL,
+  cpu_sum        REAL NOT NULL,
+  ram_used_sum   REAL NOT NULL,
+  net_in_sum     REAL NOT NULL,
+  net_out_sum    REAL NOT NULL,
+  PRIMARY KEY (bucket_ts, node_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS ts_meta (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -364,6 +375,44 @@ CREATE INDEX IF NOT EXISTS idx_uptime_buckets_5m_ts ON uptime_buckets_5m(bucket_
 		if _, err := tx.Exec(`
 			INSERT OR REPLACE INTO ts_meta(key, value)
 			VALUES ('uptime_buckets_5m_backfilled', '1')
+		`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	var summaryBackfilled string
+	err = s.db.QueryRow(`SELECT value FROM ts_meta WHERE key = 'metric_summary_5m_backfilled'`).Scan(&summaryBackfilled)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if summaryBackfilled != "1" {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec(`
+			INSERT OR REPLACE INTO metric_summary_5m(
+				bucket_ts, node_id, sample_count, cpu_sum, ram_used_sum, net_in_sum, net_out_sum
+			)
+			SELECT CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
+			       node_id,
+			       COUNT(*),
+			       TOTAL(cpu),
+			       TOTAL(ram_used),
+			       TOTAL(net_in_bps),
+			       TOTAL(net_out_bps)
+			FROM metric_points
+			GROUP BY bucket_ts, node_id
+		`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT OR REPLACE INTO ts_meta(key, value)
+			VALUES ('metric_summary_5m_backfilled', '1')
 		`); err != nil {
 			return err
 		}
@@ -543,10 +592,22 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	type summaryBucketKey struct {
+		bucketTS int64
+		nodeID   string
+	}
+	type summaryBucketDelta struct {
+		count      int64
+		cpuSum     float64
+		ramUsedSum float64
+		netInSum   float64
+		netOutSum  float64
+	}
+
 	var batchUptimeBuckets map[string]int64
 	if len(metrics) > 0 {
-		stmt, err := tx.Prepare(`
-			INSERT OR REPLACE INTO metric_points(
+		insStmt, err := tx.Prepare(`
+			INSERT OR IGNORE INTO metric_points(
 				node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
 				net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -554,22 +615,122 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 		if err != nil {
 			return err
 		}
-		var uptimeStmt *sql.Stmt
-		defer func() {
+		var (
+			selectOldStmt     *sql.Stmt
+			replaceStmt       *sql.Stmt
+			uptimeStmt        *sql.Stmt
+			summaryUpsertStmt *sql.Stmt
+			summaryUpdateStmt *sql.Stmt
+		)
+		closeStmts := func() {
+			if insStmt != nil {
+				_ = insStmt.Close()
+				insStmt = nil
+			}
+			if selectOldStmt != nil {
+				_ = selectOldStmt.Close()
+				selectOldStmt = nil
+			}
+			if replaceStmt != nil {
+				_ = replaceStmt.Close()
+				replaceStmt = nil
+			}
 			if uptimeStmt != nil {
 				_ = uptimeStmt.Close()
+				uptimeStmt = nil
 			}
-		}()
+			if summaryUpsertStmt != nil {
+				_ = summaryUpsertStmt.Close()
+				summaryUpsertStmt = nil
+			}
+			if summaryUpdateStmt != nil {
+				_ = summaryUpdateStmt.Close()
+				summaryUpdateStmt = nil
+			}
+		}
+		defer closeStmts()
+
+		summaryDeltas := make(map[summaryBucketKey]*summaryBucketDelta)
 		for _, m := range metrics {
-			if _, err := stmt.Exec(
+			res, err := insStmt.Exec(
 				m.NodeID, m.TS, m.CPU, m.RAMUsed, m.DiskUsed,
 				m.NetInBps, m.NetOutBps, m.NetTotalIn, m.NetTotalOut, m.Load1, m.Uptime,
 				m.TCPConns, m.UDPConns,
-			); err != nil {
-				_ = stmt.Close()
+			)
+			if err != nil {
+				return err
+			}
+			affected, err := res.RowsAffected()
+			if err != nil {
 				return err
 			}
 			bucketTS := alignBucketFloor(m.TS, rollup5mBucketSec)
+			sKey := summaryBucketKey{bucketTS: bucketTS, nodeID: m.NodeID}
+			if affected > 0 {
+				d := summaryDeltas[sKey]
+				if d == nil {
+					d = &summaryBucketDelta{}
+					summaryDeltas[sKey] = d
+				}
+				d.count++
+				d.cpuSum += m.CPU
+				d.ramUsedSum += float64(m.RAMUsed)
+				d.netInSum += float64(m.NetInBps)
+				d.netOutSum += float64(m.NetOutBps)
+			} else {
+				// Duplicate (node_id, ts) already exists (e.g. backfill replay or overwrite).
+				// Preserve INSERT OR REPLACE semantics on metric_points while keeping
+				// metric_summary_5m sample_count and sums exact.
+				if selectOldStmt == nil {
+					selectOldStmt, err = tx.Prepare(`
+						SELECT cpu, ram_used, net_in_bps, net_out_bps
+						FROM metric_points
+						WHERE node_id = ? AND ts = ?
+					`)
+					if err != nil {
+						return err
+					}
+				}
+				var oldCPU float64
+				var oldRAM, oldNetIn, oldNetOut int64
+				if err := selectOldStmt.QueryRow(m.NodeID, m.TS).Scan(&oldCPU, &oldRAM, &oldNetIn, &oldNetOut); err != nil {
+					return err
+				}
+				if replaceStmt == nil {
+					replaceStmt, err = tx.Prepare(`
+						INSERT OR REPLACE INTO metric_points(
+							node_id, ts, cpu, ram_used, disk_used, net_in_bps, net_out_bps,
+							net_total_in, net_total_out, load1, uptime, tcp_conns, udp_conns
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					`)
+					if err != nil {
+						return err
+					}
+				}
+				if _, err := replaceStmt.Exec(
+					m.NodeID, m.TS, m.CPU, m.RAMUsed, m.DiskUsed,
+					m.NetInBps, m.NetOutBps, m.NetTotalIn, m.NetTotalOut, m.Load1, m.Uptime,
+					m.TCPConns, m.UDPConns,
+				); err != nil {
+					return err
+				}
+				dCPU := m.CPU - oldCPU
+				dRAM := float64(m.RAMUsed - oldRAM)
+				dNetIn := float64(m.NetInBps - oldNetIn)
+				dNetOut := float64(m.NetOutBps - oldNetOut)
+				if dCPU != 0 || dRAM != 0 || dNetIn != 0 || dNetOut != 0 {
+					d := summaryDeltas[sKey]
+					if d == nil {
+						d = &summaryBucketDelta{}
+						summaryDeltas[sKey] = d
+					}
+					d.cpuSum += dCPU
+					d.ramUsedSum += dRAM
+					d.netInSum += dNetIn
+					d.netOutSum += dNetOut
+				}
+			}
+
 			if last, ok := s.lastUptimeBucket[m.NodeID]; ok && last == bucketTS {
 				continue
 			}
@@ -579,12 +740,10 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 			if uptimeStmt == nil {
 				uptimeStmt, err = tx.Prepare(`INSERT OR IGNORE INTO uptime_buckets_5m(node_id, bucket_ts) VALUES (?, ?)`)
 				if err != nil {
-					_ = stmt.Close()
 					return err
 				}
 			}
 			if _, err := uptimeStmt.Exec(m.NodeID, bucketTS); err != nil {
-				_ = stmt.Close()
 				return err
 			}
 			if batchUptimeBuckets == nil {
@@ -594,11 +753,54 @@ func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
 				batchUptimeBuckets[m.NodeID] = bucketTS
 			}
 		}
-		_ = stmt.Close()
-		if uptimeStmt != nil {
-			_ = uptimeStmt.Close()
-			uptimeStmt = nil
+
+		for sKey, d := range summaryDeltas {
+			if d.count > 0 {
+				if summaryUpsertStmt == nil {
+					summaryUpsertStmt, err = tx.Prepare(`
+						INSERT INTO metric_summary_5m(
+							bucket_ts, node_id, sample_count, cpu_sum, ram_used_sum, net_in_sum, net_out_sum
+						) VALUES (?, ?, ?, ?, ?, ?, ?)
+						ON CONFLICT(bucket_ts, node_id) DO UPDATE SET
+							sample_count = sample_count + excluded.sample_count,
+							cpu_sum      = cpu_sum      + excluded.cpu_sum,
+							ram_used_sum = ram_used_sum + excluded.ram_used_sum,
+							net_in_sum   = net_in_sum   + excluded.net_in_sum,
+							net_out_sum  = net_out_sum  + excluded.net_out_sum
+					`)
+					if err != nil {
+						return err
+					}
+				}
+				if _, err := summaryUpsertStmt.Exec(
+					sKey.bucketTS, sKey.nodeID, d.count,
+					d.cpuSum, d.ramUsedSum, d.netInSum, d.netOutSum,
+				); err != nil {
+					return err
+				}
+			} else if d.cpuSum != 0 || d.ramUsedSum != 0 || d.netInSum != 0 || d.netOutSum != 0 {
+				if summaryUpdateStmt == nil {
+					summaryUpdateStmt, err = tx.Prepare(`
+						UPDATE metric_summary_5m
+						SET cpu_sum      = cpu_sum      + ?,
+						    ram_used_sum = ram_used_sum + ?,
+						    net_in_sum   = net_in_sum   + ?,
+						    net_out_sum  = net_out_sum  + ?
+						WHERE bucket_ts = ? AND node_id = ?
+					`)
+					if err != nil {
+						return err
+					}
+				}
+				if _, err := summaryUpdateStmt.Exec(
+					d.cpuSum, d.ramUsedSum, d.netInSum, d.netOutSum,
+					sKey.bucketTS, sKey.nodeID,
+				); err != nil {
+					return err
+				}
+			}
 		}
+		closeStmts()
 	}
 
 	if len(probes) > 0 {
@@ -830,6 +1032,53 @@ func (s *Store) commitMetricRollupNodeBatch(dstTable, srcTable string, lo, hi in
 		_ = insStmt.Close()
 		return err
 	}
+	var delSummaryStmt *sql.Stmt
+	var rebuildSummaryStmt *sql.Stmt
+	partialHi := srcTable == "metric_points" && hi%rollup5mBucketSec != 0
+	var partialBucketLo, partialBucketHi int64
+	if srcTable == "metric_points" {
+		delSummaryStmt, err = tx.Prepare(`DELETE FROM metric_summary_5m WHERE bucket_ts >= ? AND bucket_ts < ? AND node_id = ?`)
+		if err != nil {
+			_ = delStmt.Close()
+			_ = insStmt.Close()
+			return err
+		}
+		if partialHi {
+			partialBucketLo = alignBucketFloor(hi, rollup5mBucketSec)
+			partialBucketHi = partialBucketLo + rollup5mBucketSec
+			rebuildSummaryStmt, err = tx.Prepare(`
+				INSERT OR REPLACE INTO metric_summary_5m(
+					bucket_ts, node_id, sample_count, cpu_sum, ram_used_sum, net_in_sum, net_out_sum
+				)
+				SELECT CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
+				       node_id,
+				       COUNT(*),
+				       TOTAL(cpu),
+				       TOTAL(ram_used),
+				       TOTAL(net_in_bps),
+				       TOTAL(net_out_bps)
+				FROM metric_points
+				WHERE node_id = ? AND ts >= ? AND ts < ?
+				GROUP BY bucket_ts, node_id
+			`)
+			if err != nil {
+				_ = delSummaryStmt.Close()
+				_ = delStmt.Close()
+				_ = insStmt.Close()
+				return err
+			}
+		}
+	}
+	closeRollupStmts := func() {
+		if rebuildSummaryStmt != nil {
+			_ = rebuildSummaryStmt.Close()
+		}
+		if delSummaryStmt != nil {
+			_ = delSummaryStmt.Close()
+		}
+		_ = delStmt.Close()
+		_ = insStmt.Close()
+	}
 
 	for _, nodeRows := range batch {
 		for _, r := range nodeRows {
@@ -838,19 +1087,29 @@ func (s *Store) commitMetricRollupNodeBatch(dstTable, srcTable string, lo, hi in
 				r.NetInBps, r.NetOutBps, r.NetTotalIn, r.NetTotalOut,
 				r.Load1, r.Uptime, r.TCPConns, r.UDPConns,
 			); err != nil {
-				_ = delStmt.Close()
-				_ = insStmt.Close()
+				closeRollupStmts()
 				return err
 			}
 		}
-		if _, err := delStmt.Exec(nodeRows[0].NodeID, lo, hi); err != nil {
-			_ = delStmt.Close()
-			_ = insStmt.Close()
+		nodeID := nodeRows[0].NodeID
+		if _, err := delStmt.Exec(nodeID, lo, hi); err != nil {
+			closeRollupStmts()
 			return err
 		}
+		if delSummaryStmt != nil {
+			if _, err := delSummaryStmt.Exec(lo, hi, nodeID); err != nil {
+				closeRollupStmts()
+				return err
+			}
+			if rebuildSummaryStmt != nil {
+				if _, err := rebuildSummaryStmt.Exec(nodeID, partialBucketLo, partialBucketHi); err != nil {
+					closeRollupStmts()
+					return err
+				}
+			}
+		}
 	}
-	_ = delStmt.Close()
-	_ = insStmt.Close()
+	closeRollupStmts()
 	return tx.Commit()
 }
 
@@ -889,6 +1148,30 @@ func (s *Store) rollupMetrics5mChunkInLock(lo, hi int64) error {
 	}
 	if _, err := tx.Exec(`DELETE FROM metric_points WHERE ts >= ? AND ts < ?`, lo, hi); err != nil {
 		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM metric_summary_5m WHERE bucket_ts >= ? AND bucket_ts < ?`, lo, hi); err != nil {
+		return err
+	}
+	if hi%rollup5mBucketSec != 0 {
+		partialLo := alignBucketFloor(hi, rollup5mBucketSec)
+		partialHi := partialLo + rollup5mBucketSec
+		if _, err := tx.Exec(`
+			INSERT OR REPLACE INTO metric_summary_5m(
+				bucket_ts, node_id, sample_count, cpu_sum, ram_used_sum, net_in_sum, net_out_sum
+			)
+			SELECT CAST(ts / 300 AS INTEGER) * 300 AS bucket_ts,
+			       node_id,
+			       COUNT(*),
+			       TOTAL(cpu),
+			       TOTAL(ram_used),
+			       TOTAL(net_in_bps),
+			       TOTAL(net_out_bps)
+			FROM metric_points
+			WHERE ts >= ? AND ts < ?
+			GROUP BY bucket_ts, node_id
+		`, partialLo, partialHi); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1095,6 +1378,9 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 		return err
 	}
 	if err := s.deleteBeforeInChunksCol("uptime_buckets_5m", "bucket_ts", metricCutoff, prune5mMetricWinSec); err != nil {
+		return err
+	}
+	if err := s.deleteBeforeInChunksCol("metric_summary_5m", "bucket_ts", metricCutoff, prune5mMetricWinSec); err != nil {
 		return err
 	}
 	if err := s.deleteBeforeInChunks("probe_points", probeCutoff, pruneProbeWinSec); err != nil {
@@ -1335,13 +1621,55 @@ func metricTableSummaryAggSQL(table string) string {
 	`
 }
 
+func metricSummary5mAggSQL() string {
+	return `
+		SELECT node_id,
+		       SUM(sample_count),
+		       TOTAL(cpu_sum),
+		       TOTAL(ram_used_sum),
+		       TOTAL(net_in_sum),
+		       TOTAL(net_out_sum)
+		FROM metric_summary_5m
+		WHERE bucket_ts >= ? AND bucket_ts <= ?
+		GROUP BY node_id
+	`
+}
+
+func (s *Store) summaryTableHasRowsInRange(table, col string, fromTS, toTS int64) (bool, error) {
+	var one int
+	err := s.db.QueryRow(
+		`SELECT 1 FROM `+table+` WHERE `+col+` >= ? AND `+col+` <= ? LIMIT 1`,
+		fromTS, toTS,
+	).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) summaryTableHasAnyRows(table string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM ` + table + ` LIMIT 1`).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // MetricsSummaryQueryCount returns the cumulative number of SQLite queries executed by QueryNodesMetricsSummary.
 func (s *Store) MetricsSummaryQueryCount() int64 {
 	return s.metricsSummaryQueries.Load()
 }
 
-// QueryNodesMetricsSummary aggregates per-node window averages across all metric rollup tables
-// using at most one GROUP BY query per table (reusing idx_metric_points*_ts indexes).
+// QueryNodesMetricsSummary aggregates per-node window averages across metric rollup tables.
+// For windows >= 1h, recent data is served via a covering primary-key scan on metric_summary_5m,
+// and non-overlapping archive tables (metric_points_5m, metric_points_1h) are pruned automatically.
 func (s *Store) QueryNodesMetricsSummary(from, to int64) (map[string]NodeMetricsSummary, error) {
 	if from > to {
 		return map[string]NodeMetricsSummary{}, nil
@@ -1356,11 +1684,11 @@ func (s *Store) QueryNodesMetricsSummary(from, to int64) (map[string]NodeMetrics
 	}
 	accByNode := make(map[string]*nodeSummaryAcc)
 
-	for _, table := range metricTables {
+	scanSummaryQuery := func(query string, qFrom, qTo int64) error {
 		s.metricsSummaryQueries.Add(1)
-		rows, err := s.db.Query(metricTableSummaryAggSQL(table), from, to)
+		rows, err := s.db.Query(query, qFrom, qTo)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for rows.Next() {
 			var nodeID string
@@ -1368,7 +1696,7 @@ func (s *Store) QueryNodesMetricsSummary(from, to int64) (map[string]NodeMetrics
 			var cpuSum, ramUsedSum, netInSum, netOutSum float64
 			if err := rows.Scan(&nodeID, &cnt, &cpuSum, &ramUsedSum, &netInSum, &netOutSum); err != nil {
 				_ = rows.Close()
-				return nil, err
+				return err
 			}
 			if cnt <= 0 {
 				continue
@@ -1386,9 +1714,67 @@ func (s *Store) QueryNodesMetricsSummary(from, to int64) (map[string]NodeMetrics
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
+			return err
+		}
+		return rows.Close()
+	}
+
+	span := to - from
+	useRollup5m := span >= 3600 || span < 0 // span < 0 handles int64 overflow for huge ranges
+
+	if useRollup5m {
+		fromBucket := alignBucketFloor(from, rollup5mBucketSec)
+		toBucket := alignBucketFloor(to, rollup5mBucketSec)
+		hasSummaryInRange, err := s.summaryTableHasRowsInRange("metric_summary_5m", "bucket_ts", fromBucket, toBucket)
+		if err != nil {
 			return nil, err
 		}
-		_ = rows.Close()
+		if hasSummaryInRange {
+			if err := scanSummaryQuery(metricSummary5mAggSQL(), fromBucket, toBucket); err != nil {
+				return nil, err
+			}
+		} else {
+			// Fallback to raw metric_points only if metric_summary_5m has no rows at all
+			// (e.g. direct SQL inserts bypassing writeBatch in unit tests).
+			hasAnySummary, err := s.summaryTableHasAnyRows("metric_summary_5m")
+			if err != nil {
+				return nil, err
+			}
+			if !hasAnySummary {
+				hasRaw, err := s.summaryTableHasRowsInRange("metric_points", "ts", from, to)
+				if err != nil {
+					return nil, err
+				}
+				if hasRaw {
+					if err := scanSummaryQuery(metricTableSummaryAggSQL("metric_points"), from, to); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	} else {
+		hasRaw, err := s.summaryTableHasRowsInRange("metric_points", "ts", from, to)
+		if err != nil {
+			return nil, err
+		}
+		if hasRaw {
+			if err := scanSummaryQuery(metricTableSummaryAggSQL("metric_points"), from, to); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	for _, table := range [2]string{"metric_points_5m", "metric_points_1h"} {
+		hasArchive, err := s.summaryTableHasRowsInRange(table, "ts", from, to)
+		if err != nil {
+			return nil, err
+		}
+		if !hasArchive {
+			continue
+		}
+		if err := scanSummaryQuery(metricTableSummaryAggSQL(table), from, to); err != nil {
+			return nil, err
+		}
 	}
 
 	out := make(map[string]NodeMetricsSummary, len(accByNode))

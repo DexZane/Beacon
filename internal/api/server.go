@@ -192,8 +192,10 @@ type Server struct {
 	geoStartupPacing     time.Duration
 	geoLookupFn          func(ctx context.Context, ip string, timeout time.Duration) collector.GeoInfo
 	backhaul             *backhaulWatcher
-	uptimeCache          *uptimeCache
-	queryNodesUptime     func(days int) (map[string]protocol.NodeUptimeSummary, error)
+	uptimeCache              *uptimeCache
+	queryNodesUptime         func(days int) (map[string]protocol.NodeUptimeSummary, error)
+	metricsSummaryCache      *metricsSummaryCache
+	queryNodesMetricsSummary func(from, to int64) (map[string]ts.NodeMetricsSummary, error)
 	trustedProxies       []netip.Prefix
 	relCache             releaseCache
 	upgradeMu            sync.Mutex
@@ -286,8 +288,10 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		geoStartupPacing:    geoStartupPacing,
 		geoLookupFn:         cfg.geoLookupFn,
 		backhaul:            newBackhaulWatcher(),
-		uptimeCache:         newUptimeCache(defaultUptimeCacheTTL),
-		queryNodesUptime:    t.QueryNodesUptime,
+		uptimeCache:              newUptimeCache(defaultUptimeCacheTTL),
+		queryNodesUptime:         t.QueryNodesUptime,
+		metricsSummaryCache:      newMetricsSummaryCache(defaultMetricsSummaryCacheTTL, defaultMetricsSummaryCacheMaxEntries),
+		queryNodesMetricsSummary: t.QueryNodesMetricsSummary,
 		scheduledBackupFn:   cfg.scheduledBackupFn,
 		digestSendFn:        cfg.digestSendFn,
 		scheduledDigestFn:   cfg.scheduledDigestFn,
@@ -339,6 +343,7 @@ func (s *Server) evictExpiredCaches(now time.Time) {
 	s.terminalTickets.evictExpired(now)
 	s.passkeyChallenges.evictExpired(now)
 	s.uptimeCache.evictExpired(now)
+	s.metricsSummaryCache.evictExpired(now)
 	if s.onEvict != nil {
 		s.onEvict(now)
 	}
@@ -1143,6 +1148,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.metricsSummaryCache.Invalidate()
 	s.recordAudit(actor, "node.delete", "node", id, fmt.Sprintf("移除节点资产 %s (%s)", node.Name, id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
 }
@@ -1187,6 +1193,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.uptimeCache.Invalidate()
+	s.metricsSummaryCache.Invalidate()
 	if body.DeleteSource {
 		s.hub.EvictNode(body.SourceID)
 	}
@@ -1200,6 +1207,13 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		"target_name":    dstNode.Name,
 		"deleted_source": body.DeleteSource,
 	})
+}
+
+func (s *Server) metricsSummaryQueryFn() func(from, to int64) (map[string]ts.NodeMetricsSummary, error) {
+	if s.queryNodesMetricsSummary != nil {
+		return s.queryNodesMetricsSummary
+	}
+	return s.ts.QueryNodesMetricsSummary
 }
 
 func (s *Server) handleNodesMetricsSummary(w http.ResponseWriter, r *http.Request) {
@@ -1216,40 +1230,54 @@ func (s *Server) handleNodesMetricsSummary(w http.ResponseWriter, r *http.Reques
 		fromTS = toTS - maxMetricsWindowSec
 	}
 
-	nodes, err := s.core.ListNodes()
+	payload, err := s.metricsSummaryCache.getOrLoad(fromTS, toTS, func(qFrom, qTo int64) (map[string]protocol.NodeMetricsSummary, error) {
+		var (
+			nodes []protocol.NodeItem
+			err   error
+		)
+		if s.hub != nil {
+			nodes, err = s.hub.CachedNodes()
+		} else {
+			nodes, err = s.core.ListNodes()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(nodes) == 0 {
+			return map[string]protocol.NodeMetricsSummary{}, nil
+		}
+
+		rawSummaries, err := s.metricsSummaryQueryFn()(qFrom, qTo)
+		if err != nil {
+			return nil, err
+		}
+
+		out := make(map[string]protocol.NodeMetricsSummary, len(rawSummaries))
+		for _, node := range nodes {
+			raw, ok := rawSummaries[node.ID]
+			if !ok {
+				continue
+			}
+			ramPct := 0.0
+			if node.MemTotal > 0 {
+				ramPct = math.Round((raw.RAMUsedAvg/float64(node.MemTotal))*1000) / 10
+			}
+			out[node.ID] = protocol.NodeMetricsSummary{
+				CPUAvg:       math.Round(raw.CPUAvg*10) / 10,
+				RAMPctAvg:    ramPct,
+				NetInBpsAvg:  math.Round(raw.NetInBpsAvg*10) / 10,
+				NetOutBpsAvg: math.Round(raw.NetOutBpsAvg*10) / 10,
+			}
+		}
+		return out, nil
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	if len(nodes) == 0 {
-		writeOK(w, http.StatusOK, map[string]protocol.NodeMetricsSummary{})
-		return
-	}
-
-	rawSummaries, err := s.ts.QueryNodesMetricsSummary(fromTS, toTS)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
-		return
-	}
-
-	out := make(map[string]protocol.NodeMetricsSummary, len(rawSummaries))
-	for _, node := range nodes {
-		raw, ok := rawSummaries[node.ID]
-		if !ok {
-			continue
-		}
-		ramPct := 0.0
-		if node.MemTotal > 0 {
-			ramPct = math.Round((raw.RAMUsedAvg/float64(node.MemTotal))*1000) / 10
-		}
-		out[node.ID] = protocol.NodeMetricsSummary{
-			CPUAvg:       math.Round(raw.CPUAvg*10) / 10,
-			RAMPctAvg:    ramPct,
-			NetInBpsAvg:  math.Round(raw.NetInBpsAvg*10) / 10,
-			NetOutBpsAvg: math.Round(raw.NetOutBpsAvg*10) / 10,
-		}
-	}
-	writeOK(w, http.StatusOK, out)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
@@ -2839,6 +2867,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		nodeID = n.ID
 		issuedToken = rawToken
 		s.hub.InvalidateNodesCache()
+		s.metricsSummaryCache.Invalidate()
 		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))
 		s.hub.Hooks().Emit(hooks.EventNodeEnroll, map[string]any{
 			"node_id":   n.ID,

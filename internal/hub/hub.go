@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -276,6 +277,7 @@ type Hub struct {
 	nodeIdxByID     map[string]int
 	nodesLoaded     bool
 	nodesCacheGen   uint64
+	nodesDBLoads    atomic.Int64
 	nodesLoad       *nodesLoadCall
 	settingsCache   protocol.SiteSettings
 	settingsLoaded  bool
@@ -457,6 +459,18 @@ func (h *Hub) InvalidateSettingsCache() {
 	h.cacheMu.Unlock()
 }
 
+// CachedNodes returns a read-only copy of the cached node metadata slice,
+// loading from core.db via singleflight only when the cache is cold.
+func (h *Hub) CachedNodes() ([]protocol.NodeItem, error) {
+	return h.getNodesCached()
+}
+
+// NodesDBLoadCount returns the cumulative number of core.db ListNodes loads
+// executed by the Hub's node metadata cache.
+func (h *Hub) NodesDBLoadCount() int64 {
+	return h.nodesDBLoads.Load()
+}
+
 func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 	h.cacheMu.RLock()
 	if h.nodesLoaded {
@@ -493,6 +507,7 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 	if listFn == nil {
 		listFn = h.core.ListNodes
 	}
+	h.nodesDBLoads.Add(1)
 	nodes, err := listFn()
 	if err != nil {
 		call.err = err

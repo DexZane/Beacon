@@ -58,7 +58,7 @@ function parseThemeBlocks(cssText) {
           if (!selector.startsWith("@")) {
             const props = blocks.get(selector) ?? {};
             for (const m of body.matchAll(/(--[a-zA-Z0-9_-]+|background(?:-color)?)\s*:\s*([^;]+);/g)) {
-              props[m[1].trim()] = m[2].trim();
+              props[m[1].trim()] = m[2].replace(/\s*!important\s*$/i, "").trim();
             }
             blocks.set(selector, props);
           }
@@ -283,9 +283,17 @@ const tintedBadgeChecks = tintedBadgeTokens.flatMap((token) =>
 const LIGHT_APPLE_THEME_NAME = 'apple-light (html[data-design="apple"])';
 const LIGHT_APPLE_DIALOG_SELECTOR =
   'html[data-design="apple"] [data-slot="dialog-content"]';
+const LIGHT_APPLE_SWITCH_UNCHECKED_SELECTOR =
+  'html[data-design="apple"] [data-slot="switch"]';
+const LIGHT_APPLE_SWITCH_CHECKED_SELECTOR =
+  'html[data-design="apple"] [data-slot="switch"][data-state="checked"]';
 const DARK_APPLE_THEME_NAME = 'apple-dark (html.dark[data-design="apple"])';
 const DARK_APPLE_ZEBRA_SELECTOR =
   'html.dark[data-design="apple"] [data-slot="table-body"] [data-slot="table-row"]:nth-child(even)';
+const DARK_APPLE_SWITCH_UNCHECKED_SELECTOR =
+  'html.dark[data-design="apple"] [data-slot="switch"]';
+const DARK_APPLE_SWITCH_CHECKED_SELECTOR =
+  'html.dark[data-design="apple"] [data-slot="switch"][data-state="checked"]';
 
 // Additional surface-container text pairs for recalibrated Rainbow and Apple themes
 const themeExtraTextPairs = {
@@ -308,6 +316,8 @@ const themeExtraTextPairs = {
 
 // Non-text UI control / icon pairs: WCAG 2.2 SC 1.4.11 (>= 3.0:1)
 const uiControlPairs = [
+  ["--input", "--card"],
+  ["--input", "--surface"],
   ["--primary", "--bg"],
   ["--primary", "--card"],
   ["--primary", "--md-sys-color-surface-container"],
@@ -323,6 +333,14 @@ const uiControlPairs = [
 
 const failures = [];
 let totalChecks = 0;
+
+// Verify @theme maps --color-input to dedicated --input token (not decorative --border)
+totalChecks++;
+if (!/--color-input\s*:\s*var\(\s*--input\s*\)\s*;/.test(cssText)) {
+  failures.push(
+    "[theme-mapping] FAIL: @theme must map --color-input: var(--input) (distinct from decorative --border)",
+  );
+}
 
 for (const theme of themes) {
   const baseBgRaw = resolveToken(theme.tokens, "--bg");
@@ -470,6 +488,59 @@ for (const theme of themes) {
         failures.push(
           `[${theme.name}] tinted-badge FAIL: ${check.fgToken} (${fgRaw}) on ${check.tintToken}/${Math.round(check.alpha * 100)} over ${surf.label} (${formatRgb(tintedBg)}) = ${ratio.toFixed(2)}:1 (required >= ${TEXT_MIN_RATIO.toFixed(1)}:1)`,
         );
+      }
+    }
+  }
+
+  // Verify Apple LiquidGlass [data-slot="switch"] unchecked & checked tracks meet WCAG 1.4.11 (>= 3.0:1)
+  // against --card, --surface, and the #ffffff switch thumb.
+  if (theme.name === LIGHT_APPLE_THEME_NAME || theme.name === DARK_APPLE_THEME_NAME) {
+    const switchChecks =
+      theme.name === LIGHT_APPLE_THEME_NAME
+        ? [
+            { label: "apple-switch-unchecked", selector: LIGHT_APPLE_SWITCH_UNCHECKED_SELECTOR },
+            { label: "apple-switch-checked", selector: LIGHT_APPLE_SWITCH_CHECKED_SELECTOR },
+          ]
+        : [
+            { label: "apple-switch-unchecked", selector: DARK_APPLE_SWITCH_UNCHECKED_SELECTOR },
+            { label: "apple-switch-checked", selector: DARK_APPLE_SWITCH_CHECKED_SELECTOR },
+          ];
+    const thumbRgb = parseColor("#ffffff");
+    for (const sw of switchChecks) {
+      const swBlock = blocks.get(sw.selector);
+      const swRaw = swBlock?.["background-color"] ?? swBlock?.background ?? null;
+      const swParsed = parseColor(swRaw);
+      if (!swParsed) {
+        failures.push(
+          `[${theme.name}] Unable to parse ${sw.label} (${sw.selector} background-color=${swRaw})`,
+        );
+        continue;
+      }
+      for (const surfaceToken of ["--card", "--surface"]) {
+        const surfRaw = resolveToken(theme.tokens, surfaceToken);
+        const surfParsed = parseColor(surfRaw);
+        if (!surfParsed) {
+          failures.push(
+            `[${theme.name}] Unable to parse ${surfaceToken} (${surfRaw}) for ${sw.label}`,
+          );
+          continue;
+        }
+        const effectiveSurf = surfParsed.a < 1 ? compositeOver(surfParsed, baseBg) : surfParsed;
+        const effectiveTrack = swParsed.a < 1 ? compositeOver(swParsed, effectiveSurf) : swParsed;
+        const trackVsSurf = contrastRatio(effectiveTrack, effectiveSurf);
+        totalChecks++;
+        if (trackVsSurf < UI_MIN_RATIO) {
+          failures.push(
+            `[${theme.name}] ui-control FAIL: ${sw.label} (${swRaw} -> ${formatRgb(effectiveTrack)}) on ${surfaceToken} (${surfRaw} -> ${formatRgb(effectiveSurf)}) = ${trackVsSurf.toFixed(2)}:1 (required >= ${UI_MIN_RATIO.toFixed(1)}:1)`,
+          );
+        }
+        const thumbVsTrack = contrastRatio(thumbRgb, effectiveTrack);
+        totalChecks++;
+        if (thumbVsTrack < UI_MIN_RATIO) {
+          failures.push(
+            `[${theme.name}] ui-control FAIL: switch-thumb (#ffffff) on ${sw.label} (${formatRgb(effectiveTrack)} over ${surfaceToken}) = ${thumbVsTrack.toFixed(2)}:1 (required >= ${UI_MIN_RATIO.toFixed(1)}:1)`,
+          );
+        }
       }
     }
   }

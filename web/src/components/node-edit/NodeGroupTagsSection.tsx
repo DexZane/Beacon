@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Globe2, Plus, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,9 +24,33 @@ export function NodeGroupTagsSection({
   onCustomTagInputChange,
   onAddCustomTags,
 }: NodeGroupTagsSectionProps) {
+  const customTagInputRef = useRef<HTMLInputElement | null>(null);
+  const customTagButtonRefs = useRef<Map<string, HTMLButtonElement | null>>(
+    new Map(),
+  );
+
   const customTags = tags.filter(
     (t) => !PRESET_TAGS.includes(t as (typeof PRESET_TAGS)[number]),
   );
+
+  const handleRemoveCustomTag = (tag: string, index: number) => {
+    const remaining = customTags.filter((t) => t !== tag);
+    const nextFocusTag =
+      remaining.length > 0
+        ? remaining[Math.min(index, remaining.length - 1)]
+        : null;
+    onToggleTag(tag);
+    requestAnimationFrame(() => {
+      if (nextFocusTag) {
+        const nextBtn = customTagButtonRefs.current.get(nextFocusTag);
+        if (nextBtn?.isConnected) {
+          nextBtn.focus();
+          return;
+        }
+      }
+      customTagInputRef.current?.focus();
+    });
+  };
 
   return (
     <section className="space-y-3 border-t border-border-subtle pt-4">
@@ -83,7 +108,7 @@ export function NodeGroupTagsSection({
       {customTags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">已选自定义:</span>
-          {customTags.map((t) => (
+          {customTags.map((t, index) => (
             <Badge
               key={t}
               asChild
@@ -91,9 +116,16 @@ export function NodeGroupTagsSection({
               className="cursor-pointer gap-1 rounded-sm bg-primary-container text-xs text-on-primary-container outline-none hover:bg-primary-container/85"
             >
               <button
+                ref={(el) => {
+                  if (el) {
+                    customTagButtonRefs.current.set(t, el);
+                  } else {
+                    customTagButtonRefs.current.delete(t);
+                  }
+                }}
                 type="button"
                 aria-label={`移除标签 ${t}`}
-                onClick={() => onToggleTag(t)}
+                onClick={() => handleRemoveCustomTag(t, index)}
               >
                 #{t} ×
               </button>
@@ -104,6 +136,7 @@ export function NodeGroupTagsSection({
 
       <div className="flex items-center gap-2">
         <Input
+          ref={customTagInputRef}
           aria-label="自定义标签"
           value={customTagInput}
           onChange={(e) => onCustomTagInputChange(e.target.value)}

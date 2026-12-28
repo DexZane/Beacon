@@ -22,8 +22,23 @@ function SearchInput({
   clearButtonClassName,
   className,
   type = "text",
+  ref,
   ...props
 }: SearchInputProps) {
+  const inputRef = React.useRef<HTMLInputElement | null>(null)
+
+  const assignInputRef = React.useCallback(
+    (node: HTMLInputElement | null) => {
+      inputRef.current = node
+      if (typeof ref === "function") {
+        ref(node)
+      } else if (ref && typeof ref === "object") {
+        ;(ref as React.MutableRefObject<HTMLInputElement | null>).current = node
+      }
+    },
+    [ref],
+  )
+
   return (
     <div data-slot="search-input" className={cn("relative", containerClassName)}>
       <Search
@@ -34,6 +49,7 @@ function SearchInput({
         )}
       />
       <Input
+        ref={assignInputRef}
         type={type}
         value={value}
         onChange={(e) => onValueChange(e.target.value)}
@@ -43,7 +59,10 @@ function SearchInput({
       {value && (
         <button
           type="button"
-          onClick={() => onValueChange("")}
+          onClick={() => {
+            onValueChange("")
+            inputRef.current?.focus()
+          }}
           aria-label={clearLabel}
           className={cn(
             "absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",

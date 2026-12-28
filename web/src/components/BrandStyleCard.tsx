@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -45,6 +46,38 @@ type UploadTarget =
   | "mascot_warning_url"
   | "mascot_offline_url"
   | "mascot_night_url";
+
+type BrandFieldKey =
+  | "logo_url"
+  | "primary_color"
+  | "bg_url"
+  | "mascot_normal_url"
+  | "mascot_warning_url"
+  | "mascot_offline_url"
+  | "mascot_night_url"
+  | "custom_css";
+
+const BRAND_FIELD_ORDER: readonly BrandFieldKey[] = [
+  "logo_url",
+  "primary_color",
+  "bg_url",
+  "mascot_normal_url",
+  "mascot_warning_url",
+  "mascot_offline_url",
+  "mascot_night_url",
+  "custom_css",
+];
+
+const BRAND_FIELD_IDS: Record<BrandFieldKey, string> = {
+  logo_url: "brand-logo-url",
+  primary_color: "brand-primary-color",
+  bg_url: "brand-bg-url",
+  mascot_normal_url: "brand-mascot_normal_url",
+  mascot_warning_url: "brand-mascot_warning_url",
+  mascot_offline_url: "brand-mascot_offline_url",
+  mascot_night_url: "brand-mascot_night_url",
+  custom_css: "brand-custom-css",
+};
 
 export function BrandStyleCard({
   site,
@@ -79,7 +112,19 @@ export function BrandStyleCard({
   const [mascotGreeting, setMascotGreeting] = useState(site.mascot_greeting ?? "");
 
   const [savingBrand, setSavingBrand] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<BrandFieldKey, string>>
+  >({});
   const [refreshingThemes, setRefreshingThemes] = useState(false);
+
+  const clearFieldError = (key: BrandFieldKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
   const [uploadingField, setUploadingField] = useState<UploadTarget | null>(null);
   const [assets, setAssets] = useState<BrandingAssetItem[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
@@ -132,6 +177,7 @@ export function BrandStyleCard({
     setMascotOfflineUrl(site.mascot_offline_url ?? "");
     setMascotNightUrl(site.mascot_night_url ?? "");
     setMascotGreeting(site.mascot_greeting ?? "");
+    setFieldErrors({});
   }, [site]);
 
   const cssByteLen = new TextEncoder().encode(customCss).length;
@@ -159,18 +205,23 @@ export function BrandStyleCard({
         case "bg_url":
           setBgUrl(res.url);
           setBgType("image");
+          clearFieldError("bg_url");
           break;
         case "mascot_normal_url":
           setMascotNormalUrl(res.url);
+          clearFieldError("mascot_normal_url");
           break;
         case "mascot_warning_url":
           setMascotWarningUrl(res.url);
+          clearFieldError("mascot_warning_url");
           break;
         case "mascot_offline_url":
           setMascotOfflineUrl(res.url);
+          clearFieldError("mascot_offline_url");
           break;
         case "mascot_night_url":
           setMascotNightUrl(res.url);
+          clearFieldError("mascot_night_url");
           break;
       }
       toast.success(`已上传 ${res.filename}，点击下方保存生效`);
@@ -186,45 +237,65 @@ export function BrandStyleCard({
     e.preventDefault();
     const trimmedLogo = logoUrl.trim();
     const trimmedColor = primaryColor.trim();
+    const nextErrors: Partial<Record<BrandFieldKey, string>> = {};
 
     if (trimmedLogo && !isSafeLogoUrl(trimmedLogo)) {
-      toast.warning("Logo 地址必须以 http://、https:// 或 / 开头");
-      return;
+      nextErrors.logo_url = "Logo 地址必须以 http://、https:// 或 / 开头";
+    } else if (trimmedLogo.length > 512) {
+      nextErrors.logo_url = "Logo 地址长度不能超过 512 个字符";
     }
-    if (trimmedLogo.length > 512) {
-      toast.warning("Logo 地址长度不能超过 512 个字符");
-      return;
-    }
+
     if (trimmedColor && !isValidHexColor(trimmedColor)) {
-      toast.warning("主色必须为有效的十六进制颜色（如 #2383e2 或 #3cc）");
-      return;
+      nextErrors.primary_color = "主色必须为有效的十六进制颜色（如 #2383e2 或 #3cc）";
     }
+
     if (cssByteLen > MAX_CSS_BYTES) {
-      toast.warning(`自定义 CSS 超出大小限制（最大 ${MAX_CSS_BYTES} 字节）`);
-      return;
+      nextErrors.custom_css = `自定义 CSS 超出大小限制（最大 ${MAX_CSS_BYTES} 字节）`;
+    } else if (/<\/style/i.test(customCss)) {
+      nextErrors.custom_css = "自定义 CSS 不能包含 </style 标签";
     }
-    if (/<\/style/i.test(customCss)) {
-      toast.warning("自定义 CSS 不能包含 </style 标签");
+
+    const urlChecks: Array<[BrandFieldKey, string, string]> = [
+      ["bg_url", "背景图片 URL", bgUrl.trim()],
+      ["mascot_normal_url", "角色常规态 URL", mascotNormalUrl.trim()],
+      ["mascot_warning_url", "角色告警态 URL", mascotWarningUrl.trim()],
+      ["mascot_offline_url", "角色离线态 URL", mascotOfflineUrl.trim()],
+      ["mascot_night_url", "角色夜间态 URL", mascotNightUrl.trim()],
+    ];
+    for (const [key, label, val] of urlChecks) {
+      if (val && !isSafeLogoUrl(val)) {
+        nextErrors[key] = `${label} 必须以 http://、https:// 或 / 开头`;
+      } else if (val.length > 512) {
+        nextErrors[key] = `${label} 长度不能超过 512 个字符`;
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      if (nextErrors.bg_url && bgType === "none") {
+        setBgType("image");
+      }
+      if (
+        (nextErrors.mascot_normal_url ||
+          nextErrors.mascot_warning_url ||
+          nextErrors.mascot_offline_url ||
+          nextErrors.mascot_night_url) &&
+        !mascotEnabled
+      ) {
+        setMascotEnabled(true);
+      }
+      const firstInvalidKey = BRAND_FIELD_ORDER.find((k) => Boolean(nextErrors[k]));
+      if (firstInvalidKey) {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(BRAND_FIELD_IDS[firstInvalidKey]);
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+          el?.focus();
+        });
+      }
       return;
     }
 
-    const urlChecks: Array<[string, string]> = [
-      ["背景图片 URL", bgUrl.trim()],
-      ["角色常规态 URL", mascotNormalUrl.trim()],
-      ["角色告警态 URL", mascotWarningUrl.trim()],
-      ["角色离线态 URL", mascotOfflineUrl.trim()],
-      ["角色夜间态 URL", mascotNightUrl.trim()],
-    ];
-    for (const [label, val] of urlChecks) {
-      if (val && !isSafeLogoUrl(val)) {
-        toast.warning(`${label} 必须以 http://、https:// 或 / 开头`);
-        return;
-      }
-      if (val.length > 512) {
-        toast.warning(`${label} 长度不能超过 512 个字符`);
-        return;
-      }
-    }
+    setFieldErrors({});
 
     setSavingBrand(true);
     try {
@@ -426,62 +497,93 @@ export function BrandStyleCard({
           )}
         </div>
 
-        <form onSubmit={handleSaveBrand} className="space-y-5 border-t border-border-subtle pt-4">
+        <form
+          onSubmit={handleSaveBrand}
+          noValidate
+          className="space-y-5 border-t border-border-subtle pt-4"
+        >
           {/* Logo & 主色 */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="brand-logo-url" className="text-xs font-medium text-muted-foreground">站点 Logo URL</Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="brand-logo-url"
-                  type="text"
-                  value={logoUrl}
-                  onChange={(e) => setLogoUrl(e.target.value)}
-                  placeholder="https://example.com/logo.png 或 /logo.svg"
-                  className="flex-1 bg-surface/60 font-mono-num text-xs"
-                />
-                {isSafeLogoUrl(logoUrl) && (
-                  <img
-                    src={logoUrl.trim()}
-                    alt="Logo 预览"
-                    className="size-8 shrink-0 rounded border border-border bg-card object-contain p-0.5"
+            <FormField
+              id={BRAND_FIELD_IDS.logo_url}
+              label="站点 Logo URL"
+              error={fieldErrors.logo_url}
+            >
+              {(field) => (
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={field.id}
+                    type="text"
+                    value={logoUrl}
+                    aria-invalid={field.ariaInvalid}
+                    aria-describedby={field.ariaDescribedBy}
+                    onChange={(e) => {
+                      setLogoUrl(e.target.value);
+                      clearFieldError("logo_url");
+                    }}
+                    placeholder="https://example.com/logo.png 或 /logo.svg"
+                    className="flex-1 bg-surface/60 font-mono-num text-xs"
                   />
-                )}
-              </div>
-            </div>
+                  {isSafeLogoUrl(logoUrl) && (
+                    <img
+                      src={logoUrl.trim()}
+                      alt="Logo 预览"
+                      className="size-8 shrink-0 rounded border border-border bg-card object-contain p-0.5"
+                    />
+                  )}
+                </div>
+              )}
+            </FormField>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="brand-primary-color" className="text-xs font-medium text-muted-foreground">
-                公开看板主色 (Hex)
-              </Label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  aria-label="选择主色"
-                  value={isValidHexColor(primaryColor) ? primaryColor.trim() : "#2383E2"}
-                  onChange={(e) => setPrimaryColor(e.target.value)}
-                  className="h-9 w-10 shrink-0 cursor-pointer rounded border border-border bg-surface p-0.5"
-                />
-                <Input
-                  id="brand-primary-color"
-                  type="text"
-                  value={primaryColor}
-                  onChange={(e) => setPrimaryColor(e.target.value)}
-                  placeholder="#2383E2 (留空使用默认)"
-                  className="flex-1 bg-surface/60 font-mono-num text-xs"
-                />
-                {primaryColor && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setPrimaryColor("")}
-                  >
-                    清除
-                  </Button>
-                )}
-              </div>
-            </div>
+            <FormField
+              id={BRAND_FIELD_IDS.primary_color}
+              label="公开看板主色 (Hex)"
+              error={fieldErrors.primary_color}
+            >
+              {(field) => (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    aria-label="选择主色"
+                    value={isValidHexColor(primaryColor) ? primaryColor.trim() : "#2383E2"}
+                    onChange={(e) => {
+                      setPrimaryColor(e.target.value);
+                      clearFieldError("primary_color");
+                    }}
+                    className="h-9 w-10 shrink-0 cursor-pointer rounded border border-border bg-surface p-0.5"
+                  />
+                  <Input
+                    id={field.id}
+                    type="text"
+                    value={primaryColor}
+                    aria-invalid={field.ariaInvalid}
+                    aria-describedby={field.ariaDescribedBy}
+                    onChange={(e) => {
+                      setPrimaryColor(e.target.value);
+                      clearFieldError("primary_color");
+                    }}
+                    placeholder="#2383E2 (留空使用默认)"
+                    className="flex-1 bg-surface/60 font-mono-num text-xs"
+                  />
+                  {primaryColor && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setPrimaryColor("");
+                        clearFieldError("primary_color");
+                        requestAnimationFrame(() =>
+                          document.getElementById(BRAND_FIELD_IDS.primary_color)?.focus(),
+                        );
+                      }}
+                    >
+                      清除
+                    </Button>
+                  )}
+                </div>
+              )}
+            </FormField>
           </div>
 
           {/* 公开页背景设置 */}
@@ -537,31 +639,40 @@ export function BrandStyleCard({
 
             {bgType !== "none" && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="brand-bg-url" className="text-xs text-muted-foreground">
-                    背景图片 URL（支持上传 .png/.jpg/.webp/.gif）
-                  </Label>
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      id="brand-bg-url"
-                      type="text"
-                      value={bgUrl}
-                      onChange={(e) => setBgUrl(e.target.value)}
-                      placeholder="/branding/rainbow-bg.jpg"
-                      className="flex-1 bg-card font-mono-num text-xs"
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={uploadingField === "bg_url"}
-                      onClick={() => triggerUpload("bg_url")}
-                    >
-                      <Upload className="size-3" />
-                      <span>{uploadingField === "bg_url" ? "上传中" : "上传"}</span>
-                    </Button>
-                  </div>
-                </div>
+                <FormField
+                  id={BRAND_FIELD_IDS.bg_url}
+                  label="背景图片 URL（支持上传 .png/.jpg/.webp/.gif）"
+                  error={fieldErrors.bg_url}
+                  className="sm:col-span-2"
+                >
+                  {(field) => (
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        id={field.id}
+                        type="text"
+                        value={bgUrl}
+                        aria-invalid={field.ariaInvalid}
+                        aria-describedby={field.ariaDescribedBy}
+                        onChange={(e) => {
+                          setBgUrl(e.target.value);
+                          clearFieldError("bg_url");
+                        }}
+                        placeholder="/branding/rainbow-bg.jpg"
+                        className="flex-1 bg-card font-mono-num text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={uploadingField === "bg_url"}
+                        onClick={() => triggerUpload("bg_url")}
+                      >
+                        <Upload className="size-3" />
+                        <span>{uploadingField === "bg_url" ? "上传中" : "上传"}</span>
+                      </Button>
+                    </div>
+                  )}
+                </FormField>
 
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
@@ -675,29 +786,41 @@ export function BrandStyleCard({
                       ["mascot_night_url", "夜间暗色态 URL", mascotNightUrl, setMascotNightUrl],
                     ] as const
                   ).map(([fieldKey, label, val, setter]) => (
-                    <div key={fieldKey} className="space-y-1">
-                      <Label htmlFor={`brand-${fieldKey}`} className="text-xs text-muted-foreground">{label}</Label>
-                      <div className="flex items-center gap-1.5">
-                        <Input
-                          id={`brand-${fieldKey}`}
-                          type="text"
-                          value={val}
-                          onChange={(e) => setter(e.target.value)}
-                          className="flex-1 bg-card font-mono-num text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          title={`上传${label}`}
-                          aria-label={`上传${label}`}
-                          disabled={uploadingField === fieldKey}
-                          onClick={() => triggerUpload(fieldKey)}
-                        >
-                          <Upload className="size-3" />
-                        </Button>
-                      </div>
-                    </div>
+                    <FormField
+                      key={fieldKey}
+                      id={BRAND_FIELD_IDS[fieldKey]}
+                      label={label}
+                      error={fieldErrors[fieldKey]}
+                      className="space-y-1"
+                    >
+                      {(field) => (
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            id={field.id}
+                            type="text"
+                            value={val}
+                            aria-invalid={field.ariaInvalid}
+                            aria-describedby={field.ariaDescribedBy}
+                            onChange={(e) => {
+                              setter(e.target.value);
+                              clearFieldError(fieldKey);
+                            }}
+                            className="flex-1 bg-card font-mono-num text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            title={`上传${label}`}
+                            aria-label={`上传${label}`}
+                            disabled={uploadingField === fieldKey}
+                            onClick={() => triggerUpload(fieldKey)}
+                          >
+                            <Upload className="size-3" />
+                          </Button>
+                        </div>
+                      )}
+                    </FormField>
                   ))}
                 </div>
               </div>
@@ -767,9 +890,10 @@ export function BrandStyleCard({
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <Label htmlFor="brand-custom-css" className="text-xs font-medium text-muted-foreground">公开看板自定义 CSS</Label>
+          <FormField
+            id={BRAND_FIELD_IDS.custom_css}
+            label="公开看板自定义 CSS"
+            labelExtra={
               <span
                 className={`font-mono-num text-xs ${
                   cssByteLen > MAX_CSS_BYTES ? "text-error" : "text-muted-foreground"
@@ -777,16 +901,25 @@ export function BrandStyleCard({
               >
                 {cssByteLen} / {MAX_CSS_BYTES} B
               </span>
-            </div>
-            <Textarea
-              id="brand-custom-css"
-              value={customCss}
-              onChange={(e) => setCustomCss(e.target.value)}
-              rows={4}
-              placeholder="/* 仅注入公开看板，不会影响 /admin 管理后台 */"
-              className="bg-surface/60 font-mono-num text-xs leading-relaxed"
-            />
-          </div>
+            }
+            error={fieldErrors.custom_css}
+          >
+            {(field) => (
+              <Textarea
+                id={field.id}
+                value={customCss}
+                aria-invalid={field.ariaInvalid}
+                aria-describedby={field.ariaDescribedBy}
+                onChange={(e) => {
+                  setCustomCss(e.target.value);
+                  clearFieldError("custom_css");
+                }}
+                rows={4}
+                placeholder="/* 仅注入公开看板，不会影响 /admin 管理后台 */"
+                className="bg-surface/60 font-mono-num text-xs leading-relaxed"
+              />
+            )}
+          </FormField>
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">

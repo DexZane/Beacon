@@ -1,3 +1,4 @@
+import { useId, useRef } from "react";
 import {
   BellOff,
   CalendarPlus,
@@ -22,6 +23,8 @@ interface FleetBatchToolbarProps {
   batchTagsDraft: string;
   batchQuotaGbDraft: string;
   batchResetDayDraft: string;
+  batchResetDayError?: string | null;
+  batchFormError?: string | null;
   onGroupChange: (v: string) => void;
   onTagsChange: (v: string) => void;
   onQuotaGbChange: (v: string) => void;
@@ -40,6 +43,8 @@ export function FleetBatchToolbar({
   batchTagsDraft,
   batchQuotaGbDraft,
   batchResetDayDraft,
+  batchResetDayError,
+  batchFormError,
   onGroupChange,
   onTagsChange,
   onQuotaGbChange,
@@ -52,6 +57,10 @@ export function FleetBatchToolbar({
   onRequestApply,
 }: FleetBatchToolbarProps) {
   usePageShellScrollChrome({ bottomToolbar: checkedCount > 0 });
+  const resetDayErrorId = useId();
+  const formErrorId = useId();
+  const groupInputRef = useRef<HTMLInputElement | null>(null);
+  const resetDayInputRef = useRef<HTMLInputElement | null>(null);
 
   if (checkedCount === 0) return null;
 
@@ -61,6 +70,29 @@ export function FleetBatchToolbar({
       batchQuotaGbDraft.trim() ||
       batchResetDayDraft.trim(),
   );
+
+  const resetDayDescribedBy =
+    [batchResetDayError ? resetDayErrorId : null, batchFormError ? formErrorId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
+
+  const handleApplyClick = () => {
+    const trimmedResetDay = batchResetDayDraft.trim();
+    if (trimmedResetDay !== "") {
+      const rd = Math.trunc(Number(trimmedResetDay));
+      if (Number.isNaN(rd) || rd < 1 || rd > 31) {
+        onRequestApply();
+        requestAnimationFrame(() => resetDayInputRef.current?.focus());
+        return;
+      }
+    }
+    if (!hasDraft) {
+      onRequestApply();
+      requestAnimationFrame(() => groupInputRef.current?.focus());
+      return;
+    }
+    onRequestApply();
+  };
 
   return (
     <div
@@ -142,7 +174,10 @@ export function FleetBatchToolbar({
               </div>
               <div className="space-y-2">
                 <Input
+                  ref={groupInputRef}
                   aria-label="批量覆盖分组"
+                  aria-invalid={batchFormError ? true : undefined}
+                  aria-describedby={batchFormError ? formErrorId : undefined}
                   value={batchGroupDraft}
                   onChange={(e) => onGroupChange(e.target.value)}
                   placeholder="覆盖分组 (如: prod)"
@@ -150,6 +185,8 @@ export function FleetBatchToolbar({
                 />
                 <Input
                   aria-label="批量覆盖标签"
+                  aria-invalid={batchFormError ? true : undefined}
+                  aria-describedby={batchFormError ? formErrorId : undefined}
                   value={batchTagsDraft}
                   onChange={(e) => onTagsChange(e.target.value)}
                   placeholder="覆盖标签 (逗号分隔)"
@@ -158,13 +195,20 @@ export function FleetBatchToolbar({
                 <div className="grid grid-cols-2 gap-2">
                   <Input
                     aria-label="批量设置月度流量限额 GB"
+                    aria-invalid={batchFormError ? true : undefined}
+                    aria-describedby={batchFormError ? formErrorId : undefined}
                     value={batchQuotaGbDraft}
                     onChange={(e) => onQuotaGbChange(e.target.value)}
                     placeholder="月限额 GB (0=不限)"
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                   <Input
+                    ref={resetDayInputRef}
                     aria-label="批量设置流量重置日"
+                    aria-invalid={
+                      batchResetDayError || batchFormError ? true : undefined
+                    }
+                    aria-describedby={resetDayDescribedBy}
                     type="number"
                     min={1}
                     max={31}
@@ -174,12 +218,30 @@ export function FleetBatchToolbar({
                     className="h-8 bg-surface/60 font-mono-num text-xs"
                   />
                 </div>
+                {batchResetDayError && (
+                  <p
+                    id={resetDayErrorId}
+                    role="alert"
+                    className="text-xs text-destructive"
+                  >
+                    {batchResetDayError}
+                  </p>
+                )}
+                {batchFormError && (
+                  <p
+                    id={formErrorId}
+                    role="alert"
+                    className="text-xs text-destructive"
+                  >
+                    {batchFormError}
+                  </p>
+                )}
               </div>
               <Button
                 type="button"
                 size="sm"
                 className="h-8 w-full bg-primary text-xs text-on-primary hover:bg-primary-hover"
-                onClick={onRequestApply}
+                onClick={handleApplyClick}
               >
                 应用批量变更
               </Button>

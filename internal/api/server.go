@@ -1506,6 +1506,9 @@ func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 50
 	}
+	if limit > 200 {
+		limit = 200
+	}
 	events, _ := s.core.ListAlertEventsByNode(id, limit)
 	var audits []protocol.AuditLogItem
 	if _, hasBearer := extractBearerToken(r); !hasBearer {
@@ -2625,6 +2628,12 @@ func sanitizeTestChannelError(err error) string {
 
 func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 	limit := int(queryInt64(r, "limit", 50))
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
 	evs, err := s.core.ListAlertEvents(limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())

@@ -408,3 +408,105 @@ func TestCollectorCloseStopsBackgroundGoroutinesCleanly(t *testing.T) {
 	after := runtime.NumGoroutine()
 	t.Fatalf("goroutine leak detected: before=%d after=%d", before, after)
 }
+
+func TestCollectorAsyncDiskAndNetConnsNonBlocking(t *testing.T) {
+	hungRelease := make(chan struct{})
+	t.Cleanup(func() {
+		close(hungRelease)
+	})
+
+	c := NewWithOptions(Options{})
+	c.rootPath = "/"
+	c.diskInterval = 40 * time.Millisecond
+	c.netConnsInterval = 40 * time.Millisecond
+	c.diskUsageTimeout = 80 * time.Millisecond
+
+	var diskCalls, netConnCalls atomic.Int32
+	c.readPartitions = func() ([]disk.PartitionStat, error) {
+		return []disk.PartitionStat{
+			{Device: "/dev/sda1", Mountpoint: "/", Fstype: "ext4"},
+			{Device: "nfs:/export/slow", Mountpoint: "/mnt/slow-nfs", Fstype: "nfs4"},
+			{Device: "/dev/sdb1", Mountpoint: "/data", Fstype: "xfs"},
+		}, nil
+	}
+	c.readDiskUsage = func(mount string) (*disk.UsageStat, error) {
+		diskCalls.Add(1)
+		switch mount {
+		case "/mnt/slow-nfs":
+			// Simulate a hung NFS mount that stays blocked past diskUsageTimeout.
+			<-hungRelease
+			return &disk.UsageStat{Total: 1000, Used: 500, UsedPercent: 50}, nil
+		case "/":
+			return &disk.UsageStat{Total: 10000, Used: 4000, UsedPercent: 40}, nil
+		case "/data":
+			return &disk.UsageStat{Total: 20000, Used: 5000, UsedPercent: 25}, nil
+		default:
+			return nil, nil
+		}
+	}
+	c.collectNetConns = func(ctx context.Context) *protocol.NetConnStat {
+		netConnCalls.Add(1)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(250 * time.Millisecond):
+		}
+		return &protocol.NetConnStat{
+			TCPEstablished: 42,
+			TCPTotal:       50,
+			UDPActive:      7,
+			UDPTotal:       7,
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c.Start(ctx)
+	defer c.Close()
+
+	// Immediately while slow disk mount and slow netconn scan are running,
+	// SnapshotContext must return in <50ms without blocking.
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		_ = c.SnapshotContext(ctx)
+		if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
+			t.Fatalf("call %d: SnapshotContext stalled for %v (want <50ms)", i, elapsed)
+		}
+	}
+
+	// Wait for background warmup loops to populate healthy disks (skipping hung mount) and netconns.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := c.SnapshotContext(ctx)
+		if snap.DiskUsed == 4000 && len(snap.Disks) == 2 && snap.TCPConns == 42 && snap.UDPConns == 7 {
+			// Verify healthy mounts were collected despite /mnt/slow-nfs hanging.
+			if snap.Disks[0].Mount != "/" || snap.Disks[1].Mount != "/data" {
+				t.Fatalf("unexpected disks: %+v", snap.Disks)
+			}
+			// Verify defensive cloning of disks and NetConns.
+			snap.Disks[0].Used = 999999
+			snap.NetConns.TCPEstablished = 999999
+
+			start := time.Now()
+			snap2 := c.SnapshotContext(ctx)
+			if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
+				t.Fatalf("warmed SnapshotContext stalled for %v (want <50ms)", elapsed)
+			}
+			if snap2.Disks[0].Used != 4000 || snap2.NetConns.TCPEstablished != 42 {
+				t.Fatalf("cache mutated by caller: disk=%+v conns=%+v", snap2.Disks[0], snap2.NetConns)
+			}
+
+			// Verify Close() returns promptly even while /mnt/slow-nfs is still blocked.
+			cancel()
+			closeStart := time.Now()
+			c.Close()
+			if elapsed := time.Since(closeStart); elapsed > 500*time.Millisecond {
+				t.Fatalf("Close() stalled for %v while slow mount hung", elapsed)
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for background disk/netconns warmup (diskCalls=%d netConnCalls=%d)", diskCalls.Load(), netConnCalls.Load())
+}

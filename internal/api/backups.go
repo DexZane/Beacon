@@ -103,14 +103,21 @@ func (s *Server) asyncUploadRemoteBackup(name, localPath string) {
 	if err != nil || !cfg.Enabled || strings.TrimSpace(cfg.Endpoint) == "" {
 		return
 	}
-	data, err := os.ReadFile(localPath)
+	f, err := os.Open(localPath)
 	if err != nil {
 		return
 	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return
+	}
+	size := info.Size()
 	go func() {
+		defer f.Close()
 		ctx, cancel := context.WithTimeout(s.baseContext(), 60*time.Second)
 		defer cancel()
-		if err := backup.Upload(ctx, cfg, name, data); err != nil {
+		if err := backup.UploadReader(ctx, cfg, name, f, size); err != nil {
 			log.Printf("remote backup upload failed (%s -> %s): %v", name, cfg.Provider, err)
 			return
 		}

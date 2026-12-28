@@ -8,7 +8,12 @@ import (
 	"beacon/internal/store/ts"
 )
 
-const probeStatsWindowSec = 180
+const (
+	probeStatsWindowSec        = 180
+	probeMaxFutureSkewSec      = 60
+	probeWindowMaxNodes        = 10000
+	probeWindowMaxTasksPerNode = 256
+)
 
 type probeWindowAcc struct {
 	sumMs float64
@@ -21,15 +26,18 @@ type probeWindowAcc struct {
 // It is guarded by its own mutex so neither ingestion nor snapshot finalization
 // contends with Hub.mu.
 type probeStatsWindow struct {
-	mu             sync.Mutex
-	windowSec      int64
-	lastEvictSince int64
+	mu              sync.Mutex
+	windowSec       int64
+	maxNodes        int
+	maxTasksPerNode int
+	lastEvictSince  int64
 	// buckets maps unix second -> (node_id, task_id) -> latency_ms,
 	// preserving SQLite's PRIMARY KEY (node_id, task_id, ts) replacement semantics.
 	buckets map[int64]map[ts.NodeTaskKey]float64
 	// byNode and byTask maintain running aggregates over all currently retained buckets.
-	byNode map[string]*probeWindowAcc
-	byTask map[ts.NodeTaskKey]*probeWindowAcc
+	byNode        map[string]*probeWindowAcc
+	byTask        map[ts.NodeTaskKey]*probeWindowAcc
+	nodeTaskCount map[string]int
 }
 
 func newProbeStatsWindow(windowSec int64) *probeStatsWindow {
@@ -37,23 +45,34 @@ func newProbeStatsWindow(windowSec int64) *probeStatsWindow {
 		windowSec = probeStatsWindowSec
 	}
 	return &probeStatsWindow{
-		windowSec: windowSec,
-		buckets:   make(map[int64]map[ts.NodeTaskKey]float64),
-		byNode:    make(map[string]*probeWindowAcc),
-		byTask:    make(map[ts.NodeTaskKey]*probeWindowAcc),
+		windowSec:       windowSec,
+		maxNodes:        probeWindowMaxNodes,
+		maxTasksPerNode: probeWindowMaxTasksPerNode,
+		buckets:         make(map[int64]map[ts.NodeTaskKey]float64),
+		byNode:          make(map[string]*probeWindowAcc),
+		byTask:          make(map[ts.NodeTaskKey]*probeWindowAcc),
+		nodeTaskCount:   make(map[string]int),
 	}
 }
 
-func (w *probeStatsWindow) addLocked(nodeID, taskID string, sampleTS int64, latencyMs float64, sinceTS int64) {
-	if sampleTS < sinceTS {
+func (w *probeStatsWindow) addLocked(nodeID, taskID string, sampleTS int64, latencyMs float64, sinceTS, maxTS int64) {
+	if sampleTS < sinceTS || sampleTS > maxTS {
 		return
+	}
+	k := ts.NodeTaskKey{NodeID: nodeID, TaskID: taskID}
+	if _, nodeExists := w.byNode[nodeID]; !nodeExists && w.maxNodes > 0 && len(w.byNode) >= w.maxNodes {
+		return
+	}
+	if taskID != "" {
+		if _, taskExists := w.byTask[k]; !taskExists && w.maxTasksPerNode > 0 && w.nodeTaskCount[nodeID] >= w.maxTasksPerNode {
+			return
+		}
 	}
 	secMap := w.buckets[sampleTS]
 	if secMap == nil {
 		secMap = make(map[ts.NodeTaskKey]float64)
 		w.buckets[sampleTS] = secMap
 	}
-	k := ts.NodeTaskKey{NodeID: nodeID, TaskID: taskID}
 	if oldLat, existed := secMap[k]; existed {
 		secMap[k] = latencyMs
 		w.replaceAccLocked(nodeID, k, oldLat, latencyMs)
@@ -80,6 +99,7 @@ func (w *probeStatsWindow) incrementAccLocked(nodeID string, k ts.NodeTaskKey, l
 		if ta == nil {
 			ta = &probeWindowAcc{}
 			w.byTask[k] = ta
+			w.nodeTaskCount[nodeID]++
 		}
 		ta.total++
 		if latencyMs >= 0 {
@@ -148,6 +168,11 @@ func (w *probeStatsWindow) evictLocked(sinceTS int64) {
 					}
 					if ta.total <= 0 {
 						delete(w.byTask, k)
+						if c := w.nodeTaskCount[k.NodeID] - 1; c > 0 {
+							w.nodeTaskCount[k.NodeID] = c
+						} else {
+							delete(w.nodeTaskCount, k.NodeID)
+						}
 					} else if ta.ok <= 0 || ta.sumMs < 0 {
 						ta.sumMs = 0
 					}
@@ -162,14 +187,15 @@ func (w *probeStatsWindow) evictLocked(sinceTS int64) {
 }
 
 // Add records a single probe sample into the rolling window in O(1) time.
-// Samples older than now - windowSec are ignored.
+// Samples older than now - windowSec or further in the future than now + probeMaxFutureSkewSec are ignored.
 func (w *probeStatsWindow) Add(nodeID, taskID string, sampleTS int64, latencyMs float64, now int64) {
 	sinceTS := now - w.windowSec
+	maxTS := now + probeMaxFutureSkewSec
 	w.mu.Lock()
 	if sinceTS > w.lastEvictSince {
 		w.evictLocked(sinceTS)
 	}
-	w.addLocked(nodeID, taskID, sampleTS, latencyMs, sinceTS)
+	w.addLocked(nodeID, taskID, sampleTS, latencyMs, sinceTS, maxTS)
 	w.mu.Unlock()
 }
 
@@ -179,6 +205,7 @@ func (w *probeStatsWindow) AddTelemetry(nodeID string, results []protocol.AgentP
 		return
 	}
 	sinceTS := now - w.windowSec
+	maxTS := now + probeMaxFutureSkewSec
 	w.mu.Lock()
 	if sinceTS > w.lastEvictSince {
 		w.evictLocked(sinceTS)
@@ -188,7 +215,7 @@ func (w *probeStatsWindow) AddTelemetry(nodeID string, results []protocol.AgentP
 		if tsVal == 0 {
 			tsVal = now
 		}
-		w.addLocked(nodeID, pr.TaskID, tsVal, pr.LatencyMs, sinceTS)
+		w.addLocked(nodeID, pr.TaskID, tsVal, pr.LatencyMs, sinceTS, maxTS)
 	}
 	w.mu.Unlock()
 }
@@ -196,12 +223,13 @@ func (w *probeStatsWindow) AddTelemetry(nodeID string, results []protocol.AgentP
 // Seed loads initial probe rows (typically from SQLite at startup) into the rolling window.
 func (w *probeStatsWindow) Seed(rows []ts.ProbeRow, now int64) {
 	sinceTS := now - w.windowSec
+	maxTS := now + probeMaxFutureSkewSec
 	w.mu.Lock()
 	if sinceTS > w.lastEvictSince {
 		w.evictLocked(sinceTS)
 	}
 	for _, r := range rows {
-		w.addLocked(r.NodeID, r.TaskID, r.TS, r.LatencyMs, sinceTS)
+		w.addLocked(r.NodeID, r.TaskID, r.TS, r.LatencyMs, sinceTS, maxTS)
 	}
 	w.mu.Unlock()
 }

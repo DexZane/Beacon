@@ -88,6 +88,7 @@ export function BackupExportCard({
   const [creatingSnap, setCreatingSnap] = useState(false);
   const [restoringSnap, setRestoringSnap] = useState<string | null>(null);
   const [confirmSnapName, setConfirmSnapName] = useState<string | null>(null);
+  const [pendingUploadRestoreFile, setPendingUploadRestoreFile] = useState<File | null>(null);
   const [uploadingRestore, setUploadingRestore] = useState(false);
   const [snapshots, setSnapshots] = useState<BackupSnapshotItem[]>([]);
   const [intervalHours, setIntervalHours] = useState(
@@ -97,7 +98,10 @@ export function BackupExportCard({
     String(site.backup_retain_count || 7),
   );
   const [previewItems, setPreviewItems] = useState<NodeAssetExportItem[] | null>(null);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<{
+    message: string;
+    isError: boolean;
+  } | null>(null);
   const [remoteCfg, setRemoteCfg] = useState<RemoteBackupConfig>({
     enabled: false,
     provider: "webdav",
@@ -217,16 +221,20 @@ export function BackupExportCard({
     }
   };
 
-  const handleUploadRestoreSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadRestoreSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || uploadingRestore) return;
-    if (!window.confirm(`确认使用上传文件「${file.name}」校验并覆盖当前 core.db？恢复前会自动留存当前库备份并重启服务。`)) {
-      return;
-    }
+    setPendingUploadRestoreFile(file);
+  };
+
+  const handleConfirmUploadRestore = async () => {
+    if (!pendingUploadRestoreFile || uploadingRestore) return;
+    const file = pendingUploadRestoreFile;
     setUploadingRestore(true);
     try {
       const res = await uploadRestoreSystemBackup(file);
+      setPendingUploadRestoreFile(null);
       toast.success(`已校验并恢复 ${res.restored_from || file.name}，服务正在重启...`);
       waitForRestartAndReload();
     } catch (err) {
@@ -279,14 +287,20 @@ export function BackupExportCard({
       const text = await file.text();
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed)) {
-        setImportStatus("JSON 格式无效：根节点应为节点配置数组");
+        setImportStatus({
+          message: "JSON 格式无效：根节点应为节点配置数组",
+          isError: true,
+        });
         setPreviewItems(null);
         return;
       }
       setPreviewItems(parsed as NodeAssetExportItem[]);
       setImportStatus(null);
     } catch {
-      setImportStatus("无法解析所选 JSON 文件");
+      setImportStatus({
+        message: "无法解析所选 JSON 文件",
+        isError: true,
+      });
       setPreviewItems(null);
     }
   };
@@ -303,7 +317,10 @@ export function BackupExportCard({
     setImporting(true);
     try {
       const res = await onImportAssets(previewItems);
-      setImportStatus(`导入完成：已更新 ${res.updated} 台节点，跳过 ${res.skipped} 条未匹配记录`);
+      setImportStatus({
+        message: `导入完成：已更新 ${res.updated} 台节点，跳过 ${res.skipped} 条未匹配记录`,
+        isError: false,
+      });
       setPreviewItems(null);
     } finally {
       setImporting(false);
@@ -324,11 +341,11 @@ export function BackupExportCard({
       const parsed = JSON.parse(text);
       const d = (await importDeclarativeConfig(parsed)) ?? {};
       const msg = `声明式配置已应用：站点=${d.site_updated ? "已更新" : "未变更"}，探测=${d.probes_upserted ?? 0}，告警规则=${d.rules_upserted ?? 0}`;
-      setImportStatus(msg);
+      setImportStatus({ message: msg, isError: false });
       toast.success(msg);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "导入声明式配置失败";
-      setImportStatus(msg);
+      setImportStatus({ message: msg, isError: true });
       toast.error(msg);
     } finally {
       setImportingDeclarative(false);
@@ -765,11 +782,24 @@ export function BackupExportCard({
           </div>
         </div>
 
-        {importStatus && (
-          <div className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground">
-            {importStatus}
-          </div>
-        )}
+        {importStatus &&
+          (importStatus.isError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-error/25 bg-error/10 px-3 py-2 text-xs text-error"
+            >
+              {importStatus.message}
+            </div>
+          ) : (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="rounded-md border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground"
+            >
+              {importStatus.message}
+            </div>
+          ))}
       </CardContent>
       <ConfirmDialog
         open={Boolean(confirmSnapName)}
@@ -781,6 +811,17 @@ export function BackupExportCard({
         confirmLabel={restoringSnap ? "正在恢复..." : "确认校验并恢复"}
         destructive
         onConfirm={handleConfirmRestoreSnapshot}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingUploadRestoreFile)}
+        onOpenChange={(open) => {
+          if (!open && !uploadingRestore) setPendingUploadRestoreFile(null);
+        }}
+        title="确认上传并恢复数据库文件"
+        description={`确认使用上传文件「${pendingUploadRestoreFile?.name ?? ""}」校验并覆盖当前 core.db？恢复前会自动留存当前库备份并重启服务。`}
+        confirmLabel={uploadingRestore ? "正在恢复..." : "确认校验并恢复"}
+        destructive
+        onConfirm={handleConfirmUploadRestore}
       />
     </Card>
   );

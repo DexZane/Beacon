@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -63,6 +64,7 @@ export function NodeEditModal({
   const [saving, setSaving] = useState(false);
   const [migrateSourceId, setMigrateSourceId] = useState("");
   const [deleteSourceAfterMigrate, setDeleteSourceAfterMigrate] = useState(false);
+  const [confirmMigrateOpen, setConfirmMigrateOpen] = useState(false);
   const [migrating, setMigrating] = useState(false);
 
   const [name, setName] = useState("");
@@ -153,6 +155,7 @@ export function NodeEditModal({
     setAutoRenew(Boolean(node.auto_renew));
     setMigrateSourceId("");
     setDeleteSourceAfterMigrate(false);
+    setConfirmMigrateOpen(false);
     setNameError(null);
     setGeoLatError(null);
     setGeoLonError(null);
@@ -188,23 +191,22 @@ export function NodeEditModal({
   };
 
   const otherNodes = node ? allNodes.filter((n) => n.id !== node.id) : [];
+  const migrateSourceNode = otherNodes.find((n) => n.id === migrateSourceId);
 
-  const handleMigrate = async () => {
+  const requestMigrate = () => {
     if (!node || !migrateSourceId || migrating) return;
-    const src = otherNodes.find((n) => n.id === migrateSourceId);
-    if (
-      !window.confirm(
-        `确认将旧节点「${src?.name ?? migrateSourceId}」的资产配置、月度流量账本与全部历史采样迁移合并到当前节点「${node.name}」？${deleteSourceAfterMigrate ? "迁移完成后将删除旧节点。" : ""}`,
-      )
-    ) {
-      return;
-    }
+    setConfirmMigrateOpen(true);
+  };
+
+  const handleConfirmMigrate = async () => {
+    if (!node || !migrateSourceId || migrating) return;
     setMigrating(true);
     try {
       const res = await migrateNodeData(node.id, {
         source_id: migrateSourceId,
         delete_source: deleteSourceAfterMigrate,
       });
+      setConfirmMigrateOpen(false);
       toast.success(
         `已将「${res.source_name}」的数据合并至「${res.target_name}」${res.deleted_source ? "（旧节点已移除）" : ""}`,
       );
@@ -311,12 +313,13 @@ export function NodeEditModal({
   };
 
   return (
-    <Dialog
-      open={Boolean(node)}
-      onOpenChange={(open) => {
-        if (!open && !saving) onClose();
-      }}
-    >
+    <>
+      <Dialog
+        open={Boolean(node)}
+        onOpenChange={(open) => {
+          if (!open && !saving && !migrating) onClose();
+        }}
+      >
       <LangRegion lang="zh-CN" asChild>
         <DialogContent className="max-w-2xl">
         <DialogHeader>
@@ -436,7 +439,7 @@ export function NodeEditModal({
               deleteSourceAfterMigrate={deleteSourceAfterMigrate}
               onDeleteSourceAfterMigrateChange={setDeleteSourceAfterMigrate}
               migrating={migrating}
-              onMigrate={() => void handleMigrate()}
+              onMigrate={requestMigrate}
             />
 
             {submitError && (
@@ -476,5 +479,17 @@ export function NodeEditModal({
       </DialogContent>
       </LangRegion>
     </Dialog>
+      <ConfirmDialog
+        open={confirmMigrateOpen}
+        onOpenChange={(open) => {
+          if (!open && !migrating) setConfirmMigrateOpen(false);
+        }}
+        title="确认迁移并合并旧节点数据"
+        description={`确认将旧节点「${migrateSourceNode?.name ?? migrateSourceId}」的资产配置、月度流量账本与全部历史采样迁移合并到当前节点「${node?.name ?? ""}」？${deleteSourceAfterMigrate ? "迁移完成后将删除旧节点。" : ""}`}
+        confirmLabel={migrating ? "正在迁移..." : "确认迁移并合并"}
+        destructive={deleteSourceAfterMigrate}
+        onConfirm={handleConfirmMigrate}
+      />
+    </>
   );
 }

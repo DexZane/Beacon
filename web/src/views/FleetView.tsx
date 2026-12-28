@@ -187,11 +187,15 @@ export function FleetView({
   const [batchTagsDraft, setBatchTagsDraft] = useState("");
   const [batchQuotaGbDraft, setBatchQuotaGbDraft] = useState("");
   const [batchResetDayDraft, setBatchResetDayDraft] = useState("");
+  const [batchResetDayError, setBatchResetDayError] = useState<string | null>(null);
+  const [batchFormError, setBatchFormError] = useState<string | null>(null);
   const [confirmMuteOpen, setConfirmMuteOpen] = useState(false);
   const [confirmRenewOpen, setConfirmRenewOpen] = useState(false);
   const [confirmApplyOpen, setConfirmApplyOpen] = useState(false);
   const [batchOpsOpen, setBatchOpsOpen] = useState(false);
   const [upgradingBatch, setUpgradingBatch] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const selectAllCheckboxRef = useRef<HTMLButtonElement | null>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const upgradingBatchRef = useRef(upgradingBatch);
@@ -403,15 +407,19 @@ export function FleetView({
     if (batchResetDayDraft.trim() !== "") {
       const rd = Math.trunc(Number(batchResetDayDraft.trim()));
       if (Number.isNaN(rd) || rd < 1 || rd > 31) {
-        toast.warning("流量重置日请输入 1 至 31 之间的整数");
+        setBatchResetDayError("流量重置日请输入 1 至 31 之间的整数");
+        setBatchFormError(null);
         return;
       }
     }
     const { changed } = buildBatchMetaPatch();
     if (!changed) {
-      toast.warning("请至少输入分组、标签、月流量配额(GB)或流量重置日其中一项");
+      setBatchResetDayError(null);
+      setBatchFormError("请至少输入分组、标签、月流量配额(GB)或流量重置日其中一项");
       return;
     }
+    setBatchResetDayError(null);
+    setBatchFormError(null);
     setConfirmApplyOpen(true);
   };
 
@@ -427,6 +435,8 @@ export function FleetView({
       setBatchTagsDraft("");
       setBatchQuotaGbDraft("");
       setBatchResetDayDraft("");
+      setBatchResetDayError(null);
+      setBatchFormError(null);
       setConfirmApplyOpen(false);
       toast.success(`已批量更新 ${ids.length} 台节点配置并同步策略`);
     } catch (err) {
@@ -534,6 +544,7 @@ export function FleetView({
       <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-2 backdrop-blur-sm">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <SearchInput
+            ref={searchInputRef}
             aria-label="搜索节点名称、IP或标签"
             value={fleetSearch}
             onValueChange={setFleetSearch}
@@ -618,6 +629,7 @@ export function FleetView({
                 setFleetTag("__all__");
                 setFleetStatus("__all__");
                 setFleetSort("default");
+                requestAnimationFrame(() => searchInputRef.current?.focus());
               }}
               className="h-8 whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
@@ -644,15 +656,41 @@ export function FleetView({
         batchTagsDraft={batchTagsDraft}
         batchQuotaGbDraft={batchQuotaGbDraft}
         batchResetDayDraft={batchResetDayDraft}
-        onGroupChange={setBatchGroupDraft}
-        onTagsChange={setBatchTagsDraft}
-        onQuotaGbChange={setBatchQuotaGbDraft}
-        onResetDayChange={setBatchResetDayDraft}
+        batchResetDayError={batchResetDayError}
+        batchFormError={batchFormError}
+        onGroupChange={(v) => {
+          setBatchGroupDraft(v);
+          if (batchFormError) setBatchFormError(null);
+        }}
+        onTagsChange={(v) => {
+          setBatchTagsDraft(v);
+          if (batchFormError) setBatchFormError(null);
+        }}
+        onQuotaGbChange={(v) => {
+          setBatchQuotaGbDraft(v);
+          if (batchFormError) setBatchFormError(null);
+        }}
+        onResetDayChange={(v) => {
+          setBatchResetDayDraft(v);
+          if (batchResetDayError) setBatchResetDayError(null);
+          if (batchFormError) setBatchFormError(null);
+        }}
         onCompare={() => onOpenCompare(checkedIds.slice(0, 6))}
         onOpenBatchOps={() => setBatchOpsOpen(true)}
         onRequestRenew={() => setConfirmRenewOpen(true)}
         onRequestMute={() => setConfirmMuteOpen(true)}
-        onClearSelection={() => setCheckedIds([])}
+        onClearSelection={() => {
+          setCheckedIds([]);
+          setBatchResetDayError(null);
+          setBatchFormError(null);
+          requestAnimationFrame(() => {
+            if (selectAllCheckboxRef.current?.isConnected) {
+              selectAllCheckboxRef.current.focus();
+            } else {
+              searchInputRef.current?.focus();
+            }
+          });
+        }}
         onRequestApply={requestBatchApply}
       />
 
@@ -712,6 +750,7 @@ export function FleetView({
               <TableRow className="bg-surface/80 hover:bg-surface/80">
                 <TableHead className="w-10 pl-4">
                   <Checkbox
+                    ref={selectAllCheckboxRef}
                     aria-label="全选当前列表节点"
                     checked={
                       filteredFleetNodes.length > 0 &&

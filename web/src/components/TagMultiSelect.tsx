@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,9 @@ export function TagMultiSelect({
 }: TagMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const chipRemoveRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const mergedOptions = Array.from(new Set([...options, ...value]));
 
@@ -49,6 +52,36 @@ export function TagMultiSelect({
     } else {
       onChange([...value, tag]);
     }
+  };
+
+  const handleRemoveChip = (tag: string, index: number) => {
+    const remaining = value.filter((t) => t !== tag);
+    const nextFocusTag =
+      remaining.length > 0
+        ? remaining[Math.min(index, remaining.length - 1)]
+        : null;
+    onChange(remaining);
+    requestAnimationFrame(() => {
+      if (nextFocusTag) {
+        const nextBtn = chipRemoveRefs.current.get(nextFocusTag);
+        if (nextBtn?.isConnected) {
+          nextBtn.focus();
+          return;
+        }
+      }
+      triggerRef.current?.focus();
+    });
+  };
+
+  const handleClearAll = () => {
+    onChange([]);
+    requestAnimationFrame(() => {
+      if (commandInputRef.current?.isConnected) {
+        commandInputRef.current.focus();
+      } else {
+        triggerRef.current?.focus();
+      }
+    });
   };
 
   const addCustom = (raw: string) => {
@@ -73,7 +106,7 @@ export function TagMultiSelect({
       <PopoverAnchor asChild>
         <div className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 py-1 text-left text-xs transition-colors hover:border-ring/60 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            {value.map((t) => (
+            {value.map((t, index) => (
               <Badge
                 key={t}
                 variant="secondary"
@@ -81,10 +114,17 @@ export function TagMultiSelect({
               >
                 <span>{t}</span>
                 <Button
+                  ref={(el) => {
+                    if (el) {
+                      chipRemoveRefs.current.set(t, el);
+                    } else {
+                      chipRemoveRefs.current.delete(t);
+                    }
+                  }}
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  onClick={() => toggle(t)}
+                  onClick={() => handleRemoveChip(t, index)}
                   aria-label={`移除标签 ${t}`}
                   className="rounded-sm text-text-muted hover:text-foreground"
                 >
@@ -94,6 +134,7 @@ export function TagMultiSelect({
             ))}
             <PopoverTrigger asChild>
               <button
+                ref={triggerRef}
                 id={id}
                 type="button"
                 aria-label={triggerAriaLabel}
@@ -127,6 +168,7 @@ export function TagMultiSelect({
       >
         <Command>
           <CommandInput
+            ref={commandInputRef}
             value={searchDraft}
             onValueChange={setSearchDraft}
             aria-label="搜索或输入自定义标签"
@@ -188,7 +230,7 @@ export function TagMultiSelect({
                 type="button"
                 size="xs"
                 variant="ghost"
-                onClick={() => onChange([])}
+                onClick={handleClearAll}
                 className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
               >
                 清空

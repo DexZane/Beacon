@@ -8,10 +8,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { NodeItem } from "../../types/contract";
+import type { NodeMetaItem } from "../../stores/telemetryStore";
 
 interface NodeMigrateSectionProps {
-  otherNodes: NodeItem[];
+  otherNodes: readonly NodeMetaItem[];
   migrateSourceId: string;
   onMigrateSourceIdChange: (v: string) => void;
   deleteSourceAfterMigrate: boolean;

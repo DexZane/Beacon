@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Download, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -19,7 +19,7 @@ import {
   FormInputField,
   FormSelectField,
 } from "@/components/ui/form-field";
-import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
 import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import ActivityRibbon from "@/components/ui/react-bits/ActivityRibbon";
@@ -34,13 +34,12 @@ import {
 } from "../api/client";
 import { BackhaulMatrixCard } from "../components/BackhaulMatrixCard";
 import { SelectorEditor } from "../components/SelectorEditor";
-import { useNodes } from "../stores/telemetryStore";
+import { useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
 
 const ProbeEditModal = lazy(() =>
   import("../components/ProbeEditModal").then((m) => ({ default: m.ProbeEditModal })),
 );
 import type {
-  NodeItem,
   ProbeIPFamily,
   ProbeKind,
   ProbeMatrixItem,
@@ -61,7 +60,7 @@ import {
 
 interface ProbesViewProps {
   active: boolean;
-  nodes?: NodeItem[];
+  nodes?: readonly NodeMetaItem[];
   probes: ProbeTask[];
   normalizedQuery: string;
   onProbesChange: (updater: (prev: ProbeTask[]) => ProbeTask[]) => void;
@@ -102,7 +101,7 @@ export function ProbesView({
   onProbesChange,
   onSelectNode,
 }: ProbesViewProps) {
-  const storeNodes = useNodes();
+  const storeNodes = useNodesMeta();
   const nodes = nodesProp ?? storeNodes;
   const [probeKindFilter, setProbeKindFilter] = useState<"all" | ProbeKind>("all");
   const [taskSearch, setTaskSearch] = useState("");
@@ -297,6 +296,7 @@ export function ProbesView({
           <ToggleGroup
             type="single"
             wrap
+            aria-label="按协议筛选"
             value={probeKindFilter}
             onValueChange={(v) => {
               if (v) setProbeKindFilter(v as "all" | ProbeKind);
@@ -313,16 +313,15 @@ export function ProbesView({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <div className="relative flex-1 sm:w-52 sm:flex-none">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="搜索探测任务"
-              value={taskSearch}
-              onChange={(e) => setTaskSearch(e.target.value)}
-              placeholder="搜索任务..."
-              className="h-8 rounded-full bg-card pl-8 text-xs"
-            />
-          </div>
+          <SearchInput
+            aria-label="搜索探测任务"
+            value={taskSearch}
+            onValueChange={setTaskSearch}
+            clearLabel="清空探测任务搜索"
+            placeholder="搜索任务..."
+            containerClassName="flex-1 sm:w-52 sm:flex-none"
+            className="h-8 rounded-full bg-card text-xs"
+          />
           <Button
             type="button"
             size="sm"
@@ -344,6 +343,9 @@ export function ProbesView({
             <CardTitle className="whitespace-nowrap text-sm font-semibold">声明式探测任务列表</CardTitle>
             <Badge
               variant="secondary"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
               className="whitespace-nowrap rounded-full bg-primary-container font-mono-num text-xs text-on-primary-container"
             >
               {filteredProbes.length} 个任务

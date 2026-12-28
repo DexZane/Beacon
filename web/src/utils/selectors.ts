@@ -96,7 +96,12 @@ export function filterNodesByQuery(
   );
 }
 
-export function computeProbeMatchNodesKey(nodes: readonly NodeItem[]): string {
+export function computeProbeMatchNodesKey(
+  nodes: readonly Pick<
+    NodeItem,
+    "id" | "group" | "tags" | "synced_version" | "config_version"
+  >[],
+): string {
   let out = "";
   for (const n of nodes) {
     out += `${n.id}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
@@ -106,7 +111,10 @@ export function computeProbeMatchNodesKey(nodes: readonly NodeItem[]): string {
 
 export function computeProbeMatchStats(
   probes: readonly ProbeTask[],
-  nodes: readonly NodeItem[],
+  nodes: readonly Pick<
+    NodeItem,
+    "group" | "tags" | "synced_version" | "config_version"
+  >[],
 ): Map<string, { matchedCount: number; syncedCount: number }> {
   const map = new Map<string, { matchedCount: number; syncedCount: number }>();
   for (const p of probes) {
@@ -123,10 +131,9 @@ export function computeProbeMatchStats(
   return map;
 }
 
-export function computeActiveProbeMatchedNodes(
-  activeProbe: ProbeTask | null,
-  nodes: readonly NodeItem[],
-): NodeItem[] {
+export function computeActiveProbeMatchedNodes<
+  T extends Pick<NodeItem, "group" | "tags">,
+>(activeProbe: ProbeTask | null, nodes: readonly T[]): T[] {
   if (!activeProbe) return [];
   return nodes.filter((n) => matchesSelector(n, activeProbe.selector));
 }

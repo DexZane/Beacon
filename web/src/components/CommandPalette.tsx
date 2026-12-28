@@ -29,16 +29,18 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import { useNodes } from "../stores/telemetryStore";
-import type { NodeItem } from "../types/contract";
+import { useNodeById, useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
+import type { NodeStatus } from "../types/contract";
 import type { DesignPreference, DesignSystem } from "../utils/browserEngine";
 import type { ColorPaletteId } from "../utils/colorPalette";
 import type { Domain, SurfaceMode } from "./ConsoleLayout";
 
+type PaletteNodeInput = NodeMetaItem & { live?: { cpu: number } };
+
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  nodes?: NodeItem[];
+  nodes?: readonly PaletteNodeInput[];
   designPref?: DesignPreference;
   resolvedDesign?: DesignSystem;
   colorPalette?: ColorPaletteId;
@@ -59,10 +61,47 @@ interface PaletteItem {
   title: string;
   subtitle?: string;
   badge?: string;
+  nodeBadge?: {
+    nodeId: string;
+    status: NodeStatus;
+    liveCpu?: number;
+  };
   dotClass?: string;
   keywords: string;
   icon: typeof LayoutDashboard;
   run: () => void;
+}
+
+function CommandNodeBadge({
+  nodeId,
+  status,
+  liveCpu,
+  enabled,
+}: {
+  nodeId: string;
+  status: NodeStatus;
+  liveCpu?: number;
+  enabled: boolean;
+}) {
+  const liveNode = useNodeById(
+    enabled && status === "online" && liveCpu === undefined ? nodeId : null,
+  );
+  const label =
+    status === "online"
+      ? `CPU ${(liveCpu ?? liveNode?.live.cpu ?? 0).toFixed(0)}%`
+      : status === "grace"
+        ? "宽限"
+        : status === "muted"
+          ? "已静默"
+          : "离线";
+  return (
+    <Badge
+      variant="outline"
+      className="shrink-0 bg-card font-mono-num text-xs text-muted-foreground"
+    >
+      {label}
+    </Badge>
+  );
 }
 
 export function CommandPalette({
@@ -83,8 +122,8 @@ export function CommandPalette({
   onOpenCompare,
   onQuickFilterFleet,
 }: CommandPaletteProps) {
-  const storeNodes = useNodes();
-  const nodes = nodesProp ?? storeNodes;
+  const storeNodes = useNodesMeta();
+  const nodes: readonly PaletteNodeInput[] = nodesProp ?? storeNodes;
   const { nodeItems, navItems, actionItems } = useMemo(() => {
     const closeAnd = (fn: () => void) => () => {
       onOpenChange(false);
@@ -247,14 +286,11 @@ export function CommandPalette({
       id: `node-${n.id}`,
       title: n.name,
       subtitle: `${n.geo_city || n.region || "默认区"} · ${n.group}${n.ipv4 ? ` · ${n.ipv4}` : ""}`,
-      badge:
-        n.status === "online"
-          ? `CPU ${n.live.cpu.toFixed(0)}%`
-          : n.status === "grace"
-            ? "宽限"
-            : n.status === "muted"
-              ? "已静默"
-              : "离线",
+      nodeBadge: {
+        nodeId: n.id,
+        status: n.status,
+        liveCpu: n.live?.cpu,
+      },
       dotClass:
         n.status === "online"
           ? "bg-success"
@@ -311,13 +347,22 @@ export function CommandPalette({
             )}
           </div>
         </div>
-        {it.badge && (
-          <Badge
-            variant="outline"
-            className="shrink-0 bg-card font-mono-num text-xs text-muted-foreground"
-          >
-            {it.badge}
-          </Badge>
+        {it.nodeBadge ? (
+          <CommandNodeBadge
+            nodeId={it.nodeBadge.nodeId}
+            status={it.nodeBadge.status}
+            liveCpu={it.nodeBadge.liveCpu}
+            enabled={open}
+          />
+        ) : (
+          it.badge && (
+            <Badge
+              variant="outline"
+              className="shrink-0 bg-card font-mono-num text-xs text-muted-foreground"
+            >
+              {it.badge}
+            </Badge>
+          )
         )}
       </CommandItem>
     );

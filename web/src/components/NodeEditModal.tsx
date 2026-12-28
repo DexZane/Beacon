@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { LangRegion } from "@/components/ui/lang-region";
 import { migrateNodeData, refreshNodeGeo } from "../api/client";
-import { useNodeById, useNodes } from "../stores/telemetryStore";
+import { useNodeById, useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { NodeBasicSection, PRESET_REGION_CODES } from "./node-edit/NodeBasicSection";
 import { NodeBillingSection } from "./node-edit/NodeBillingSection";
@@ -24,7 +24,7 @@ import { OsIcon } from "./OsIcon";
 interface NodeEditModalProps {
   nodeId?: string | null;
   node?: NodeItem | null;
-  allNodes?: NodeItem[];
+  allNodes?: readonly NodeMetaItem[];
   onClose: () => void;
   onSave: (nodeId: string, patch: NodePatch) => Promise<void>;
   onMigrated?: () => Promise<void>;
@@ -57,7 +57,7 @@ export function NodeEditModal({
   onMigrated,
 }: NodeEditModalProps) {
   const storeNode = useNodeById(nodeId);
-  const storeAllNodes = useNodes();
+  const storeAllNodes = useNodesMeta();
   const node = nodeProp !== undefined ? nodeProp : storeNode;
   const allNodes = allNodesProp ?? storeAllNodes;
   const [saving, setSaving] = useState(false);

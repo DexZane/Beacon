@@ -142,6 +142,242 @@ const WorldMapLandmasses = memo(function WorldMapLandmasses() {
   );
 });
 
+interface WorldMapClusterMarkerProps {
+  cluster: RegionCluster;
+  invMarkerScale: number;
+  hitTargetRadius: number;
+  isSelected: boolean;
+  isHovered: boolean;
+  isFocused: boolean;
+  isExternallyHighlighted: boolean;
+  shouldAnimatePulses: boolean;
+  locale: string;
+  onMouseEnter: (cluster: RegionCluster) => void;
+  onMouseLeave: (clusterId: string) => void;
+  onFocus: (cluster: RegionCluster) => void;
+  onBlur: (clusterId: string) => void;
+  onClick: (e: React.MouseEvent<SVGGElement>, cluster: RegionCluster) => void;
+  onKeyDown: (e: React.KeyboardEvent<SVGGElement>, cluster: RegionCluster) => void;
+}
+
+const WorldMapClusterMarker = memo(function WorldMapClusterMarker({
+  cluster: c,
+  invMarkerScale,
+  hitTargetRadius,
+  isSelected,
+  isHovered,
+  isFocused,
+  isExternallyHighlighted,
+  shouldAnimatePulses,
+  locale,
+  onMouseEnter,
+  onMouseLeave,
+  onFocus,
+  onBlur,
+  onClick,
+  onKeyDown,
+}: WorldMapClusterMarkerProps) {
+  const allOnline = c.offlineCount === 0;
+  const allOffline = c.onlineCount === 0;
+  const haloId = allOnline
+    ? "beacon-halo-online"
+    : allOffline
+      ? "beacon-halo-offline"
+      : "beacon-halo-partial";
+  const coreColor = allOnline
+    ? "#2563eb"
+    : allOffline
+      ? "#e11d48"
+      : "#d97706";
+  const isActive = isSelected || isHovered || isFocused || isExternallyHighlighted;
+  const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
+  const visibleBadgeLabel = `${c.label} · ${c.nodes.length}`;
+  const countrySuffix = c.countryCode ? ` (${c.countryCode})` : "";
+  const clusterAriaLabel =
+    c.nodes.length === 1
+      ? locale === "en-US"
+        ? `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+        : `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
+      : locale === "en-US"
+        ? `${visibleBadgeLabel}${countrySuffix}: ${c.onlineCount} of ${c.nodes.length} nodes online`
+        : `${visibleBadgeLabel}${countrySuffix}，${c.onlineCount}/${c.nodes.length} 节点在线`;
+
+  return (
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={clusterAriaLabel}
+      aria-haspopup={c.nodes.length > 1 ? "dialog" : undefined}
+      aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
+      transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
+      className="group/pin cursor-pointer outline-none"
+      onMouseEnter={() => onMouseEnter(c)}
+      onMouseLeave={() => onMouseLeave(c.id)}
+      onFocus={() => onFocus(c)}
+      onBlur={() => onBlur(c.id)}
+      onClick={(e) => onClick(e, c)}
+      onKeyDown={(e) => onKeyDown(e, c)}
+    >
+      {/* Invisible >= 24x24 CSS px pointer hit target (WCAG 2.2 SC 2.5.8) */}
+      <circle r={hitTargetRadius} fill="transparent" />
+
+      {/* Soft translucent outer glow halo */}
+      <circle r={haloRadius} fill={`url(#${haloId})`} />
+
+      {/* High-contrast keyboard focus ring (cross-browser SVG focus indicator) */}
+      <circle
+        r={11.5}
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="3.8"
+        className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-95"
+      />
+      <circle
+        r={11.5}
+        fill="none"
+        stroke="var(--ring, #2563eb)"
+        strokeWidth="2.2"
+        className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-100"
+      />
+
+      {/* Active selection ring */}
+      {isSelected && (
+        <circle
+          r={13}
+          fill="none"
+          stroke="#60a5fa"
+          strokeWidth="1.5"
+          strokeDasharray="3 2"
+        />
+      )}
+
+      {/* Subtle breathing pulse ring for online clusters (gated by reduced-motion & pause control) */}
+      {allOnline && (
+        <circle
+          r={isActive ? 12 : 9}
+          fill="none"
+          stroke="#60a5fa"
+          strokeOpacity={shouldAnimatePulses ? 0.45 : isActive ? 0.55 : 0.3}
+          strokeWidth="1"
+          className={
+            shouldAnimatePulses
+              ? "pointer-events-none beacon-map-pulse"
+              : "pointer-events-none"
+          }
+        />
+      )}
+
+      {/* Soft white sheen backing (replaces offscreen feGaussianBlur filter) */}
+      <circle
+        r={isActive ? 11 : 8.5}
+        fill="url(#beacon-dot-sheen)"
+        className="pointer-events-none"
+      />
+
+      {/* Distinct geometric beacon pin per cluster state (WCAG 2.2 SC 1.4.1 G111) */}
+      {allOnline ? (
+        <g data-cluster-shape="circle" aria-hidden="true">
+          <circle r={isActive ? 6.2 : 4.8} fill="#ffffff" />
+          <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
+        </g>
+      ) : allOffline ? (
+        <g data-cluster-shape="square-cross" aria-hidden="true">
+          <rect
+            x={isActive ? -6.2 : -5.0}
+            y={isActive ? -6.2 : -5.0}
+            width={isActive ? 12.4 : 10.0}
+            height={isActive ? 12.4 : 10.0}
+            rx={1.5}
+            fill="#ffffff"
+          />
+          <rect
+            x={isActive ? -4.5 : -3.6}
+            y={isActive ? -4.5 : -3.6}
+            width={isActive ? 9.0 : 7.2}
+            height={isActive ? 9.0 : 7.2}
+            rx={0.9}
+            fill={coreColor}
+          />
+          <path
+            d={
+              isActive
+                ? "M -2.2 -2.2 L 2.2 2.2 M 2.2 -2.2 L -2.2 2.2"
+                : "M -1.7 -1.7 L 1.7 1.7 M 1.7 -1.7 L -1.7 1.7"
+            }
+            stroke="#ffffff"
+            strokeWidth={isActive ? 1.5 : 1.25}
+            strokeLinecap="round"
+            fill="none"
+          />
+        </g>
+      ) : (
+        <g data-cluster-shape="diamond" aria-hidden="true">
+          <polygon
+            points={
+              isActive
+                ? "0,-8.2 8.2,0 0,8.2 -8.2,0"
+                : "0,-6.6 6.6,0 0,6.6 -6.6,0"
+            }
+            fill="#ffffff"
+          />
+          <polygon
+            points={
+              isActive
+                ? "0,-5.5 5.5,0 0,5.5 -5.5,0"
+                : "0,-4.4 4.4,0 0,4.4 -4.4,0"
+            }
+            fill={coreColor}
+          />
+        </g>
+      )}
+
+      {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}
+      {c.nodes.length > 1 && !isActive && (
+        <g transform="translate(8, -7)" aria-hidden="true">
+          <circle
+            r={6.5}
+            className="fill-slate-900/90 dark:fill-slate-950/95"
+            stroke="rgba(255,255,255,0.35)"
+            strokeWidth="0.9"
+          />
+          <text
+            y={2.8}
+            textAnchor="middle"
+            fill="#f8fafc"
+            style={{ fontSize: "8.5px", fontWeight: 700 }}
+          >
+            {c.nodes.length}
+          </text>
+        </g>
+      )}
+
+      {/* Region label badge on hover / select */}
+      {isActive && (
+        <g transform="translate(0, -15)">
+          <rect
+            x={-36}
+            y={-12}
+            width={72}
+            height={18}
+            rx={9}
+            className="fill-slate-900/90 dark:fill-slate-950/95"
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth="0.8"
+          />
+          <text
+            y={0.5}
+            textAnchor="middle"
+            fill="#f8fafc"
+            style={{ fontSize: "10px", fontWeight: 600 }}
+          >
+            {c.label} · {c.nodes.length}
+          </text>
+        </g>
+      )}
+    </g>
+  );
+});
+
 export const WorldMapCard = memo(function WorldMapCard({
   nodes,
   onSelectNode,
@@ -169,10 +405,15 @@ export const WorldMapCard = memo(function WorldMapCard({
   const transformRef = useRef(transform);
   transformRef.current = transform;
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const svgFitScaleRef = useRef(0.5);
+  const panZoomRafRef = useRef<number | null>(null);
+  const pendingTransformRef = useRef<ViewTransform | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     startClientX: number;
     startClientY: number;
+    startScale: number;
     startTx: number;
     startTy: number;
     moved: boolean;
@@ -216,6 +457,70 @@ export const WorldMapCard = memo(function WorldMapCard({
     };
   }, []);
 
+  const cancelScheduledTransform = useCallback(() => {
+    if (panZoomRafRef.current !== null) {
+      cancelAnimationFrame(panZoomRafRef.current);
+      panZoomRafRef.current = null;
+    }
+    pendingTransformRef.current = null;
+  }, []);
+
+  const scheduleTransform = useCallback((next: ViewTransform) => {
+    pendingTransformRef.current = next;
+    if (panZoomRafRef.current !== null) return;
+    panZoomRafRef.current = requestAnimationFrame(() => {
+      panZoomRafRef.current = null;
+      const latest = pendingTransformRef.current;
+      pendingTransformRef.current = null;
+      if (!latest) return;
+      transformRef.current = latest;
+      setTransform(latest);
+    });
+  }, []);
+
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClose = useCallback(
+    (clusterId?: string) => {
+      cancelHoverClose();
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        hoverCloseTimerRef.current = null;
+        setHoveredId((prev) => (!clusterId || prev === clusterId ? null : prev));
+        onHoverClusterNodes?.(null);
+      }, 150);
+    },
+    [cancelHoverClose, onHoverClusterNodes],
+  );
+
+  const dismissHoverPreview = useCallback(() => {
+    cancelHoverClose();
+    setHoveredId(null);
+    setFocusedId(null);
+    onHoverClusterNodes?.(null);
+  }, [cancelHoverClose, onHoverClusterNodes]);
+
+  useEffect(() => {
+    return () => {
+      cancelScheduledTransform();
+      cancelHoverClose();
+    };
+  }, [cancelHoverClose, cancelScheduledTransform]);
+
+  useEffect(() => {
+    if ((hoveredId === null && focusedId === null) || selectedClusterId !== null) return;
+    const onDocumentKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      dismissHoverPreview();
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, [dismissHoverPreview, focusedId, hoveredId, selectedClusterId]);
+
   const zoomAt = useCallback((nextScale: number, anchorX: number, anchorY: number) => {
     setTransform((prev) => {
       const clampedScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
@@ -223,7 +528,9 @@ export const WorldMapCard = memo(function WorldMapCard({
       const worldY = (anchorY - prev.ty) / prev.scale;
       const nextTx = anchorX - worldX * clampedScale;
       const nextTy = anchorY - worldY * clampedScale;
-      return clampTransform(clampedScale, nextTx, nextTy);
+      const next = clampTransform(clampedScale, nextTx, nextTy);
+      transformRef.current = next;
+      return next;
     });
   }, []);
 
@@ -278,8 +585,18 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   const handleSvgKeyDown = useCallback(
     (e: React.KeyboardEvent<SVGSVGElement>) => {
-      if (e.target !== e.currentTarget) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (
+        e.key === "Escape" &&
+        (hoveredId !== null || focusedId !== null) &&
+        selectedClusterId === null
+      ) {
+        dismissHoverPreview();
+        return;
+      }
+
+      if (e.target !== e.currentTarget) return;
 
       switch (e.key) {
         case "+":
@@ -316,7 +633,7 @@ export const WorldMapCard = memo(function WorldMapCard({
           break;
       }
     },
-    [panBy, resetView, zoomByFactor],
+    [dismissHoverPreview, focusedId, hoveredId, panBy, resetView, selectedClusterId, zoomByFactor],
   );
 
   // Track rendered SVG fit scale so hit-target circles stay >= 24x24 CSS px across viewports
@@ -326,7 +643,9 @@ export const WorldMapCard = memo(function WorldMapCard({
     const updateFitScale = () => {
       const rect = svg.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setSvgFitScale(Math.min(rect.width / VIEW_W, rect.height / VIEW_H));
+        const nextScale = Math.min(rect.width / VIEW_W, rect.height / VIEW_H);
+        svgFitScaleRef.current = nextScale;
+        setSvgFitScale(nextScale);
       }
     };
     updateFitScale();
@@ -352,6 +671,7 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    const currentTransform = transformRef.current;
     const pinch = pinchStateRef.current;
     pinch.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -363,23 +683,31 @@ export const WorldMapCard = memo(function WorldMapCard({
       const dx = pts[0].x - pts[1].x;
       const dy = pts[0].y - pts[1].y;
       pinch.initialDist = Math.hypot(dx, dy) || 1;
-      pinch.initialScale = transform.scale;
-      pinch.initialTx = transform.tx;
-      pinch.initialTy = transform.ty;
+      pinch.initialScale = currentTransform.scale;
+      pinch.initialTx = currentTransform.tx;
+      pinch.initialTy = currentTransform.ty;
       const mid = clientToSvgPoint((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
       pinch.midSvgX = mid.x;
       pinch.midSvgY = mid.y;
       return;
     }
 
-    if (transform.scale <= 1.001) return;
+    if (currentTransform.scale <= 1.001) return;
+    const svg = svgRef.current;
+    if (svg) {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        svgFitScaleRef.current = Math.min(rect.width / VIEW_W, rect.height / VIEW_H);
+      }
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startTx: transform.tx,
-      startTy: transform.ty,
+      startScale: currentTransform.scale,
+      startTx: currentTransform.tx,
+      startTy: currentTransform.ty,
       moved: false,
     };
     setDragging(true);
@@ -399,7 +727,7 @@ export const WorldMapCard = memo(function WorldMapCard({
       );
       const worldX = (pinch.midSvgX - pinch.initialTx) / pinch.initialScale;
       const worldY = (pinch.midSvgY - pinch.initialTy) / pinch.initialScale;
-      setTransform(
+      scheduleTransform(
         clampTransform(
           nextScale,
           pinch.midSvgX - worldX * nextScale,
@@ -412,10 +740,7 @@ export const WorldMapCard = memo(function WorldMapCard({
 
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    const fitScale = Math.min(rect.width / VIEW_W, rect.height / VIEW_H) || 1;
+    const fitScale = svgFitScaleRef.current || 1;
     const dxClient = e.clientX - drag.startClientX;
     const dyClient = e.clientY - drag.startClientY;
     if (Math.hypot(dxClient, dyClient) > 4) {
@@ -424,10 +749,18 @@ export const WorldMapCard = memo(function WorldMapCard({
     }
     const dxSvg = dxClient / fitScale;
     const dySvg = dyClient / fitScale;
-    setTransform((prev) => clampTransform(prev.scale, drag.startTx + dxSvg, drag.startTy + dySvg));
+    scheduleTransform(
+      clampTransform(drag.startScale, drag.startTx + dxSvg, drag.startTy + dySvg),
+    );
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    const pending = pendingTransformRef.current;
+    cancelScheduledTransform();
+    if (pending) {
+      transformRef.current = pending;
+      setTransform(pending);
+    }
     pinchStateRef.current.pointers.delete(e.pointerId);
     const drag = dragStateRef.current;
     if (drag && drag.pointerId === e.pointerId) {
@@ -488,7 +821,9 @@ export const WorldMapCard = memo(function WorldMapCard({
     const nextScale = 2.8;
     const nextTx = VIEW_W / 2 - targetCluster.x * nextScale;
     const nextTy = VIEW_H / 2 - targetCluster.y * nextScale;
-    setTransform(clampTransform(nextScale, nextTx, nextTy));
+    const next = clampTransform(nextScale, nextTx, nextTy);
+    transformRef.current = next;
+    setTransform(next);
     if (targetCluster.nodeIds.length > 1) {
       setSelectedClusterId(targetCluster.id);
     } else {
@@ -504,6 +839,7 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   const activateCluster = useCallback(
     (c: RegionCluster, triggerEl?: SVGGElement | null) => {
+      cancelHoverClose();
       if (c.nodes.length === 1) {
         setSelectedClusterId(null);
         if (onSelectNode) onSelectNode(c.nodes[0].id);
@@ -515,7 +851,131 @@ export const WorldMapCard = memo(function WorldMapCard({
       }
       setSelectedClusterId((prev) => (prev === c.id ? null : c.id));
     },
-    [onSelectNode],
+    [cancelHoverClose, onSelectNode],
+  );
+
+  const handleMarkerMouseEnter = useCallback(
+    (c: RegionCluster) => {
+      cancelHoverClose();
+      setHoveredId(c.id);
+      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
+    },
+    [cancelHoverClose, onHoverClusterNodes],
+  );
+
+  const handleMarkerMouseLeave = useCallback(
+    (clusterId: string) => {
+      scheduleHoverClose(clusterId);
+    },
+    [scheduleHoverClose],
+  );
+
+  const handleMarkerFocus = useCallback(
+    (c: RegionCluster) => {
+      setFocusedId(c.id);
+      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
+    },
+    [onHoverClusterNodes],
+  );
+
+  const handleMarkerBlur = useCallback(
+    (clusterId: string) => {
+      setFocusedId((prev) => (prev === clusterId ? null : prev));
+      onHoverClusterNodes?.(null);
+    },
+    [onHoverClusterNodes],
+  );
+
+  const handleMarkerClick = useCallback(
+    (e: React.MouseEvent<SVGGElement>, c: RegionCluster) => {
+      e.stopPropagation();
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      activateCluster(c, e.currentTarget);
+    },
+    [activateCluster],
+  );
+
+  const handleMarkerKeyDown = useCallback(
+    (e: React.KeyboardEvent<SVGGElement>, c: RegionCluster) => {
+      if (e.key === "Escape") {
+        if ((hoveredId !== null || focusedId !== null) && selectedClusterId === null) {
+          e.stopPropagation();
+          dismissHoverPreview();
+        }
+        return;
+      }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        activateCluster(c, e.currentTarget);
+      }
+    },
+    [activateCluster, dismissHoverPreview, focusedId, hoveredId, selectedClusterId],
+  );
+
+  const handleNavZoomIn = useCallback(
+    () => zoomByFactor(1.4, VIEW_W / 2, VIEW_H / 2, true),
+    [zoomByFactor],
+  );
+  const handleNavZoomOut = useCallback(
+    () => zoomByFactor(1 / 1.4, VIEW_W / 2, VIEW_H / 2, true),
+    [zoomByFactor],
+  );
+  const handleNavPanUp = useCallback(() => panBy(0, 1, true), [panBy]);
+  const handleNavPanDown = useCallback(() => panBy(0, -1, true), [panBy]);
+  const handleNavPanLeft = useCallback(() => panBy(1, 0, true), [panBy]);
+  const handleNavPanRight = useCallback(() => panBy(-1, 0, true), [panBy]);
+  const handleNavReset = useCallback(() => resetView(true), [resetView]);
+  const toggleAnimationsPaused = useCallback(() => setAnimationsPaused((p) => !p), []);
+
+  const navLabels = useMemo(
+    () => ({
+      toolbar: t("map.toolbar.label"),
+      zoomIn: t("map.zoomIn"),
+      zoomOut: t("map.zoomOut"),
+      panUp: t("map.panUp"),
+      panDown: t("map.panDown"),
+      panLeft: t("map.panLeft"),
+      panRight: t("map.panRight"),
+      reset: t("map.resetView"),
+    }),
+    [t],
+  );
+
+  const animationControlLabel = prefersReducedMotion
+    ? t("map.reducedMotionActive")
+    : animationsPaused
+      ? t("map.resumeAnimation")
+      : t("map.pauseAnimation");
+
+  const leadingNavControls = useMemo(
+    () => (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={toggleAnimationsPaused}
+            disabled={prefersReducedMotion}
+            aria-pressed={animationsPaused || prefersReducedMotion}
+            aria-label={animationControlLabel}
+            className="text-foreground hover:bg-surface disabled:opacity-40"
+          >
+            {animationsPaused || prefersReducedMotion ? (
+              <Play className="size-3" aria-hidden="true" />
+            ) : (
+              <Pause className="size-3" aria-hidden="true" />
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{animationControlLabel}</TooltipContent>
+      </Tooltip>
+    ),
+    [animationControlLabel, animationsPaused, prefersReducedMotion, toggleAnimationsPaused],
   );
 
   const handleClusterCloseAutoFocus = useCallback((e: Event) => {
@@ -547,11 +1007,6 @@ export const WorldMapCard = memo(function WorldMapCard({
     12,
     13 / Math.max(0.1, invMarkerScale * transform.scale * svgFitScale),
   );
-  const animationControlLabel = prefersReducedMotion
-    ? t("map.reducedMotionActive")
-    : animationsPaused
-      ? t("map.resumeAnimation")
-      : t("map.pauseAnimation");
 
   return (
     <Card className="m3-outlined-card overflow-hidden py-0">
@@ -669,24 +1124,15 @@ export const WorldMapCard = memo(function WorldMapCard({
           <ViewportNavigationControls
             mode="2d"
             className="absolute right-3 top-3 z-20 shadow-md"
-            labels={{
-              toolbar: t("map.toolbar.label"),
-              zoomIn: t("map.zoomIn"),
-              zoomOut: t("map.zoomOut"),
-              panUp: t("map.panUp"),
-              panDown: t("map.panDown"),
-              panLeft: t("map.panLeft"),
-              panRight: t("map.panRight"),
-              reset: t("map.resetView"),
-            }}
+            labels={navLabels}
             zoomLabel={`${Math.round(transform.scale * 100)}%`}
-            onZoomIn={() => zoomByFactor(1.4, VIEW_W / 2, VIEW_H / 2, true)}
-            onZoomOut={() => zoomByFactor(1 / 1.4, VIEW_W / 2, VIEW_H / 2, true)}
-            onPanUp={() => panBy(0, 1, true)}
-            onPanDown={() => panBy(0, -1, true)}
-            onPanLeft={() => panBy(1, 0, true)}
-            onPanRight={() => panBy(-1, 0, true)}
-            onReset={() => resetView(true)}
+            onZoomIn={handleNavZoomIn}
+            onZoomOut={handleNavZoomOut}
+            onPanUp={handleNavPanUp}
+            onPanDown={handleNavPanDown}
+            onPanLeft={handleNavPanLeft}
+            onPanRight={handleNavPanRight}
+            onReset={handleNavReset}
             canZoomIn={navState.canZoomIn}
             canZoomOut={navState.canZoomOut}
             canPanUp={navState.canPanUp}
@@ -694,29 +1140,7 @@ export const WorldMapCard = memo(function WorldMapCard({
             canPanLeft={navState.canPanLeft}
             canPanRight={navState.canPanRight}
             canReset={navState.canReset}
-            leadingControls={
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setAnimationsPaused((p) => !p)}
-                    disabled={prefersReducedMotion}
-                    aria-pressed={animationsPaused || prefersReducedMotion}
-                    aria-label={animationControlLabel}
-                    className="text-foreground hover:bg-surface disabled:opacity-40"
-                  >
-                    {animationsPaused || prefersReducedMotion ? (
-                      <Play className="size-3" aria-hidden="true" />
-                    ) : (
-                      <Pause className="size-3" aria-hidden="true" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{animationControlLabel}</TooltipContent>
-              </Tooltip>
-            }
+            leadingControls={leadingNavControls}
           />
 
           <svg
@@ -800,236 +1224,28 @@ export const WorldMapCard = memo(function WorldMapCard({
 
               {/* Glowing Beacon Node Markers (counter-scaled for razor-sharp rendering at any zoom) */}
               {clusters.map((c) => {
-                const allOnline = c.offlineCount === 0;
-                const allOffline = c.onlineCount === 0;
-                const haloId = allOnline
-                  ? "beacon-halo-online"
-                  : allOffline
-                    ? "beacon-halo-offline"
-                    : "beacon-halo-partial";
-                const coreColor = allOnline
-                  ? "#2563eb"
-                  : allOffline
-                    ? "#e11d48"
-                    : "#d97706";
-                const isSelected = selectedClusterId === c.id;
-                const isFocused = focusedId === c.id;
                 const isExternallyHighlighted =
                   Boolean(highlightedNodeId) &&
                   c.nodes.some((n) => n.id === highlightedNodeId);
-                const isActive =
-                  isSelected || hoveredId === c.id || isFocused || isExternallyHighlighted;
-                const haloRadius = isActive ? 30 : Math.min(26, 17 + c.nodes.length * 2);
-                const visibleBadgeLabel = `${c.label} · ${c.nodes.length}`;
-                const countrySuffix = c.countryCode ? ` (${c.countryCode})` : "";
-                const clusterAriaLabel =
-                  c.nodes.length === 1
-                    ? locale === "en-US"
-                      ? `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}: ${c.onlineCount} of ${c.nodes.length} nodes online`
-                      : `${visibleBadgeLabel}${countrySuffix} · ${c.nodes[0].name}，${c.onlineCount}/${c.nodes.length} 节点在线`
-                    : locale === "en-US"
-                      ? `${visibleBadgeLabel}${countrySuffix}: ${c.onlineCount} of ${c.nodes.length} nodes online`
-                      : `${visibleBadgeLabel}${countrySuffix}，${c.onlineCount}/${c.nodes.length} 节点在线`;
-
                 return (
-                  <g
+                  <WorldMapClusterMarker
                     key={c.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={clusterAriaLabel}
-                    aria-haspopup={c.nodes.length > 1 ? "dialog" : undefined}
-                    aria-expanded={c.nodes.length > 1 ? isSelected : undefined}
-                    transform={`translate(${c.x}, ${c.y}) scale(${invMarkerScale})`}
-                    className="group/pin cursor-pointer outline-none"
-                    onMouseEnter={() => {
-                      setHoveredId(c.id);
-                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
-                    }}
-                    onMouseLeave={() => {
-                      setHoveredId((prev) => (prev === c.id ? null : prev));
-                      onHoverClusterNodes?.(null);
-                    }}
-                    onFocus={() => {
-                      setFocusedId(c.id);
-                      onHoverClusterNodes?.(c.nodes.map((n) => n.id));
-                    }}
-                    onBlur={() => {
-                      setFocusedId((prev) => (prev === c.id ? null : prev));
-                      onHoverClusterNodes?.(null);
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (suppressNextClickRef.current) {
-                        suppressNextClickRef.current = false;
-                        return;
-                      }
-                      activateCluster(c, e.currentTarget);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        activateCluster(c, e.currentTarget);
-                      }
-                    }}
-                  >
-                    {/* Invisible >= 24x24 CSS px pointer hit target (WCAG 2.2 SC 2.5.8) */}
-                    <circle r={hitTargetRadius} fill="transparent" />
-
-                    {/* Soft translucent outer glow halo */}
-                    <circle r={haloRadius} fill={`url(#${haloId})`} />
-
-                    {/* High-contrast keyboard focus ring (cross-browser SVG focus indicator) */}
-                    <circle
-                      r={11.5}
-                      fill="none"
-                      stroke="#ffffff"
-                      strokeWidth="3.8"
-                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-95"
-                    />
-                    <circle
-                      r={11.5}
-                      fill="none"
-                      stroke="var(--ring, #2563eb)"
-                      strokeWidth="2.2"
-                      className="pointer-events-none opacity-0 transition-opacity group-focus-visible/pin:opacity-100"
-                    />
-
-                    {/* Active selection ring */}
-                    {isSelected && (
-                      <circle
-                        r={13}
-                        fill="none"
-                        stroke="#60a5fa"
-                        strokeWidth="1.5"
-                        strokeDasharray="3 2"
-                      />
-                    )}
-
-                    {/* Subtle breathing pulse ring for online clusters (gated by reduced-motion & pause control) */}
-                    {allOnline && (
-                      <circle
-                        r={isActive ? 12 : 9}
-                        fill="none"
-                        stroke="#60a5fa"
-                        strokeOpacity={shouldAnimatePulses ? 0.45 : isActive ? 0.55 : 0.3}
-                        strokeWidth="1"
-                        className={
-                          shouldAnimatePulses
-                            ? "pointer-events-none beacon-map-pulse"
-                            : "pointer-events-none"
-                        }
-                      />
-                    )}
-
-                    {/* Soft white sheen backing (replaces offscreen feGaussianBlur filter) */}
-                    <circle
-                      r={isActive ? 11 : 8.5}
-                      fill="url(#beacon-dot-sheen)"
-                      className="pointer-events-none"
-                    />
-
-                    {/* Distinct geometric beacon pin per cluster state (WCAG 2.2 SC 1.4.1 G111) */}
-                    {allOnline ? (
-                      <g data-cluster-shape="circle" aria-hidden="true">
-                        <circle r={isActive ? 6.2 : 4.8} fill="#ffffff" />
-                        <circle r={isActive ? 3.9 : 3.0} fill={coreColor} />
-                      </g>
-                    ) : allOffline ? (
-                      <g data-cluster-shape="square-cross" aria-hidden="true">
-                        <rect
-                          x={isActive ? -6.2 : -5.0}
-                          y={isActive ? -6.2 : -5.0}
-                          width={isActive ? 12.4 : 10.0}
-                          height={isActive ? 12.4 : 10.0}
-                          rx={1.5}
-                          fill="#ffffff"
-                        />
-                        <rect
-                          x={isActive ? -4.5 : -3.6}
-                          y={isActive ? -4.5 : -3.6}
-                          width={isActive ? 9.0 : 7.2}
-                          height={isActive ? 9.0 : 7.2}
-                          rx={0.9}
-                          fill={coreColor}
-                        />
-                        <path
-                          d={
-                            isActive
-                              ? "M -2.2 -2.2 L 2.2 2.2 M 2.2 -2.2 L -2.2 2.2"
-                              : "M -1.7 -1.7 L 1.7 1.7 M 1.7 -1.7 L -1.7 1.7"
-                          }
-                          stroke="#ffffff"
-                          strokeWidth={isActive ? 1.5 : 1.25}
-                          strokeLinecap="round"
-                          fill="none"
-                        />
-                      </g>
-                    ) : (
-                      <g data-cluster-shape="diamond" aria-hidden="true">
-                        <polygon
-                          points={
-                            isActive
-                              ? "0,-8.2 8.2,0 0,8.2 -8.2,0"
-                              : "0,-6.6 6.6,0 0,6.6 -6.6,0"
-                          }
-                          fill="#ffffff"
-                        />
-                        <polygon
-                          points={
-                            isActive
-                              ? "0,-5.5 5.5,0 0,5.5 -5.5,0"
-                              : "0,-4.4 4.4,0 0,4.4 -4.4,0"
-                          }
-                          fill={coreColor}
-                        />
-                      </g>
-                    )}
-
-                    {/* Compact multi-node count badge so users immediately see multi-VPS clusters */}
-                    {c.nodes.length > 1 && !isActive && (
-                      <g transform="translate(8, -7)" aria-hidden="true">
-                        <circle
-                          r={6.5}
-                          className="fill-slate-900/90 dark:fill-slate-950/95"
-                          stroke="rgba(255,255,255,0.35)"
-                          strokeWidth="0.9"
-                        />
-                        <text
-                          y={2.8}
-                          textAnchor="middle"
-                          fill="#f8fafc"
-                          style={{ fontSize: "8.5px", fontWeight: 700 }}
-                        >
-                          {c.nodes.length}
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Region label badge on hover / select */}
-                    {isActive && (
-                      <g transform="translate(0, -15)">
-                        <rect
-                          x={-36}
-                          y={-12}
-                          width={72}
-                          height={18}
-                          rx={9}
-                          className="fill-slate-900/90 dark:fill-slate-950/95"
-                          stroke="rgba(255,255,255,0.18)"
-                          strokeWidth="0.8"
-                        />
-                        <text
-                          y={0.5}
-                          textAnchor="middle"
-                          fill="#f8fafc"
-                          style={{ fontSize: "10px", fontWeight: 600 }}
-                        >
-                          {c.label} · {c.nodes.length}
-                        </text>
-                      </g>
-                    )}
-                  </g>
+                    cluster={c}
+                    invMarkerScale={invMarkerScale}
+                    hitTargetRadius={hitTargetRadius}
+                    isSelected={selectedClusterId === c.id}
+                    isHovered={hoveredId === c.id}
+                    isFocused={focusedId === c.id}
+                    isExternallyHighlighted={isExternallyHighlighted}
+                    shouldAnimatePulses={shouldAnimatePulses}
+                    locale={locale}
+                    onMouseEnter={handleMarkerMouseEnter}
+                    onMouseLeave={handleMarkerMouseLeave}
+                    onFocus={handleMarkerFocus}
+                    onBlur={handleMarkerBlur}
+                    onClick={handleMarkerClick}
+                    onKeyDown={handleMarkerKeyDown}
+                  />
                 );
               })}
             </g>
@@ -1275,7 +1491,13 @@ export const WorldMapCard = memo(function WorldMapCard({
 
           {/* Lightweight Hover Preview Card (when no cluster selector is pinned) */}
           {hoveredCluster && (
-            <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-xs rounded-xl border border-border/80 bg-card/90 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md">
+            <div
+              role="tooltip"
+              data-map-hover-preview="true"
+              onMouseEnter={cancelHoverClose}
+              onMouseLeave={() => scheduleHoverClose(hoveredCluster.id)}
+              className="absolute bottom-3 left-3 z-20 max-w-xs rounded-xl border border-border/80 bg-card/90 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md"
+            >
               <div className="flex items-center justify-between gap-3">
                 <span className="font-semibold text-foreground">
                   {hoveredCluster.label}

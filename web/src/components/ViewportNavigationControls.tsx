@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -81,7 +81,7 @@ function ToolbarIconButton({
   );
 }
 
-export function ViewportNavigationControls({
+export const ViewportNavigationControls = memo(function ViewportNavigationControls({
   mode,
   labels,
   onZoomIn,
@@ -196,4 +196,4 @@ export function ViewportNavigationControls({
       </div>
     </TooltipProvider>
   );
-}
+});

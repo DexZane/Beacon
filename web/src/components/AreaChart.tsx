@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Table2 } from "lucide-react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
@@ -85,6 +85,66 @@ function normalizeTs(ts: number): number {
   return ts > 1_000_000_000_000 ? Math.floor(ts / 1000) : Math.floor(ts);
 }
 
+interface AreaChartDataTableProps {
+  aligned: { xs: number[]; ys: Array<Array<number | null>> };
+  series: ChartSeries[];
+  fmtVal: (v: number) => string;
+  caption: string;
+  timeLabel: string;
+}
+
+const AreaChartDataTable = memo(function AreaChartDataTable({
+  aligned,
+  series,
+  fmtVal,
+  caption,
+  timeLabel,
+}: AreaChartDataTableProps) {
+  return (
+    <div className="rounded-lg border border-border bg-card/60">
+      <Table containerClassName="max-h-56 overflow-y-auto" className="text-xs">
+        <TableCaption className="sr-only">{caption}</TableCaption>
+        <TableHeader className="sticky top-0 z-10 bg-surface/95 backdrop-blur-xs">
+          <TableRow>
+            <TableHead scope="col" className="h-8 px-2.5 text-[11px] text-muted-foreground">
+              {timeLabel}
+            </TableHead>
+            {series.map((s) => (
+              <TableHead
+                key={s.id}
+                scope="col"
+                className="h-8 px-2.5 text-right text-[11px] text-muted-foreground"
+              >
+                {s.label}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {aligned.xs.map((ts, idx) => (
+            <TableRow key={ts}>
+              <TableCell className="px-2.5 py-1.5 font-mono-num text-[11px] text-muted-foreground">
+                {formatShortTime(ts)}
+              </TableCell>
+              {series.map((s, si) => {
+                const val = aligned.ys[si]?.[idx] ?? null;
+                return (
+                  <TableCell
+                    key={s.id}
+                    className="px-2.5 py-1.5 text-right font-mono-num text-[11px] text-foreground"
+                  >
+                    {val === null ? "—" : fmtVal(val)}
+                  </TableCell>
+                );
+              })}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+});
+
 export function AreaChart(props: AreaChartProps) {
   return (
     <ErrorBoundary label="趋势图表" compact>
@@ -117,6 +177,12 @@ function AreaChartInner({
   const onPinIndexRef = useRef(onPinIndex);
   const isExternalCursorRef = useRef(false);
   const lastCursorIdxRef = useRef<number | null>(null);
+  const lastCommittedHoverRef = useRef<{ idx: number; left: number; top: number } | null>(null);
+  const lastNotifiedIdxRef = useRef<number | null>(null);
+  const cursorRafRef = useRef<number | null>(null);
+  const pendingCursorRef = useRef<{ idx: number; left: number; top: number } | null>(null);
+  const tooltipLeaveTimerRef = useRef<number | null>(null);
+  const isTooltipHoveredRef = useRef(false);
   const isZoomedRef = useRef(false);
   onActiveIndexChangeRef.current = onActiveIndexChange;
   onPinIndexRef.current = onPinIndex;
@@ -141,6 +207,70 @@ function AreaChartInner({
 
   const fmtValRef = useRef(fmtVal);
   fmtValRef.current = fmtVal;
+
+  const cancelPendingCursorRaf = useCallback(() => {
+    if (cursorRafRef.current !== null) {
+      cancelAnimationFrame(cursorRafRef.current);
+      cursorRafRef.current = null;
+    }
+    pendingCursorRef.current = null;
+  }, []);
+
+  const cancelTooltipLeaveTimer = useCallback(() => {
+    if (tooltipLeaveTimerRef.current !== null) {
+      window.clearTimeout(tooltipLeaveTimerRef.current);
+      tooltipLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  const clearHoverImmediate = useCallback(() => {
+    cancelPendingCursorRaf();
+    cancelTooltipLeaveTimer();
+    isTooltipHoveredRef.current = false;
+    lastCursorIdxRef.current = null;
+    lastCommittedHoverRef.current = null;
+    setHoverData(null);
+    if (lastNotifiedIdxRef.current !== null) {
+      lastNotifiedIdxRef.current = null;
+      onActiveIndexChangeRef.current?.(null);
+    }
+  }, [cancelPendingCursorRaf, cancelTooltipLeaveTimer]);
+
+  const dismissHover = useCallback(() => {
+    clearHoverImmediate();
+    const plot = plotRef.current;
+    if (plot) {
+      isExternalCursorRef.current = true;
+      plot.setCursor({ left: -10, top: -10 });
+      isExternalCursorRef.current = false;
+    }
+  }, [clearHoverImmediate]);
+
+  const scheduleTooltipClear = useCallback(() => {
+    cancelTooltipLeaveTimer();
+    tooltipLeaveTimerRef.current = window.setTimeout(() => {
+      tooltipLeaveTimerRef.current = null;
+      if (isTooltipHoveredRef.current) return;
+      clearHoverImmediate();
+    }, 150);
+  }, [cancelTooltipLeaveTimer, clearHoverImmediate]);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingCursorRaf();
+      cancelTooltipLeaveTimer();
+    };
+  }, [cancelPendingCursorRaf, cancelTooltipLeaveTimer]);
+
+  useEffect(() => {
+    if (!hoverData) return;
+    const onDocumentKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      dismissHover();
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, [dismissHover, hoverData]);
 
   // Watch html.dark, data-design & data-palette changes so Canvas colors repaint cleanly on theme/palette switch.
   useEffect(() => {
@@ -287,6 +417,9 @@ function AreaChartInner({
     const gridStroke = styles.getPropertyValue("--border").trim() || "rgba(15, 23, 42, 0.16)";
     const thresholdColorDefault =
       styles.getPropertyValue("--error").trim() || "#be123c";
+    const resolvedThresholdColor = currentThreshold?.color
+      ? resolveColor(currentThreshold.color, host, thresholdColorDefault)
+      : thresholdColorDefault;
     const chart1Fallback = styles.getPropertyValue("--chart-1").trim() || "#1e40af";
     const chart2Fallback = styles.getPropertyValue("--chart-2").trim() || "#047857";
 
@@ -386,20 +519,17 @@ function AreaChartInner({
             const { left, top, width: bw, height: bh } = u.bbox;
             if (yPos < top || yPos > top + bh) return;
             const ctx = u.ctx;
-            const tColor = currentThreshold.color
-              ? resolveColor(currentThreshold.color, host, thresholdColorDefault)
-              : thresholdColorDefault;
             ctx.save();
             ctx.beginPath();
             ctx.setLineDash([4, 4]);
             ctx.lineWidth = 1;
-            ctx.strokeStyle = tColor;
+            ctx.strokeStyle = resolvedThresholdColor;
             ctx.moveTo(left, yPos);
             ctx.lineTo(left + bw, yPos);
             ctx.stroke();
             if (currentThreshold.label) {
               ctx.font = axisFont;
-              ctx.fillStyle = tColor;
+              ctx.fillStyle = resolvedThresholdColor;
               ctx.textAlign = "right";
               ctx.fillText(currentThreshold.label, left + bw - 4, Math.max(top + 10, yPos - 4));
             }
@@ -431,33 +561,81 @@ function AreaChartInner({
             const latestAligned = alignedRef.current;
             const idx = u.cursor.idx;
             if (idx === null || idx === undefined || idx < 0 || idx >= latestAligned.xs.length) {
-              lastCursorIdxRef.current = null;
-              setHoverData(null);
-              if (!isExternalCursorRef.current) {
-                onActiveIndexChangeRef.current?.(null);
+              cancelPendingCursorRaf();
+              if (isExternalCursorRef.current) {
+                lastCursorIdxRef.current = null;
+                lastCommittedHoverRef.current = null;
+                setHoverData(null);
+                return;
+              }
+              if (isTooltipHoveredRef.current) {
+                return;
+              }
+              if (
+                lastCursorIdxRef.current !== null ||
+                lastCommittedHoverRef.current !== null ||
+                lastNotifiedIdxRef.current !== null
+              ) {
+                scheduleTooltipClear();
               }
               return;
             }
+            cancelTooltipLeaveTimer();
             lastCursorIdxRef.current = idx;
             if (isExternalCursorRef.current) {
+              cancelPendingCursorRaf();
+              lastCommittedHoverRef.current = null;
               setHoverData(null);
               return;
             }
-            onActiveIndexChangeRef.current?.(idx);
             const cx = u.cursor.left ?? 0;
             const cy = u.cursor.top ?? 0;
-            const left = Math.min(Math.max(8, cx + 12), Math.max(8, u.width - 170));
-            const top = Math.min(Math.max(6, cy - 12), Math.max(6, u.height - 64));
-            setHoverData({
-              ts: latestAligned.xs[idx],
-              left,
-              top,
-              values: resolvedSeries.map((s, si) => ({
-                id: s.id,
-                label: s.label,
-                color: s.resolvedColor,
-                value: latestAligned.ys[si]?.[idx] ?? null,
-              })),
+            const left = Math.round(Math.min(Math.max(8, cx + 12), Math.max(8, u.width - 170)));
+            const top = Math.round(Math.min(Math.max(6, cy - 12), Math.max(6, u.height - 64)));
+            const committed = lastCommittedHoverRef.current;
+            if (
+              pendingCursorRef.current === null &&
+              committed !== null &&
+              committed.idx === idx &&
+              committed.left === left &&
+              committed.top === top
+            ) {
+              return;
+            }
+            pendingCursorRef.current = { idx, left, top };
+            if (cursorRafRef.current !== null) return;
+            cursorRafRef.current = requestAnimationFrame(() => {
+              cursorRafRef.current = null;
+              const pending = pendingCursorRef.current;
+              pendingCursorRef.current = null;
+              if (!pending) return;
+              const currentAlignedNow = alignedRef.current;
+              if (pending.idx < 0 || pending.idx >= currentAlignedNow.xs.length) return;
+              const prevCommitted = lastCommittedHoverRef.current;
+              if (
+                prevCommitted &&
+                prevCommitted.idx === pending.idx &&
+                prevCommitted.left === pending.left &&
+                prevCommitted.top === pending.top
+              ) {
+                return;
+              }
+              lastCommittedHoverRef.current = pending;
+              if (lastNotifiedIdxRef.current !== pending.idx) {
+                lastNotifiedIdxRef.current = pending.idx;
+                onActiveIndexChangeRef.current?.(pending.idx);
+              }
+              setHoverData({
+                ts: currentAlignedNow.xs[pending.idx],
+                left: pending.left,
+                top: pending.top,
+                values: resolvedSeries.map((s, si) => ({
+                  id: s.id,
+                  label: s.label,
+                  color: s.resolvedColor,
+                  value: currentAlignedNow.ys[si]?.[pending.idx] ?? null,
+                })),
+              });
             });
           },
         ],
@@ -484,6 +662,8 @@ function AreaChartInner({
     ro.observe(wrap);
 
     return () => {
+      cancelPendingCursorRaf();
+      cancelTooltipLeaveTimer();
       ro.disconnect();
       if (syncGroup) {
         syncGroup.unsub(plot);
@@ -491,10 +671,23 @@ function AreaChartInner({
       plot.destroy();
       plotRef.current = null;
       lastCursorIdxRef.current = null;
+      lastCommittedHoverRef.current = null;
+      lastNotifiedIdxRef.current = null;
       lastAppliedAlignedRef.current = null;
       lastAppliedFmtValRef.current = null;
     };
-  }, [hasData, height, maxY, seriesSchemaKey, syncKey, themeTick, thresholdKey]);
+  }, [
+    cancelPendingCursorRaf,
+    cancelTooltipLeaveTimer,
+    hasData,
+    height,
+    maxY,
+    scheduleTooltipClear,
+    seriesSchemaKey,
+    syncKey,
+    themeTick,
+    thresholdKey,
+  ]);
 
   // Update uPlot data in place when only data points change, preserving active zoom scales.
   useEffect(() => {
@@ -663,6 +856,22 @@ function AreaChartInner({
     announceChartRange(fullMin, fullMax, true);
   }, [announceChartRange, applyXScale]);
 
+  const chartNavLabels = useMemo(
+    () => ({
+      toolbar: t("chart.toolbar.label"),
+      zoomIn: t("chart.zoomIn"),
+      zoomOut: t("chart.zoomOut"),
+      panLeft: t("chart.panEarlier"),
+      panRight: t("chart.panLater"),
+      reset: t("chart.resetZoom"),
+    }),
+    [t],
+  );
+  const handleChartZoomIn = useCallback(() => zoomChart("in"), [zoomChart]);
+  const handleChartZoomOut = useCallback(() => zoomChart("out"), [zoomChart]);
+  const handleChartPanLeft = useCallback(() => panChart(-1), [panChart]);
+  const handleChartPanRight = useCallback(() => panChart(1), [panChart]);
+
   const navState = useMemo(
     () =>
       getChartNavigationState(
@@ -702,9 +911,9 @@ function AreaChartInner({
             {isTouchMode && (
               <button
                 type="button"
-                onClick={() => setHoverData(null)}
+                onClick={dismissHover}
                 aria-label={locale === "en-US" ? "Close readout" : "关闭读数"}
-                className="ml-0.5 rounded px-1 text-muted-foreground hover:text-foreground"
+                className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:bg-surface hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring"
               >
                 ×
               </button>
@@ -738,19 +947,12 @@ function AreaChartInner({
           <div className="mb-1 flex items-center justify-end">
             <ViewportNavigationControls
               mode="1d"
-              labels={{
-                toolbar: t("chart.toolbar.label"),
-                zoomIn: t("chart.zoomIn"),
-                zoomOut: t("chart.zoomOut"),
-                panLeft: t("chart.panEarlier"),
-                panRight: t("chart.panLater"),
-                reset: t("chart.resetZoom"),
-              }}
+              labels={chartNavLabels}
               zoomLabel={`${navState.zoomPercent}%`}
-              onZoomIn={() => zoomChart("in")}
-              onZoomOut={() => zoomChart("out")}
-              onPanLeft={() => panChart(-1)}
-              onPanRight={() => panChart(1)}
+              onZoomIn={handleChartZoomIn}
+              onZoomOut={handleChartZoomOut}
+              onPanLeft={handleChartPanLeft}
+              onPanRight={handleChartPanRight}
               onReset={resetChartZoom}
               canZoomIn={navState.canZoomIn}
               canZoomOut={navState.canZoomOut}
@@ -791,6 +993,13 @@ function AreaChartInner({
             }
             onKeyDown={(e) => {
               if (e.metaKey || e.ctrlKey || e.altKey) return;
+              if (e.key === "Escape") {
+                if (hoverData) {
+                  e.stopPropagation();
+                  dismissHover();
+                }
+                return;
+              }
               const len = aligned.xs.length;
               if (len === 0) return;
 
@@ -856,9 +1065,16 @@ function AreaChartInner({
             onDoubleClick={() => {
               resetChartZoom();
             }}
+            onMouseEnter={() => {
+              cancelTooltipLeaveTimer();
+            }}
             onMouseLeave={() => {
-              setHoverData(null);
-              onActiveIndexChangeRef.current?.(null);
+              scheduleTooltipClear();
+            }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                dismissHover();
+              }
             }}
           />
         </>
@@ -867,7 +1083,17 @@ function AreaChartInner({
       {/* Desktop floating tooltip */}
       {hoverData && !isTouchMode && (
         <div
-          className="apple-glass pointer-events-none absolute z-10 hidden min-w-[152px] rounded-xl border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-md sm:block"
+          role="tooltip"
+          data-chart-hover-tooltip="true"
+          onMouseEnter={() => {
+            isTooltipHoveredRef.current = true;
+            cancelTooltipLeaveTimer();
+          }}
+          onMouseLeave={() => {
+            isTooltipHoveredRef.current = false;
+            scheduleTooltipClear();
+          }}
+          className="apple-glass absolute z-10 hidden min-w-[152px] rounded-xl border border-border bg-card/95 px-2.5 py-2 text-xs shadow-md backdrop-blur-md sm:block"
           style={{ left: hoverData.left, top: hoverData.top }}
         >
           <div className="mb-1 font-mono-num text-xs text-muted-foreground">
@@ -918,52 +1144,15 @@ function AreaChartInner({
             </button>
           </DisclosureTrigger>
           <DisclosureContent className="mt-1.5">
-            <div className="rounded-lg border border-border bg-card/60">
-              <Table
-                containerClassName="max-h-56 overflow-y-auto"
-                className="text-xs"
-              >
-                <TableCaption className="sr-only">
-                  {ariaLabel?.trim() || t("chart.table.caption")}
-                </TableCaption>
-                <TableHeader className="sticky top-0 z-10 bg-surface/95 backdrop-blur-xs">
-                  <TableRow>
-                    <TableHead scope="col" className="h-8 px-2.5 text-[11px] text-muted-foreground">
-                      {t("chart.table.time")}
-                    </TableHead>
-                    {series.map((s) => (
-                      <TableHead
-                        key={s.id}
-                        scope="col"
-                        className="h-8 px-2.5 text-right text-[11px] text-muted-foreground"
-                      >
-                        {s.label}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {aligned.xs.map((ts, idx) => (
-                    <TableRow key={ts}>
-                      <TableCell className="px-2.5 py-1.5 font-mono-num text-[11px] text-muted-foreground">
-                        {formatShortTime(ts)}
-                      </TableCell>
-                      {series.map((s, si) => {
-                        const val = aligned.ys[si]?.[idx] ?? null;
-                        return (
-                          <TableCell
-                            key={s.id}
-                            className="px-2.5 py-1.5 text-right font-mono-num text-[11px] text-foreground"
-                          >
-                            {val === null ? "—" : fmtVal(val)}
-                          </TableCell>
-                        );
-                      })}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            {tableOpen ? (
+              <AreaChartDataTable
+                aligned={aligned}
+                series={series}
+                fmtVal={fmtVal}
+                caption={ariaLabel?.trim() || t("chart.table.caption")}
+                timeLabel={t("chart.table.time")}
+              />
+            ) : null}
           </DisclosureContent>
         </Disclosure>
       )}

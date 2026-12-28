@@ -164,6 +164,7 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 	if probesUpserted > 0 {
 		_ = s.core.BumpAllConfigVersions()
 		s.hub.InvalidateNodesCache()
+		s.invalidateProbeReadCaches()
 		s.hub.SyncAllAgents()
 	}
 	if rulesUpserted > 0 {

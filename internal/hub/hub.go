@@ -465,6 +465,34 @@ func (h *Hub) CachedNodes() ([]protocol.NodeItem, error) {
 	return h.getNodesCached()
 }
 
+// CachedNode returns a value copy of a single cached node by ID in O(1) when
+// warm, avoiding a full slice copy or per-request core.db lookup.
+func (h *Hub) CachedNode(id string) (*protocol.NodeItem, error) {
+	h.cacheMu.RLock()
+	if h.nodesLoaded {
+		if idx, ok := h.nodeIdxByID[id]; ok && idx >= 0 && idx < len(h.nodesCache) {
+			n := h.nodesCache[idx]
+			h.cacheMu.RUnlock()
+			return &n, nil
+		}
+		h.cacheMu.RUnlock()
+		return nil, nil
+	}
+	h.cacheMu.RUnlock()
+
+	nodes, err := h.getNodesCached()
+	if err != nil {
+		return nil, err
+	}
+	for i := range nodes {
+		if nodes[i].ID == id {
+			n := nodes[i]
+			return &n, nil
+		}
+	}
+	return nil, nil
+}
+
 // NodesDBLoadCount returns the cumulative number of core.db ListNodes loads
 // executed by the Hub's node metadata cache.
 func (h *Hub) NodesDBLoadCount() int64 {

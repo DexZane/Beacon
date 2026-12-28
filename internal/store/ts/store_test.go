@@ -2675,6 +2675,233 @@ func TestMetricSummary5mQueryPlanArchivePruningAndQueryMetricsDisjoint(t *testin
 	}
 }
 
+func TestQueryProbeTaskStatsSub24h5mRollupSelectionAndAccuracy(t *testing.T) {
+	rolled, err := Open(filepath.Join(t.TempDir(), "rolled.db"))
+	if err != nil {
+		t.Fatalf("open rolled: %v", err)
+	}
+	defer rolled.Close()
+	ref, err := Open(filepath.Join(t.TempDir(), "ref.db"))
+	if err != nil {
+		t.Fatalf("open ref: %v", err)
+	}
+	defer ref.Close()
+
+	startAligned := (int64(1_710_000_000) / 3600) * 3600
+	endAligned := startAligned + 12*3600
+
+	seed := func(st *Store) {
+		tx, err := st.db.Begin()
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		stmt, err := tx.Prepare(`INSERT INTO probe_points(node_id, task_id, ts, latency_ms) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+		for ni, nid := range []string{"n1", "n2"} {
+			for ts := startAligned; ts < endAligned; ts += 60 {
+				idx := (ts - startAligned) / 60
+				lat := 10.0 + float64((idx*7+int64(ni*13))%120)*0.5
+				if (idx+int64(ni))%19 == 0 {
+					lat = -1
+				}
+				if _, err := stmt.Exec(nid, "t1", ts, lat); err != nil {
+					t.Fatalf("exec: %v", err)
+				}
+			}
+		}
+		_ = stmt.Close()
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+	seed(rolled)
+	seed(ref)
+
+	// Materialize first 10h into probe_points_5m, leaving 2h raw tail.
+	if err := rolled.RollupProbes5mBefore(startAligned + 10*3600); err != nil {
+		t.Fatalf("RollupProbes5mBefore: %v", err)
+	}
+
+	// 1. 1h window stays on raw probe_points.
+	before := rolled.probeRollupQueries.Load()
+	if _, err := rolled.QueryProbeTaskStatsWithOptions("t1", startAligned, startAligned+3600, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true,
+	}); err != nil {
+		t.Fatalf("1h query: %v", err)
+	}
+	if rolled.probeRollupQueries.Load() != before {
+		t.Fatalf("expected 1h window not to use rollup table")
+	}
+
+	// 2. 4h default (StepSec=0, IncludePoints=true, effStep=60) stays on raw probe_points.
+	before = rolled.probeRollupQueries.Load()
+	if _, err := rolled.QueryProbeTaskStatsWithOptions("t1", startAligned, startAligned+4*3600, ProbeTaskStatsOptions{
+		NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true,
+	}); err != nil {
+		t.Fatalf("4h default query: %v", err)
+	}
+	if rolled.probeRollupQueries.Load() != before {
+		t.Fatalf("expected 4h step=0 JSON window (effStep=60) not to use 5m rollup table")
+	}
+
+	// 3. 4h CSV, 4h step=300, 6h default, and 12h default all leverage probe_points_5m + raw tail accurately.
+	cases := []struct {
+		name string
+		from int64
+		to   int64
+		opts ProbeTaskStatsOptions
+	}{
+		{
+			name: "4h_CSV",
+			from: startAligned,
+			to:   startAligned + 4*3600,
+			opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: false},
+		},
+		{
+			name: "4h_step300_JSON",
+			from: startAligned,
+			to:   startAligned + 4*3600,
+			opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2"}, StepSec: 300, IncludePoints: true},
+		},
+		{
+			name: "6h_default_JSON",
+			from: startAligned,
+			to:   startAligned + 6*3600,
+			opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true},
+		},
+		{
+			name: "12h_with_raw_tail_JSON",
+			from: startAligned + 120,
+			to:   endAligned,
+			opts: ProbeTaskStatsOptions{NodeIDs: []string{"n1", "n2"}, StepSec: 0, IncludePoints: true},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			beforeRollup := rolled.probeRollupQueries.Load()
+			got, err := rolled.QueryProbeTaskStatsWithOptions("t1", tc.from, tc.to, tc.opts)
+			if err != nil {
+				t.Fatalf("rolled: %v", err)
+			}
+			want, err := ref.QueryProbeTaskStatsWithOptions("t1", tc.from, tc.to, tc.opts)
+			if err != nil {
+				t.Fatalf("ref: %v", err)
+			}
+			if rolled.probeRollupQueries.Load() <= beforeRollup {
+				t.Fatalf("expected %s to use probe_points_5m rollup", tc.name)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("node count mismatch: got %d want %d", len(got), len(want))
+			}
+			for nid, w := range want {
+				g := got[nid]
+				if g.AvgMs != w.AvgMs || g.LossPct != w.LossPct || g.SampleCount != w.SampleCount || g.JitterMs != w.JitterMs {
+					t.Fatalf("node %s stat mismatch:\ngot:  %+v\nwant: %+v", nid, g, w)
+				}
+				assertQuantileWithinTolerance(t, tc.name+"/"+nid+" p95", g.P95Ms, w.P95Ms)
+				assertQuantileWithinTolerance(t, tc.name+"/"+nid+" p99", g.P99Ms, w.P99Ms)
+				if !reflect.DeepEqual(g.Points, w.Points) {
+					t.Fatalf("node %s points mismatch: got len=%d want len=%d", nid, len(g.Points), len(w.Points))
+				}
+			}
+		})
+	}
+}
+
+func TestProbeRollupCoverageBoundsCacheAndInvalidation(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	base := (int64(1_710_000_000) / 3600) * 3600
+	// Empty rollup table: cached as hasRows=false.
+	_, _, ok, err := st.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, base, base+3600)
+	if err != nil || ok {
+		t.Fatalf("expected no coverage on empty table, got ok=%v err=%v", ok, err)
+	}
+
+	// Enqueue and roll up -> writeProbeRollupRows must invalidate bounds cache immediately.
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: base + 60, LatencyMs: 12.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: base + 660, LatencyMs: 14.0})
+	if err := st.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if err := st.RollupProbes5mBefore(base + 3600); err != nil {
+		t.Fatalf("RollupProbes5mBefore: %v", err)
+	}
+
+	cStart, cEnd, ok, err := st.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, base, base+3600)
+	if err != nil || !ok {
+		t.Fatalf("expected coverage after rollup invalidation, got ok=%v err=%v", ok, err)
+	}
+	if cStart != base || cEnd != base+900 {
+		t.Fatalf("unexpected coverage [%d, %d), want [%d, %d)", cStart, cEnd, base, base+900)
+	}
+
+	// Out-of-range query returns ok=false via cached global bounds.
+	_, _, ok, err = st.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, base+7200, base+10800)
+	if err != nil || ok {
+		t.Fatalf("expected no coverage for out-of-range window, got ok=%v err=%v", ok, err)
+	}
+
+	// Prune must invalidate cached bounds so pruned rollup rows are no longer reported.
+	if err := st.Prune(time.Hour, time.Hour); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	_, _, ok, err = st.probeRollupCoverage("probe_points_5m", rollup5mBucketSec, base, base+3600)
+	if err != nil || ok {
+		t.Fatalf("expected no coverage after Prune, got ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMetricTablesBoundsCombinedQueryPlan(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+
+	rows, err := st.db.Query(
+		"EXPLAIN QUERY PLAN "+metricTablesBoundsSQL(),
+		"n1", int64(0), int64(1000),
+		"n1", int64(0), int64(1000),
+		"n1", int64(0), int64(1000),
+		"n1", int64(0), int64(1000),
+		"n1", int64(0), int64(1000),
+		"n1", int64(0), int64(1000),
+	)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	defer rows.Close()
+
+	var plans []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan plan: %v", err)
+		}
+		plans = append(plans, detail)
+	}
+	joined := strings.Join(plans, " | ")
+	if strings.Contains(joined, "USE TEMP B-TREE") || strings.Contains(joined, "SCAN metric_points") {
+		t.Fatalf("expected primary-key index seeks without table SCAN/TEMP B-TREE, got: %s", joined)
+	}
+	for _, tbl := range []string{"metric_points", "metric_points_5m", "metric_points_1h"} {
+		want := "SEARCH " + tbl + " USING PRIMARY KEY"
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in query plan, got: %s", want, joined)
+		}
+	}
+}
+
+
 
 
 

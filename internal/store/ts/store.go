@@ -34,8 +34,10 @@ const (
 	maxRollup5mRetries       = 3        // unlocked backfill-taint retries before in-lock fallback
 	probeRollup5mWindowSec   = 3600     // 1 hour per chunk for 5m probe rollups
 	probeRollup1hWindowSec   = 6 * 3600 // 6 hours per chunk for 1h probe rollups
-	probeRollupGraceSec      = 60       // grace period so 5s-flushed pBuf settles before rollup
-	probeMatrixRollupSpan    = 24 * 3600
+	probeRollupGraceSec       = 60        // grace period so 5s-flushed pBuf settles before rollup
+	probeMatrixRollup5mSpan   = 4 * 3600  // minimum span to use 5m rollups for probe matrix (CSV or step>=300s)
+	probeMatrixRollupSpan     = 24 * 3600 // minimum span to use 1h rollups for probe matrix
+	probeRollupBoundsCacheTTL = 5 * time.Second
 	pruneRawMetricWinSec     = 60
 	prune5mMetricWinSec      = 3600
 	prune1hMetricWinSec      = 24 * 3600
@@ -119,16 +121,29 @@ type rollup5mWindow struct {
 	tainted bool
 }
 
+type probeRollupTableBounds struct {
+	loadedAt time.Time
+	hasRows  bool
+	minTS    int64
+	maxTS    int64
+}
+
 type Store struct {
 	db                    *sql.DB
 	dbPath                string
+	lowMemory             bool
 	writeMu               sync.Mutex
 	mu                    sync.Mutex
 	mBuf                  []MetricRow
 	pBuf                  []ProbeRow
+	pBufMinTS             int64 // guarded by mu; valid when len(pBuf) > 0
+	pBufMaxTS             int64 // guarded by mu; valid when len(pBuf) > 0
 	lastUptimeBucket      map[string]int64  // guarded by writeMu
 	activeRollup5m        []*rollup5mWindow // guarded by writeMu
 	onRollup5mScan        func(lo, hi int64)
+	rollupBoundsMu        sync.Mutex
+	rollupBounds          map[string]probeRollupTableBounds
+	rollupBoundsNow       func() time.Time
 	stopCh                chan struct{}
 	wg                    sync.WaitGroup
 	probeQueries          atomic.Int64
@@ -169,7 +184,10 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	s := &Store{
 		db:               db,
 		dbPath:           dbPath,
+		lowMemory:        opts.LowMemory,
 		lastUptimeBucket: make(map[string]int64),
+		rollupBounds:     make(map[string]probeRollupTableBounds, 2),
+		rollupBoundsNow:  time.Now,
 		stopCh:           make(chan struct{}),
 	}
 	if err := s.migrate(); err != nil {
@@ -178,6 +196,14 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	}
 	s.startBackground()
 	return s, nil
+}
+
+// LowMemory reports whether the store was opened with the low-memory preset.
+func (s *Store) LowMemory() bool {
+	if s == nil {
+		return false
+	}
+	return s.lowMemory
 }
 
 // Ping checks database connectivity for readiness probes.
@@ -537,6 +563,17 @@ func (s *Store) EnqueueMetrics(rows []MetricRow) {
 
 func (s *Store) EnqueueProbe(r ProbeRow) {
 	s.mu.Lock()
+	if len(s.pBuf) == 0 {
+		s.pBufMinTS = r.TS
+		s.pBufMaxTS = r.TS
+	} else {
+		if r.TS < s.pBufMinTS {
+			s.pBufMinTS = r.TS
+		}
+		if r.TS > s.pBufMaxTS {
+			s.pBufMaxTS = r.TS
+		}
+	}
 	if len(s.pBuf) >= maxBufferPoints {
 		s.pBuf = s.pBuf[1:]
 	}
@@ -560,6 +597,19 @@ func (s *Store) requeueFailed(metrics []MetricRow, probes []ProbeRow) {
 			combined = combined[len(combined)-maxBufferPoints:]
 		}
 		s.pBuf = combined
+		if len(combined) > 0 {
+			minTS, maxTS := combined[0].TS, combined[0].TS
+			for _, p := range combined[1:] {
+				if p.TS < minTS {
+					minTS = p.TS
+				}
+				if p.TS > maxTS {
+					maxTS = p.TS
+				}
+			}
+			s.pBufMinTS = minTS
+			s.pBufMaxTS = maxTS
+		}
 	}
 }
 
@@ -573,6 +623,8 @@ func (s *Store) Flush() error {
 	probes := s.pBuf
 	s.mBuf = nil
 	s.pBuf = nil
+	s.pBufMinTS = 0
+	s.pBufMaxTS = 0
 	s.mu.Unlock()
 
 	if err := s.writeBatch(metrics, probes); err != nil {
@@ -580,6 +632,46 @@ func (s *Store) Flush() error {
 		return err
 	}
 	return nil
+}
+
+// snapshotProbeBuf copies matching unflushed probe rows while holding s.mu as
+// briefly as possible, skipping the scan in O(1) when [fromTS, toTS] does not
+// overlap the buffered timestamp range.
+func (s *Store) snapshotProbeBuf(
+	nodeID, taskID string,
+	nodeSet, taskSet map[string]struct{},
+	fromTS, toTS int64,
+) []ProbeRow {
+	s.mu.Lock()
+	if len(s.pBuf) == 0 || toTS < s.pBufMinTS || fromTS > s.pBufMaxTS {
+		s.mu.Unlock()
+		return nil
+	}
+	var matched []ProbeRow
+	for _, p := range s.pBuf {
+		if p.TS < fromTS || p.TS > toTS {
+			continue
+		}
+		if nodeID != "" && p.NodeID != nodeID {
+			continue
+		}
+		if taskID != "" && p.TaskID != taskID {
+			continue
+		}
+		if nodeSet != nil {
+			if _, ok := nodeSet[p.NodeID]; !ok {
+				continue
+			}
+		}
+		if taskSet != nil {
+			if _, ok := taskSet[p.TaskID]; !ok {
+				continue
+			}
+		}
+		matched = append(matched, p)
+	}
+	s.mu.Unlock()
+	return matched
 }
 
 func (s *Store) writeBatch(metrics []MetricRow, probes []ProbeRow) error {
@@ -1392,6 +1484,7 @@ func (s *Store) Prune(metricTTL, probeTTL time.Duration) error {
 	if err := s.deleteBeforeInChunks("probe_points_1h", probeCutoff, prune1hMetricWinSec); err != nil {
 		return err
 	}
+	s.invalidateProbeRollupBounds()
 
 	s.writeMu.Lock()
 	clear(s.lastUptimeBucket)
@@ -1813,16 +1906,39 @@ func (s *Store) metricTableBounds(table, nodeID string, fromTS, toTS int64) (met
 	return metricTableSpan{table: table, minTS: minTS, maxTS: maxTS}, true, nil
 }
 
+func metricTablesBoundsSQL() string {
+	return `SELECT
+		(SELECT ts FROM metric_points    WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT 1),
+		(SELECT ts FROM metric_points    WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 1),
+		(SELECT ts FROM metric_points_5m WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT 1),
+		(SELECT ts FROM metric_points_5m WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 1),
+		(SELECT ts FROM metric_points_1h WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT 1),
+		(SELECT ts FROM metric_points_1h WHERE node_id = ? AND ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT 1)`
+}
+
 func (s *Store) intersectingMetricTables(nodeID string, fromTS, toTS int64) ([]metricTableSpan, error) {
+	var minRaw, maxRaw, min5m, max5m, min1h, max1h sql.NullInt64
+	err := s.db.QueryRow(
+		metricTablesBoundsSQL(),
+		nodeID, fromTS, toTS,
+		nodeID, fromTS, toTS,
+		nodeID, fromTS, toTS,
+		nodeID, fromTS, toTS,
+		nodeID, fromTS, toTS,
+		nodeID, fromTS, toTS,
+	).Scan(&minRaw, &maxRaw, &min5m, &max5m, &min1h, &max1h)
+	if err != nil {
+		return nil, err
+	}
 	spans := make([]metricTableSpan, 0, len(metricTables))
-	for _, table := range metricTables {
-		sp, ok, err := s.metricTableBounds(table, nodeID, fromTS, toTS)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			spans = append(spans, sp)
-		}
+	if minRaw.Valid && maxRaw.Valid {
+		spans = append(spans, metricTableSpan{table: "metric_points", minTS: minRaw.Int64, maxTS: maxRaw.Int64})
+	}
+	if min5m.Valid && max5m.Valid {
+		spans = append(spans, metricTableSpan{table: "metric_points_5m", minTS: min5m.Int64, maxTS: max5m.Int64})
+	}
+	if min1h.Valid && max1h.Valid {
+		spans = append(spans, metricTableSpan{table: "metric_points_1h", minTS: min1h.Int64, maxTS: max1h.Int64})
 	}
 	return spans, nil
 }
@@ -2261,7 +2377,7 @@ func (s *Store) QueryProbes(nodeID, taskID string, fromTS, toTS int64) ([]protoc
 // downsampling returned points by stepSec (auto-selected and capped when <= 0 or too small)
 // while computing exact avg_ms and loss_pct over the full sample set (including unflushed pBuf).
 func (s *Store) QueryNodeProbes(nodeID string, taskIDs []string, fromTS, toTS, stepSec int64) (map[string]NodeProbeSeries, error) {
-	if len(taskIDs) == 0 {
+	if len(taskIDs) == 0 || fromTS > toTS {
 		return map[string]NodeProbeSeries{}, nil
 	}
 
@@ -2355,18 +2471,7 @@ func (s *Store) QueryNodeProbes(nodeID string, taskIDs []string, fromTS, toTS, s
 	}
 
 	// Merge unflushed buffered probe samples matching (nodeID, taskIDs, [fromTS, toTS]).
-	var matchedBuf []ProbeRow
-	s.mu.Lock()
-	for _, p := range s.pBuf {
-		if p.NodeID != nodeID || p.TS < fromTS || p.TS > toTS {
-			continue
-		}
-		if _, ok := taskSet[p.TaskID]; !ok {
-			continue
-		}
-		matchedBuf = append(matchedBuf, p)
-	}
-	s.mu.Unlock()
+	matchedBuf := s.snapshotProbeBuf(nodeID, "", nil, taskSet, fromTS, toTS)
 
 	for _, p := range matchedBuf {
 		a := byTask[p.TaskID]
@@ -2565,7 +2670,7 @@ func (s *Store) QueryProbeTaskStats(taskID string, fromTS, toTS int64) (map[stri
 // QueryProbeTaskStatsWithOptions returns per-node probe aggregates (computed from the full sample set)
 // and optionally downsampled point series for a single probe task in one query.
 func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64, opts ProbeTaskStatsOptions) (map[string]ProbeTaskNodeSeries, error) {
-	if opts.NodeIDs != nil && len(opts.NodeIDs) == 0 {
+	if (opts.NodeIDs != nil && len(opts.NodeIDs) == 0) || fromTS > toTS {
 		return map[string]ProbeTaskNodeSeries{}, nil
 	}
 
@@ -2574,13 +2679,15 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 		effStep = resolveProbeStep(fromTS, toTS, opts.StepSec)
 	}
 
-	if span := toTS - fromTS; span >= probeMatrixRollupSpan {
-		try1h := !opts.IncludePoints || effStep >= rollup1hBucketSec || (opts.StepSec <= 0 && span > probeMatrixRollupSpan)
-		if try1h {
-			if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_1h", rollup1hBucketSec, fromTS, toTS); err != nil {
-				return nil, err
-			} else if ok {
-				return s.queryProbeTaskStatsRollup("probe_points_1h", taskID, fromTS, toTS, cStart, cEnd, opts, effStep)
+	if span := toTS - fromTS; span >= probeMatrixRollup5mSpan {
+		if span >= probeMatrixRollupSpan {
+			try1h := !opts.IncludePoints || effStep >= rollup1hBucketSec || (opts.StepSec <= 0 && span > probeMatrixRollupSpan)
+			if try1h {
+				if cStart, cEnd, ok, err := s.probeRollupCoverage("probe_points_1h", rollup1hBucketSec, fromTS, toTS); err != nil {
+					return nil, err
+				} else if ok {
+					return s.queryProbeTaskStatsRollup("probe_points_1h", taskID, fromTS, toTS, cStart, cEnd, opts, effStep)
+				}
 			}
 		}
 		if !opts.IncludePoints || effStep >= rollup5mBucketSec {
@@ -2608,20 +2715,12 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 
 		// Snapshot matching unflushed buffer rows grouped by node_id up front.
 		var bufByNode map[string][]ProbeRow
-		s.mu.Lock()
-		for _, p := range s.pBuf {
-			if p.TaskID != taskID || p.TS < fromTS || p.TS > toTS {
-				continue
+		if matched := s.snapshotProbeBuf("", taskID, nodeSet, nil, fromTS, toTS); len(matched) > 0 {
+			bufByNode = make(map[string][]ProbeRow)
+			for _, p := range matched {
+				bufByNode[p.NodeID] = append(bufByNode[p.NodeID], p)
 			}
-			if _, ok := nodeSet[p.NodeID]; !ok {
-				continue
-			}
-			if bufByNode == nil {
-				bufByNode = make(map[string][]ProbeRow)
-			}
-			bufByNode[p.NodeID] = append(bufByNode[p.NodeID], p)
 		}
-		s.mu.Unlock()
 
 		placeholders := strings.Repeat("?,", len(uniqueNodes))
 		placeholders = placeholders[:len(placeholders)-1]
@@ -2832,15 +2931,7 @@ func (s *Store) QueryProbeTaskStatsWithOptions(taskID string, fromTS, toTS int64
 		return nil, err
 	}
 
-	var matchedBuf []ProbeRow
-	s.mu.Lock()
-	for _, p := range s.pBuf {
-		if p.TaskID != taskID || p.TS < fromTS || p.TS > toTS {
-			continue
-		}
-		matchedBuf = append(matchedBuf, p)
-	}
-	s.mu.Unlock()
+	matchedBuf := s.snapshotProbeBuf("", taskID, nil, nil, fromTS, toTS)
 	for _, p := range matchedBuf {
 		a := byNode[p.NodeID]
 		if a == nil {

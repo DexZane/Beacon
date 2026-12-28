@@ -196,6 +196,12 @@ type Server struct {
 	queryNodesUptime         func(days int) (map[string]protocol.NodeUptimeSummary, error)
 	metricsSummaryCache      *metricsSummaryCache
 	queryNodesMetricsSummary func(from, to int64) (map[string]ts.NodeMetricsSummary, error)
+	nodeMetricsCache         *ttlResponseCache[nodeMetricsCacheKey]
+	queryNodeMetrics         func(nodeID string, memTotal, diskTotal int64, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error)
+	nodeProbesCache          *ttlResponseCache[nodeProbesCacheKey]
+	queryNodeProbes          func(nodeID string, taskIDs []string, fromTS, toTS, stepSec int64) (map[string]ts.NodeProbeSeries, error)
+	probeMatrixCache         *ttlResponseCache[probeMatrixCacheKey]
+	queryProbeMatrix         func(taskID string, fromTS, toTS int64, opts ts.ProbeTaskStatsOptions) (map[string]ts.ProbeTaskNodeSeries, error)
 	trustedProxies       []netip.Prefix
 	relCache             releaseCache
 	upgradeMu            sync.Mutex
@@ -264,6 +270,16 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 	if geoStartupPacing <= 0 {
 		geoStartupPacing = defaultGeoStartupPacing
 	}
+	lowMem := t != nil && t.LowMemory()
+	nodeMetricsMaxEntries, nodeMetricsMaxBytes := defaultNodeMetricsCacheMaxEntries, defaultNodeMetricsCacheMaxBytes
+	nodeProbesMaxEntries, nodeProbesMaxBytes := defaultNodeProbesCacheMaxEntries, defaultNodeProbesCacheMaxBytes
+	probeMatrixMaxEntries, probeMatrixMaxBytes := defaultProbeMatrixCacheMaxEntries, defaultProbeMatrixCacheMaxBytes
+	if lowMem {
+		nodeMetricsMaxEntries, nodeMetricsMaxBytes = lowMemNodeMetricsCacheMaxEntries, lowMemNodeMetricsCacheMaxBytes
+		nodeProbesMaxEntries, nodeProbesMaxBytes = lowMemNodeProbesCacheMaxEntries, lowMemNodeProbesCacheMaxBytes
+		probeMatrixMaxEntries, probeMatrixMaxBytes = lowMemProbeMatrixCacheMaxEntries, lowMemProbeMatrixCacheMaxBytes
+	}
+
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 	s := &Server{
 		core:                c,
@@ -292,6 +308,12 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		queryNodesUptime:         t.QueryNodesUptime,
 		metricsSummaryCache:      newMetricsSummaryCache(defaultMetricsSummaryCacheTTL, defaultMetricsSummaryCacheMaxEntries),
 		queryNodesMetricsSummary: t.QueryNodesMetricsSummary,
+		nodeMetricsCache:         newTTLResponseCache[nodeMetricsCacheKey](defaultTSReadCacheTTL, nodeMetricsMaxEntries, nodeMetricsMaxBytes),
+		queryNodeMetrics:         t.QueryMetrics,
+		nodeProbesCache:          newTTLResponseCache[nodeProbesCacheKey](defaultTSReadCacheTTL, nodeProbesMaxEntries, nodeProbesMaxBytes),
+		queryNodeProbes:          t.QueryNodeProbes,
+		probeMatrixCache:         newTTLResponseCache[probeMatrixCacheKey](defaultTSReadCacheTTL, probeMatrixMaxEntries, probeMatrixMaxBytes),
+		queryProbeMatrix:         t.QueryProbeTaskStatsWithOptions,
 		scheduledBackupFn:   cfg.scheduledBackupFn,
 		digestSendFn:        cfg.digestSendFn,
 		scheduledDigestFn:   cfg.scheduledDigestFn,
@@ -344,6 +366,9 @@ func (s *Server) evictExpiredCaches(now time.Time) {
 	s.passkeyChallenges.evictExpired(now)
 	s.uptimeCache.evictExpired(now)
 	s.metricsSummaryCache.evictExpired(now)
+	s.nodeMetricsCache.evictExpired(now)
+	s.nodeProbesCache.evictExpired(now)
+	s.probeMatrixCache.evictExpired(now)
 	if s.onEvict != nil {
 		s.onEvict(now)
 	}
@@ -1149,6 +1174,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.metricsSummaryCache.Invalidate()
+	s.invalidateAllTSReadCaches()
 	s.recordAudit(actor, "node.delete", "node", id, fmt.Sprintf("移除节点资产 %s (%s)", node.Name, id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
 }
@@ -1194,6 +1220,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.uptimeCache.Invalidate()
 	s.metricsSummaryCache.Invalidate()
+	s.invalidateAllTSReadCaches()
 	if body.DeleteSource {
 		s.hub.EvictNode(body.SourceID)
 	}
@@ -1280,9 +1307,48 @@ func (s *Server) handleNodesMetricsSummary(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(payload)
 }
 
+func (s *Server) lookupNodeMeta(id string) (*protocol.NodeItem, error) {
+	if s.hub != nil {
+		return s.hub.CachedNode(id)
+	}
+	return s.core.GetNode(id)
+}
+
+func (s *Server) invalidateProbeReadCaches() {
+	s.nodeProbesCache.Invalidate()
+	s.probeMatrixCache.Invalidate()
+}
+
+func (s *Server) invalidateAllTSReadCaches() {
+	s.nodeMetricsCache.Invalidate()
+	s.nodeProbesCache.Invalidate()
+	s.probeMatrixCache.Invalidate()
+}
+
+func (s *Server) nodeMetricsQueryFn() func(nodeID string, memTotal, diskTotal int64, fromTS, toTS, stepSec int64) ([]protocol.MetricPoint, error) {
+	if s.queryNodeMetrics != nil {
+		return s.queryNodeMetrics
+	}
+	return s.ts.QueryMetrics
+}
+
+func (s *Server) nodeProbesQueryFn() func(nodeID string, taskIDs []string, fromTS, toTS, stepSec int64) (map[string]ts.NodeProbeSeries, error) {
+	if s.queryNodeProbes != nil {
+		return s.queryNodeProbes
+	}
+	return s.ts.QueryNodeProbes
+}
+
+func (s *Server) probeMatrixQueryFn() func(taskID string, fromTS, toTS int64, opts ts.ProbeTaskStatsOptions) (map[string]ts.ProbeTaskNodeSeries, error) {
+	if s.queryProbeMatrix != nil {
+		return s.queryProbeMatrix
+	}
+	return s.ts.QueryProbeTaskStatsWithOptions
+}
+
 func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	node, err := s.core.GetNode(id)
+	node, err := s.lookupNodeMeta(id)
 	if err != nil || node == nil {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
@@ -1291,38 +1357,62 @@ func (s *Server) handleNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	toTS := queryInt64(r, "to", now)
 	fromTS := queryInt64(r, "from", toTS-4*3600)
 	stepSec := queryInt64(r, "step", 0)
+	if stepSec < 0 {
+		stepSec = 0
+	}
 
 	if fromTS > toTS {
 		writeOK(w, http.StatusOK, []protocol.MetricPoint{})
 		return
 	}
-	const maxMetricsWindowSec = 90 * 24 * 3600
-	if toTS > math.MinInt64+maxMetricsWindowSec && fromTS < toTS-maxMetricsWindowSec {
-		fromTS = toTS - maxMetricsWindowSec
+	if toTS > math.MinInt64+maxTSReadWindowSec && fromTS < toTS-maxTSReadWindowSec {
+		fromTS = toTS - maxTSReadWindowSec
 	}
 
-	pts, err := s.ts.QueryMetrics(id, node.MemTotal, node.DiskTotal, fromTS, toTS, stepSec)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
-		return
-	}
 	_, authed := s.currentActor(r)
-	applyMask := !authed && !s.hasValidBearerScope(r, scopeMetricsRead)
-	if applyMask {
+	maskConns := false
+	if !authed && !s.hasValidBearerScope(r, scopeMetricsRead) {
 		site, _ := s.core.GetSettings()
-		if site.MaskConnsOnPublic {
+		maskConns = site.MaskConnsOnPublic
+	}
+
+	qFrom, qTo := quantizeMetricsSummaryWindow(fromTS, toTS)
+	key := nodeMetricsCacheKey{
+		nodeID:    id,
+		fromTS:    qFrom,
+		toTS:      qTo,
+		stepSec:   stepSec,
+		maskConns: maskConns,
+	}
+
+	payload, err := s.nodeMetricsCache.getOrLoad(key, func() ([]byte, error) {
+		pts, err := s.nodeMetricsQueryFn()(id, node.MemTotal, node.DiskTotal, qFrom, qTo, stepSec)
+		if err != nil {
+			return nil, err
+		}
+		if pts == nil {
+			pts = []protocol.MetricPoint{}
+		}
+		if maskConns {
 			for i := range pts {
 				pts[i].TCPConns = 0
 				pts[i].UDPConns = 0
 			}
 		}
+		return encodeAPIJSON(pts)
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+		return
 	}
-	writeOK(w, http.StatusOK, pts)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	node, err := s.core.GetNode(id)
+	node, err := s.lookupNodeMeta(id)
 	if err != nil || node == nil {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
@@ -1331,51 +1421,78 @@ func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 	toTS := queryInt64(r, "to", now)
 	fromTS := queryInt64(r, "from", toTS-4*3600)
 	stepSec := queryInt64(r, "step", 0)
+	if stepSec < 0 {
+		stepSec = 0
+	}
 	taskFilter := r.URL.Query().Get("task_id")
 
-	allProbes, _ := s.core.ListProbes()
-	matchedProbes := make([]protocol.ProbeTask, 0, len(allProbes))
-	taskIDs := make([]string, 0, len(allProbes))
-	for _, p := range allProbes {
-		if taskFilter != "" && p.ID != taskFilter {
-			continue
-		}
-		if !matcher.Matches(node.Group, node.Tags, p.Selector) {
-			continue
-		}
-		matchedProbes = append(matchedProbes, p)
-		taskIDs = append(taskIDs, p.ID)
-	}
-
-	series := make([]protocol.ProbeSeries, 0, len(matchedProbes))
-	if len(taskIDs) == 0 {
-		writeOK(w, http.StatusOK, series)
+	if fromTS > toTS {
+		writeOK(w, http.StatusOK, []protocol.ProbeSeries{})
 		return
 	}
+	if toTS > math.MinInt64+maxTSReadWindowSec && fromTS < toTS-maxTSReadWindowSec {
+		fromTS = toTS - maxTSReadWindowSec
+	}
 
-	byTask, err := s.ts.QueryNodeProbes(id, taskIDs, fromTS, toTS, stepSec)
+	qFrom, qTo := quantizeMetricsSummaryWindow(fromTS, toTS)
+	key := nodeProbesCacheKey{
+		nodeID:     id,
+		taskFilter: taskFilter,
+		fromTS:     qFrom,
+		toTS:       qTo,
+		stepSec:    stepSec,
+	}
+
+	payload, err := s.nodeProbesCache.getOrLoad(key, func() ([]byte, error) {
+		allProbes, _ := s.core.ListProbes()
+		matchedProbes := make([]protocol.ProbeTask, 0, len(allProbes))
+		taskIDs := make([]string, 0, len(allProbes))
+		for _, p := range allProbes {
+			if taskFilter != "" && p.ID != taskFilter {
+				continue
+			}
+			if !matcher.Matches(node.Group, node.Tags, p.Selector) {
+				continue
+			}
+			matchedProbes = append(matchedProbes, p)
+			taskIDs = append(taskIDs, p.ID)
+		}
+
+		series := make([]protocol.ProbeSeries, 0, len(matchedProbes))
+		if len(taskIDs) == 0 {
+			return encodeAPIJSON(series)
+		}
+
+		byTask, err := s.nodeProbesQueryFn()(id, taskIDs, qFrom, qTo, stepSec)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, p := range matchedProbes {
+			st := byTask[p.ID]
+			pts := st.Points
+			if pts == nil {
+				pts = []protocol.ProbeSeriesPoint{}
+			}
+			series = append(series, protocol.ProbeSeries{
+				TaskID:       p.ID,
+				Name:         p.Name,
+				Kind:         p.Kind,
+				AvgMs:        st.AvgMs,
+				LossPct:      st.LossPct,
+				CertDaysLeft: s.hub.CertDaysFor(id, p.ID),
+				Points:       pts,
+			})
+		}
+		return encodeAPIJSON(series)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-
-	for _, p := range matchedProbes {
-		st := byTask[p.ID]
-		pts := st.Points
-		if pts == nil {
-			pts = []protocol.ProbeSeriesPoint{}
-		}
-		series = append(series, protocol.ProbeSeries{
-			TaskID:       p.ID,
-			Name:         p.Name,
-			Kind:         p.Kind,
-			AvgMs:        st.AvgMs,
-			LossPct:      st.LossPct,
-			CertDaysLeft: s.hub.CertDaysFor(id, p.ID),
-			Points:       pts,
-		})
-	}
-	writeOK(w, http.StatusOK, series)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
@@ -1659,6 +1776,7 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.hub.InvalidateNodesCache()
 	}
+	s.invalidateAllTSReadCaches()
 	if patch.TrafficInUsed != nil || patch.TrafficOutUsed != nil || (patch.TrafficUsed != nil && *patch.TrafficUsed >= 0) {
 		_ = s.hub.CalibrateTrafficDirectional(id, patch.TrafficInUsed, patch.TrafficOutUsed, patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
 	} else if patch.TrafficResetDay != nil {
@@ -1692,6 +1810,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.InvalidateNodesCache()
+	s.invalidateAllTSReadCaches()
 	if patch.TrafficResetDay != nil {
 		_ = s.hub.SyncTrafficResetDayBatch(patch.IDs, *patch.TrafficResetDay)
 	}
@@ -1918,6 +2037,7 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.create", "probe", body.ID, fmt.Sprintf("新增 %s 探测任务 %s (%s)", strings.ToUpper(body.Kind), body.Name, body.Target))
 	writeOK(w, http.StatusCreated, body)
@@ -1998,6 +2118,7 @@ func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.update", "probe", id, fmt.Sprintf("更新 %s 探测任务 %s (%s)", strings.ToUpper(updated.Kind), updated.Name, updated.Target))
 	writeOK(w, http.StatusOK, updated)
@@ -2019,6 +2140,7 @@ func (s *Server) handlePatchProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.patch", "probe", id, fmt.Sprintf("切换探测任务 %s 启用状态为 %v", id, *body.Enabled))
 	writeOK(w, http.StatusOK, map[string]any{"id": id, "enabled": *body.Enabled})
@@ -2033,6 +2155,7 @@ func (s *Server) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.delete", "probe", id, fmt.Sprintf("删除探测任务 %s", id))
 	writeOK(w, http.StatusOK, map[string]string{"deleted": id})
@@ -2055,86 +2178,102 @@ func (s *Server) handleProbeMatrix(w http.ResponseWriter, r *http.Request) {
 	fromTS := queryInt64(r, "from", toTS-4*3600)
 	stepSec := queryInt64(r, "step", 0)
 	isCSV := strings.EqualFold(r.URL.Query().Get("format"), "csv")
+	if isCSV || stepSec < 0 {
+		stepSec = 0
+	}
 
-	_, authed := s.currentActor(r)
-	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(!authed, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
+	if fromTS <= toTS && toTS > math.MinInt64+maxTSReadWindowSec && fromTS < toTS-maxTSReadWindowSec {
+		fromTS = toTS - maxTSReadWindowSec
+	}
+
+	loadMatrix := func(qFrom, qTo int64) ([]byte, error) {
+		nodes, err := s.hub.SnapshotNodes(false, false, false, false)
+		if err != nil {
+			return nil, err
+		}
+		matchedNodes := make([]protocol.NodeItem, 0, len(nodes))
+		matchedNodeIDs := make([]string, 0, len(nodes))
+		for _, n := range nodes {
+			if !matcher.Matches(n.Group, n.Tags, probe.Selector) {
+				continue
+			}
+			matchedNodes = append(matchedNodes, n)
+			matchedNodeIDs = append(matchedNodeIDs, n.ID)
+		}
+
+		var byNode map[string]ts.ProbeTaskNodeSeries
+		if len(matchedNodeIDs) > 0 && qFrom <= qTo {
+			byNode, err = s.probeMatrixQueryFn()(id, qFrom, qTo, ts.ProbeTaskStatsOptions{
+				NodeIDs:       matchedNodeIDs,
+				StepSec:       stepSec,
+				IncludePoints: !isCSV,
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		items := make([]protocol.ProbeMatrixItem, 0, len(matchedNodes))
+		for _, n := range matchedNodes {
+			st := byNode[n.ID]
+			var pts []protocol.ProbeSeriesPoint
+			if !isCSV {
+				pts = st.Points
+				if pts == nil {
+					pts = []protocol.ProbeSeriesPoint{}
+				}
+			}
+			items = append(items, protocol.ProbeMatrixItem{
+				NodeID:       n.ID,
+				NodeName:     n.Name,
+				Group:        n.Group,
+				Status:       n.Status,
+				AvgMs:        st.AvgMs,
+				P95Ms:        st.P95Ms,
+				P99Ms:        st.P99Ms,
+				JitterMs:     st.JitterMs,
+				LossPct:      st.LossPct,
+				SampleCount:  st.SampleCount,
+				CertDaysLeft: s.hub.CertDaysFor(n.ID, id),
+				Points:       pts,
+			})
+		}
+		if isCSV {
+			return encodeProbeMatrixCSV(items)
+		}
+		return encodeAPIJSON(items)
+	}
+
+	var payload []byte
+	if fromTS > toTS {
+		payload, err = loadMatrix(fromTS, toTS)
+	} else {
+		qFrom, qTo := quantizeMetricsSummaryWindow(fromTS, toTS)
+		key := probeMatrixCacheKey{
+			probeID: id,
+			fromTS:  qFrom,
+			toTS:    qTo,
+			stepSec: stepSec,
+			isCSV:   isCSV,
+		}
+		payload, err = s.probeMatrixCache.getOrLoad(key, func() ([]byte, error) {
+			return loadMatrix(qFrom, qTo)
+		})
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
-	}
-	matchedNodes := make([]protocol.NodeItem, 0, len(nodes))
-	matchedNodeIDs := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		if !matcher.Matches(n.Group, n.Tags, probe.Selector) {
-			continue
-		}
-		matchedNodes = append(matchedNodes, n)
-		matchedNodeIDs = append(matchedNodeIDs, n.ID)
-	}
-
-	var byNode map[string]ts.ProbeTaskNodeSeries
-	if len(matchedNodeIDs) > 0 {
-		byNode, err = s.ts.QueryProbeTaskStatsWithOptions(id, fromTS, toTS, ts.ProbeTaskStatsOptions{
-			NodeIDs:       matchedNodeIDs,
-			StepSec:       stepSec,
-			IncludePoints: !isCSV,
-		})
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
-			return
-		}
-	}
-
-	items := make([]protocol.ProbeMatrixItem, 0, len(matchedNodes))
-	for _, n := range matchedNodes {
-		st := byNode[n.ID]
-		var pts []protocol.ProbeSeriesPoint
-		if !isCSV {
-			pts = st.Points
-			if pts == nil {
-				pts = []protocol.ProbeSeriesPoint{}
-			}
-		}
-		items = append(items, protocol.ProbeMatrixItem{
-			NodeID:       n.ID,
-			NodeName:     n.Name,
-			Group:        n.Group,
-			Status:       n.Status,
-			AvgMs:        st.AvgMs,
-			P95Ms:        st.P95Ms,
-			P99Ms:        st.P99Ms,
-			JitterMs:     st.JitterMs,
-			LossPct:      st.LossPct,
-			SampleCount:  st.SampleCount,
-			CertDaysLeft: s.hub.CertDaysFor(n.ID, id),
-			Points:       pts,
-		})
 	}
 	if isCSV {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="probe-matrix-%s.csv"`, id))
 		w.WriteHeader(http.StatusOK)
-		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"node_id", "node_name", "group", "status", "avg_ms", "p95_ms", "p99_ms", "jitter_ms", "loss_pct", "sample_count"})
-		for _, item := range items {
-			_ = cw.Write([]string{
-				item.NodeID,
-				item.NodeName,
-				item.Group,
-				item.Status,
-				strconv.FormatFloat(item.AvgMs, 'f', 1, 64),
-				strconv.FormatFloat(item.P95Ms, 'f', 1, 64),
-				strconv.FormatFloat(item.P99Ms, 'f', 1, 64),
-				strconv.FormatFloat(item.JitterMs, 'f', 1, 64),
-				strconv.FormatFloat(item.LossPct, 'f', 1, 64),
-				strconv.Itoa(item.SampleCount),
-			})
-		}
-		cw.Flush()
+		_, _ = w.Write(payload)
 		return
 	}
-	writeOK(w, http.StatusOK, items)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
 
 // ---------- 告警规则、通知渠道与事件 ----------
@@ -2868,6 +3007,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		issuedToken = rawToken
 		s.hub.InvalidateNodesCache()
 		s.metricsSummaryCache.Invalidate()
+		s.invalidateAllTSReadCaches()
 		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))
 		s.hub.Hooks().Emit(hooks.EventNodeEnroll, map[string]any{
 			"node_id":   n.ID,

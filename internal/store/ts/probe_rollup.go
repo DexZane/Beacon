@@ -415,7 +415,53 @@ func (s *Store) writeProbeRollupRows(table string, accs []*probeRollupAcc, metaK
 		}
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.invalidateProbeRollupBounds()
+	return nil
+}
+
+func (s *Store) invalidateProbeRollupBounds() {
+	s.rollupBoundsMu.Lock()
+	clear(s.rollupBounds)
+	s.rollupBoundsMu.Unlock()
+}
+
+func (s *Store) probeRollupTableGlobalBounds(table string) (probeRollupTableBounds, error) {
+	nowFn := s.rollupBoundsNow
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+
+	s.rollupBoundsMu.Lock()
+	if b, ok := s.rollupBounds[table]; ok && now.Sub(b.loadedAt) < probeRollupBoundsCacheTTL {
+		s.rollupBoundsMu.Unlock()
+		return b, nil
+	}
+	s.rollupBoundsMu.Unlock()
+
+	var minTS, maxTS sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT (SELECT ts FROM ` + table + ` ORDER BY ts ASC LIMIT 1), (SELECT ts FROM ` + table + ` ORDER BY ts DESC LIMIT 1)`,
+	).Scan(&minTS, &maxTS)
+	if err != nil {
+		return probeRollupTableBounds{}, err
+	}
+	b := probeRollupTableBounds{
+		loadedAt: nowFn(),
+		hasRows:  minTS.Valid && maxTS.Valid,
+		minTS:    minTS.Int64,
+		maxTS:    maxTS.Int64,
+	}
+	s.rollupBoundsMu.Lock()
+	if s.rollupBounds == nil {
+		s.rollupBounds = make(map[string]probeRollupTableBounds, 2)
+	}
+	s.rollupBounds[table] = b
+	s.rollupBoundsMu.Unlock()
+	return b, nil
 }
 
 // probeRollupCoverage returns the materialized rollup range [coveredStart, coveredEndExcl)
@@ -430,30 +476,32 @@ func (s *Store) probeRollupCoverage(table string, bucketSec, fromTS, toTS int64)
 		return 0, 0, false, nil
 	}
 
-	var minTS int64
-	err = s.db.QueryRow(
-		`SELECT ts FROM `+table+` WHERE ts >= ? AND ts < ? ORDER BY ts ASC LIMIT 1`,
-		alignedStart, alignedEndExcl,
-	).Scan(&minTS)
-	if err == sql.ErrNoRows {
-		return 0, 0, false, nil
-	}
+	gb, err := s.probeRollupTableGlobalBounds(table)
 	if err != nil {
 		return 0, 0, false, err
+	}
+	if !gb.hasRows || alignedEndExcl <= gb.minTS || alignedStart > gb.maxTS {
+		return 0, 0, false, nil
+	}
+	if alignedStart <= gb.minTS && alignedEndExcl > gb.maxTS {
+		return gb.minTS, gb.maxTS + bucketSec, true, nil
 	}
 
-	var maxTS int64
+	var minTS, maxTS sql.NullInt64
 	err = s.db.QueryRow(
-		`SELECT ts FROM `+table+` WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 1`,
+		`SELECT
+			(SELECT ts FROM `+table+` WHERE ts >= ? AND ts < ? ORDER BY ts ASC LIMIT 1),
+			(SELECT ts FROM `+table+` WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 1)`,
 		alignedStart, alignedEndExcl,
-	).Scan(&maxTS)
-	if err == sql.ErrNoRows {
-		return 0, 0, false, nil
-	}
+		alignedStart, alignedEndExcl,
+	).Scan(&minTS, &maxTS)
 	if err != nil {
 		return 0, 0, false, err
 	}
-	return minTS, maxTS + bucketSec, true, nil
+	if !minTS.Valid || !maxTS.Valid {
+		return 0, 0, false, nil
+	}
+	return minTS.Int64, maxTS.Int64 + bucketSec, true, nil
 }
 
 // queryNodeProbesRollup queries probe_points_5m or probe_points_1h for [coveredStart, coveredEndExcl)
@@ -595,18 +643,7 @@ func (s *Store) queryNodeProbesRollup(
 	}
 
 	// 4. Merge unflushed pBuf samples
-	var matchedBuf []ProbeRow
-	s.mu.Lock()
-	for _, p := range s.pBuf {
-		if p.NodeID != nodeID || p.TS < fromTS || p.TS > toTS {
-			continue
-		}
-		if _, ok := taskSet[p.TaskID]; !ok {
-			continue
-		}
-		matchedBuf = append(matchedBuf, p)
-	}
-	s.mu.Unlock()
+	matchedBuf := s.snapshotProbeBuf(nodeID, "", nil, taskSet, fromTS, toTS)
 
 	for _, p := range matchedBuf {
 		a := byTask[p.TaskID]
@@ -906,20 +943,7 @@ func (s *Store) queryProbeTaskStatsRollup(
 	}
 
 	// 4. Merge unflushed pBuf samples
-	var matchedBuf []ProbeRow
-	s.mu.Lock()
-	for _, p := range s.pBuf {
-		if p.TaskID != taskID || p.TS < fromTS || p.TS > toTS {
-			continue
-		}
-		if nodeSet != nil {
-			if _, ok := nodeSet[p.NodeID]; !ok {
-				continue
-			}
-		}
-		matchedBuf = append(matchedBuf, p)
-	}
-	s.mu.Unlock()
+	matchedBuf := s.snapshotProbeBuf("", taskID, nodeSet, nil, fromTS, toTS)
 	for _, p := range matchedBuf {
 		addRawSample(getAcc(p.NodeID), p.TS, p.LatencyMs)
 	}

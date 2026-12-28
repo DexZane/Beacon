@@ -18,6 +18,20 @@ type MascotMood = "normal" | "warning" | "offline" | "night";
 
 const COLLAPSE_KEY = "beacon.mascot.collapsed";
 
+function shouldAutoCollapse(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.innerWidth < 640) return true;
+  const rootFontSize = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).fontSize || "16",
+  );
+  if (!Number.isFinite(rootFontSize) || rootFontSize <= 0) return false;
+  return (
+    rootFontSize > 20 ||
+    window.innerWidth / rootFontSize < 50 ||
+    window.innerHeight / rootFontSize < 35
+  );
+}
+
 export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMascotProps) {
   const { locale, documentLang } = useI18n();
   const isEn = locale === "en-US";
@@ -26,9 +40,9 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
       const saved = localStorage.getItem(COLLAPSE_KEY);
       if (saved === "1") return true;
       if (saved === "0") return false;
-      return typeof window !== "undefined" ? window.innerWidth < 640 : false;
+      return shouldAutoCollapse();
     } catch {
-      return false;
+      return shouldAutoCollapse();
     }
   });
   const [bubbleOpen, setBubbleOpen] = useState(false);
@@ -63,6 +77,33 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncAutoCollapse = () => {
+      try {
+        const saved = localStorage.getItem(COLLAPSE_KEY);
+        if (saved === "1" || saved === "0") return;
+      } catch {
+        // ignore
+      }
+      if (shouldAutoCollapse()) {
+        setCollapsed(true);
+        setBubbleOpen(false);
+      }
+    };
+    syncAutoCollapse();
+    window.addEventListener("resize", syncAutoCollapse);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncAutoCollapse);
+      ro.observe(document.documentElement);
+    }
+    return () => {
+      window.removeEventListener("resize", syncAutoCollapse);
+      ro?.disconnect();
+    };
+  }, [idleReady]);
 
   const stats = useMemo(() => {
     let online = 0;
@@ -190,13 +231,13 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     return (
       <aside
         aria-label={mascotName}
-        className="fixed bottom-4 right-4 z-30 pb-[env(safe-area-inset-bottom)]"
+        className="fixed bottom-[12px] right-[12px] z-30 pb-[env(safe-area-inset-bottom)]"
       >
         <button
           type="button"
           aria-expanded={false}
           onClick={() => toggleCollapse(false)}
-          className="apple-glass inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
+          className="apple-glass inline-flex min-h-[24px] min-w-[24px] items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
           title={isEn ? `Expand ${mascotName}` : `展开 ${mascotName}`}
         >
           <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
@@ -215,7 +256,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
   return (
     <aside
       aria-label={mascotName}
-      className="pointer-events-none fixed bottom-3 right-3 z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-5 sm:right-5"
+      className="pointer-events-none fixed bottom-[12px] right-[12px] z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-[20px] sm:right-[20px]"
     >
       {bubbleOpen && (
         <div className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg">
@@ -288,7 +329,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
           onClick={() => toggleCollapse(true)}
           title={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
           aria-label={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
-          className="apple-glass absolute -right-1 -top-1 z-10 border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+          className="apple-glass absolute -right-[4px] -top-[4px] z-10 min-h-[24px] min-w-[24px] border border-border text-muted-foreground opacity-80 shadow-xs transition-opacity hover:opacity-100 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
         >
           <ChevronDown className="size-3" />
         </Button>
@@ -301,7 +342,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
               ? `${mascotName} · ${moodMeta.label} (click for status)`
               : `${mascotName} · ${moodMeta.label}（点击查看状态）`
           }
-          className="relative flex size-20 items-center justify-center rounded-2xl transition-transform duration-200 hover:scale-105 active:scale-95 sm:size-28"
+          className="relative flex h-[80px] w-[80px] items-center justify-center rounded-2xl transition-transform duration-200 hover:scale-105 active:scale-95 sm:h-[112px] sm:w-[112px]"
         >
           <img
             src={rawUrl}
@@ -312,7 +353,7 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
             className="h-full w-full object-contain drop-shadow-md"
           />
           <span
-            className={`absolute bottom-1 right-1 size-2.5 rounded-full ring-2 ring-background ${moodMeta.dotClass}`}
+            className={`absolute bottom-[4px] right-[4px] h-[10px] w-[10px] rounded-full ring-2 ring-background ${moodMeta.dotClass}`}
           />
         </button>
       </div>

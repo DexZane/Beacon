@@ -108,7 +108,7 @@ export function NodeServicesCard({ ext }: NodeServicesCardProps) {
                         : "bg-surface text-muted-foreground"
                     }`}
                   >
-                    <StatusMark status={c.running ? "done" : "cancelled"} size={13} strokeWidth={2.4} />
+                    <StatusMark static status={c.running ? "done" : "cancelled"} size={13} strokeWidth={2.4} />
                     {c.name}
                   </Badge>
                 ))}
@@ -132,7 +132,7 @@ export function NodeServicesCard({ ext }: NodeServicesCardProps) {
                       s.active ? "text-success" : "text-error"
                     }`}
                   >
-                    <StatusMark status={s.active ? "done" : "failed"} size={13} strokeWidth={2.4} />
+                    <StatusMark static status={s.active ? "done" : "failed"} size={13} strokeWidth={2.4} />
                     {s.active ? "运行中" : "已停止"}
                   </span>
                 </div>

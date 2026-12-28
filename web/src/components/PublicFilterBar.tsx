@@ -246,7 +246,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               type="button"
               onClick={() => onDensityChange("cards")}
               title={isEn ? "Comfortable 2-column card view" : "舒适双列卡片视图"}
-              aria-label={isEn ? "Comfortable 2-column card view" : "舒适双列卡片视图"}
+              aria-label={isEn ? "2-Col — Comfortable 2-column card view" : "双列 — 舒适双列卡片视图"}
               aria-pressed={density === "cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "cards"
@@ -261,7 +261,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
               type="button"
               onClick={() => onDensityChange("compact-cards")}
               title={isEn ? "Compact 3-column card view" : "宽屏三列紧凑卡片视图"}
-              aria-label={isEn ? "Compact 3-column card view" : "宽屏三列紧凑卡片视图"}
+              aria-label={isEn ? "3-Col — Compact 3-column card view" : "三列 — 宽屏三列紧凑卡片视图"}
               aria-pressed={density === "compact-cards"}
               className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors ${
                 density === "compact-cards"

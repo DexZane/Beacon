@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Table2 } from "lucide-react";
 import uPlot from "uplot";
+import "uplot/dist/uPlot.min.css";
 import {
   Disclosure,
   DisclosureContent,

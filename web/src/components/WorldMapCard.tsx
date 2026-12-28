@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/sheet";
 import StatusMark, {
   type MonitoringStatusMarkStatus,
-} from "@/components/ui/react-bits/StatusMark";
+} from "@/components/ui/react-bits/StaticStatusMark";
 import {
   Tooltip,
   TooltipContent,

@@ -44,9 +44,9 @@ import {
 import { getInlineLang } from "@/components/ui/lang-region";
 import { PageShell } from "@/components/ui/page-shell";
 import { Progress } from "@/components/ui/progress";
-import StatusMark, {
+import StaticStatusMark, {
   type MonitoringStatusMarkStatus,
-} from "@/components/ui/react-bits/StatusMark";
+} from "@/components/ui/react-bits/StaticStatusMark";
 import {
   SortableTableHead,
   Table,
@@ -514,7 +514,7 @@ export const MinimalPublicCompactMobileRow = memo(function MinimalPublicCompactM
             variant="outline"
             className={`shrink-0 gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none ${statusBadgeClass}`}
           >
-            <StatusMark
+            <StaticStatusMark
               status={nodeStatus}
               size={11}
               strokeWidth={2.2}
@@ -646,7 +646,7 @@ export const MinimalPublicCompactDesktopRow = memo(function MinimalPublicCompact
             variant="outline"
             className={`shrink-0 gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium leading-none ${statusBadgeClass}`}
           >
-            <StatusMark
+            <StaticStatusMark
               status={nodeStatus}
               size={12}
               strokeWidth={2.2}
@@ -1228,7 +1228,7 @@ export function MinimalPublicView({
               }`}
               title={allHealthy ? t("public.allHealthy") : t("public.health.degraded")}
             >
-              <StatusMark
+              <StaticStatusMark
                 status={allHealthy ? "online" : "warning"}
                 size={12}
                 strokeWidth={2.2}
@@ -1287,12 +1287,17 @@ export function MinimalPublicView({
                 onClick={toggleLocale}
                 className="h-8 rounded-full border-border bg-card px-2.5 font-mono-num text-xs"
                 title={locale === "zh-CN" ? "Switch to English" : "Switch to Simplified Chinese"}
-                aria-label={locale === "zh-CN" ? "Switch to English" : "Switch to Chinese"}
               >
                 {locale === "zh-CN" ? (
-                  <span lang="en-US">EN</span>
+                  <>
+                    <span lang="en-US">EN</span>
+                    <span className="sr-only" lang="en-US"> — Switch to English</span>
+                  </>
                 ) : (
-                  <span lang="zh-CN">中</span>
+                  <>
+                    <span lang="zh-CN">中</span>
+                    <span className="sr-only"> — Switch to Chinese</span>
+                  </>
                 )}
               </Button>
 

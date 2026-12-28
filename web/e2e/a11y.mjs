@@ -32,7 +32,7 @@ const ADMIN_ROUTES = [
   "/admin/alerting",
 ];
 
-const REQUIRED_RULES = ["button-name", "label", "nested-interactive"];
+const REQUIRED_RULES = ["button-name", "label", "label-content-name-mismatch", "nested-interactive"];
 
 function resolveChromePath() {
   if (process.env.PLAYWRIGHT_CHROME_PATH && fs.existsSync(process.env.PLAYWRIGHT_CHROME_PATH)) {

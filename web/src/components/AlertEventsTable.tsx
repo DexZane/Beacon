@@ -57,7 +57,7 @@ export const AlertEventsTable = memo(function AlertEventsTable({
                     : "bg-success/10 text-success"
                 }`}
               >
-                <StatusMark status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
+                <StatusMark static status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                 {ev.status === "firing" ? "告警中" : "已恢复"}
               </Badge>
               <span className="font-mono-num text-text-muted">
@@ -128,7 +128,7 @@ export const AlertEventsTable = memo(function AlertEventsTable({
                       : "bg-success/10 text-success"
                   }`}
                 >
-                  <StatusMark status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
+                  <StatusMark static status={ev.status === "firing" ? "failed" : "done"} size={13} strokeWidth={2.4} className="mr-1" />
                   {ev.status === "firing" ? "告警中" : "已恢复"}
                 </Badge>
               </TableCell>

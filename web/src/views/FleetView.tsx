@@ -627,7 +627,12 @@ export function FleetView({
           )}
         </div>
 
-        <span className="shrink-0 font-mono-num text-xs text-muted-foreground">
+        <span
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="shrink-0 font-mono-num text-xs text-muted-foreground"
+        >
           共 {filteredFleetNodes.length} 个节点
         </span>
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,15 +18,15 @@ import {
 } from "@/components/ui/dialog";
 import { LangRegion } from "@/components/ui/lang-region";
 import { fetchNodeMetrics } from "../api/client";
-import { useNodes } from "../stores/telemetryStore";
-import type { MetricPoint, NodeItem } from "../types/contract";
+import { useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
+import type { MetricPoint } from "../types/contract";
 import { formatBytes } from "../utils/format";
 import { AreaChart, type ChartSeries } from "./AreaChart";
 import { RegionFlag } from "./RegionFlag";
 
 interface NodeCompareModalProps {
   open: boolean;
-  nodes?: NodeItem[];
+  nodes?: readonly NodeMetaItem[];
   initialNodeIds?: string[];
   onClose: () => void;
 }
@@ -65,13 +65,14 @@ export function NodeCompareModal({
   initialNodeIds,
   onClose,
 }: NodeCompareModalProps) {
-  const storeNodes = useNodes();
+  const storeNodes = useNodesMeta();
   const nodes = nodesProp ?? storeNodes;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [metric, setMetric] = useState<CompareMetric>("cpu");
   const [hours, setHours] = useState<1 | 4 | 24>(4);
   const [loading, setLoading] = useState(false);
   const [rawData, setRawData] = useState<Record<string, MetricPoint[]>>({});
+  const metricsCacheRef = useRef<Map<string, MetricPoint[]>>(new Map());
 
   useEffect(() => {
     if (!open) return;
@@ -84,31 +85,57 @@ export function NodeCompareModal({
 
   useEffect(() => {
     if (!open || selectedIds.length < 2) {
+      if (!open) {
+        metricsCacheRef.current.clear();
+      }
       setRawData({});
       setLoading(false);
       return;
     }
+    const cache = metricsCacheRef.current;
+    const nextData: Record<string, MetricPoint[]> = {};
+    const missingIds: string[] = [];
+    for (const id of selectedIds) {
+      const cached = cache.get(`${hours}:${id}`);
+      if (cached !== undefined) {
+        nextData[id] = cached;
+      } else {
+        missingIds.push(id);
+      }
+    }
+    if (missingIds.length === 0) {
+      setRawData(nextData);
+      setLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
+    setRawData(nextData);
     setLoading(true);
     const toTS = Math.floor(Date.now() / 1000);
     const fromTS = toTS - hours * 3600;
     const stepSec = hours === 1 ? 60 : hours === 4 ? 180 : 600;
 
     Promise.all(
-      selectedIds.map(async (id) => {
+      missingIds.map(async (id) => {
         try {
           const pts = await fetchNodeMetrics(id, fromTS, toTS, stepSec, controller.signal);
-          return [id, pts ?? []] as const;
+          return [id, pts ?? [], true] as const;
         } catch {
-          return [id, [] as MetricPoint[]] as const;
+          return [id, [] as MetricPoint[], false] as const;
         }
       }),
     )
       .then((entries) => {
         if (controller.signal.aborted) return;
-        const map: Record<string, MetricPoint[]> = {};
-        for (const [id, pts] of entries) map[id] = pts;
-        setRawData(map);
+        const merged: Record<string, MetricPoint[]> = { ...nextData };
+        for (const [id, pts, ok] of entries) {
+          if (ok) {
+            cache.set(`${hours}:${id}`, pts);
+          }
+          merged[id] = pts;
+        }
+        setRawData(merged);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);

@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { NodeItem, WsStreamMessage } from "../types/contract.ts";
+import type { NodeItem, NodeStatus, WsStreamMessage } from "../types/contract.ts";
 import {
   computeUniqueGroupsKey,
   computeUniqueTagsKey,
@@ -19,6 +19,19 @@ export interface NodeGroupsAndTags {
 export interface NodeNavEntry {
   readonly id: string;
   readonly name: string;
+}
+
+export interface NodeMetaItem {
+  readonly id: string;
+  readonly name: string;
+  readonly group: string;
+  readonly tags: string[];
+  readonly region: string;
+  readonly geo_city?: string;
+  readonly ipv4?: string;
+  readonly status: NodeStatus;
+  readonly synced_version: number;
+  readonly config_version: number;
 }
 
 export type NodesUpdater = NodeItem[] | ((prev: NodeItem[]) => NodeItem[]);
@@ -56,6 +69,30 @@ function computeNodeNavList(nodes: readonly NodeItem[]): {
   return { key, entries };
 }
 
+function computeNodeMetaList(nodes: readonly NodeItem[]): {
+  key: string;
+  items: readonly NodeMetaItem[];
+} {
+  let key = `${nodes.length}\x1e`;
+  const items: NodeMetaItem[] = [];
+  for (const n of nodes) {
+    key += `${n.id}\x1f${n.name}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.region}\x1f${n.geo_city ?? ""}\x1f${n.ipv4 ?? ""}\x1f${n.status}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
+    items.push({
+      id: n.id,
+      name: n.name,
+      group: n.group,
+      tags: n.tags,
+      region: n.region,
+      geo_city: n.geo_city,
+      ipv4: n.ipv4,
+      status: n.status,
+      synced_version: n.synced_version,
+      config_version: n.config_version,
+    });
+  }
+  return { key, items };
+}
+
 function computeMutedCount(nodes: readonly NodeItem[], nowUnix: number): number {
   let count = 0;
   for (const n of nodes) {
@@ -73,6 +110,7 @@ export interface TelemetryStore {
   getMutedNodeCount: () => number;
   getDiscoveredExtKeys: () => string[];
   getNodeNavList: () => readonly NodeNavEntry[];
+  getNodeMetaList: () => readonly NodeMetaItem[];
   subscribeLive: (listener: Listener) => () => void;
   subscribeNode: (nodeId: string, listener: Listener) => () => void;
   subscribeMeta: (listener: Listener) => () => void;
@@ -97,6 +135,8 @@ export function createTelemetryStore(): TelemetryStore {
   let discoveredExtKeys: string[] = [];
   let nodeNavListKey = "";
   let nodeNavList: readonly NodeNavEntry[] = [];
+  let nodeMetaListKey = "0\x1e";
+  let nodeMetaList: readonly NodeMetaItem[] = [];
 
   const liveListeners = new Set<Listener>();
   const metaListeners = new Set<Listener>();
@@ -157,6 +197,13 @@ export function createTelemetryStore(): TelemetryStore {
     if (nextNav.key !== nodeNavListKey) {
       nodeNavListKey = nextNav.key;
       nodeNavList = nextNav.entries;
+      metaChanged = true;
+    }
+
+    const nextMeta = computeNodeMetaList(nextNodes);
+    if (nextMeta.key !== nodeMetaListKey) {
+      nodeMetaListKey = nextMeta.key;
+      nodeMetaList = nextMeta.items;
       metaChanged = true;
     }
 
@@ -302,6 +349,7 @@ export function createTelemetryStore(): TelemetryStore {
     getMutedNodeCount: () => mutedNodeCount,
     getDiscoveredExtKeys: () => discoveredExtKeys,
     getNodeNavList: () => nodeNavList,
+    getNodeMetaList: () => nodeMetaList,
     subscribeLive: (listener: Listener) => {
       liveListeners.add(listener);
       return () => {
@@ -437,5 +485,15 @@ export function useNodeNavList(
     store.subscribeMeta,
     store.getNodeNavList,
     store.getNodeNavList,
+  );
+}
+
+export function useNodesMeta(
+  store: TelemetryStore = defaultTelemetryStore,
+): readonly NodeMetaItem[] {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getNodeMetaList,
+    store.getNodeMetaList,
   );
 }

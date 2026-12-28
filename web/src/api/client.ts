@@ -815,17 +815,21 @@ export function upgradeServer(): Promise<{ version: string; status: string }> {
   });
 }
 
-export function fetchInstallScript(input: {
-  server_url?: string;
-  group: string;
-  tags: string[];
-  docker?: boolean;
-  services?: string[];
-  thermal?: boolean;
-}): Promise<{ command: string; enroll_token: string }> {
+export function fetchInstallScript(
+  input: {
+    server_url?: string;
+    group: string;
+    tags: string[];
+    docker?: boolean;
+    services?: string[];
+    thermal?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<{ command: string; enroll_token: string }> {
   return apiFetch("/api/v1/nodes/install-script", {
     method: "POST",
     body: JSON.stringify(input),
+    ...(signal ? { signal } : {}),
   });
 }
 

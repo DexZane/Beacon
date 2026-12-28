@@ -12,8 +12,8 @@ import {
 import { FormInputField, FormSelectField } from "@/components/ui/form-field";
 import { SelectItem } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import type { NodeMetaItem } from "../stores/telemetryStore";
 import type {
-  NodeItem,
   ProbeIPFamily,
   ProbeKind,
   ProbeTask,
@@ -23,7 +23,7 @@ import { SelectorEditor } from "./SelectorEditor";
 
 interface ProbeEditModalProps {
   probe: ProbeTask | null;
-  nodes: NodeItem[];
+  nodes: readonly NodeMetaItem[];
   onClose: () => void;
   onSave: (
     id: string,

@@ -53,33 +53,46 @@ export function EnrollView({
 
   useEffect(() => {
     if (!authenticated || !initialized) return;
-    let cancelled = false;
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : "http://localhost:8080";
-    const cleanTags = installTags
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const cleanServices = installServices
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    fetchInstallScript({
-      server_url: origin,
-      group: installGroup || "default",
-      tags: cleanTags,
-      docker: installDocker,
-      services: cleanServices,
-      thermal: installThermal,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setRemoteInstallCmd(res.command);
-        onEnrollTokenChange(res.enroll_token);
-      })
-      .catch(() => {});
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "http://localhost:8080";
+      const cleanTags = installTags
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const cleanServices = installServices
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      fetchInstallScript(
+        {
+          server_url: origin,
+          group: installGroup || "default",
+          tags: cleanTags,
+          docker: installDocker,
+          services: cleanServices,
+          thermal: installThermal,
+        },
+        controller.signal,
+      )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setRemoteInstallCmd(res.command);
+          onEnrollTokenChange(res.enroll_token);
+        })
+        .catch((err) => {
+          if (
+            controller.signal.aborted ||
+            (err instanceof Error && err.name === "AbortError")
+          ) {
+            return;
+          }
+        });
+    }, 300);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [
     authenticated,

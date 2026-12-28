@@ -24,6 +24,7 @@ import {
   useNodeGroupsAndTags,
   useNodeNavList,
   useNodes,
+  useNodesMeta,
   type SnapshotNode,
   type TelemetryStore,
 } from "../stores/telemetryStore.ts";
@@ -821,4 +822,147 @@ test("regression: App.tsx must not subscribe directly to live nodes array, and v
   assert.doesNotMatch(systemSrc, /\buseNodes\s*\(/);
   assert.doesNotMatch(backupSrc, /\buseNodes\s*\(/);
   assert.match(backupSrc, /\buseNodeCount\s*\(/);
+});
+
+test("telemetryStore getNodeMetaList & useNodesMeta ignore live-metric-only snapshots and notify on every structural field change", async () => {
+  const store = createTelemetryStore();
+  const n1 = makeNode("n1", {
+    name: "tokyo-01",
+    group: "prod",
+    tags: ["edge", "jp"],
+    region: "JP",
+    ipv4: "10.0.0.1",
+    status: "online",
+    synced_version: 1,
+    config_version: 1,
+  });
+  store.setNodes([n1]);
+
+  let metaNotifications = 0;
+  store.subscribeMeta(() => metaNotifications++);
+  const initialMeta = store.getNodeMetaList();
+  assert.equal(initialMeta.length, 1);
+  assert.equal(initialMeta[0].name, "tokyo-01");
+
+  // 10 live-metric-only snapshots (cpu, ram, net, conns, last_seen_at, quota_used) -> 0 notifications
+  for (let tick = 1; tick <= 10; tick++) {
+    store.applySnapshot([makeSnapshot(n1, tick)], 1_700_000_000 + tick * 2);
+  }
+  assert.equal(metaNotifications, 0, "live-metric-only snapshots must not notify meta subscribers");
+  assert.equal(store.getNodeMetaList(), initialMeta, "nodeMetaList must keep referential equality");
+
+  // Structural changes: each must trigger a notification and produce a fresh list
+  const expectStructuralUpdate = (label: string, mutate: () => void) => {
+    const beforeCount = metaNotifications;
+    const beforeRef = store.getNodeMetaList();
+    mutate();
+    assert.equal(
+      metaNotifications,
+      beforeCount + 1,
+      `changing ${label} must notify meta subscribers`,
+    );
+    assert.notEqual(
+      store.getNodeMetaList(),
+      beforeRef,
+      `changing ${label} must update nodeMetaList reference`,
+    );
+  };
+
+  expectStructuralUpdate("name", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, name: "tokyo-02" } : n)));
+  });
+  expectStructuralUpdate("group", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, group: "staging" } : n)));
+  });
+  expectStructuralUpdate("tags", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, tags: ["edge", "ap"] } : n)));
+  });
+  expectStructuralUpdate("region", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, region: "SG" } : n)));
+  });
+  expectStructuralUpdate("ipv4", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, ipv4: "10.0.0.2" } : n)));
+  });
+  expectStructuralUpdate("status via snapshot", () => {
+    const cur = store.getNodeById("n1")!;
+    const snap = makeSnapshot(cur, 20);
+    snap.status = "offline";
+    store.applySnapshot([snap], 1_700_000_100);
+  });
+  expectStructuralUpdate("synced_version via snapshot", () => {
+    const cur = store.getNodeById("n1")!;
+    const snap = makeSnapshot(cur, 21);
+    snap.synced_version = 2;
+    store.applySnapshot([snap], 1_700_000_102);
+  });
+  expectStructuralUpdate("config_version", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, config_version: 3 } : n)));
+  });
+  expectStructuralUpdate("node add", () => {
+    store.setNodes((prev) => [...prev, makeNode("n2", { name: "frankfurt-01" })]);
+  });
+  assert.equal(store.getNodeMetaList().length, 2);
+  expectStructuralUpdate("node remove", () => {
+    store.setNodes((prev) => prev.filter((n) => n.id !== "n2"));
+  });
+  assert.equal(store.getNodeMetaList().length, 1);
+
+  // React Profiler verification: useNodesMeta consumer performs 0 re-renders across 10 live ticks
+  await withMiniDom(async (dom) => {
+    let commits = 0;
+    const MetaConsumer = () => {
+      const meta = useNodesMeta(store);
+      return createElement(
+        Profiler,
+        {
+          id: "MetaConsumer",
+          onRender: () => {
+            commits++;
+          },
+        },
+        createElement("div", null, meta.map((m) => `${m.id}:${m.name}:${m.status}`).join(",")),
+      );
+    };
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(MetaConsumer));
+    });
+    assert.equal(commits, 1);
+
+    const cur = store.getNodeById("n1")!;
+    for (let tick = 30; tick < 40; tick++) {
+      await act(async () => {
+        store.applySnapshot([makeSnapshot(cur, tick)], 1_700_000_200 + tick * 2);
+      });
+    }
+    assert.equal(commits, 1, "useNodesMeta consumer must not re-render on live-metric-only snapshots");
+
+    await act(async () => {
+      const latest = store.getNodeById("n1")!;
+      const snap = makeSnapshot(latest, 41);
+      snap.status = "online";
+      store.applySnapshot([snap], 1_700_000_300);
+    });
+    assert.equal(commits, 2, "useNodesMeta consumer must re-render when node status changes");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("regression: ProbesView, SelectorEditor, NodeEditModal, NodeCompareModal, and CommandPalette use useNodesMeta instead of useNodes", () => {
+  const files = [
+    "views/ProbesView.tsx",
+    "components/SelectorEditor.tsx",
+    "components/NodeEditModal.tsx",
+    "components/NodeCompareModal.tsx",
+    "components/CommandPalette.tsx",
+  ];
+  for (const relPath of files) {
+    const src = readSrc(relPath);
+    assert.match(src, /\buseNodesMeta\s*\(/, `${relPath} must subscribe via useNodesMeta()`);
+    assert.doesNotMatch(src, /\buseNodes\s*\(/, `${relPath} must not subscribe via useNodes()`);
+  }
 });

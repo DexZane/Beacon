@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,7 +15,31 @@ import (
 	"beacon/internal/store/core"
 )
 
-const backhaulWatchInterval = 6 * time.Hour
+const (
+	backhaulWatchInterval         = 6 * time.Hour
+	maxBackhaulRoutesPerResponse  = 16
+	backhaulMaxFutureSkewSec      = 60
+)
+
+var allowedBackhaulCarrierOrder = []string{"ct", "cu", "cm"}
+
+func isAllowedBackhaulCarrierCode(code string) bool {
+	switch code {
+	case "ct", "cu", "cm":
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidBackhaulGrade(grade string) bool {
+	switch grade {
+	case "premium", "standard", "unknown":
+		return true
+	default:
+		return false
+	}
+}
 
 type backhaulSnapshot struct {
 	Grade string
@@ -153,9 +178,35 @@ func (s *Server) evaluateBackhaulResults(nodeID, nodeName string, checkedAt int6
 	if s.backhaul == nil || len(routes) == 0 {
 		return
 	}
-	if checkedAt <= 0 {
-		checkedAt = time.Now().Unix()
+	now := time.Now().Unix()
+	if checkedAt <= 0 || checkedAt > now+backhaulMaxFutureSkewSec {
+		checkedAt = now
 	}
+	if len(routes) > maxBackhaulRoutesPerResponse {
+		routes = routes[:maxBackhaulRoutesPerResponse]
+	}
+
+	// Validate carrier codes against the known allowlist and keep at most one
+	// result per carrier per response so a single agent payload cannot pollute
+	// backhaulWatcher state or amplify audit logs / webhooks.
+	validByCode := make(map[string]diag.BackhaulResult, len(allowedBackhaulCarrierOrder))
+	for _, r := range routes {
+		code := strings.ToLower(strings.TrimSpace(r.Code))
+		if !isAllowedBackhaulCarrierCode(code) {
+			continue
+		}
+		if _, dup := validByCode[code]; dup {
+			continue
+		}
+		r.Code = code
+		r.Grade = strings.ToLower(strings.TrimSpace(r.Grade))
+		r.Raw = ""
+		validByCode[code] = r
+	}
+	if len(validByCode) == 0 {
+		return
+	}
+
 	type downgradeEvent struct {
 		prev   backhaulSnapshot
 		result diag.BackhaulResult
@@ -165,18 +216,19 @@ func (s *Server) evaluateBackhaulResults(nodeID, nodeName string, checkedAt int6
 	s.backhaul.mu.Lock()
 	perCarrier := s.backhaul.lastGrades[nodeID]
 	if perCarrier == nil {
-		perCarrier = make(map[string]backhaulSnapshot)
+		perCarrier = make(map[string]backhaulSnapshot, len(allowedBackhaulCarrierOrder))
 		s.backhaul.lastGrades[nodeID] = perCarrier
 	}
-	for _, r := range routes {
-		if r.Error != "" || r.Code == "" || r.Grade == "" {
+	for _, code := range allowedBackhaulCarrierOrder {
+		r, ok := validByCode[code]
+		if !ok || r.Error != "" || !isValidBackhaulGrade(r.Grade) {
 			continue
 		}
-		prev, hasPrev := perCarrier[r.Code]
+		prev, hasPrev := perCarrier[code]
 		if hasPrev && prev.Grade == "premium" && (r.Grade == "standard" || r.Grade == "unknown") {
 			downgrades = append(downgrades, downgradeEvent{prev: prev, result: r})
 		}
-		perCarrier[r.Code] = backhaulSnapshot{
+		perCarrier[code] = backhaulSnapshot{
 			Grade: r.Grade,
 			Route: r.Route,
 		}
@@ -184,30 +236,22 @@ func (s *Server) evaluateBackhaulResults(nodeID, nodeName string, checkedAt int6
 
 	prevCache := s.backhaul.latestByNode[nodeID]
 	// Merge partial single-carrier checks into existing cached routes so all 3 carriers stay visible.
-	mergedByCode := make(map[string]diag.BackhaulResult, len(prevCache.Routes)+len(routes))
-	order := []string{"ct", "cu", "cm"}
+	mergedByCode := make(map[string]diag.BackhaulResult, len(allowedBackhaulCarrierOrder))
 	for _, r := range prevCache.Routes {
-		if r.Code != "" {
-			mergedByCode[r.Code] = r
+		code := strings.ToLower(strings.TrimSpace(r.Code))
+		if isAllowedBackhaulCarrierCode(code) {
+			r.Code = code
+			mergedByCode[code] = r
 		}
 	}
-	for _, r := range routes {
-		if r.Code != "" {
-			// Omit raw hops from overview cache to keep memory footprint tiny.
-			compact := r
-			compact.Raw = ""
-			mergedByCode[r.Code] = compact
-		}
+	for code, r := range validByCode {
+		mergedByCode[code] = r
 	}
 	mergedRoutes := make([]diag.BackhaulResult, 0, len(mergedByCode))
-	for _, code := range order {
+	for _, code := range allowedBackhaulCarrierOrder {
 		if r, ok := mergedByCode[code]; ok {
 			mergedRoutes = append(mergedRoutes, r)
-			delete(mergedByCode, code)
 		}
-	}
-	for _, r := range mergedByCode {
-		mergedRoutes = append(mergedRoutes, r)
 	}
 
 	nextCache := backhaulNodeCache{

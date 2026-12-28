@@ -243,6 +243,26 @@ type hotNode struct {
 	lastSeenAt    int64
 }
 
+const (
+	maxProbeResultsPerTelemetry = 256
+	probeMaxPastAgeSec          = 24 * 3600
+)
+
+type pendingDiagEntry struct {
+	nodeID string
+	ch     chan protocol.AgentDiagResult
+}
+
+type pendingOpsEntry struct {
+	nodeID string
+	ch     chan protocol.AgentOpsResult
+}
+
+type ptySessionEntry struct {
+	nodeID string
+	ch     chan protocol.AgentPTYMessage
+}
+
 type nodesLoadCall struct {
 	done  chan struct{}
 	nodes []protocol.NodeItem
@@ -266,9 +286,9 @@ type Hub struct {
 	sseStreams        map[*SSESubscriber]struct{}
 	prevStatus        map[string]string
 	prevQuotaExceeded map[string]bool
-	pendingDiag       map[string]chan protocol.AgentDiagResult
-	pendingOps        map[string]chan protocol.AgentOpsResult
-	ptySessions       map[string]chan protocol.AgentPTYMessage
+	pendingDiag       map[string]pendingDiagEntry
+	pendingOps        map[string]pendingOpsEntry
+	ptySessions       map[string]ptySessionEntry
 	certDays          map[ts.NodeTaskKey]int
 
 	cacheMu         sync.RWMutex
@@ -321,9 +341,9 @@ func New(c *core.Store, t *ts.Store) *Hub {
 		sseStreams:        make(map[*SSESubscriber]struct{}),
 		prevStatus:        make(map[string]string),
 		prevQuotaExceeded: make(map[string]bool),
-		pendingDiag:       make(map[string]chan protocol.AgentDiagResult),
-		pendingOps:        make(map[string]chan protocol.AgentOpsResult),
-		ptySessions:       make(map[string]chan protocol.AgentPTYMessage),
+		pendingDiag:       make(map[string]pendingDiagEntry),
+		pendingOps:        make(map[string]pendingOpsEntry),
+		ptySessions:       make(map[string]ptySessionEntry),
 		certDays:          make(map[ts.NodeTaskKey]int),
 		nodeByID:          make(map[string]protocol.NodeItem),
 		nodeIdxByID:       make(map[string]int),
@@ -344,7 +364,7 @@ func New(c *core.Store, t *ts.Store) *Hub {
 	})
 	if t != nil {
 		now := time.Now().Unix()
-		if rows, err := t.QueryRecentProbePoints(now - probeStatsWindowSec); err == nil && len(rows) > 0 {
+		if rows, err := t.QueryRecentProbePoints(now-probeStatsWindowSec, now+probeMaxFutureSkewSec); err == nil && len(rows) > 0 {
 			h.probeStats.Seed(rows, now)
 		}
 	}
@@ -838,7 +858,7 @@ func (h *Hub) RunNodeDiag(ctx context.Context, nodeID string, req protocol.Agent
 		return protocol.AgentDiagResult{}, ErrAgentOffline
 	}
 	ch := make(chan protocol.AgentDiagResult, 1)
-	h.pendingDiag[req.ID] = ch
+	h.pendingDiag[req.ID] = pendingDiagEntry{nodeID: nodeID, ch: ch}
 	h.mu.Unlock()
 
 	defer func() {
@@ -860,17 +880,17 @@ func (h *Hub) RunNodeDiag(ctx context.Context, nodeID string, req protocol.Agent
 	}
 }
 
-// HandleDiagResult routes an agent's diag.res frame to its awaiting caller.
-func (h *Hub) HandleDiagResult(res protocol.AgentDiagResult) {
-	if res.ID == "" {
+// HandleDiagResult routes an agent's diag.res frame to its awaiting caller only if nodeID matches the request owner.
+func (h *Hub) HandleDiagResult(nodeID string, res protocol.AgentDiagResult) {
+	if nodeID == "" || res.ID == "" {
 		return
 	}
 	h.mu.RLock()
-	ch, ok := h.pendingDiag[res.ID]
+	entry, ok := h.pendingDiag[res.ID]
 	h.mu.RUnlock()
-	if ok {
+	if ok && entry.nodeID == nodeID {
 		select {
-		case ch <- res:
+		case entry.ch <- res:
 		default:
 		}
 	}
@@ -885,7 +905,7 @@ func (h *Hub) RunNodeOps(ctx context.Context, nodeID string, req protocol.AgentO
 		return protocol.AgentOpsResult{}, ErrAgentOffline
 	}
 	ch := make(chan protocol.AgentOpsResult, 1)
-	h.pendingOps[req.ID] = ch
+	h.pendingOps[req.ID] = pendingOpsEntry{nodeID: nodeID, ch: ch}
 	h.mu.Unlock()
 
 	defer func() {
@@ -907,27 +927,27 @@ func (h *Hub) RunNodeOps(ctx context.Context, nodeID string, req protocol.AgentO
 	}
 }
 
-// HandleOpsResult routes an agent's ops.res frame to its awaiting caller.
-func (h *Hub) HandleOpsResult(res protocol.AgentOpsResult) {
-	if res.ID == "" {
+// HandleOpsResult routes an agent's ops.res frame to its awaiting caller only if nodeID matches the request owner.
+func (h *Hub) HandleOpsResult(nodeID string, res protocol.AgentOpsResult) {
+	if nodeID == "" || res.ID == "" {
 		return
 	}
 	h.mu.RLock()
-	ch, ok := h.pendingOps[res.ID]
+	entry, ok := h.pendingOps[res.ID]
 	h.mu.RUnlock()
-	if ok {
+	if ok && entry.nodeID == nodeID {
 		select {
-		case ch <- res:
+		case entry.ch <- res:
 		default:
 		}
 	}
 }
 
-// RegisterPTYSession allocates an output channel for a browser WebSSH terminal session.
-func (h *Hub) RegisterPTYSession(sessionID string) chan protocol.AgentPTYMessage {
+// RegisterPTYSession allocates an output channel for a browser WebSSH terminal session owned by nodeID.
+func (h *Hub) RegisterPTYSession(nodeID, sessionID string) chan protocol.AgentPTYMessage {
 	ch := make(chan protocol.AgentPTYMessage, 64)
 	h.mu.Lock()
-	h.ptySessions[sessionID] = ch
+	h.ptySessions[sessionID] = ptySessionEntry{nodeID: nodeID, ch: ch}
 	h.mu.Unlock()
 	return ch
 }
@@ -935,11 +955,11 @@ func (h *Hub) RegisterPTYSession(sessionID string) chan protocol.AgentPTYMessage
 // UnregisterPTYSession removes and closes a browser WebSSH terminal session channel.
 func (h *Hub) UnregisterPTYSession(sessionID string) {
 	h.mu.Lock()
-	ch, ok := h.ptySessions[sessionID]
+	entry, ok := h.ptySessions[sessionID]
 	delete(h.ptySessions, sessionID)
 	h.mu.Unlock()
 	if ok {
-		close(ch)
+		close(entry.ch)
 	}
 }
 
@@ -954,20 +974,43 @@ func (h *Hub) SendPTYToAgent(nodeID string, msg protocol.AgentPTYMessage) error 
 	return ac.sendJSON(msg)
 }
 
-// HandlePTYMessage routes pty.out / pty.close frames from an agent to the active browser session.
-func (h *Hub) HandlePTYMessage(msg protocol.AgentPTYMessage) {
-	if msg.SessionID == "" {
+// HandlePTYMessage routes pty.out / pty.close frames from an agent to the active browser session
+// only if nodeID matches the session owner.
+func (h *Hub) HandlePTYMessage(nodeID string, msg protocol.AgentPTYMessage) {
+	if nodeID == "" || msg.SessionID == "" {
 		return
 	}
 	h.mu.RLock()
-	ch, ok := h.ptySessions[msg.SessionID]
-	if ok {
+	entry, ok := h.ptySessions[msg.SessionID]
+	if ok && entry.nodeID == nodeID {
 		select {
-		case ch <- msg:
+		case entry.ch <- msg:
 		default:
 		}
 	}
 	h.mu.RUnlock()
+}
+
+func (h *Hub) allowedProbeTasksForNode(node protocol.NodeItem) map[string]struct{} {
+	var (
+		probes []protocol.ProbeTask
+		err    error
+	)
+	if h.loadProbesFn != nil {
+		probes, err = h.loadProbesFn()
+	} else if h.core != nil {
+		probes, err = h.core.ListProbes()
+	}
+	if err != nil || len(probes) == 0 {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(probes))
+	for _, p := range probes {
+		if p.Enabled && p.ID != "" && matcher.Matches(node.Group, node.Tags, p.Selector) {
+			allowed[p.ID] = struct{}{}
+		}
+	}
+	return allowed
 }
 
 // HandleTelemetry 处理 Agent 上报的遥测与探测结果，并在内存中推进月度流量账本（每 30s 批量落库）。
@@ -979,7 +1022,8 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	}
 
 	resetDay := 1
-	if node, ok := h.getNodeCached(nodeID); ok && node.TrafficResetDay > 0 {
+	node, hasNode := h.getNodeCached(nodeID)
+	if hasNode && node.TrafficResetDay > 0 {
 		resetDay = node.TrafficResetDay
 	}
 
@@ -1025,12 +1069,35 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		UDPConns:    udpConns,
 	})
 
+	if len(rep.ProbeResults) == 0 || !hasNode {
+		return
+	}
+	allowedTasks := h.allowedProbeTasksForNode(node)
+	if len(allowedTasks) == 0 {
+		return
+	}
+	rawProbes := rep.ProbeResults
+	if len(rawProbes) > maxProbeResultsPerTelemetry {
+		rawProbes = rawProbes[:maxProbeResultsPerTelemetry]
+	}
+
+	minTS := now - probeMaxPastAgeSec
+	maxTS := now + probeMaxFutureSkewSec
+	validProbes := make([]protocol.AgentProbeResult, 0, len(rawProbes))
 	var hasCertUpdates bool
-	for _, pr := range rep.ProbeResults {
+	for _, pr := range rawProbes {
+		if _, ok := allowedTasks[pr.TaskID]; !ok {
+			continue
+		}
 		tsVal := pr.TS
 		if tsVal == 0 {
 			tsVal = now
 		}
+		if tsVal < minTS || tsVal > maxTS {
+			continue
+		}
+		pr.TS = tsVal
+		validProbes = append(validProbes, pr)
 		if pr.CertDaysLeft != nil {
 			hasCertUpdates = true
 		}
@@ -1041,12 +1108,12 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 			LatencyMs: pr.LatencyMs,
 		})
 	}
-	if len(rep.ProbeResults) > 0 && h.probeStats != nil {
-		h.probeStats.AddTelemetry(nodeID, rep.ProbeResults, now)
+	if len(validProbes) > 0 && h.probeStats != nil {
+		h.probeStats.AddTelemetry(nodeID, validProbes, now)
 	}
 	if hasCertUpdates {
 		h.mu.Lock()
-		for _, pr := range rep.ProbeResults {
+		for _, pr := range validProbes {
 			if pr.CertDaysLeft != nil {
 				h.certDays[ts.NodeTaskKey{NodeID: nodeID, TaskID: pr.TaskID}] = *pr.CertDaysLeft
 			}

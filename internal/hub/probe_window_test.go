@@ -48,7 +48,7 @@ func TestProbeStatsWindowParityWithSQLite(t *testing.T) {
 	}
 
 	// Simulate Hub startup seeding from SQLite.
-	seedRows, err := st.QueryRecentProbePoints(sinceTS)
+	seedRows, err := st.QueryRecentProbePoints(sinceTS, now)
 	if err != nil {
 		t.Fatalf("QueryRecentProbePoints: %v", err)
 	}
@@ -155,6 +155,18 @@ func TestHubHandleTelemetryStaleProbeIgnoredInWindowButEnqueued(t *testing.T) {
 	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "n-stale", Group: "prod"}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("EnrollNode: %v", err)
+	}
+	if err := cs.CreateProbe(protocol.ProbeTask{
+		ID:          "t1",
+		Name:        "Test Probe",
+		Kind:        "icmp",
+		Target:      "1.1.1.1",
+		IntervalSec: 10,
+		TimeoutMs:   2000,
+		Selector:    protocol.SelectorRule{Groups: []string{"prod"}},
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("CreateProbe: %v", err)
 	}
 	h.InvalidateNodesCache()
 
@@ -267,6 +279,54 @@ func TestHubStartLoopZeroProbeQueriesDuringTicks(t *testing.T) {
 	if delta := tsStore.ProbeQueryCount() - queriesBeforeTicks; delta != 0 {
 		t.Fatalf("expected 0 SQLite probe_points queries during Hub ticks, got %d", delta)
 	}
+}
+
+func TestProbeStatsWindowRejectsFutureTimestampsAndCapsCardinality(t *testing.T) {
+	win := newProbeStatsWindow(probeStatsWindowSec)
+	win.maxTasksPerNode = 4
+	now := int64(1_700_000_500)
+
+	// Samples beyond now + probeMaxFutureSkewSec must be rejected across Add, AddTelemetry, and Seed.
+	win.Add("n1", "t-future-add", now+probeMaxFutureSkewSec+1, 10.0, now)
+	win.AddTelemetry("n1", []protocol.AgentProbeResult{
+		{TaskID: "t-future-tel", TS: now + 86400, LatencyMs: 12.0},
+	}, now)
+	win.Seed([]ts.ProbeRow{
+		{NodeID: "n1", TaskID: "t-future-seed", TS: now + 3600, LatencyMs: 15.0},
+	}, now)
+
+	byNode, byTask := win.Snapshot(now)
+	if len(byNode) != 0 || len(byTask) != 0 {
+		t.Fatalf("expected all far-future samples to be rejected, got nodes=%+v tasks=%+v", byNode, byTask)
+	}
+
+	// Small skew within probeMaxFutureSkewSec is allowed, and per-node task cardinality is capped.
+	for i := 0; i < 10; i++ {
+		win.Add("n1", fmt.Sprintf("task-%d", i), now+probeMaxFutureSkewSec, 20.0, now)
+	}
+	// Updating an existing task at the cap must still succeed.
+	win.Add("n1", "task-0", now, 10.0, now)
+
+	_, gotTask := win.Snapshot(now)
+	if len(gotTask) != 4 {
+		t.Fatalf("expected per-node task cardinality cap of 4, got %d", len(gotTask))
+	}
+	if stat := gotTask[ts.NodeTaskKey{NodeID: "n1", TaskID: "task-0"}]; stat.SampleCount != 2 {
+		t.Fatalf("expected existing task-0 to accept additional samples at cap, got %+v", stat)
+	}
+
+	// Once time advances past windowSec + probeMaxFutureSkewSec, evictLocked must reclaim everything.
+	afterExpiry := now + probeStatsWindowSec + probeMaxFutureSkewSec + 1
+	endNode, endTask := win.Snapshot(afterExpiry)
+	if len(endNode) != 0 || len(endTask) != 0 {
+		t.Fatalf("expected full eviction after expiry, got nodes=%d tasks=%d", len(endNode), len(endTask))
+	}
+	win.mu.Lock()
+	if len(win.buckets) != 0 || len(win.byNode) != 0 || len(win.byTask) != 0 || len(win.nodeTaskCount) != 0 {
+		win.mu.Unlock()
+		t.Fatalf("expected all internal maps empty after eviction")
+	}
+	win.mu.Unlock()
 }
 
 func BenchmarkProbeStatsSnapshot(b *testing.B) {

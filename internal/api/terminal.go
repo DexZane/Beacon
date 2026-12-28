@@ -160,7 +160,7 @@ func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionID := "pty-" + core.RandomHex(8)
-	outCh := s.hub.RegisterPTYSession(sessionID)
+	outCh := s.hub.RegisterPTYSession(nodeID, sessionID)
 	defer s.hub.UnregisterPTYSession(sessionID)
 
 	if err := s.hub.SendPTYToAgent(nodeID, protocol.AgentPTYMessage{

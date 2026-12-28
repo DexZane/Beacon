@@ -2087,19 +2087,22 @@ func TestQueryRecentProbePoints(t *testing.T) {
 	defer st.Close()
 
 	sinceTS := int64(1_700_000_100)
+	untilTS := sinceTS + 180
 	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: sinceTS - 1, LatencyMs: 50.0})
 	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: sinceTS, LatencyMs: 10.5})
 	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "", TS: sinceTS + 1, LatencyMs: -1})
+	st.EnqueueProbe(ProbeRow{NodeID: "n1", TaskID: "t1", TS: untilTS + 1, LatencyMs: 15.0}) // future (flushed)
 	if err := st.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	// Unflushed rows: one out-of-window, one in-window
+	// Unflushed rows: one too old, one in-window, one too far in the future
 	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t2", TS: sinceTS - 5, LatencyMs: 99.0})
 	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t2", TS: sinceTS + 2, LatencyMs: 22.0})
+	st.EnqueueProbe(ProbeRow{NodeID: "n2", TaskID: "t2", TS: untilTS + 3600, LatencyMs: 33.0}) // future (buffered)
 
 	before := st.ProbeQueryCount()
-	rows, err := st.QueryRecentProbePoints(sinceTS)
+	rows, err := st.QueryRecentProbePoints(sinceTS, untilTS)
 	if err != nil {
 		t.Fatalf("QueryRecentProbePoints: %v", err)
 	}
@@ -2107,7 +2110,21 @@ func TestQueryRecentProbePoints(t *testing.T) {
 		t.Fatalf("expected ProbeQueryCount delta 1, got %d", got)
 	}
 	if len(rows) != 3 {
-		t.Fatalf("expected 3 in-window rows (2 flushed + 1 buffered), got %d: %+v", len(rows), rows)
+		t.Fatalf("expected 3 in-window rows (2 flushed + 1 buffered, excluding future rows), got %d: %+v", len(rows), rows)
+	}
+	for _, r := range rows {
+		if r.TS < sinceTS || r.TS > untilTS {
+			t.Fatalf("returned row outside [%d, %d]: %+v", sinceTS, untilTS, r)
+		}
+	}
+
+	// Inverted range should return empty without querying.
+	emptyRows, err := st.QueryRecentProbePoints(untilTS+10, untilTS)
+	if err != nil {
+		t.Fatalf("QueryRecentProbePoints inverted: %v", err)
+	}
+	if len(emptyRows) != 0 {
+		t.Fatalf("expected 0 rows for inverted range, got %d", len(emptyRows))
 	}
 }
 

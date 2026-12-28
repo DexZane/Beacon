@@ -3076,17 +3076,17 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		case "diag.res":
 			var res protocol.AgentDiagResult
 			if err := json.Unmarshal(raw, &res); err == nil {
-				s.hub.HandleDiagResult(res)
+				s.hub.HandleDiagResult(nodeID, res)
 			}
 		case "ops.res":
 			var res protocol.AgentOpsResult
 			if err := json.Unmarshal(raw, &res); err == nil {
-				s.hub.HandleOpsResult(res)
+				s.hub.HandleOpsResult(nodeID, res)
 			}
 		case "pty.out", "pty.close":
 			var msg protocol.AgentPTYMessage
 			if err := json.Unmarshal(raw, &msg); err == nil {
-				s.hub.HandlePTYMessage(msg)
+				s.hub.HandlePTYMessage(nodeID, msg)
 			}
 		}
 	}

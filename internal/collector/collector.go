@@ -48,9 +48,10 @@ type nicCounter struct {
 }
 
 const (
-	diskCacheTTL     = 15 * time.Second
-	nativeCacheTTL   = 10 * time.Second
-	netConnsCacheTTL = 2 * time.Second
+	diskCacheTTL            = 15 * time.Second
+	nativeCacheTTL          = 10 * time.Second
+	netConnsCacheTTL        = 2 * time.Second
+	defaultDiskUsageTimeout = 2 * time.Second
 )
 
 type Collector struct {
@@ -70,26 +71,33 @@ type Collector struct {
 	lastNetAt  time.Time
 	primedNet  bool
 
+	diskRunMu    sync.Mutex
 	diskMu       sync.Mutex
 	lastDiskAt   time.Time
 	cachedDisks  []protocol.DiskStat
 	cachedRoot   int64
+	hungMountsMu sync.Mutex
+	hungMounts   map[string]struct{}
 	nativeRunMu  sync.Mutex
 	nativeMu     sync.Mutex
 	lastNativeAt time.Time
 	cachedNative map[string]protocol.ExtMetric
+	connsRunMu   sync.Mutex
 	connsMu      sync.Mutex
 	lastConnsAt  time.Time
 	cachedNetConns *protocol.NetConnStat
 
 	// Background stale-while-revalidate refresh lifecycle (active after Start(ctx)).
-	bgMu           sync.Mutex
-	bgStarted      bool
-	bgActive       atomic.Bool
-	bgCtx          context.Context
-	bgCancel       context.CancelFunc
-	bgWg           sync.WaitGroup
-	nativeInterval time.Duration
+	bgMu             sync.Mutex
+	bgStarted        bool
+	bgActive         atomic.Bool
+	bgCtx            context.Context
+	bgCancel         context.CancelFunc
+	bgWg             sync.WaitGroup
+	nativeInterval   time.Duration
+	diskInterval     time.Duration
+	netConnsInterval time.Duration
+	diskUsageTimeout time.Duration
 
 	// Injectable hooks for deterministic unit tests.
 	nowFn            func() time.Time
@@ -98,6 +106,7 @@ type Collector struct {
 	readPartitions   func() ([]disk.PartitionStat, error)
 	readDiskUsage    func(path string) (*disk.UsageStat, error)
 	collectNativeExt func(ctx context.Context, opts NativeOptions) map[string]protocol.ExtMetric
+	collectNetConns  func(ctx context.Context) *protocol.NetConnStat
 }
 
 func defaultDiskRoot() string {
@@ -148,9 +157,19 @@ func NewWithOptions(opts Options) *Collector {
 		gpuCollector:     NewGPUCollector(opts.GPUMode, opts.GPUInterval),
 		nativeOpts:       opts.Native,
 		nativeInterval:   nativeCacheTTL,
+		diskInterval:     diskCacheTTL,
+		netConnsInterval: netConnsCacheTTL,
+		diskUsageTimeout: defaultDiskUsageTimeout,
+		hungMounts:       make(map[string]struct{}),
 		lastNICs:         make(map[string]nicCounter),
 		nowFn:            time.Now,
 		collectNativeExt: CollectNativeExt,
+		collectNetConns: func(ctx context.Context) *protocol.NetConnStat {
+			if ctx != nil && ctx.Err() != nil {
+				return nil
+			}
+			return collectNetConnsAdaptive()
+		},
 		readNICs: func() ([]gnet.IOCountersStat, error) {
 			return gnet.IOCounters(true)
 		},
@@ -212,6 +231,22 @@ func (c *Collector) Start(ctx context.Context) {
 			return c.gpuCollector.Refresh(rctx)
 		})
 	}
+	diskInterval := c.diskInterval
+	if diskInterval <= 0 {
+		diskInterval = diskCacheTTL
+	}
+	c.startRefreshLoop(diskInterval, func(rctx context.Context) bool {
+		c.refreshDisks(rctx)
+		return true
+	})
+	netConnsInterval := c.netConnsInterval
+	if netConnsInterval <= 0 {
+		netConnsInterval = netConnsCacheTTL
+	}
+	c.startRefreshLoop(netConnsInterval, func(rctx context.Context) bool {
+		c.refreshNetConns(rctx)
+		return true
+	})
 	c.bgMu.Unlock()
 }
 
@@ -295,7 +330,7 @@ func (c *Collector) Static() StaticSpec {
 		memTotal = int64(vm.Total)
 	}
 	var diskTotal int64
-	if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
+	if du, err := c.readDiskUsageGuarded(context.Background(), c.rootPath); err == nil && du != nil {
 		diskTotal = int64(du.Total)
 	}
 	osName := runtime.GOOS
@@ -344,8 +379,14 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 	// 4. 真实网卡累计字节、区间实时速率与按网卡明细
 	netInBps, netOutBps, totalIn, totalOut, nics := c.snapshotNICs(now)
 
-	// 5. 根分区与按挂载点磁盘明细（15s 缓存，避免每 2s 遍历全部挂载点并重复 statfs 根分区）
-	diskUsed, disks := c.snapshotDisksCached(now)
+	// 5. 根分区与按挂载点磁盘明细（Start 后走异步后台刷新缓存，未 Start 时回退同步采集）
+	var diskUsed int64
+	var disks []protocol.DiskStat
+	if c.bgActive.Load() {
+		diskUsed, disks = c.cachedDiskSnapshot()
+	} else {
+		diskUsed, disks = c.snapshotDisksCachedContext(ctx, now)
+	}
 
 	// 6. 真实操作系统运行时长
 	var uptimeSec int64
@@ -395,7 +436,12 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 		}
 	}
 
-	netConns := c.snapshotNetConnsCached(now)
+	var netConns *protocol.NetConnStat
+	if c.bgActive.Load() {
+		netConns = c.cachedNetConnsSnapshot()
+	} else {
+		netConns = c.snapshotNetConnsCachedContext(ctx, now)
+	}
 	var tcpConns, udpConns int
 	if netConns != nil {
 		tcpConns = netConns.TCPEstablished
@@ -423,21 +469,118 @@ func (c *Collector) SnapshotContext(ctx context.Context) protocol.LiveSnapshot {
 	}
 }
 
-func (c *Collector) snapshotNetConnsCached(now time.Time) *protocol.NetConnStat {
+func (c *Collector) now() time.Time {
+	if c.nowFn != nil {
+		return c.nowFn()
+	}
+	return time.Now()
+}
+
+func cloneDisks(in []protocol.DiskStat) []protocol.DiskStat {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]protocol.DiskStat, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneNetConnStat(in *protocol.NetConnStat) *protocol.NetConnStat {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	return &cp
+}
+
+func (c *Collector) cachedNetConnsSnapshot() *protocol.NetConnStat {
 	c.connsMu.Lock()
-	if !c.lastConnsAt.IsZero() && now.Sub(c.lastConnsAt) < netConnsCacheTTL {
-		out := c.cachedNetConns
+	out := cloneNetConnStat(c.cachedNetConns)
+	c.connsMu.Unlock()
+	return out
+}
+
+func (c *Collector) collectNetConnsGuarded(ctx context.Context) (*protocol.NetConnStat, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	fn := c.collectNetConns
+	if fn == nil {
+		fn = func(rctx context.Context) *protocol.NetConnStat {
+			if rctx != nil && rctx.Err() != nil {
+				return nil
+			}
+			return collectNetConnsAdaptive()
+		}
+	}
+	ch := make(chan *protocol.NetConnStat, 1)
+	go func() {
+		ch <- fn(ctx)
+	}()
+	select {
+	case res := <-ch:
+		return res, ctx.Err() == nil
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (c *Collector) refreshNetConns(ctx context.Context) *protocol.NetConnStat {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return c.cachedNetConnsSnapshot()
+	}
+	c.connsRunMu.Lock()
+	defer c.connsRunMu.Unlock()
+
+	if ctx.Err() != nil {
+		return c.cachedNetConnsSnapshot()
+	}
+
+	fresh, ok := c.collectNetConnsGuarded(ctx)
+	if !ok {
+		return c.cachedNetConnsSnapshot()
+	}
+	c.connsMu.Lock()
+	c.cachedNetConns = cloneNetConnStat(fresh)
+	c.lastConnsAt = c.now()
+	out := cloneNetConnStat(c.cachedNetConns)
+	c.connsMu.Unlock()
+	return out
+}
+
+func (c *Collector) snapshotNetConnsCached(now time.Time) *protocol.NetConnStat {
+	return c.snapshotNetConnsCachedContext(context.Background(), now)
+}
+
+func (c *Collector) snapshotNetConnsCachedContext(ctx context.Context, now time.Time) *protocol.NetConnStat {
+	ttl := c.netConnsInterval
+	if ttl <= 0 {
+		ttl = netConnsCacheTTL
+	}
+	c.connsMu.Lock()
+	if !c.lastConnsAt.IsZero() && now.Sub(c.lastConnsAt) < ttl {
+		out := cloneNetConnStat(c.cachedNetConns)
 		c.connsMu.Unlock()
 		return out
 	}
 	c.connsMu.Unlock()
 
-	fresh := collectNetConnsAdaptive()
+	fresh, ok := c.collectNetConnsGuarded(ctx)
+	if !ok {
+		return c.cachedNetConnsSnapshot()
+	}
 	c.connsMu.Lock()
-	c.cachedNetConns = fresh
+	c.cachedNetConns = cloneNetConnStat(fresh)
 	c.lastConnsAt = now
+	out := cloneNetConnStat(c.cachedNetConns)
 	c.connsMu.Unlock()
-	return fresh
+	return out
 }
 
 func (c *Collector) snapshotNICs(now time.Time) (netInBps, netOutBps, totalIn, totalOut int64, stats []protocol.NICStat) {
@@ -503,17 +646,25 @@ func (c *Collector) snapshotNICs(now time.Time) (netInBps, netOutBps, totalIn, t
 	return netInBps, netOutBps, totalIn, totalOut, stats
 }
 
-func (c *Collector) snapshotDisksCached(now time.Time) (int64, []protocol.DiskStat) {
+func (c *Collector) cachedDiskSnapshot() (int64, []protocol.DiskStat) {
 	c.diskMu.Lock()
-	if !c.lastDiskAt.IsZero() && now.Sub(c.lastDiskAt) < diskCacheTTL {
-		rootUsed := c.cachedRoot
-		disks := c.cachedDisks
-		c.diskMu.Unlock()
-		return rootUsed, disks
-	}
+	rootUsed := c.cachedRoot
+	disks := cloneDisks(c.cachedDisks)
 	c.diskMu.Unlock()
+	return rootUsed, disks
+}
 
-	disks := c.snapshotDisks()
+func (c *Collector) collectDiskSnapshot(ctx context.Context) (int64, []protocol.DiskStat, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return 0, nil, false
+	}
+	disks := c.snapshotDisksContext(ctx)
+	if ctx.Err() != nil {
+		return 0, nil, false
+	}
 	var rootUsed int64
 	foundRoot := false
 	for _, d := range disks {
@@ -524,17 +675,72 @@ func (c *Collector) snapshotDisksCached(now time.Time) (int64, []protocol.DiskSt
 		}
 	}
 	if !foundRoot {
-		if du, err := c.readDiskUsage(c.rootPath); err == nil && du != nil {
+		if du, err := c.readDiskUsageGuarded(ctx, c.rootPath); err == nil && du != nil {
 			rootUsed = int64(du.Used)
 		}
 	}
+	if ctx.Err() != nil {
+		return 0, nil, false
+	}
+	return rootUsed, disks, true
+}
 
+func (c *Collector) refreshDisks(ctx context.Context) (int64, []protocol.DiskStat) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return c.cachedDiskSnapshot()
+	}
+	c.diskRunMu.Lock()
+	defer c.diskRunMu.Unlock()
+
+	if ctx.Err() != nil {
+		return c.cachedDiskSnapshot()
+	}
+
+	rootUsed, disks, ok := c.collectDiskSnapshot(ctx)
+	if !ok {
+		return c.cachedDiskSnapshot()
+	}
 	c.diskMu.Lock()
 	c.cachedRoot = rootUsed
-	c.cachedDisks = disks
-	c.lastDiskAt = now
+	c.cachedDisks = cloneDisks(disks)
+	c.lastDiskAt = c.now()
+	outDisks := cloneDisks(c.cachedDisks)
 	c.diskMu.Unlock()
-	return rootUsed, disks
+	return rootUsed, outDisks
+}
+
+func (c *Collector) snapshotDisksCached(now time.Time) (int64, []protocol.DiskStat) {
+	return c.snapshotDisksCachedContext(context.Background(), now)
+}
+
+func (c *Collector) snapshotDisksCachedContext(ctx context.Context, now time.Time) (int64, []protocol.DiskStat) {
+	ttl := c.diskInterval
+	if ttl <= 0 {
+		ttl = diskCacheTTL
+	}
+	c.diskMu.Lock()
+	if !c.lastDiskAt.IsZero() && now.Sub(c.lastDiskAt) < ttl {
+		rootUsed := c.cachedRoot
+		disks := cloneDisks(c.cachedDisks)
+		c.diskMu.Unlock()
+		return rootUsed, disks
+	}
+	c.diskMu.Unlock()
+
+	rootUsed, disks, ok := c.collectDiskSnapshot(ctx)
+	if !ok {
+		return c.cachedDiskSnapshot()
+	}
+	c.diskMu.Lock()
+	c.cachedRoot = rootUsed
+	c.cachedDisks = cloneDisks(disks)
+	c.lastDiskAt = now
+	outDisks := cloneDisks(c.cachedDisks)
+	c.diskMu.Unlock()
+	return rootUsed, outDisks
 }
 
 func (c *Collector) cachedNativeExt() map[string]protocol.ExtMetric {
@@ -628,8 +834,77 @@ func (c *Collector) collectNativeExtCached(ctx context.Context, now time.Time) m
 	return out
 }
 
+func (c *Collector) readDiskUsageGuarded(ctx context.Context, mount string) (*disk.UsageStat, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	readFn := c.readDiskUsage
+	if readFn == nil {
+		readFn = disk.Usage
+	}
+
+	c.hungMountsMu.Lock()
+	if c.hungMounts == nil {
+		c.hungMounts = make(map[string]struct{})
+	}
+	if _, hung := c.hungMounts[mount]; hung {
+		c.hungMountsMu.Unlock()
+		return nil, context.DeadlineExceeded
+	}
+	c.hungMounts[mount] = struct{}{}
+	c.hungMountsMu.Unlock()
+
+	type usageResult struct {
+		du  *disk.UsageStat
+		err error
+	}
+	ch := make(chan usageResult, 1)
+	go func() {
+		du, err := readFn(mount)
+		c.hungMountsMu.Lock()
+		delete(c.hungMounts, mount)
+		c.hungMountsMu.Unlock()
+		ch <- usageResult{du: du, err: err}
+	}()
+
+	timeout := c.diskUsageTimeout
+	if timeout <= 0 {
+		timeout = defaultDiskUsageTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case res := <-ch:
+		return res.du, res.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, context.DeadlineExceeded
+	}
+}
+
 func (c *Collector) snapshotDisks() []protocol.DiskStat {
-	parts, err := c.readPartitions()
+	return c.snapshotDisksContext(context.Background())
+}
+
+func (c *Collector) snapshotDisksContext(ctx context.Context) []protocol.DiskStat {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	readParts := c.readPartitions
+	if readParts == nil {
+		readParts = func() ([]disk.PartitionStat, error) {
+			return disk.Partitions(false)
+		}
+	}
+	parts, err := readParts()
 	if err != nil || len(parts) == 0 {
 		return nil
 	}
@@ -637,6 +912,9 @@ func (c *Collector) snapshotDisks() []protocol.DiskStat {
 	seen := make(map[string]struct{}, len(parts))
 	out := make([]protocol.DiskStat, 0, len(parts))
 	for _, p := range parts {
+		if ctx.Err() != nil {
+			return nil
+		}
 		mount := strings.TrimSpace(p.Mountpoint)
 		if mount == "" {
 			continue
@@ -652,7 +930,7 @@ func (c *Collector) snapshotDisks() []protocol.DiskStat {
 		}
 		seen[mount] = struct{}{}
 
-		du, err := c.readDiskUsage(mount)
+		du, err := c.readDiskUsageGuarded(ctx, mount)
 		if err != nil || du == nil || du.Total == 0 {
 			continue
 		}

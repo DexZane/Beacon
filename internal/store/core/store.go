@@ -43,6 +43,7 @@ type Store struct {
 	dbPath         string
 	dataDir        string
 	writeMu        sync.Mutex
+	backupMu       sync.Mutex
 	secretKey      []byte
 	initialized    atomic.Bool
 	settingsMu          sync.RWMutex
@@ -171,9 +172,14 @@ func (s *Store) DBSizeBytes() int64 {
 }
 
 const (
-	defaultAuditLogMaxAge  = 90 * 24 * time.Hour
-	defaultAuditLogMaxRows = 50000
-	auditLogPruneBatchSize = 1000
+	defaultAuditLogMaxAge    = 90 * 24 * time.Hour
+	defaultAuditLogMaxRows   = 50000
+	auditLogPruneBatchSize   = 1000
+	defaultAlertEventMaxAge  = 90 * 24 * time.Hour
+	defaultAlertEventMaxRows = 50000
+	alertEventPruneBatchSize = 1000
+	maxAlertEventQueryLimit  = 500
+	maxAuditLogQueryLimit    = 500
 )
 
 func (s *Store) isStopping() bool {
@@ -199,6 +205,10 @@ func (s *Store) startMaintenance() {
 					return
 				}
 				_, _ = s.PruneAuditLogs(defaultAuditLogMaxAge, defaultAuditLogMaxRows)
+				if s.isStopping() {
+					return
+				}
+				_, _ = s.PruneAlertEvents(defaultAlertEventMaxAge, defaultAlertEventMaxRows)
 			case <-s.stopCh:
 				return
 			}
@@ -234,9 +244,10 @@ func (s *Store) Backup(outPath string) error {
 	tmpPath := absOut + ".tmp." + RandomHex(4)
 	_ = os.Remove(tmpPath)
 
-	s.writeMu.Lock()
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+
 	_, err = s.db.Exec(`VACUUM INTO ?`, filepath.ToSlash(tmpPath))
-	s.writeMu.Unlock()
 	if err != nil {
 		_ = os.Remove(tmpPath)
 		return err
@@ -2895,6 +2906,9 @@ func (s *Store) ListAlertEvents(limit int) ([]protocol.AlertEvent, error) {
 	if limit <= 0 {
 		limit = 50
 	}
+	if limit > maxAlertEventQueryLimit {
+		limit = maxAlertEventQueryLimit
+	}
 	rows, err := s.db.Query(`
 		SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at
 		FROM alert_events ORDER BY started_at DESC LIMIT ?
@@ -2917,6 +2931,9 @@ func (s *Store) ListAlertEvents(limit int) ([]protocol.AlertEvent, error) {
 func (s *Store) ListAlertEventsByNode(nodeID string, limit int) ([]protocol.AlertEvent, error) {
 	if limit <= 0 {
 		limit = 50
+	}
+	if limit > maxAlertEventQueryLimit {
+		limit = maxAlertEventQueryLimit
 	}
 	rows, err := s.db.Query(`
 		SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at
@@ -3088,6 +3105,9 @@ func (s *Store) ListAuditLogsByTarget(targetID, nodeName string, limit int) ([]p
 	_ = nodeName
 	if limit <= 0 {
 		limit = 50
+	}
+	if limit > maxAuditLogQueryLimit {
+		limit = maxAuditLogQueryLimit
 	}
 	rows, err := s.db.Query(`
 		SELECT id, actor, action, target_type, target_id, summary, created_at
@@ -3321,6 +3341,79 @@ func (s *Store) PruneAuditLogs(maxAge time.Duration, maxRows int) (int64, error)
 			n, _ := res.RowsAffected()
 			totalDeleted += n
 			if n < auditLogPruneBatchSize {
+				break
+			}
+		}
+	}
+
+	return totalDeleted, nil
+}
+
+// PruneAlertEvents deletes resolved alert_events older than maxAge and trims
+// excess resolved rows beyond maxRows (keeping the most recent resolved rows).
+// Active/firing alert events (status = 'firing') are always preserved.
+// Non-positive maxAge or maxRows values are treated as no-ops for their
+// respective bounds. Deletions run in small batches acquiring writeMu per batch
+// so concurrent writers are not stalled.
+func (s *Store) PruneAlertEvents(maxAge time.Duration, maxRows int) (int64, error) {
+	var totalDeleted int64
+
+	if maxAge > 0 {
+		cutoff := time.Now().Add(-maxAge).Unix()
+		for !s.isStopping() {
+			s.writeMu.Lock()
+			res, err := s.db.Exec(`
+				DELETE FROM alert_events
+				WHERE id IN (
+					SELECT id FROM alert_events
+					WHERE status = 'resolved'
+					  AND started_at < ?
+					  AND (resolved_at = 0 OR resolved_at < ?)
+					ORDER BY started_at ASC
+					LIMIT ?
+				)
+			`, cutoff, cutoff, alertEventPruneBatchSize)
+			s.writeMu.Unlock()
+			if err != nil {
+				return totalDeleted, err
+			}
+			n, _ := res.RowsAffected()
+			totalDeleted += n
+			if n < alertEventPruneBatchSize {
+				break
+			}
+		}
+	}
+
+	if maxRows > 0 && !s.isStopping() {
+		var resolvedCount int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM alert_events WHERE status = 'resolved'`).Scan(&resolvedCount); err != nil {
+			return totalDeleted, err
+		}
+		excess := resolvedCount - maxRows
+		for excess > 0 && !s.isStopping() {
+			batch := excess
+			if batch > alertEventPruneBatchSize {
+				batch = alertEventPruneBatchSize
+			}
+			s.writeMu.Lock()
+			res, err := s.db.Exec(`
+				DELETE FROM alert_events
+				WHERE id IN (
+					SELECT id FROM alert_events
+					WHERE status = 'resolved'
+					ORDER BY started_at ASC, id ASC
+					LIMIT ?
+				)
+			`, batch)
+			s.writeMu.Unlock()
+			if err != nil {
+				return totalDeleted, err
+			}
+			n, _ := res.RowsAffected()
+			totalDeleted += n
+			excess -= int(n)
+			if n < int64(batch) {
 				break
 			}
 		}

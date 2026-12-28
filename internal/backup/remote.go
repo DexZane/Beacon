@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -18,12 +19,36 @@ import (
 	"beacon/internal/protocol"
 )
 
-// Upload uploads a backup payload to the configured WebDAV or S3-compatible endpoint.
+// Upload uploads an in-memory backup payload to the configured WebDAV or S3-compatible endpoint.
 func Upload(ctx context.Context, cfg protocol.RemoteBackupConfig, filename string, data []byte) error {
-	return uploadWithClient(ctx, netutil.NewSafeHTTPClient(45*time.Second), cfg, filename, data, time.Now().UTC())
+	return UploadReader(ctx, cfg, filename, bytes.NewReader(data), int64(len(data)))
 }
 
-func uploadWithClient(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, data []byte, now time.Time) error {
+// UploadFile streams a local backup file from disk to the configured WebDAV or S3-compatible endpoint
+// without buffering the entire file in memory.
+func UploadFile(ctx context.Context, cfg protocol.RemoteBackupConfig, filename, localPath string) error {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return UploadReader(ctx, cfg, filename, f, info.Size())
+}
+
+// UploadReader streams a seekable backup payload to the configured WebDAV or S3-compatible endpoint.
+// If size < 0, the payload length is determined via Seek.
+func UploadReader(ctx context.Context, cfg protocol.RemoteBackupConfig, filename string, body io.ReadSeeker, size int64) error {
+	return uploadWithClient(ctx, netutil.NewSafeHTTPClient(45*time.Second), cfg, filename, body, size, time.Now().UTC())
+}
+
+func uploadWithClient(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, body io.ReadSeeker, size int64, now time.Time) error {
+	if body == nil {
+		return fmt.Errorf("backup payload reader is required")
+	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
 		return fmt.Errorf("remote backup endpoint is required")
@@ -36,16 +61,30 @@ func uploadWithClient(ctx context.Context, client *http.Client, cfg protocol.Rem
 	if filename == "" || filename == "." || filename == "/" {
 		return fmt.Errorf("invalid backup filename")
 	}
+	if size < 0 {
+		endPos, err := body.Seek(0, io.SeekEnd)
+		if err != nil {
+			return fmt.Errorf("determine backup size: %w", err)
+		}
+		size = endPos
+	}
 
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "s3":
-		return uploadS3(ctx, client, cfg, filename, data, now)
+		return uploadS3(ctx, client, cfg, filename, body, size, now)
 	default:
-		return uploadWebDAV(ctx, client, cfg, filename, data)
+		return uploadWebDAV(ctx, client, cfg, filename, body, size)
 	}
 }
 
-func uploadWebDAV(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, data []byte) error {
+func requestBodyForStream(body io.ReadSeeker, size int64) io.Reader {
+	if size == 0 {
+		return http.NoBody
+	}
+	return io.NopCloser(io.LimitReader(body, size))
+}
+
+func uploadWebDAV(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, body io.ReadSeeker, size int64) error {
 	base := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
 	prefix := strings.Trim(strings.TrimSpace(cfg.Prefix), "/")
 	targetURL := base + "/" + filename
@@ -53,11 +92,15 @@ func uploadWebDAV(ctx context.Context, client *http.Client, cfg protocol.RemoteB
 		targetURL = base + "/" + prefix + "/" + filename
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, bytes.NewReader(data))
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("seek backup body: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, requestBodyForStream(body, size))
 	if err != nil {
 		return err
 	}
-	req.ContentLength = int64(len(data))
+	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/octet-stream")
 	if cfg.Username != "" || cfg.Secret != "" {
 		req.SetBasicAuth(cfg.Username, cfg.Secret)
@@ -76,7 +119,7 @@ func uploadWebDAV(ctx context.Context, client *http.Client, cfg protocol.RemoteB
 }
 
 // uploadS3 implements pure-stdlib AWS Signature Version 4 PUT Object (path-style, compatible with R2/B2/MinIO/AWS S3).
-func uploadS3(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, data []byte, now time.Time) error {
+func uploadS3(ctx context.Context, client *http.Client, cfg protocol.RemoteBackupConfig, filename string, body io.ReadSeeker, size int64, now time.Time) error {
 	bucket := strings.Trim(strings.TrimSpace(cfg.Bucket), "/")
 	if bucket == "" {
 		return fmt.Errorf("s3 bucket is required")
@@ -106,16 +149,27 @@ func uploadS3(ctx context.Context, client *http.Client, cfg protocol.RemoteBacku
 		canonicalURI = "/" + canonicalURI
 	}
 
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("seek backup body for hashing: %w", err)
+	}
+	hasher := sha256.New()
+	if _, err := io.CopyN(hasher, body, size); err != nil {
+		return fmt.Errorf("hash backup body: %w", err)
+	}
+	payloadHash := hex.EncodeToString(hasher.Sum(nil))
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind backup body: %w", err)
+	}
+
 	targetURL := u.Scheme + "://" + u.Host + canonicalURI
-	payloadHash := sha256Hex(data)
 	amzDate := now.UTC().Format("20060102T150405Z")
 	dateStamp := now.UTC().Format("20060102")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, requestBodyForStream(body, size))
 	if err != nil {
 		return err
 	}
-	req.ContentLength = int64(len(data))
+	req.ContentLength = size
 	req.Header.Set("Host", u.Host)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)

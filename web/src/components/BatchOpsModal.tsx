@@ -199,6 +199,7 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-medium text-foreground">
                         <StatusMark
+                          static
                           status={
                             item.status === "ok"
                               ? "done"

@@ -212,3 +212,74 @@ test("lazy motion surfaces wrap trees with MotionConfig reducedMotion='user'", (
     );
   }
 });
+
+test("MinimalPublicView and StaticStatusMark do not statically import motion/react and uPlot CSS is off index.css", () => {
+  const minimalSrc = readSrc("components/MinimalPublicView.tsx");
+  assert.doesNotMatch(
+    minimalSrc,
+    /from\s+["']motion\/react["']/,
+    "MinimalPublicView.tsx must not statically import motion/react",
+  );
+  assert.doesNotMatch(
+    minimalSrc,
+    /from\s+["']@\/components\/ui\/react-bits\/StatusMark["']/,
+    "MinimalPublicView.tsx must import StaticStatusMark instead of StatusMark",
+  );
+  assert.match(
+    minimalSrc,
+    /from\s+["']@\/components\/ui\/react-bits\/StaticStatusMark["']/,
+    "MinimalPublicView.tsx should import from StaticStatusMark",
+  );
+
+  const staticMarkSrc = readSrc("components/ui/react-bits/StaticStatusMark.tsx");
+  assert.doesNotMatch(
+    staticMarkSrc,
+    /from\s+["']motion\/react["']/,
+    "StaticStatusMark.tsx must not import motion/react",
+  );
+
+  const statusMarkSrc = readSrc("components/ui/react-bits/StatusMark.tsx");
+  assert.doesNotMatch(
+    statusMarkSrc,
+    /from\s+["']motion\/react["']/,
+    "StatusMark.tsx must not statically import motion/react",
+  );
+  assert.match(
+    statusMarkSrc,
+    /lazy\(\(\) => import\(['"]\.\/AnimatedStatusMark['"]\)\)/,
+    "StatusMark.tsx should lazy-load AnimatedStatusMark",
+  );
+
+  const indexCss = readSrc("index.css");
+  assert.doesNotMatch(
+    indexCss,
+    /uPlot\.min\.css/,
+    "web/src/index.css must not globally import uPlot.min.css",
+  );
+
+  const areaChartSrc = readSrc("components/AreaChart.tsx");
+  assert.match(
+    areaChartSrc,
+    /import\s+["']uplot\/dist\/uPlot\.min\.css["']/,
+    "AreaChart.tsx should import uplot/dist/uPlot.min.css",
+  );
+});
+
+test("dense list components use static StatusMark to avoid concurrent motion hooks", () => {
+  for (const relPath of [
+    "components/AlertEventsTable.tsx",
+    "components/NodeServicesCard.tsx",
+    "components/BatchOpsModal.tsx",
+  ]) {
+    const src = readSrc(relPath);
+    const matches = [...src.matchAll(/<StatusMark\b([\s\S]*?)\/>/g)];
+    assert.ok(matches.length > 0, `expected <StatusMark> usage in ${relPath}`);
+    for (const m of matches) {
+      assert.match(
+        m[1],
+        /\bstatic\b/,
+        `all <StatusMark> instances in ${relPath} should pass static`,
+      );
+    }
+  }
+});

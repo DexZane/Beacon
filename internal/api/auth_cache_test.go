@@ -64,7 +64,7 @@ func TestAuthCacheCookieQueryCounts(t *testing.T) {
 		t.Fatalf("GET /api/v1/nodes expected 1 session SELECT, got %d", r1-r0)
 	}
 
-	// 2. Cookie-authenticated PATCH /api/v1/nodes/{id} -> at most 1 SELECT on sessions.
+	// 2. Cookie-authenticated PATCH /api/v1/nodes/{id} -> 0 extra SELECTs (warm session cache hit).
 	r0, _ = apiSrv.core.SessionQueryCounts()
 	patchBody := []byte(`{"name":"cookie-cache-node-updated","group":"prod","region":"us-east"}`)
 	req, _ = http.NewRequest(http.MethodPatch, httpSrv.URL+"/api/v1/nodes/"+node.ID, bytes.NewReader(patchBody))
@@ -82,11 +82,11 @@ func TestAuthCacheCookieQueryCounts(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH /api/v1/nodes/{id} expected 200, got %d", resp.StatusCode)
 	}
-	if r1-r0 != 1 {
-		t.Fatalf("PATCH /api/v1/nodes/{id} expected 1 session SELECT, got %d", r1-r0)
+	if r1-r0 != 0 {
+		t.Fatalf("PATCH /api/v1/nodes/{id} expected 0 session SELECTs on warm cache, got %d", r1-r0)
 	}
 
-	// 3. Cookie-authenticated step-up POST /api/v1/auth/totp/setup -> at most 1 SELECT on sessions.
+	// 3. Cookie-authenticated step-up POST /api/v1/auth/totp/setup -> 0 extra SELECTs (warm session cache hit).
 	r0, _ = apiSrv.core.SessionQueryCounts()
 	req, _ = http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/auth/totp/setup", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Origin", httpSrv.URL)
@@ -103,8 +103,8 @@ func TestAuthCacheCookieQueryCounts(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /api/v1/auth/totp/setup expected 200, got %d", resp.StatusCode)
 	}
-	if r1-r0 != 1 {
-		t.Fatalf("POST /api/v1/auth/totp/setup expected 1 session SELECT, got %d", r1-r0)
+	if r1-r0 != 0 {
+		t.Fatalf("POST /api/v1/auth/totp/setup expected 0 session SELECTs on warm cache, got %d", r1-r0)
 	}
 
 	// 4. Unauthenticated GET /api/v1/nodes -> 0 session SELECTs.
@@ -188,15 +188,24 @@ func TestAuthCacheBearerAndErrorStatusCodes(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// 1. Valid Bearer token: 200 + 1 ValidateAPIToken call + 0 session reads.
+	// 1. Valid Bearer token: 200 + 1 ValidateAPIToken call + 1 SQLite read on cold miss, 0 SQLite reads on warm repeat.
 	tokenCalls.Store(0)
+	tokReads0 := apiSrv.core.APITokenQueryCount()
 	r0, _ := apiSrv.core.SessionQueryCounts()
 	if code := doGET("/api/v1/nodes", nodesTok); code != http.StatusOK {
 		t.Fatalf("expected 200 for valid Bearer token, got %d", code)
 	}
 	r1, _ := apiSrv.core.SessionQueryCounts()
-	if tokenCalls.Load() != 1 || r1-r0 != 0 {
-		t.Fatalf("expected 1 token validation and 0 session reads, got tokens=%d sessions=%d", tokenCalls.Load(), r1-r0)
+	tokReads1 := apiSrv.core.APITokenQueryCount()
+	if tokenCalls.Load() != 1 || r1-r0 != 0 || tokReads1-tokReads0 != 1 {
+		t.Fatalf("expected 1 token validation, 1 SQLite token read, and 0 session reads, got calls=%d dbReads=%d sessions=%d", tokenCalls.Load(), tokReads1-tokReads0, r1-r0)
+	}
+	tokenCalls.Store(0)
+	if code := doGET("/api/v1/nodes", nodesTok); code != http.StatusOK {
+		t.Fatalf("expected 200 for repeat valid Bearer token, got %d", code)
+	}
+	if apiSrv.core.APITokenQueryCount() != tokReads1 {
+		t.Fatalf("expected 0 extra SQLite token reads on warm cache hit, got %d", apiSrv.core.APITokenQueryCount()-tokReads1)
 	}
 
 	// 2. Invalid Bearer token: 401 + 1 ValidateAPIToken call (shared by rate-limit middleware and requireReadScope).
@@ -266,7 +275,7 @@ func TestAuthCacheBearerAndErrorStatusCodes(t *testing.T) {
 		t.Fatalf("expected 1 session SELECT for CSRF failure, got %d", r1-r0)
 	}
 
-	// 7. Valid session cookie + CSRF token but missing step-up: 403 + 1 session SELECT.
+	// 7. Valid session cookie + CSRF token but missing step-up: 403 + 0 extra session SELECTs (warm cache hit).
 	r0, _ = apiSrv.core.SessionQueryCounts()
 	req, _ = http.NewRequest(http.MethodPost, httpSrv.URL+"/api/v1/auth/totp/setup", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Origin", httpSrv.URL)
@@ -282,8 +291,8 @@ func TestAuthCacheBearerAndErrorStatusCodes(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for missing step-up, got %d", resp.StatusCode)
 	}
-	if r1-r0 != 1 {
-		t.Fatalf("expected 1 session SELECT for step-up failure, got %d", r1-r0)
+	if r1-r0 != 0 {
+		t.Fatalf("expected 0 session SELECTs on warm cache for step-up failure, got %d", r1-r0)
 	}
 }
 

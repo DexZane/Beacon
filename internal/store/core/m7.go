@@ -409,6 +409,58 @@ func (s *Store) ListAPITokens() ([]protocol.APIToken, error) {
 	return out, rows.Err()
 }
 
+func cloneAPIToken(t protocol.APIToken) protocol.APIToken {
+	if t.Scopes != nil {
+		scopes := make([]string, len(t.Scopes))
+		copy(scopes, t.Scopes)
+		t.Scopes = scopes
+	} else {
+		t.Scopes = []string{}
+	}
+	return t
+}
+
+func (s *Store) putAPITokenCacheLocked(tokenHash string, t protocol.APIToken, now int64) {
+	if s.apiTokensCache == nil {
+		s.apiTokensCache = make(map[string]protocol.APIToken)
+	}
+	if s.apiTokenHashByID == nil {
+		s.apiTokenHashByID = make(map[string]string)
+	}
+	maxEntries := s.apiTokensCacheMax
+	if maxEntries <= 0 {
+		maxEntries = defaultAuthCacheMaxEntries
+	}
+	if _, exists := s.apiTokensCache[tokenHash]; !exists && len(s.apiTokensCache) >= maxEntries {
+		for k, v := range s.apiTokensCache {
+			if v.ExpiresAt > 0 && now > v.ExpiresAt {
+				delete(s.apiTokensCache, k)
+				delete(s.apiTokenHashByID, v.ID)
+			}
+		}
+		if len(s.apiTokensCache) >= maxEntries {
+			var victimKey string
+			var victimID string
+			var victimUsed int64
+			first := true
+			for k, v := range s.apiTokensCache {
+				if first || v.LastUsedAt < victimUsed {
+					victimKey = k
+					victimID = v.ID
+					victimUsed = v.LastUsedAt
+					first = false
+				}
+			}
+			if !first {
+				delete(s.apiTokensCache, victimKey)
+				delete(s.apiTokenHashByID, victimID)
+			}
+		}
+	}
+	s.apiTokensCache[tokenHash] = cloneAPIToken(t)
+	s.apiTokenHashByID[t.ID] = tokenHash
+}
+
 func (s *Store) RevokeAPIToken(id string) (bool, error) {
 	s.writeMu.Lock()
 	res, err := s.db.Exec(`UPDATE api_tokens SET revoked = 1 WHERE id = ?`, id)
@@ -416,6 +468,13 @@ func (s *Store) RevokeAPIToken(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.apiTokensMu.Lock()
+	s.apiTokensCacheGen++
+	if h, ok := s.apiTokenHashByID[id]; ok {
+		delete(s.apiTokensCache, h)
+		delete(s.apiTokenHashByID, id)
+	}
+	s.apiTokensMu.Unlock()
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
 }
@@ -427,6 +486,43 @@ func (s *Store) ValidateAPIToken(rawToken string) (*protocol.APIToken, error) {
 		return nil, nil
 	}
 	h := HashToken(rawToken)
+	now := time.Now().Unix()
+
+	s.apiTokensMu.RLock()
+	cached, cacheHit := s.apiTokensCache[h]
+	gen := s.apiTokensCacheGen
+	s.apiTokensMu.RUnlock()
+
+	if cacheHit {
+		if cached.Revoked || (cached.ExpiresAt > 0 && now > cached.ExpiresAt) {
+			s.apiTokensMu.Lock()
+			if cur, ok := s.apiTokensCache[h]; ok && (cur.Revoked || (cur.ExpiresAt > 0 && now > cur.ExpiresAt)) {
+				delete(s.apiTokensCache, h)
+				delete(s.apiTokenHashByID, cur.ID)
+			}
+			s.apiTokensMu.Unlock()
+			return nil, nil
+		}
+		out := cloneAPIToken(cached)
+		if out.LastUsedAt == 0 || now-out.LastUsedAt >= apiTokenLastUsedThrottleSeconds {
+			out.LastUsedAt = now
+			s.writeMu.Lock()
+			_, _ = s.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, out.ID)
+			s.writeMu.Unlock()
+
+			s.apiTokensMu.Lock()
+			if s.apiTokensCacheGen == gen {
+				if cur, ok := s.apiTokensCache[h]; ok {
+					cur.LastUsedAt = now
+					s.apiTokensCache[h] = cur
+				}
+			}
+			s.apiTokensMu.Unlock()
+		}
+		return &out, nil
+	}
+
+	s.apiTokenReads.Add(1)
 	var t protocol.APIToken
 	var scopesJSON string
 	var revInt int
@@ -443,7 +539,7 @@ func (s *Store) ValidateAPIToken(rawToken string) (*protocol.APIToken, error) {
 	if t.Revoked {
 		return nil, nil
 	}
-	now := time.Now().Unix()
+	now = time.Now().Unix()
 	if t.ExpiresAt > 0 && now > t.ExpiresAt {
 		return nil, nil
 	}
@@ -457,5 +553,11 @@ func (s *Store) ValidateAPIToken(rawToken string) (*protocol.APIToken, error) {
 		_, _ = s.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, t.ID)
 		s.writeMu.Unlock()
 	}
+
+	s.apiTokensMu.Lock()
+	if s.apiTokensCacheGen == gen {
+		s.putAPITokenCacheLocked(h, t, now)
+	}
+	s.apiTokensMu.Unlock()
 	return &t, nil
 }

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CHART_DASH_PATTERNS,
   getAreaChartStructureKey,
   getSeriesSchemaKey,
   getThresholdKey,
+  resolveSeriesDashPattern,
 } from "./areaChart.ts";
 
 test("getSeriesSchemaKey stays stable across data-only updates", () => {
@@ -69,10 +71,58 @@ test("getSeriesSchemaKey changes when series metadata changes", () => {
   assert.notEqual(
     getSeriesSchemaKey(base),
     getSeriesSchemaKey([
+      { id: "cpu", label: "CPU", color: "var(--metric-cpu)", dashPattern: [8, 4] },
+    ]),
+  );
+  assert.notEqual(
+    getSeriesSchemaKey([
+      { id: "cpu", label: "CPU", color: "var(--metric-cpu)", dashPattern: [8, 4] },
+    ]),
+    getSeriesSchemaKey([
+      { id: "cpu", label: "CPU", color: "var(--metric-cpu)", dashPattern: [2, 3] },
+    ]),
+  );
+  assert.notEqual(
+    getSeriesSchemaKey(base),
+    getSeriesSchemaKey([
       { id: "cpu", label: "CPU", color: "var(--metric-cpu)" },
       { id: "ram", label: "内存", color: "var(--metric-ram)" },
     ]),
   );
+});
+
+test("resolveSeriesDashPattern assigns deterministic patterns and preserves backward compatibility", () => {
+  // Single series defaults to solid (undefined).
+  const single = [{ id: "cpu", label: "CPU", color: "var(--metric-cpu)" }];
+  assert.equal(resolveSeriesDashPattern(single, 0), undefined);
+
+  // Legacy dashed: true maps to [5, 4].
+  const legacyDashed = [
+    { id: "in", label: "下行", color: "var(--metric-net-in)" },
+    { id: "out", label: "上行", color: "var(--metric-net-out)", dashed: true },
+  ];
+  assert.equal(resolveSeriesDashPattern(legacyDashed, 0), undefined);
+  assert.deepEqual(resolveSeriesDashPattern(legacyDashed, 1), [5, 4]);
+
+  // Explicit dashPattern takes precedence over both auto-assignment and legacy dashed.
+  const explicit = [
+    { id: "a", label: "A", color: "var(--chart-1)", dashPattern: [6, 2] },
+    { id: "b", label: "B", color: "var(--chart-2)", dashed: true, dashPattern: [] },
+  ];
+  assert.deepEqual(resolveSeriesDashPattern(explicit, 0), [6, 2]);
+  assert.equal(resolveSeriesDashPattern(explicit, 1), undefined);
+
+  // Multi-series (2..6) auto-assigns the 6-pattern deterministic palette.
+  const multi = Array.from({ length: 6 }, (_, i) => ({
+    id: `n-${i}`,
+    label: `Node ${i}`,
+    color: `var(--chart-${i + 1})`,
+  }));
+  assert.equal(CHART_DASH_PATTERNS.length, 6);
+  assert.equal(resolveSeriesDashPattern(multi, 0), undefined);
+  for (let i = 1; i < 6; i++) {
+    assert.deepEqual(resolveSeriesDashPattern(multi, i), [...CHART_DASH_PATTERNS[i]]);
+  }
 });
 
 test("getThresholdKey compares threshold values structurally", () => {

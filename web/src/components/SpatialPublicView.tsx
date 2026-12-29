@@ -589,11 +589,11 @@ export function SpatialPublicView({
                   {site.site_name || "Beacon 空间状态面板"}
                 </h1>
                 {site.description && (
-                  <p className="mt-1 text-xs opacity-85">{site.description}</p>
+                  <p className="mt-1 text-xs">{site.description}</p>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 font-mono-num text-xs opacity-85">
+              <div className="flex items-center gap-1.5 font-mono-num text-xs">
                 <Clock className="size-3.5 shrink-0" />
                 <span>
                   同步:{" "}

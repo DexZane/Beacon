@@ -482,7 +482,9 @@ export function FleetView({
               >
                 <span className={`size-1.5 rounded-full ${pill.dot}`} />
                 <span>{pill.label}</span>
-                <span className="opacity-75">{pill.count}</span>
+                <span className={active ? "font-mono-num font-normal" : "font-mono-num"}>
+                  {pill.count}
+                </span>
               </button>
             );
           })}

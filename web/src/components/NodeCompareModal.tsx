@@ -20,9 +20,11 @@ import { LangRegion } from "@/components/ui/lang-region";
 import { fetchNodeMetrics } from "../api/client";
 import { useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
 import type { MetricPoint } from "../types/contract";
+import { resolveSeriesDashPattern } from "../utils/areaChart";
 import { formatBytes } from "../utils/format";
 import { AreaChart, type ChartSeries } from "./AreaChart";
 import { RegionFlag } from "./RegionFlag";
+import { SeriesLineSwatch } from "./SeriesLineSwatch";
 
 interface NodeCompareModalProps {
   open: boolean;
@@ -185,8 +187,14 @@ export function NodeCompareModal({
 
     const timeline = Array.from(tsSet).sort((a, b) => a - b);
     const series: ChartSeries[] = [];
-    const statList: Array<{ id: string; name: string; color: string; avg: number; max: number }> =
-      [];
+    const statList: Array<{
+      id: string;
+      name: string;
+      color: string;
+      dashPattern?: number[];
+      avg: number;
+      max: number;
+    }> = [];
 
     selectedIds.forEach((id, idx) => {
       const name = selectedNodeNames.get(id) ?? id;
@@ -201,6 +209,10 @@ export function NodeCompareModal({
       const max = vals.length ? Math.max(...vals) : 0;
       series.push({ id, label: name, color, points });
       statList.push({ id, name, color, avg, max });
+    });
+
+    statList.forEach((item, idx) => {
+      item.dashPattern = resolveSeriesDashPattern(series, idx);
     });
 
     return { chartSeries: series, stats: statList };
@@ -260,10 +272,19 @@ export function NodeCompareModal({
                         : "border-border bg-surface text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ backgroundColor: color ?? "currentColor", opacity: active ? 1 : 0.3 }}
-                    />
+                    {active && color ? (
+                      <SeriesLineSwatch
+                        color={color}
+                        dashPattern={resolveSeriesDashPattern(chartSeries, idx)}
+                        width={16}
+                        height={10}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="h-0.5 w-4 shrink-0 rounded-full bg-border-strong"
+                      />
+                    )}
                     <RegionFlag region={n.region} size="xs" />
                     <span>{n.name}</span>
                     <span className="font-mono-num text-xs text-muted-foreground">{n.region}</span>
@@ -342,9 +363,11 @@ export function NodeCompareModal({
                   className="flex items-center justify-between rounded-md border border-border bg-surface px-3 py-2 text-xs"
                 >
                   <span className="inline-flex min-w-0 items-center gap-2 font-medium">
-                    <span
-                      className="size-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: s.color }}
+                    <SeriesLineSwatch
+                      color={s.color}
+                      dashPattern={s.dashPattern}
+                      width={18}
+                      height={10}
                     />
                     <span className="truncate">{s.name}</span>
                   </span>

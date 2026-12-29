@@ -148,12 +148,28 @@ func TestValidateAPITokenThrottleLastUsedAt(t *testing.T) {
 	if got := readLastUsed(); got != v1.LastUsedAt {
 		t.Fatalf("expected DB last_used_at=%d after first use, got %d", v1.LastUsedAt, got)
 	}
+	// Warm repeat hits memory with zero SQLite reads.
+	q0 := store.APITokenQueryCount()
+	vWarm, err := store.ValidateAPIToken(raw)
+	if err != nil || vWarm == nil || vWarm.LastUsedAt != v1.LastUsedAt {
+		t.Fatalf("expected warm cached token, got %+v (err=%v)", vWarm, err)
+	}
+	if store.APITokenQueryCount() != q0 {
+		t.Fatalf("expected 0 SQLite reads on warm ValidateAPIToken, got %d", store.APITokenQueryCount()-q0)
+	}
+	// Mutating returned Scopes must not affect cached copy.
+	vWarm.Scopes[0] = "mutated:scope"
+	vWarm2, err := store.ValidateAPIToken(raw)
+	if err != nil || vWarm2 == nil || len(vWarm2.Scopes) != 1 || vWarm2.Scopes[0] != "nodes:read" {
+		t.Fatalf("expected defensive copy of Scopes, got %+v (err=%v)", vWarm2, err)
+	}
 
 	// Within the 300s throttle window, ValidateAPIToken skips the SQLite write.
 	recent := time.Now().Unix() - 60
 	if _, err := store.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, recent, tok.ID); err != nil {
 		t.Fatal(err)
 	}
+	store.resetAuthCaches()
 	v2, err := store.ValidateAPIToken(raw)
 	if err != nil || v2 == nil {
 		t.Fatalf("expected valid token within throttle window, got %+v (err=%v)", v2, err)
@@ -170,6 +186,7 @@ func TestValidateAPITokenThrottleLastUsedAt(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, stale, tok.ID); err != nil {
 		t.Fatal(err)
 	}
+	store.resetAuthCaches()
 	v3, err := store.ValidateAPIToken(raw)
 	if err != nil || v3 == nil {
 		t.Fatalf("expected valid token after throttle window, got %+v (err=%v)", v3, err)

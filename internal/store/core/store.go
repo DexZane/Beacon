@@ -38,6 +38,19 @@ type Options struct {
 	LowMemory bool
 }
 
+type cachedSession struct {
+	username   string
+	expiresAt  int64
+	ip         string
+	userAgent  string
+	lastSeenAt int64
+}
+
+const (
+	defaultAuthCacheMaxEntries = 1024
+	lowMemAuthCacheMaxEntries  = 256
+)
+
 type Store struct {
 	db             *sql.DB
 	dbPath         string
@@ -51,10 +64,31 @@ type Store struct {
 	settingsLoaded      bool
 	probesMu            sync.RWMutex
 	probesCache         []protocol.ProbeTask
+	probesByID          map[string]protocol.ProbeTask
 	probesLoaded        bool
 	probesCacheGen      uint64
-	listNodesQueries    atomic.Int64
-	listProbesQueries   atomic.Int64
+	alertRulesMu          sync.RWMutex
+	alertRulesCache       []protocol.AlertRule
+	alertRulesLoaded      bool
+	alertRulesCacheGen    uint64
+	passkeysMu            sync.RWMutex
+	hasPasskeys           bool
+	hasPasskeysLoaded     bool
+	hasPasskeysGen        uint64
+	sessionsMu            sync.RWMutex
+	sessionsCache         map[string]cachedSession
+	sessionsCacheMax      int
+	sessionsCacheGen      uint64
+	apiTokensMu           sync.RWMutex
+	apiTokensCache        map[string]protocol.APIToken
+	apiTokenHashByID      map[string]string
+	apiTokensCacheMax     int
+	apiTokensCacheGen     uint64
+	listNodesQueries      atomic.Int64
+	listProbesQueries     atomic.Int64
+	listAlertRulesQueries atomic.Int64
+	hasPasskeysQueries    atomic.Int64
+	apiTokenReads         atomic.Int64
 	hookChangeMu           sync.RWMutex
 	hookChangeNextID       uint64
 	hookChangeListeners    map[uint64]func(hookID string, removed bool)
@@ -103,15 +137,25 @@ func OpenWithOptions(dbPath string, opts Options) (*Store, error) {
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 
+	authCacheMax := defaultAuthCacheMaxEntries
+	if opts.LowMemory {
+		authCacheMax = lowMemAuthCacheMaxEntries
+	}
+
 	s := &Store{
-		db:                  db,
-		dbPath:              dbPath,
-		dataDir:             filepath.Dir(dbPath),
-		secretKey:           secretKey,
+		db:                     db,
+		dbPath:                 dbPath,
+		dataDir:                filepath.Dir(dbPath),
+		secretKey:              secretKey,
+		sessionsCache:          make(map[string]cachedSession),
+		sessionsCacheMax:       authCacheMax,
+		apiTokensCache:         make(map[string]protocol.APIToken),
+		apiTokenHashByID:       make(map[string]string),
+		apiTokensCacheMax:      authCacheMax,
 		hookChangeListeners:    make(map[uint64]func(hookID string, removed bool)),
 		channelChangeListeners: make(map[uint64]func(channelID string, removed bool)),
-		hookDeliveryInserts: make(map[string]int),
-		stopCh:              make(chan struct{}),
+		hookDeliveryInserts:    make(map[string]int),
+		stopCh:                 make(chan struct{}),
 	}
 	s.eventHooksVersion.Store(1)
 	if err := s.migrate(); err != nil {
@@ -158,6 +202,44 @@ func (s *Store) ProbesCacheGen() uint64 {
 	gen := s.probesCacheGen
 	s.probesMu.RUnlock()
 	return gen
+}
+
+// AlertRuleListQueryCount returns cumulative SELECT queries executed by ListAlertRules.
+func (s *Store) AlertRuleListQueryCount() int64 {
+	return s.listAlertRulesQueries.Load()
+}
+
+// AlertRulesCacheGen returns the current invalidation generation of the in-memory alert rules cache.
+func (s *Store) AlertRulesCacheGen() uint64 {
+	s.alertRulesMu.RLock()
+	gen := s.alertRulesCacheGen
+	s.alertRulesMu.RUnlock()
+	return gen
+}
+
+// HasAnyPasskeysQueryCount returns cumulative SELECT queries executed by HasAnyPasskeys.
+func (s *Store) HasAnyPasskeysQueryCount() int64 {
+	return s.hasPasskeysQueries.Load()
+}
+
+// APITokenQueryCount returns cumulative SELECT queries executed by ValidateAPIToken.
+func (s *Store) APITokenQueryCount() int64 {
+	return s.apiTokenReads.Load()
+}
+
+// resetAuthCaches clears the in-memory session and API token caches.
+// Used by white-box tests that mutate SQLite rows directly via s.db.Exec.
+func (s *Store) resetAuthCaches() {
+	s.sessionsMu.Lock()
+	s.sessionsCacheGen++
+	clear(s.sessionsCache)
+	s.sessionsMu.Unlock()
+
+	s.apiTokensMu.Lock()
+	s.apiTokensCacheGen++
+	clear(s.apiTokensCache)
+	clear(s.apiTokenHashByID)
+	s.apiTokensMu.Unlock()
 }
 
 // DBSizeBytes returns the total on-disk size of core.db plus its WAL/SHM sidecar files.
@@ -951,12 +1033,18 @@ func (s *Store) ChangePassword(username, oldPassword, newPassword, keepSessionTo
 	if _, err := tx.Exec(`UPDATE auth_users SET password_hash = ? WHERE username = ?`, string(hash), username); err != nil {
 		return err
 	}
+	keepHash := ""
 	if keepSessionToken != "" {
-		_, _ = tx.Exec(`DELETE FROM sessions WHERE username = ? AND token_hash != ?`, username, HashToken(keepSessionToken))
+		keepHash = HashToken(keepSessionToken)
+		_, _ = tx.Exec(`DELETE FROM sessions WHERE username = ? AND token_hash != ?`, username, keepHash)
 	} else {
 		_, _ = tx.Exec(`DELETE FROM sessions WHERE username = ?`, username)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.evictUserSessions(username, keepHash)
+	return nil
 }
 
 func (s *Store) CreateSession(username string, ttl time.Duration) (string, error) {
@@ -989,23 +1077,101 @@ func (s *Store) ValidateAndTouchSessionWithMeta(rawToken string, slidingTTL time
 	return s.validateAndTouchSession(rawToken, slidingTTL, ip, userAgent, true)
 }
 
+func (s *Store) evictSessionHash(tokenHash string) {
+	if tokenHash == "" {
+		return
+	}
+	s.sessionsMu.Lock()
+	s.sessionsCacheGen++
+	delete(s.sessionsCache, tokenHash)
+	s.sessionsMu.Unlock()
+}
+
+func (s *Store) evictUserSessions(username, keepHash string) {
+	s.sessionsMu.Lock()
+	s.sessionsCacheGen++
+	for k, v := range s.sessionsCache {
+		if v.username == username && (keepHash == "" || k != keepHash) {
+			delete(s.sessionsCache, k)
+		}
+	}
+	s.sessionsMu.Unlock()
+}
+
+func (s *Store) putSessionCacheLocked(tokenHash string, entry cachedSession, now int64) {
+	if s.sessionsCache == nil {
+		s.sessionsCache = make(map[string]cachedSession)
+	}
+	maxEntries := s.sessionsCacheMax
+	if maxEntries <= 0 {
+		maxEntries = defaultAuthCacheMaxEntries
+	}
+	if _, exists := s.sessionsCache[tokenHash]; !exists && len(s.sessionsCache) >= maxEntries {
+		for k, v := range s.sessionsCache {
+			if v.expiresAt < now {
+				delete(s.sessionsCache, k)
+			}
+		}
+		if len(s.sessionsCache) >= maxEntries {
+			var victimKey string
+			var victimSeen int64
+			first := true
+			for k, v := range s.sessionsCache {
+				if first || v.lastSeenAt < victimSeen {
+					victimKey = k
+					victimSeen = v.lastSeenAt
+					first = false
+				}
+			}
+			if !first {
+				delete(s.sessionsCache, victimKey)
+			}
+		}
+	}
+	s.sessionsCache[tokenHash] = entry
+}
+
 func (s *Store) validateAndTouchSession(rawToken string, slidingTTL time.Duration, ip, userAgent string, touchMeta bool) (string, string, bool) {
 	if rawToken == "" {
 		return "", "", false
 	}
 	tokenHash := HashToken(rawToken)
+	now := time.Now().Unix()
+
+	s.sessionsMu.RLock()
+	cached, cacheHit := s.sessionsCache[tokenHash]
+	gen := s.sessionsCacheGen
+	s.sessionsMu.RUnlock()
+
 	var username string
 	var expiresAt int64
 	var curIP, curUA string
 	var lastSeen int64
-	s.sessionReads.Add(1)
-	err := s.db.QueryRow(
-		`SELECT username, expires_at, ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
-		tokenHash,
-	).Scan(&username, &expiresAt, &curIP, &curUA, &lastSeen)
-	now := time.Now().Unix()
-	if err != nil || expiresAt < now {
-		return "", "", false
+
+	if cacheHit {
+		if cached.expiresAt < now {
+			s.sessionsMu.Lock()
+			if cur, ok := s.sessionsCache[tokenHash]; ok && cur.expiresAt < now {
+				delete(s.sessionsCache, tokenHash)
+			}
+			s.sessionsMu.Unlock()
+			return "", "", false
+		}
+		username = cached.username
+		expiresAt = cached.expiresAt
+		curIP = cached.ip
+		curUA = cached.userAgent
+		lastSeen = cached.lastSeenAt
+	} else {
+		s.sessionReads.Add(1)
+		err := s.db.QueryRow(
+			`SELECT username, expires_at, ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
+			tokenHash,
+		).Scan(&username, &expiresAt, &curIP, &curUA, &lastSeen)
+		now = time.Now().Unix()
+		if err != nil || expiresAt < now {
+			return "", "", false
+		}
 	}
 
 	updateExp := false
@@ -1022,6 +1188,7 @@ func (s *Store) validateAndTouchSession(rawToken string, slidingTTL time.Duratio
 	updateMeta := false
 	nextIP := curIP
 	nextUA := curUA
+	nextLastSeen := lastSeen
 	if touchMeta {
 		ip = strings.TrimSpace(ip)
 		ua := strings.TrimSpace(userAgent)
@@ -1036,6 +1203,7 @@ func (s *Store) validateAndTouchSession(rawToken string, slidingTTL time.Duratio
 		}
 		if nextIP != curIP || nextUA != curUA || now-lastSeen >= 300 {
 			updateMeta = true
+			nextLastSeen = now
 		}
 	}
 
@@ -1061,16 +1229,39 @@ func (s *Store) validateAndTouchSession(rawToken string, slidingTTL time.Duratio
 		s.writeMu.Unlock()
 		s.sessionWrites.Add(1)
 	}
+
+	if !cacheHit || updateExp || updateMeta {
+		s.sessionsMu.Lock()
+		if s.sessionsCacheGen == gen {
+			s.putSessionCacheLocked(tokenHash, cachedSession{
+				username:   username,
+				expiresAt:  newExp,
+				ip:         nextIP,
+				userAgent:  nextUA,
+				lastSeenAt: nextLastSeen,
+			}, now)
+		}
+		s.sessionsMu.Unlock()
+	}
 	return username, tokenHash, true
 }
 
 func (s *Store) CleanupExpiredSessions() (int64, error) {
+	now := time.Now().Unix()
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, time.Now().Unix())
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, now)
+	s.writeMu.Unlock()
 	if err != nil {
 		return 0, err
 	}
+	s.sessionsMu.Lock()
+	s.sessionsCacheGen++
+	for k, v := range s.sessionsCache {
+		if v.expiresAt < now {
+			delete(s.sessionsCache, k)
+		}
+	}
+	s.sessionsMu.Unlock()
 	return res.RowsAffected()
 }
 
@@ -1078,9 +1269,11 @@ func (s *Store) DeleteSession(rawToken string) error {
 	if rawToken == "" {
 		return nil
 	}
+	tokenHash := HashToken(rawToken)
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, HashToken(rawToken))
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
+	s.writeMu.Unlock()
+	s.evictSessionHash(tokenHash)
 	return err
 }
 
@@ -2218,24 +2411,28 @@ func normalizeProbeIPFamily(raw string) string {
 	}
 }
 
+func cloneProbeTask(p protocol.ProbeTask) protocol.ProbeTask {
+	if p.Selector.Groups != nil {
+		groups := make([]string, len(p.Selector.Groups))
+		copy(groups, p.Selector.Groups)
+		p.Selector.Groups = groups
+	} else {
+		p.Selector.Groups = []string{}
+	}
+	if p.Selector.Tags != nil {
+		tags := make([]string, len(p.Selector.Tags))
+		copy(tags, p.Selector.Tags)
+		p.Selector.Tags = tags
+	} else {
+		p.Selector.Tags = []string{}
+	}
+	return p
+}
+
 func cloneProbeTasks(src []protocol.ProbeTask) []protocol.ProbeTask {
 	out := make([]protocol.ProbeTask, len(src))
 	for i, p := range src {
-		if p.Selector.Groups != nil {
-			groups := make([]string, len(p.Selector.Groups))
-			copy(groups, p.Selector.Groups)
-			p.Selector.Groups = groups
-		} else {
-			p.Selector.Groups = []string{}
-		}
-		if p.Selector.Tags != nil {
-			tags := make([]string, len(p.Selector.Tags))
-			copy(tags, p.Selector.Tags)
-			p.Selector.Tags = tags
-		} else {
-			p.Selector.Tags = []string{}
-		}
-		out[i] = p
+		out[i] = cloneProbeTask(p)
 	}
 	return out
 }
@@ -2245,6 +2442,7 @@ func (s *Store) invalidateProbesCache() {
 	s.probesCacheGen++
 	s.probesLoaded = false
 	s.probesCache = nil
+	s.probesByID = nil
 	s.probesMu.Unlock()
 }
 
@@ -2292,7 +2490,13 @@ func (s *Store) ListProbes() ([]protocol.ProbeTask, error) {
 
 	s.probesMu.Lock()
 	if s.probesCacheGen == gen {
-		s.probesCache = cloneProbeTasks(out)
+		cached := cloneProbeTasks(out)
+		byID := make(map[string]protocol.ProbeTask, len(cached))
+		for _, p := range cached {
+			byID[p.ID] = p
+		}
+		s.probesCache = cached
+		s.probesByID = byID
 		s.probesLoaded = true
 	}
 	s.probesMu.Unlock()
@@ -2331,29 +2535,30 @@ func (s *Store) CreateProbe(p protocol.ProbeTask) error {
 }
 
 func (s *Store) GetProbe(id string) (*protocol.ProbeTask, error) {
-	var p protocol.ProbeTask
-	var selJSON string
-	var enabled int
-	err := s.db.QueryRow(`
-		SELECT id, name, kind, target, ip_family, interval_sec, timeout_ms, selector_json, enabled, created_at
-		FROM probe_tasks WHERE id = ?
-	`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.Target, &p.IPFamily, &p.IntervalSec, &p.TimeoutMs, &selJSON, &enabled, &p.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	s.probesMu.RLock()
+	if s.probesLoaded {
+		p, ok := s.probesByID[id]
+		if !ok {
+			s.probesMu.RUnlock()
+			return nil, nil
+		}
+		cp := cloneProbeTask(p)
+		s.probesMu.RUnlock()
+		return &cp, nil
 	}
+	s.probesMu.RUnlock()
+
+	probes, err := s.ListProbes()
 	if err != nil {
 		return nil, err
 	}
-	p.IPFamily = normalizeProbeIPFamily(p.IPFamily)
-	_ = json.Unmarshal([]byte(selJSON), &p.Selector)
-	if p.Selector.Groups == nil {
-		p.Selector.Groups = []string{}
+	for i := range probes {
+		if probes[i].ID == id {
+			cp := cloneProbeTask(probes[i])
+			return &cp, nil
+		}
 	}
-	if p.Selector.Tags == nil {
-		p.Selector.Tags = []string{}
-	}
-	p.Enabled = enabled == 1
-	return &p, nil
+	return nil, nil
 }
 
 func (s *Store) UpdateProbe(p protocol.ProbeTask) (bool, error) {
@@ -2408,7 +2613,54 @@ func (s *Store) DeleteProbe(id string) error {
 
 // ---------- 告警规则、渠道与事件 ----------
 
+func cloneAlertRules(src []protocol.AlertRule) []protocol.AlertRule {
+	out := make([]protocol.AlertRule, len(src))
+	for i, r := range src {
+		if r.Selector.Groups != nil {
+			groups := make([]string, len(r.Selector.Groups))
+			copy(groups, r.Selector.Groups)
+			r.Selector.Groups = groups
+		} else {
+			r.Selector.Groups = []string{}
+		}
+		if r.Selector.Tags != nil {
+			tags := make([]string, len(r.Selector.Tags))
+			copy(tags, r.Selector.Tags)
+			r.Selector.Tags = tags
+		} else {
+			r.Selector.Tags = []string{}
+		}
+		if r.ChannelIDs != nil {
+			ch := make([]string, len(r.ChannelIDs))
+			copy(ch, r.ChannelIDs)
+			r.ChannelIDs = ch
+		} else {
+			r.ChannelIDs = []string{}
+		}
+		out[i] = r
+	}
+	return out
+}
+
+func (s *Store) invalidateAlertRulesCache() {
+	s.alertRulesMu.Lock()
+	s.alertRulesCacheGen++
+	s.alertRulesLoaded = false
+	s.alertRulesCache = nil
+	s.alertRulesMu.Unlock()
+}
+
 func (s *Store) ListAlertRules() ([]protocol.AlertRule, error) {
+	s.alertRulesMu.RLock()
+	if s.alertRulesLoaded {
+		cp := cloneAlertRules(s.alertRulesCache)
+		s.alertRulesMu.RUnlock()
+		return cp, nil
+	}
+	gen := s.alertRulesCacheGen
+	s.alertRulesMu.RUnlock()
+
+	s.listAlertRulesQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT id, name, metric, operator, threshold, duration_sec, selector_json, channel_ids_json, probe_task_id, notify_recovery, enabled
 		FROM alert_rules ORDER BY created_at ASC
@@ -2440,7 +2692,17 @@ func (s *Store) ListAlertRules() ([]protocol.AlertRule, error) {
 		r.Enabled = enabled == 1
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	s.alertRulesMu.Lock()
+	if s.alertRulesCacheGen == gen {
+		s.alertRulesCache = cloneAlertRules(out)
+		s.alertRulesLoaded = true
+	}
+	s.alertRulesMu.Unlock()
+	return out, nil
 }
 
 func (s *Store) CreateAlertRule(r protocol.AlertRule) error {
@@ -2473,6 +2735,9 @@ func (s *Store) CreateAlertRule(r protocol.AlertRule) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.Name, r.Metric, r.Operator, r.Threshold, r.DurationSec, string(selJSON), string(chJSON), strings.TrimSpace(r.ProbeTaskID), boolInt(r.NotifyRecovery), boolInt(r.Enabled), now, now,
 	)
+	if err == nil {
+		s.invalidateAlertRulesCache()
+	}
 	return err
 }
 
@@ -2507,6 +2772,7 @@ func (s *Store) UpdateAlertRule(r protocol.AlertRule) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.invalidateAlertRulesCache()
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
 }
@@ -2642,6 +2908,9 @@ func (s *Store) BatchUpsertDeclarative(probes []protocol.ProbeTask, rules []prot
 	if probesUpserted > 0 {
 		s.invalidateProbesCache()
 	}
+	if rulesUpserted > 0 {
+		s.invalidateAlertRulesCache()
+	}
 	return probesUpserted, rulesUpserted, nil
 }
 
@@ -2649,6 +2918,9 @@ func (s *Store) SetAlertRuleEnabled(id string, enabled bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`UPDATE alert_rules SET enabled = ?, updated_at = ? WHERE id = ?`, boolInt(enabled), time.Now().Unix(), id)
+	if err == nil {
+		s.invalidateAlertRulesCache()
+	}
 	return err
 }
 
@@ -2656,6 +2928,9 @@ func (s *Store) DeleteAlertRule(id string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM alert_rules WHERE id = ?`, id)
+	if err == nil {
+		s.invalidateAlertRulesCache()
+	}
 	return err
 }
 

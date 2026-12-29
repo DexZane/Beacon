@@ -250,6 +250,7 @@ func (s *Server) enrichSingleNodeGeo(ctx context.Context, nodeID, ip string) {
 		} else {
 			s.hub.InvalidateNodesCache()
 		}
+		s.invalidateNodesResponseCache()
 	}
 }
 
@@ -294,6 +295,7 @@ func (s *Server) handleRefreshNodeGeo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.hub.InvalidateNodesCache()
 	}
+	s.invalidateNodesResponseCache()
 	s.recordAudit(actor, "node.geo_refresh", "node", id, fmt.Sprintf("重新定位节点 %s GeoIP (%s %s)", node.Name, info.CountryCode, info.City))
 
 	if snap, err := s.hub.SnapshotNode(id, false, false, false); err == nil && snap != nil {

@@ -53,6 +53,7 @@ func (s *Store) CreatePasskey(username, name, credentialID string, coseKey []byt
 	if err != nil {
 		return PasskeyCredential{}, err
 	}
+	s.invalidatePasskeysCache()
 	return PasskeyCredential{
 		ID:            id,
 		Username:      username,
@@ -106,12 +107,36 @@ func (s *Store) ListAllPasskeyCredentialIDs() ([]string, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) invalidatePasskeysCache() {
+	s.passkeysMu.Lock()
+	s.hasPasskeysGen++
+	s.hasPasskeysLoaded = false
+	s.passkeysMu.Unlock()
+}
+
 func (s *Store) HasAnyPasskeys() bool {
+	s.passkeysMu.RLock()
+	if s.hasPasskeysLoaded {
+		v := s.hasPasskeys
+		s.passkeysMu.RUnlock()
+		return v
+	}
+	gen := s.hasPasskeysGen
+	s.passkeysMu.RUnlock()
+
+	s.hasPasskeysQueries.Add(1)
 	var cnt int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM webauthn_credentials`).Scan(&cnt); err != nil {
 		return false
 	}
-	return cnt > 0
+	has := cnt > 0
+	s.passkeysMu.Lock()
+	if s.hasPasskeysGen == gen {
+		s.hasPasskeys = has
+		s.hasPasskeysLoaded = true
+	}
+	s.passkeysMu.Unlock()
+	return has
 }
 
 func (s *Store) GetPasskeyByCredentialID(credentialID string) (*PasskeyCredential, error) {
@@ -149,6 +174,7 @@ func (s *Store) DeletePasskey(username, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.invalidatePasskeysCache()
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
 }

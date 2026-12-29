@@ -97,6 +97,7 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		s.hub.InvalidateSettingsCache()
+		s.invalidateNodesResponseCache()
 		siteUpdated = true
 	}
 
@@ -164,6 +165,7 @@ func (s *Server) handleImportDeclarative(w http.ResponseWriter, r *http.Request)
 	if probesUpserted > 0 {
 		_ = s.core.BumpAllConfigVersions()
 		s.hub.InvalidateNodesCache()
+		s.invalidateNodesResponseCache()
 		s.invalidateProbeReadCaches()
 		s.hub.SyncAllAgents()
 	}

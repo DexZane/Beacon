@@ -85,17 +85,29 @@ func (s *Store) TouchSessionMeta(tokenHash, ip, userAgent string) {
 		ua = ua[:256]
 	}
 
+	now := time.Now().Unix()
+	s.sessionsMu.RLock()
+	cached, cacheHit := s.sessionsCache[tokenHash]
+	gen := s.sessionsCacheGen
+	s.sessionsMu.RUnlock()
+
 	var curIP, curUA string
 	var lastSeen int64
-	s.sessionReads.Add(1)
-	if err := s.db.QueryRow(
-		`SELECT ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
-		tokenHash,
-	).Scan(&curIP, &curUA, &lastSeen); err != nil {
-		return
+	if cacheHit {
+		curIP = cached.ip
+		curUA = cached.userAgent
+		lastSeen = cached.lastSeenAt
+	} else {
+		s.sessionReads.Add(1)
+		if err := s.db.QueryRow(
+			`SELECT ip, user_agent, last_seen_at FROM sessions WHERE token_hash = ?`,
+			tokenHash,
+		).Scan(&curIP, &curUA, &lastSeen); err != nil {
+			return
+		}
+		now = time.Now().Unix()
 	}
 
-	now := time.Now().Unix()
 	nextIP := curIP
 	if ip != "" {
 		nextIP = ip
@@ -115,6 +127,17 @@ func (s *Store) TouchSessionMeta(tokenHash, ip, userAgent string) {
 	)
 	s.writeMu.Unlock()
 	s.sessionWrites.Add(1)
+
+	s.sessionsMu.Lock()
+	if s.sessionsCacheGen == gen {
+		if entry, ok := s.sessionsCache[tokenHash]; ok {
+			entry.ip = nextIP
+			entry.userAgent = nextUA
+			entry.lastSeenAt = now
+			s.sessionsCache[tokenHash] = entry
+		}
+	}
+	s.sessionsMu.Unlock()
 }
 
 // ListSessions returns active (non-expired) sessions for username, marking the current session.
@@ -175,5 +198,6 @@ func (s *Store) RevokeSessionByPrefix(username, prefix string) (string, bool, er
 	if err != nil {
 		return "", false, err
 	}
+	s.evictSessionHash(tokenHash)
 	return tokenHash, true, nil
 }

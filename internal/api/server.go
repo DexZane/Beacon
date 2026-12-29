@@ -194,6 +194,8 @@ type Server struct {
 	backhaul             *backhaulWatcher
 	uptimeCache              *uptimeCache
 	queryNodesUptime         func(days int) (map[string]protocol.NodeUptimeSummary, error)
+	nodesResponseCache       *nodesResponseCache
+	snapshotNodesFn          func(applyMask, maskIP, maskBilling, maskConns bool) ([]protocol.NodeItem, error)
 	metricsSummaryCache      *metricsSummaryCache
 	queryNodesMetricsSummary func(from, to int64) (map[string]ts.NodeMetricsSummary, error)
 	nodeMetricsCache         *ttlResponseCache[nodeMetricsCacheKey]
@@ -271,10 +273,12 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		geoStartupPacing = defaultGeoStartupPacing
 	}
 	lowMem := t != nil && t.LowMemory()
+	nodesRespMaxEntries, nodesRespMaxBytes := defaultNodesResponseCacheMaxEntries, defaultNodesResponseCacheMaxBytes
 	nodeMetricsMaxEntries, nodeMetricsMaxBytes := defaultNodeMetricsCacheMaxEntries, defaultNodeMetricsCacheMaxBytes
 	nodeProbesMaxEntries, nodeProbesMaxBytes := defaultNodeProbesCacheMaxEntries, defaultNodeProbesCacheMaxBytes
 	probeMatrixMaxEntries, probeMatrixMaxBytes := defaultProbeMatrixCacheMaxEntries, defaultProbeMatrixCacheMaxBytes
 	if lowMem {
+		nodesRespMaxEntries, nodesRespMaxBytes = lowMemNodesResponseCacheMaxEntries, lowMemNodesResponseCacheMaxBytes
 		nodeMetricsMaxEntries, nodeMetricsMaxBytes = lowMemNodeMetricsCacheMaxEntries, lowMemNodeMetricsCacheMaxBytes
 		nodeProbesMaxEntries, nodeProbesMaxBytes = lowMemNodeProbesCacheMaxEntries, lowMemNodeProbesCacheMaxBytes
 		probeMatrixMaxEntries, probeMatrixMaxBytes = lowMemProbeMatrixCacheMaxEntries, lowMemProbeMatrixCacheMaxBytes
@@ -306,6 +310,7 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		backhaul:            newBackhaulWatcher(),
 		uptimeCache:              newUptimeCache(defaultUptimeCacheTTL),
 		queryNodesUptime:         t.QueryNodesUptime,
+		nodesResponseCache:       newNodesResponseCache(defaultNodesResponseCacheTTL, nodesRespMaxEntries, nodesRespMaxBytes),
 		metricsSummaryCache:      newMetricsSummaryCache(defaultMetricsSummaryCacheTTL, defaultMetricsSummaryCacheMaxEntries),
 		queryNodesMetricsSummary: t.QueryNodesMetricsSummary,
 		nodeMetricsCache:         newTTLResponseCache[nodeMetricsCacheKey](defaultTSReadCacheTTL, nodeMetricsMaxEntries, nodeMetricsMaxBytes),
@@ -365,6 +370,7 @@ func (s *Server) evictExpiredCaches(now time.Time) {
 	s.terminalTickets.evictExpired(now)
 	s.passkeyChallenges.evictExpired(now)
 	s.uptimeCache.evictExpired(now)
+	s.nodesResponseCache.evictExpired(now)
 	s.metricsSummaryCache.evictExpired(now)
 	s.nodeMetricsCache.evictExpired(now)
 	s.nodeProbesCache.evictExpired(now)
@@ -948,6 +954,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	s.core.TouchSessionMeta(sessionHash, s.clientIP(r), r.UserAgent())
 	csrfToken, _ := s.csrf.getOrCreate(sessionHash, sessionTTL)
 	s.hub.InvalidateSettingsCache()
+	s.invalidateNodesResponseCache()
 	s.setSessionCookie(w, r, sessionToken)
 	s.recordAudit(req.Username, "system.setup", "system", "bootstrap", fmt.Sprintf("完成系统首次初始化（管理员 %s，站点 %s）", req.Username, site.SiteName))
 	writeOK(w, http.StatusCreated, map[string]any{
@@ -1108,16 +1115,45 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 节点接口 ----------
 
+func (s *Server) invalidateNodesResponseCache() {
+	if s.nodesResponseCache != nil {
+		s.nodesResponseCache.Invalidate()
+	}
+}
+
+func (s *Server) snapshotNodes(applyMask, maskIP, maskBilling, maskConns bool) ([]protocol.NodeItem, error) {
+	if s.snapshotNodesFn != nil {
+		return s.snapshotNodesFn(applyMask, maskIP, maskBilling, maskConns)
+	}
+	return s.hub.SnapshotNodes(applyMask, maskIP, maskBilling, maskConns)
+}
+
 func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
 	applyMask := !authed && !s.hasValidBearerScope(r, scopeNodesRead)
 	site, _ := s.core.GetSettings()
-	nodes, err := s.hub.SnapshotNodes(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
+	key := makeNodesResponseCacheKey(applyMask, site.MaskIPOnPublic, site.MaskBillingOnPublic, site.MaskConnsOnPublic)
+	payload, err := s.nodesResponseCache.getOrLoad(key, func() (nodesResponsePayload, error) {
+		nodes, err := s.snapshotNodes(key.applyMask, key.maskIP, key.maskBilling, key.maskConns)
+		if err != nil {
+			return nodesResponsePayload{}, err
+		}
+		return encodeNodesResponse(nodes)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, nodes)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Vary", "Accept-Encoding")
+	if !shouldSkipGzipRequest(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload.gzip)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload.plain)
 }
 
 func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
@@ -1173,6 +1209,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
+	s.invalidateNodesResponseCache()
 	s.metricsSummaryCache.Invalidate()
 	s.invalidateAllTSReadCaches()
 	s.recordAudit(actor, "node.delete", "node", id, fmt.Sprintf("移除节点资产 %s (%s)", node.Name, id))
@@ -1225,6 +1262,7 @@ func (s *Server) handleMigrateNode(w http.ResponseWriter, r *http.Request) {
 		s.hub.EvictNode(body.SourceID)
 	}
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	_ = s.hub.PushConfigToNode(targetID)
 	s.recordAudit(actor, "node.migrate", "node", targetID, fmt.Sprintf("将旧节点 %s 资产、账本与监控历史迁移至 %s（移除旧节点=%v）", srcNode.Name, dstNode.Name, body.DeleteSource))
 	writeOK(w, http.StatusOK, map[string]any{
@@ -1497,7 +1535,7 @@ func (s *Server) handleNodeProbes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleNodeTimeline(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	node, err := s.core.GetNode(id)
+	node, err := s.lookupNodeMeta(id)
 	if err != nil || node == nil {
 		writeErr(w, http.StatusNotFound, protocol.ErrNotFound, "节点不存在")
 		return
@@ -1779,6 +1817,7 @@ func (s *Server) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.hub.InvalidateNodesCache()
 	}
+	s.invalidateNodesResponseCache()
 	s.invalidateAllTSReadCaches()
 	if patch.TrafficInUsed != nil || patch.TrafficOutUsed != nil || (patch.TrafficUsed != nil && *patch.TrafficUsed >= 0) {
 		_ = s.hub.CalibrateTrafficDirectional(id, patch.TrafficInUsed, patch.TrafficOutUsed, patch.TrafficUsed, updated.TrafficLimitType, updated.TrafficResetDay)
@@ -1813,6 +1852,7 @@ func (s *Server) handleNodesBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	s.invalidateAllTSReadCaches()
 	if patch.TrafficResetDay != nil {
 		_ = s.hub.SyncTrafficResetDayBatch(patch.IDs, *patch.TrafficResetDay)
@@ -1880,6 +1920,7 @@ func (s *Server) handleRotateNodeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.EvictNode(id)
+	s.invalidateNodesResponseCache()
 	s.recordAudit(actor, "node.token_rotate", "node", id, fmt.Sprintf("轮换节点 %s (%s) 通信凭证并断开旧会话", node.Name, id))
 	writeOK(w, http.StatusOK, map[string]any{
 		"node_id":    id,
@@ -2040,6 +2081,7 @@ func (s *Server) handleCreateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.create", "probe", body.ID, fmt.Sprintf("新增 %s 探测任务 %s (%s)", strings.ToUpper(body.Kind), body.Name, body.Target))
@@ -2121,6 +2163,7 @@ func (s *Server) handleUpdateProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.update", "probe", id, fmt.Sprintf("更新 %s 探测任务 %s (%s)", strings.ToUpper(updated.Kind), updated.Name, updated.Target))
@@ -2143,6 +2186,7 @@ func (s *Server) handlePatchProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.patch", "probe", id, fmt.Sprintf("切换探测任务 %s 启用状态为 %v", id, *body.Enabled))
@@ -2158,6 +2202,7 @@ func (s *Server) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.core.BumpAllConfigVersions()
 	s.hub.InvalidateNodesCache()
+	s.invalidateNodesResponseCache()
 	s.invalidateProbeReadCaches()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "probe.delete", "probe", id, fmt.Sprintf("删除探测任务 %s", id))
@@ -2947,6 +2992,7 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.InvalidateSettingsCache()
+	s.invalidateNodesResponseCache()
 	s.hub.SyncAllAgents()
 	s.recordAudit(actor, "settings.patch", "settings", "site", fmt.Sprintf("更新站点配置（%s）", cur.SiteName))
 	writeOK(w, http.StatusOK, cur)
@@ -2996,6 +3042,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			now := time.Now().Unix()
 			if err := s.core.UpdateNodeHello(nodeID, hello, remoteIP); err == nil {
 				s.hub.UpsertCachedNode(core.ApplyNodeHello(*n, hello, remoteIP, now))
+				s.invalidateNodesResponseCache()
 			}
 		}
 	}
@@ -3011,6 +3058,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		nodeID = n.ID
 		issuedToken = rawToken
 		s.hub.InvalidateNodesCache()
+		s.invalidateNodesResponseCache()
 		s.metricsSummaryCache.Invalidate()
 		s.invalidateAllTSReadCaches()
 		s.recordAudit("agent", "node.enroll", "node", nodeID, fmt.Sprintf("新节点 %s 自动接入分组 %s", n.Name, n.Group))

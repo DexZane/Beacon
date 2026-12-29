@@ -37,7 +37,18 @@ func TestValidateAndTouchSessionWithMeta(t *testing.T) {
 		t.Fatalf("steady-state expected 1 read and 0 writes, got reads=%d writes=%d", r1-r0, w1-w0)
 	}
 
-	// Metadata-only update (IP/UA changed, UA > 256 chars truncated): 1 SELECT, 1 UPDATE.
+	// Warm steady-state repeat: 0 SELECTs, 0 UPDATEs.
+	r0, w0 = st.SessionQueryCounts()
+	u, h, ok = st.ValidateAndTouchSessionWithMeta(sess, 30*24*time.Hour, "192.0.2.10", "BeaconTest/1.0")
+	r1, w1 = st.SessionQueryCounts()
+	if !ok || u != "admin" || h != tokHash {
+		t.Fatalf("warm ValidateAndTouchSessionWithMeta failed: u=%q h=%q ok=%v", u, h, ok)
+	}
+	if r1-r0 != 0 || w1-w0 != 0 {
+		t.Fatalf("warm steady-state expected 0 reads and 0 writes, got reads=%d writes=%d", r1-r0, w1-w0)
+	}
+
+	// Metadata-only update on warm cache (IP/UA changed, UA > 256 chars truncated): 0 SELECTs, 1 UPDATE.
 	longUA := strings.Repeat("A", 300)
 	r0, w0 = st.SessionQueryCounts()
 	u, h, ok = st.ValidateAndTouchSessionWithMeta(sess, 30*24*time.Hour, "198.51.100.20", longUA)
@@ -45,8 +56,8 @@ func TestValidateAndTouchSessionWithMeta(t *testing.T) {
 	if !ok || u != "admin" || h != tokHash {
 		t.Fatalf("ValidateAndTouchSessionWithMeta meta update failed: u=%q h=%q ok=%v", u, h, ok)
 	}
-	if r1-r0 != 1 || w1-w0 != 1 {
-		t.Fatalf("meta-only update expected 1 read and 1 write, got reads=%d writes=%d", r1-r0, w1-w0)
+	if r1-r0 != 0 || w1-w0 != 1 {
+		t.Fatalf("meta-only update expected 0 reads and 1 write, got reads=%d writes=%d", r1-r0, w1-w0)
 	}
 	var gotIP, gotUA string
 	var gotLastSeen, gotExp int64
@@ -65,6 +76,7 @@ func TestValidateAndTouchSessionWithMeta(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?`, staleExp, staleLastSeen, tokHash); err != nil {
 		t.Fatalf("backdate session: %v", err)
 	}
+	st.resetAuthCaches()
 	r0, w0 = st.SessionQueryCounts()
 	u, h, ok = st.ValidateAndTouchSessionWithMeta(sess, 30*24*time.Hour, "203.0.113.42", "BeaconTest/2.0")
 	r1, w1 = st.SessionQueryCounts()
@@ -86,6 +98,7 @@ func TestValidateAndTouchSessionWithMeta(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE sessions SET expires_at = ? WHERE token_hash = ?`, staleExp, tokHash); err != nil {
 		t.Fatalf("backdate expires_at: %v", err)
 	}
+	st.resetAuthCaches()
 	r0, w0 = st.SessionQueryCounts()
 	if _, _, ok := st.ValidateAndTouchSessionWithMeta(sess, 30*24*time.Hour, "203.0.113.42", "BeaconTest/2.0"); !ok {
 		t.Fatalf("TTL-only update failed")

@@ -292,7 +292,54 @@ func (s *Server) evaluateBackhaulResults(nodeID, nodeName string, checkedAt int6
 	}
 }
 
+func buildBackhaulNodeRecord(n protocol.NodeItem, cache backhaulNodeCache) BackhaulNodeRecord {
+	routes := cache.Routes
+	if routes == nil {
+		routes = []diag.BackhaulResult{}
+	}
+	return BackhaulNodeRecord{
+		NodeID:               n.ID,
+		NodeName:             n.Name,
+		Region:               n.Region,
+		Group:                n.Group,
+		Status:               n.Status,
+		CheckedAt:            cache.CheckedAt,
+		Routes:               routes,
+		LastDowngradedAt:     cache.LastDowngradedAt,
+		LastDowngradeSummary: cache.LastDowngradeSummary,
+	}
+}
+
 func (s *Server) handleListNodesBackhaul(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("node_id"))
+	if nodeID != "" {
+		node, err := s.hub.SnapshotNode(nodeID, false, false, false)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
+			return
+		}
+
+		s.backhaul.mu.Lock()
+		running := s.backhaul.running
+		var lastPass int64
+		if !s.backhaul.lastCheckedAt.IsZero() {
+			lastPass = s.backhaul.lastCheckedAt.Unix()
+		}
+		records := make([]BackhaulNodeRecord, 0, 1)
+		if node != nil {
+			cache := s.backhaul.latestByNode[node.ID]
+			records = append(records, buildBackhaulNodeRecord(*node, cache))
+		}
+		s.backhaul.mu.Unlock()
+
+		writeOK(w, http.StatusOK, map[string]any{
+			"running":         running,
+			"last_checked_at": lastPass,
+			"items":           records,
+		})
+		return
+	}
+
 	nodes, err := s.hub.SnapshotNodes(false, false, false)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
@@ -308,21 +355,7 @@ func (s *Server) handleListNodesBackhaul(w http.ResponseWriter, r *http.Request)
 	records := make([]BackhaulNodeRecord, 0, len(nodes))
 	for _, n := range nodes {
 		cache := s.backhaul.latestByNode[n.ID]
-		routes := cache.Routes
-		if routes == nil {
-			routes = []diag.BackhaulResult{}
-		}
-		records = append(records, BackhaulNodeRecord{
-			NodeID:               n.ID,
-			NodeName:             n.Name,
-			Region:               n.Region,
-			Group:                n.Group,
-			Status:               n.Status,
-			CheckedAt:            cache.CheckedAt,
-			Routes:               routes,
-			LastDowngradedAt:     cache.LastDowngradedAt,
-			LastDowngradeSummary: cache.LastDowngradeSummary,
-		})
+		records = append(records, buildBackhaulNodeRecord(n, cache))
 	}
 	s.backhaul.mu.Unlock()
 

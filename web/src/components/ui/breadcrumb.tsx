@@ -1,10 +1,26 @@
 import * as React from "react"
+import { useI18n } from "@/i18n"
 import { cn } from "@/lib/utils"
 import { ChevronRight, MoreHorizontal } from "lucide-react"
 import { Slot } from "radix-ui"
 
-function Breadcrumb({ ...props }: React.ComponentProps<"nav">) {
-  return <nav aria-label="breadcrumb" data-slot="breadcrumb" {...props} />
+function Breadcrumb({
+  lang,
+  "aria-label": ariaLabel,
+  ...props
+}: React.ComponentProps<"nav">) {
+  const { documentLang, tForLocale } = useI18n()
+  const effectiveLang =
+    lang === "zh-CN" || lang === "en-US" ? lang : documentLang
+
+  return (
+    <nav
+      lang={lang}
+      aria-label={ariaLabel ?? tForLocale(effectiveLang, "ui.breadcrumb")}
+      data-slot="breadcrumb"
+      {...props}
+    />
+  )
 }
 
 function BreadcrumbList({ className, ...props }: React.ComponentProps<"ol">) {
@@ -81,10 +97,19 @@ function BreadcrumbSeparator({
 
 function BreadcrumbEllipsis({
   className,
+  lang,
+  moreLabel,
   ...props
-}: React.ComponentProps<"span">) {
+}: React.ComponentProps<"span"> & {
+  moreLabel?: string
+}) {
+  const { documentLang, tForLocale } = useI18n()
+  const effectiveLang =
+    lang === "zh-CN" || lang === "en-US" ? lang : documentLang
+
   return (
     <span
+      lang={lang}
       data-slot="breadcrumb-ellipsis"
       role="presentation"
       aria-hidden="true"
@@ -92,7 +117,9 @@ function BreadcrumbEllipsis({
       {...props}
     >
       <MoreHorizontal className="size-4" />
-      <span className="sr-only">More</span>
+      <span className="sr-only">
+        {moreLabel ?? tForLocale(effectiveLang, "ui.more")}
+      </span>
     </span>
   )
 }

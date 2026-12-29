@@ -8,12 +8,12 @@ import {
   Variant,
   Variants,
 } from 'motion/react';
-import { createContext, useContext, useState, useId, useEffect } from 'react';
+import { Collapsible } from 'radix-ui';
+import { createContext, useContext } from 'react';
 import { cn } from '@/lib/utils';
 
 export type DisclosureContextType = {
   open: boolean;
-  toggle: () => void;
   variants?: { expanded: Variant; collapsed: Variant };
 };
 
@@ -21,50 +21,10 @@ const DisclosureContext = createContext<DisclosureContextType | undefined>(
   undefined
 );
 
-export type DisclosureProviderProps = {
-  children: React.ReactNode;
-  open: boolean;
-  onOpenChange?: (open: boolean) => void;
-  variants?: { expanded: Variant; collapsed: Variant };
-};
-
-function DisclosureProvider({
-  children,
-  open: openProp,
-  onOpenChange,
-  variants,
-}: DisclosureProviderProps) {
-  const [internalOpenValue, setInternalOpenValue] = useState<boolean>(openProp);
-
-  useEffect(() => {
-    setInternalOpenValue(openProp);
-  }, [openProp]);
-
-  const toggle = () => {
-    const newOpen = !internalOpenValue;
-    setInternalOpenValue(newOpen);
-    if (onOpenChange) {
-      onOpenChange(newOpen);
-    }
-  };
-
-  return (
-    <DisclosureContext.Provider
-      value={{
-        open: internalOpenValue,
-        toggle,
-        variants,
-      }}
-    >
-      {children}
-    </DisclosureContext.Provider>
-  );
-}
-
 function useDisclosure() {
   const context = useContext(DisclosureContext);
   if (!context) {
-    throw new Error('useDisclosure must be used within a DisclosureProvider');
+    throw new Error('useDisclosure must be used within a Disclosure');
   }
   return context;
 }
@@ -79,25 +39,39 @@ export type DisclosureProps = {
 };
 
 export function Disclosure({
-  open: openProp = false,
+  open: openProp,
   onOpenChange,
   children,
   className,
   transition,
   variants,
 }: DisclosureProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const isControlled = openProp !== undefined;
+  const open = isControlled ? openProp : uncontrolledOpen;
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setUncontrolledOpen(nextOpen);
+      }
+      onOpenChange?.(nextOpen);
+    },
+    [isControlled, onOpenChange]
+  );
+
   return (
     <MotionConfig transition={transition}>
-      <div className={className}>
-        <DisclosureProvider
-          open={openProp}
-          onOpenChange={onOpenChange}
-          variants={variants}
+      <DisclosureContext.Provider value={{ open, variants }}>
+        <Collapsible.Root
+          data-slot="disclosure"
+          open={open}
+          onOpenChange={handleOpenChange}
+          className={className}
         >
-          {React.Children.toArray(children)[0]}
-          {React.Children.toArray(children)[1]}
-        </DisclosureProvider>
-      </div>
+          {children}
+        </Collapsible.Root>
+      </DisclosureContext.Provider>
     </MotionConfig>
   );
 }
@@ -109,32 +83,14 @@ export function DisclosureTrigger({
   children: React.ReactNode;
   className?: string;
 }) {
-  const { toggle, open } = useDisclosure();
-
   return (
-    <>
-      {React.Children.map(children, (child) => {
-        if (!React.isValidElement(child)) return child;
-        const typedChild = child as React.ReactElement<{
-          className?: string;
-          [key: string]: unknown;
-        }>;
-        return React.cloneElement(typedChild, {
-          onClick: toggle,
-          role: 'button',
-          'aria-expanded': open,
-          tabIndex: 0,
-          onKeyDown: (e: { key: string; preventDefault: () => void }) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              toggle();
-            }
-          },
-          ...typedChild.props,
-          className: cn(className, typedChild.props.className),
-        });
-      })}
-    </>
+    <Collapsible.Trigger
+      data-slot="disclosure-trigger"
+      asChild
+      className={className}
+    >
+      {children}
+    </Collapsible.Trigger>
   );
 }
 
@@ -146,7 +102,6 @@ export function DisclosureContent({
   className?: string;
 }) {
   const { open, variants } = useDisclosure();
-  const uniqueId = useId();
 
   const BASE_VARIANTS: Variants = {
     expanded: {
@@ -168,15 +123,20 @@ export function DisclosureContent({
     <div className={cn('overflow-hidden', className)}>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
-            id={uniqueId}
-            initial='collapsed'
-            animate='expanded'
-            exit='collapsed'
-            variants={combinedVariants}
+          <Collapsible.Content
+            data-slot="disclosure-content"
+            forceMount
+            asChild
           >
-            {children}
-          </motion.div>
+            <motion.div
+              initial="collapsed"
+              animate="expanded"
+              exit="collapsed"
+              variants={combinedVariants}
+            >
+              {children}
+            </motion.div>
+          </Collapsible.Content>
         )}
       </AnimatePresence>
     </div>
@@ -185,7 +145,6 @@ export function DisclosureContent({
 
 export default {
   Disclosure,
-  DisclosureProvider,
   DisclosureTrigger,
   DisclosureContent,
 };

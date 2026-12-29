@@ -425,6 +425,7 @@ export function NodeTerminalModal({
               disabled={status !== "connected" && s.label !== "|"}
               onClick={s.action}
               title={s.title}
+              aria-label={s.title}
               className="min-h-6 min-w-[38px] shrink-0 rounded-md border border-border bg-card px-2 py-1 font-mono text-xs font-medium text-foreground active:bg-primary/15 active:text-primary disabled:opacity-45"
             >
               {s.label}

@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useI18n } from "@/i18n"
 import { cn } from "@/lib/utils"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
@@ -46,11 +47,18 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  closeLabel,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
+  closeLabel?: string
 }) {
+  const { documentLang, tForLocale } = useI18n()
+  const closeLang =
+    props.lang === "zh-CN" || props.lang === "en-US" ? props.lang : documentLang
+  const resolvedCloseLabel = closeLabel ?? tForLocale(closeLang, "common.close")
+
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -72,9 +80,12 @@ function SheetContent({
       >
         {children}
         {showCloseButton && (
-          <SheetPrimitive.Close className="absolute top-2 right-2 inline-flex min-h-6 min-w-6 items-center justify-center rounded-xs p-2 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
-            <XIcon className="size-4" />
-            <span className="sr-only">Close</span>
+          <SheetPrimitive.Close
+            data-slot="sheet-close"
+            className="absolute top-2 right-2 inline-flex min-h-6 min-w-6 items-center justify-center rounded-xs p-2 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary"
+            aria-label={resolvedCloseLabel}
+          >
+            <XIcon className="size-4" aria-hidden="true" />
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Content>

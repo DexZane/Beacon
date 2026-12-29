@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -55,6 +55,7 @@ import {
   DrawerDescription,
   DrawerHeader,
   DrawerTitle,
+  DrawerTrigger,
 } from "@/components/ui/drawer";
 import {
   DropdownMenu,
@@ -593,6 +594,7 @@ export function ConsoleLayout({
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileMoreBtnRef = useRef<HTMLButtonElement | null>(null);
   const [showWsOfflineBanner, setShowWsOfflineBanner] = useState(false);
   const [isNarrowDesktop, setIsNarrowDesktop] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 1599px)").matches : false,
@@ -1093,7 +1095,7 @@ export function ConsoleLayout({
         }
         mainClassName="flex-1 p-3.5 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:p-6 md:pb-6"
         afterMain={
-          <>
+          <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         {/* Mobile Bottom Navigation Bar (<768px) */}
         <LangRegion lang={locale} asChild>
         <nav
@@ -1143,43 +1145,62 @@ export function ConsoleLayout({
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(true)}
-            className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] transition-colors"
-          >
-            <span
-              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
-                (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
-                  ? isApple
-                    ? "bg-white/90 text-primary shadow-xs dark:bg-white/15"
-                    : "bg-primary-container text-on-primary-container"
-                  : "text-muted-foreground"
-              }`}
+          <DrawerTrigger asChild>
+            <button
+              ref={mobileMoreBtnRef}
+              type="button"
+              className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] transition-colors"
             >
-              <Menu className="h-4 w-4" />
-              {hasUpdate && (
-                <span className="absolute right-2.5 top-1 h-2 w-2 rounded-full bg-primary" />
-              )}
-            </span>
-            <span
-              className={
-                (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
-                  ? "font-semibold text-foreground"
-                  : "text-muted-foreground"
-              }
-            >
-              {t("nav.more")}
-            </span>
-          </button>
+              <span
+                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                  (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
+                    ? isApple
+                      ? "bg-white/90 text-primary shadow-xs dark:bg-white/15"
+                      : "bg-primary-container text-on-primary-container"
+                    : "text-muted-foreground"
+                }`}
+              >
+                <Menu className="h-4 w-4" />
+                {hasUpdate && (
+                  <span className="absolute right-2.5 top-1 h-2 w-2 rounded-full bg-primary" />
+                )}
+              </span>
+              <span
+                className={
+                  (["enroll", "security", "audit", "system"] as Domain[]).includes(domain)
+                    ? "font-semibold text-foreground"
+                    : "text-muted-foreground"
+                }
+              >
+                {t("nav.more")}
+              </span>
+            </button>
+          </DrawerTrigger>
         </nav>
         </LangRegion>
 
         {/* Mobile More Navigation Drawer (Vaul swipe-to-dismiss) */}
-        <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
           <LangRegion lang={locale} asChild>
-          <DrawerContent className="max-h-[85dvh] pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <DrawerHeader className="border-b border-border px-5 py-3 text-left">
+          <DrawerContent
+            onCloseAutoFocus={(event) => {
+              const target = mobileMoreBtnRef.current;
+              if (!target || !target.isConnected) return;
+              event.preventDefault();
+              target.focus();
+              if (
+                typeof window !== "undefined" &&
+                typeof window.requestAnimationFrame === "function"
+              ) {
+                window.requestAnimationFrame(() => {
+                  if (target.isConnected && document.activeElement !== target) {
+                    target.focus();
+                  }
+                });
+              }
+            }}
+            className="max-h-[85dvh] pb-[max(1rem,env(safe-area-inset-bottom))]"
+          >
+            <DrawerHeader className="border-b border-border py-3 pl-5 pr-12 text-left">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-card ring-1 ring-border">
                   <BeaconLogo className="h-4 w-4" />
@@ -1293,7 +1314,6 @@ export function ConsoleLayout({
           </DrawerContent>
           </LangRegion>
         </Drawer>
-          </>
         }
       >
         <div className="mx-auto max-w-[1600px]">{children}</div>

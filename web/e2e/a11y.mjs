@@ -2795,6 +2795,465 @@ async function verifyRouteLangAndLanguageOfParts(browser) {
   }
 }
 
+async function verifyLocalizedUiPrimitivesAndTerminalShortcuts(browser) {
+  // 1. Verify Breadcrumb aria-label across all 8 admin routes in zh-CN.
+  const zhCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const zhPage = await zhCtx.newPage();
+  try {
+    for (const route of ADMIN_ROUTES) {
+      await zhPage.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+      await waitForAdminReady(zhPage);
+      const breadcrumbLabel = await zhPage.evaluate(() => {
+        const nav = document.querySelector('nav[data-slot="breadcrumb"]');
+        return nav ? nav.getAttribute("aria-label") : null;
+      });
+      if (breadcrumbLabel !== "面包屑导航") {
+        throw new Error(
+          `Expected nav[data-slot="breadcrumb"] aria-label="面包屑导航" on ${route} (zh-CN), got ${JSON.stringify(breadcrumbLabel)}`,
+        );
+      }
+    }
+    console.log(`[e2e-a11y] PASS Breadcrumb aria-label="面包屑导航" across all ${ADMIN_ROUTES.length} admin routes (zh-CN)`);
+
+    // 2. Verify SheetContent close button in NodeDetailDrawer exposes localized "关闭" under zh-CN.
+    await zhPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(zhPage);
+    const nodeCardBtn = zhPage
+      .locator("main button:visible")
+      .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|hong kong|hk-|东京|法兰克福|新加坡|香港|节点/i })
+      .first();
+    await nodeCardBtn.waitFor({ state: "visible", timeout: 10000 });
+    await nodeCardBtn.click();
+    await zhPage.locator('[data-slot="sheet-content"][role="dialog"]').first().waitFor({ state: "visible", timeout: 10000 });
+    await zhPage.waitForTimeout(300);
+
+    const sheetCloseLabel = await zhPage.evaluate(() => {
+      const sheet = document.querySelector('[data-slot="sheet-content"]');
+      if (!sheet) return null;
+      const closeBtn = sheet.querySelector('[data-slot="sheet-close"]');
+      return closeBtn ? closeBtn.getAttribute("aria-label") : null;
+    });
+    if (sheetCloseLabel !== "关闭") {
+      throw new Error(`Expected SheetContent close button aria-label="关闭" in NodeDetailDrawer (zh-CN), got ${JSON.stringify(sheetCloseLabel)}`);
+    }
+    await zhPage.keyboard.press("Escape");
+    await zhPage.waitForTimeout(250);
+    console.log('[e2e-a11y] PASS SheetContent close button aria-label="关闭" in NodeDetailDrawer');
+  } finally {
+    await zhCtx.close();
+  }
+
+  // 3. Verify Breadcrumb aria-label="Breadcrumb" on /admin in en-US and SheetContent close button="关闭" in Chinese NodeDetailDrawer.
+  const enCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await enCtx.addInitScript(() => {
+    window.localStorage.setItem("beacon_locale", "en-US");
+  });
+  const enPage = await enCtx.newPage();
+  try {
+    await enPage.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(enPage);
+    const enBreadcrumbLabel = await enPage.evaluate(() => {
+      const nav = document.querySelector('nav[data-slot="breadcrumb"]');
+      return nav ? nav.getAttribute("aria-label") : null;
+    });
+    if (enBreadcrumbLabel !== "Breadcrumb") {
+      throw new Error(`Expected nav[data-slot="breadcrumb"] aria-label="Breadcrumb" on /admin (en-US), got ${JSON.stringify(enBreadcrumbLabel)}`);
+    }
+    console.log('[e2e-a11y] PASS Breadcrumb aria-label="Breadcrumb" on /admin (en-US)');
+  } finally {
+    await enCtx.close();
+  }
+
+  // 4. Verify NodeTerminalModal mobile shortcut buttons expose Chinese action descriptions at 390x844.
+  const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const mobilePage = await mobileCtx.newPage();
+  try {
+    await mobilePage.route("**/api/v1/bootstrap", async (route) => {
+      const resp = await route.fetch();
+      const payload = await resp.json();
+      if (payload && payload.data) {
+        payload.data.demo_mode = false;
+        payload.data.authenticated = true;
+      }
+      await route.fulfill({ response: resp, json: payload });
+    });
+    await mobilePage.route("**/api/v1/public/nodes", async (route) => {
+      const resp = await route.fetch();
+      const payload = await resp.json();
+      if (payload && Array.isArray(payload.data)) {
+        for (const n of payload.data) {
+          if (n && typeof n === "object") {
+            n.status = "online";
+          }
+        }
+      }
+      await route.fulfill({ response: resp, json: payload });
+    });
+    await mobilePage.route("**/api/v1/nodes", async (route) => {
+      const resp = await route.fetch();
+      const payload = await resp.json();
+      if (payload && Array.isArray(payload.data)) {
+        for (const n of payload.data) {
+          if (n && typeof n === "object") {
+            n.status = "online";
+          }
+        }
+      }
+      await route.fulfill({ response: resp, json: payload });
+    });
+    await mobilePage.routeWebSocket("**/ws/stream*", (ws) => {
+      ws.close();
+    });
+    await mobilePage.route("**/api/v1/nodes/*/terminal/ticket", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          data: {
+            ticket: "mock-ticket",
+            node_id: "mock-node",
+            expires_at: Math.floor(Date.now() / 1000) + 60,
+            expires_in_sec: 60,
+          },
+        }),
+      });
+    });
+
+    await mobilePage.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(mobilePage);
+
+    const firstRowBtn = mobilePage
+      .locator("main button:visible")
+      .filter({ hasText: /HK-CN2-GIA-01|tokyo|singapore|香港|东京|新加坡/i })
+      .first();
+    await firstRowBtn.waitFor({ state: "visible", timeout: 10000 });
+    await firstRowBtn.click();
+    await mobilePage.locator('[data-slot="sheet-content"][role="dialog"]').first().waitFor({ state: "visible", timeout: 10000 });
+    await mobilePage.waitForTimeout(300);
+
+    // On mobile NodeDetailDrawer, "终端" is a direct button for online/muted nodes when !readOnly.
+    // Some demo nodes may briefly be in grace/offline state right after boot, so advance to the next node if needed.
+    const termBtn = mobilePage.locator('[data-slot="sheet-content"] button').filter({ hasText: /^终端$|远程终端/ }).first();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if ((await termBtn.count()) > 0 && (await termBtn.isVisible())) break;
+      const nextNodeBtn = mobilePage.locator('[data-slot="sheet-content"] button[aria-label^="下一节点"]').first();
+      if ((await nextNodeBtn.count()) === 0) break;
+      await nextNodeBtn.click();
+      await mobilePage.waitForTimeout(250);
+    }
+    await termBtn.waitFor({ state: "visible", timeout: 5000 });
+    await termBtn.click();
+    await mobilePage.waitForTimeout(450);
+
+    const shortcutLabels = await mobilePage.evaluate(() => {
+      const expectedTexts = new Set(["Ctrl+C", "Tab", "Esc", "↑", "↓", "|"]);
+      const buttons = Array.from(document.querySelectorAll('[role="dialog"] button'));
+      const found = {};
+      for (const btn of buttons) {
+        const text = (btn.textContent || "").trim();
+        if (expectedTexts.has(text)) {
+          found[text] = btn.getAttribute("aria-label");
+        }
+      }
+      return found;
+    });
+
+    const expected = {
+      "↑": "上一条历史命令",
+      "↓": "下一条历史命令",
+      "|": "插入管道符",
+      "Ctrl+C": "中断当前进程",
+      "Tab": "发送 Tab 补全",
+      "Esc": "发送 Esc",
+    };
+    for (const [sym, want] of Object.entries(expected)) {
+      if (shortcutLabels[sym] !== want) {
+        throw new Error(
+          `Expected NodeTerminalModal mobile shortcut "${sym}" aria-label=${JSON.stringify(want)}, got ${JSON.stringify(shortcutLabels[sym])} (all: ${JSON.stringify(shortcutLabels)})`,
+        );
+      }
+    }
+    console.log(`[e2e-a11y] PASS NodeTerminalModal mobile shortcuts expose Chinese aria-labels: ${JSON.stringify(shortcutLabels)}`);
+    await mobilePage.keyboard.press("Escape");
+    await mobilePage.waitForTimeout(200);
+  } finally {
+    await mobileCtx.close();
+  }
+}
+
+async function verifyDisclosurePrimitiveAccessibility(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const nodeCardBtn = page
+      .locator("main button:visible")
+      .filter({ hasText: /tokyo|frankfurt|singapore|virginia|sydney|london|hong kong|hk-|东京|法兰克福|新加坡|香港|节点/i })
+      .first();
+    await nodeCardBtn.waitFor({ state: "visible", timeout: 10000 });
+    await nodeCardBtn.click();
+    await page.locator('[data-slot="sheet-content"][role="dialog"]').first().waitFor({ state: "visible", timeout: 10000 });
+    await page.waitForTimeout(450);
+
+    const checkTrigger = async (locator, name) => {
+      await locator.waitFor({ state: "visible", timeout: 10000 });
+      const initialAttrs = await locator.evaluate((el) => ({
+        tagName: el.tagName.toLowerCase(),
+        role: el.getAttribute("role"),
+        tabIndex: el.getAttribute("tabindex"),
+        ariaExpanded: el.getAttribute("aria-expanded"),
+        ariaControls: el.getAttribute("aria-controls"),
+      }));
+
+      if (initialAttrs.tagName !== "button") {
+        throw new Error(`Expected ${name} trigger to be a native <button>, got <${initialAttrs.tagName}>`);
+      }
+      if (initialAttrs.role !== null) {
+        throw new Error(`Expected ${name} native <button> not to have redundant role attribute, got role=${JSON.stringify(initialAttrs.role)}`);
+      }
+      if (initialAttrs.tabIndex !== null) {
+        throw new Error(`Expected ${name} native <button> not to have redundant tabindex attribute, got tabindex=${JSON.stringify(initialAttrs.tabIndex)}`);
+      }
+      if (initialAttrs.ariaExpanded !== "false") {
+        throw new Error(`Expected ${name} trigger initial aria-expanded="false", got ${JSON.stringify(initialAttrs.ariaExpanded)}`);
+      }
+
+      // Toggle open via keyboard Enter
+      await locator.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+
+      const expandedState = await locator.evaluate((el) => {
+        const controlsId = el.getAttribute("aria-controls");
+        const panel = controlsId ? document.getElementById(controlsId) : null;
+        return {
+          ariaExpanded: el.getAttribute("aria-expanded"),
+          controlsId,
+          panelFound: Boolean(panel),
+          panelSlot: panel?.getAttribute("data-slot") || null,
+        };
+      });
+      if (expandedState.ariaExpanded !== "true") {
+        throw new Error(`Expected ${name} aria-expanded="true" after Enter, got ${JSON.stringify(expandedState.ariaExpanded)}`);
+      }
+      if (!expandedState.controlsId || expandedState.controlsId.trim().length === 0) {
+        throw new Error(`Expected ${name} trigger to have non-empty aria-controls when expanded, got ${JSON.stringify(expandedState.controlsId)}`);
+      }
+      if (!expandedState.panelFound) {
+        throw new Error(`Expected ${name} expanded panel with id=${JSON.stringify(expandedState.controlsId)} to exist in DOM`);
+      }
+
+      if (CAPTURE_SCREENSHOTS && name === "AreaChart") {
+        await page.screenshot({ path: "/tmp/a11y-disclosure-expanded.png", fullPage: false });
+      }
+
+      // Toggle closed via keyboard Space
+      await locator.focus();
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(300);
+
+      const collapsedExpanded = await locator.getAttribute("aria-expanded");
+      if (collapsedExpanded !== "false") {
+        throw new Error(`Expected ${name} aria-expanded="false" after Space, got ${JSON.stringify(collapsedExpanded)}`);
+      }
+      console.log(`[e2e-a11y] PASS Disclosure (${name}): aria-controls=${expandedState.controlsId} matches panel id, clean native button, Enter/Space toggle works`);
+    };
+
+    // 1. AreaChart disclosure trigger inside NodeDetailDrawer
+    const areaChartTrigger = page.locator('[data-slot="sheet-content"] button[data-slot="disclosure-trigger"]').filter({ hasText: /数据表|table|样本|samples/i }).first();
+    await checkTrigger(areaChartTrigger, "AreaChart");
+
+    // 2. NodeDetailDrawer extended metrics disclosure trigger (if node has ext metrics)
+    const extTrigger = page.locator('[data-slot="sheet-content"] button[data-slot="disclosure-trigger"]').filter({ hasText: /扩展采集指标/ }).first();
+    if ((await extTrigger.count()) > 0) {
+      await extTrigger.scrollIntoViewIfNeeded();
+      await checkTrigger(extTrigger, "NodeDetailDrawer extMetrics");
+    }
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function verifyMobileMoreDrawerAccessibility(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const moreBtn = page.locator('nav[aria-label="移动端主导航"] button').filter({ hasText: "更多" }).first();
+    await moreBtn.waitFor({ state: "visible", timeout: 10000 });
+
+    const beforeAttrs = await moreBtn.evaluate((el) => ({
+      ariaHaspopup: el.getAttribute("aria-haspopup"),
+      ariaExpanded: el.getAttribute("aria-expanded"),
+      ariaControls: el.getAttribute("aria-controls"),
+    }));
+    if (beforeAttrs.ariaHaspopup !== "dialog") {
+      throw new Error(`Expected mobile More trigger aria-haspopup="dialog", got ${JSON.stringify(beforeAttrs.ariaHaspopup)}`);
+    }
+    if (beforeAttrs.ariaExpanded !== "false") {
+      throw new Error(`Expected mobile More trigger initial aria-expanded="false", got ${JSON.stringify(beforeAttrs.ariaExpanded)}`);
+    }
+
+    // Open More drawer
+    await moreBtn.click();
+    await page.waitForTimeout(400);
+
+    const openCheck = await page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const active = document.activeElement;
+      const closeBtn = dialog?.querySelector('[data-slot="drawer-close"]');
+      const closeRect = closeBtn ? closeBtn.getBoundingClientRect() : null;
+      return {
+        dialogVisible: Boolean(dialog),
+        focusInsideDialog: Boolean(dialog && active && dialog.contains(active)),
+        activeTag: active?.tagName?.toLowerCase() || null,
+        closeLabel: closeBtn?.getAttribute("aria-label") || null,
+        closeWidth: closeRect ? Math.round(closeRect.width) : 0,
+        closeHeight: closeRect ? Math.round(closeRect.height) : 0,
+      };
+    });
+    const expandedAfterOpen = await moreBtn.getAttribute("aria-expanded");
+    if (!openCheck.dialogVisible) {
+      throw new Error("Expected mobile More drawer [role=\"dialog\"] to be visible after clicking More");
+    }
+    if (expandedAfterOpen !== "true") {
+      throw new Error(`Expected mobile More trigger aria-expanded="true" when open, got ${JSON.stringify(expandedAfterOpen)}`);
+    }
+    if (!openCheck.focusInsideDialog) {
+      throw new Error(`Expected focus to move inside mobile More drawer [role="dialog"], activeElement=${JSON.stringify(openCheck.activeTag)}`);
+    }
+    if (openCheck.closeLabel !== "关闭") {
+      throw new Error(`Expected mobile More drawer close button aria-label="关闭", got ${JSON.stringify(openCheck.closeLabel)}`);
+    }
+    if (openCheck.closeWidth < 36 || openCheck.closeHeight < 36) {
+      throw new Error(`Expected mobile More drawer close button to be at least 36x36px, got ${openCheck.closeWidth}x${openCheck.closeHeight}`);
+    }
+
+    if (CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: "/tmp/a11y-mobile-more-drawer.png", fullPage: false });
+    }
+
+    // Dismiss via single-pointer close button click
+    const closeBtn = page.locator('[role="dialog"] [data-slot="drawer-close"]').first();
+    await closeBtn.click();
+    await page.locator('[role="dialog"]').waitFor({ state: "detached", timeout: 5000 });
+
+    const expandedAfterClose = await moreBtn.getAttribute("aria-expanded");
+    if (expandedAfterClose !== "false") {
+      throw new Error(`Expected mobile More drawer aria-expanded="false" after clicking close button, got ${JSON.stringify(expandedAfterClose)}`);
+    }
+
+    // Re-open and dismiss with Escape -> verify focus returns to More button
+    await moreBtn.click();
+    await page.locator('[role="dialog"]').waitFor({ state: "visible", timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Escape");
+    await page.locator('[role="dialog"]').waitFor({ state: "detached", timeout: 5000 });
+    await page.waitForTimeout(100);
+
+    const focusReturned = await moreBtn.evaluate((el) => document.activeElement === el);
+    if (!focusReturned) {
+      const activeDesc = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName?.toLowerCase() || null,
+        text: (document.activeElement?.textContent || "").trim().slice(0, 40),
+      }));
+      throw new Error(`Expected Escape on mobile More drawer to restore focus to More button, got ${JSON.stringify(activeDesc)}`);
+    }
+
+    console.log('[e2e-a11y] PASS mobile More drawer (390x844): aria-haspopup/aria-expanded, focus inside dialog, close button dismissal, and Escape focus restoration');
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function verifyTotpPasteAndSpinnerAccessibility(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  try {
+    await page.route("**/api/v1/bootstrap", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          data: {
+            initialized: true,
+            authenticated: false,
+            demo_mode: false,
+            passkey_enabled: false,
+            site: { site_name: "Beacon" },
+          },
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/auth/login", async (route) => {
+      await new Promise((r) => setTimeout(r, 350));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          data: {
+            username: "admin",
+            authenticated: false,
+            requires_totp: true,
+          },
+        }),
+      });
+    });
+
+    await page.goto(`${BASE_URL}/admin`, { waitUntil: "domcontentloaded" });
+    await page.locator("#beacon-password").waitFor({ state: "visible", timeout: 10000 });
+    await page.locator("#beacon-password").fill("test-password-123");
+
+    const submitBtn = page.locator('form button[type="submit"]').first();
+    await submitBtn.click();
+
+    // While login request is in flight, verify Spinner exposes localized zh-CN aria-label="加载中"
+    const spinner = page.locator('svg[role="status"]').first();
+    await spinner.waitFor({ state: "visible", timeout: 5000 });
+    const spinnerLabel = await spinner.getAttribute("aria-label");
+    if (spinnerLabel !== "加载中") {
+      throw new Error(`Expected visible Spinner aria-label="加载中" under zh-CN, got ${JSON.stringify(spinnerLabel)}`);
+    }
+    console.log('[e2e-a11y] PASS Spinner exposes localized aria-label="加载中" under zh-CN');
+
+    // Wait for TOTP step input#beacon-totp
+    const totpInput = page.locator("input#beacon-totp");
+    await totpInput.waitFor({ state: "visible", timeout: 10000 });
+
+    const testCases = ["123 456", "123-456", " 123456 ", "１２３ ４５６"];
+    for (const rawPaste of testCases) {
+      await totpInput.focus();
+      await totpInput.fill("");
+      await totpInput.evaluate((el, text) => {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", text);
+        const evt = new ClipboardEvent("paste", {
+          clipboardData: dt,
+          bubbles: true,
+          cancelable: true,
+        });
+        el.dispatchEvent(evt);
+      }, rawPaste);
+      await page.waitForTimeout(100);
+      const val = await totpInput.inputValue();
+      if (val !== "123456") {
+        throw new Error(`Expected pasting ${JSON.stringify(rawPaste)} into input#beacon-totp to yield "123456", got ${JSON.stringify(val)}`);
+      }
+    }
+    console.log(`[e2e-a11y] PASS InputOTP formatted paste on input#beacon-totp: all ${testCases.length} variants yielded "123456"`);
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -2869,6 +3328,10 @@ async function main() {
     await verifyTextZoomAndSpacing(browser);
     await verifySemanticStatesCaptionsAndSearchInputs(browser);
     await verifyRouteLangAndLanguageOfParts(browser);
+    await verifyLocalizedUiPrimitivesAndTerminalShortcuts(browser);
+    await verifyDisclosurePrimitiveAccessibility(browser);
+    await verifyMobileMoreDrawerAccessibility(browser);
+    await verifyTotpPasteAndSpinnerAccessibility(browser);
   } finally {
     await browser.close();
   }

@@ -1,4 +1,16 @@
-import { Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { MotionConfig } from "motion/react";
 import {
   ArrowUpCircle,
@@ -75,7 +87,9 @@ import {
 } from "../api/client";
 import {
   useNodeById,
+  useNodeMetaById,
   useNodeNavList,
+  type NodeDrawerMeta,
   type NodeNavEntry,
 } from "../stores/telemetryStore";
 import { computeTrafficForecast } from "../utils/forecast";
@@ -138,9 +152,18 @@ export type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" 
 
 const PROBE_SERIES_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"] as const;
 const EMPTY_TAGS: string[] = [];
+const DRAWER_MOTION_TRANSITION = {
+  type: "spring",
+  stiffness: 320,
+  damping: 30,
+  mass: 0.9,
+} as const;
+const DISCLOSURE_TRANSITION = { duration: 0.2, ease: "easeInOut" } as const;
+const CONTEXT_METER_STYLE: CSSProperties = { width: "100%" };
 
 const formatNetValue = (v: number) => formatBytes(v, true);
 const formatConnsValue = (v: number) => `${Math.round(v)}`;
+const formatContextMeterBytes = (v: number) => formatBytes(v);
 
 function operatorSymbol(op: string): string {
   switch (op) {
@@ -502,6 +525,288 @@ const NodeHistoryChartPanel = memo(function NodeHistoryChartPanel({
   );
 });
 
+interface NodeRealtimeTelemetryPanelProps {
+  nodeId: string | null;
+  nodeProp?: NodeItem | null;
+  docked: boolean;
+  readOnly: boolean;
+  displayIp: string;
+  billingCard: ReactNode;
+  onInspectConns: () => void;
+}
+
+const NodeRealtimeTelemetryPanel = memo(function NodeRealtimeTelemetryPanel({
+  nodeId,
+  nodeProp,
+  docked,
+  readOnly,
+  displayIp,
+  billingCard,
+  onInspectConns,
+}: NodeRealtimeTelemetryPanelProps) {
+  const storeNode = useNodeById(nodeProp !== undefined ? null : nodeId);
+  const node = nodeProp !== undefined ? nodeProp : storeNode;
+  const [extMetricsOpen, setExtMetricsOpen] = useState(true);
+
+  const ramUsed = node?.live.ram_used ?? 0;
+  const diskUsed = node?.live.disk_used ?? 0;
+  const periodIn = node?.period_in ?? 0;
+  const periodOut = node?.period_out ?? 0;
+
+  const ramMeterItems = useMemo(
+    () => [{ label: "已用", tokens: ramUsed, color: "var(--metric-ram)" }],
+    [ramUsed],
+  );
+  const diskMeterItems = useMemo(
+    () => [{ label: "已用", tokens: diskUsed, color: "var(--metric-disk)" }],
+    [diskUsed],
+  );
+  const trafficMeterItems = useMemo(
+    () => [
+      { label: "下行", tokens: periodIn, color: "var(--metric-net-in)" },
+      { label: "上行", tokens: periodOut, color: "var(--metric-net-out)" },
+    ],
+    [periodIn, periodOut],
+  );
+
+  if (!node) return null;
+
+  const ramPct = node.mem_total > 0 ? (node.live.ram_used / node.mem_total) * 100 : 0;
+  const diskPct = node.disk_total > 0 ? (node.live.disk_used / node.disk_total) * 100 : 0;
+
+  return (
+    <>
+      <div className={docked ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
+        <Card className="py-3.5 shadow-none">
+          <CardContent className="px-3.5">
+            <div className="flex items-center justify-between text-xs text-text-secondary">
+              <span>CPU 负载</span>
+              <Cpu className="size-4 text-metric-cpu" />
+            </div>
+            <div className="mt-2 font-mono-num text-xl font-bold">
+              {node.live.cpu.toFixed(1)}%
+            </div>
+            <div className="mt-0.5 font-mono-num text-xs text-text-muted">
+              Load1: {node.live.load1.toFixed(2)}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="py-3.5 shadow-none">
+          <CardContent className="px-3.5">
+            <div className="flex items-center justify-between text-xs text-text-secondary">
+              <span>内存占用</span>
+              <MemoryStick className="size-4 text-metric-ram" />
+            </div>
+            <div className="mt-2 font-mono-num text-xl font-bold">
+              {ramPct.toFixed(1)}%
+            </div>
+            <div className="mt-0.5 font-mono-num text-xs text-text-muted">
+              {formatBytes(node.live.ram_used)} / {formatBytes(node.mem_total)}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="py-3.5 shadow-none">
+          <CardContent className="px-3.5">
+            <div className="flex items-center justify-between text-xs text-text-secondary">
+              <span>磁盘占用</span>
+              <HardDrive className="size-4 text-metric-disk" />
+            </div>
+            <div className="mt-2 font-mono-num text-xl font-bold">
+              {diskPct.toFixed(1)}%
+            </div>
+            <div className="mt-0.5 font-mono-num text-xs text-text-muted">
+              {formatBytes(node.live.disk_used)} / {formatBytes(node.disk_total)}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="py-3.5 shadow-none">
+          <CardContent className="px-3.5">
+            <div className="flex items-center justify-between text-xs text-text-secondary">
+              <span>运行时长</span>
+              <Clock className="size-4 text-success" />
+            </div>
+            <div className="mt-2 font-mono-num text-xl font-bold">
+              {formatUptime(node.live.uptime)}
+            </div>
+            <div className="mt-0.5 font-mono-num text-xs text-text-muted">
+              {displayIp}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="py-4 shadow-none">
+        <CardContent className="space-y-3 px-4">
+          <h3 className="text-sm font-bold">资源构成</h3>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <ContextMeter
+              title="内存"
+              limit={Math.max(1, node.mem_total)}
+              items={ramMeterItems}
+              formatValue={formatContextMeterBytes}
+              style={CONTEXT_METER_STYLE}
+              radius={14}
+            />
+            <ContextMeter
+              title="磁盘"
+              limit={Math.max(1, node.disk_total)}
+              items={diskMeterItems}
+              formatValue={formatContextMeterBytes}
+              style={CONTEXT_METER_STYLE}
+              radius={14}
+            />
+            <ContextMeter
+              title="本月流量"
+              unlimited={node.traffic_limit <= 0}
+              used={node.quota_used}
+              limit={Math.max(
+                1,
+                node.traffic_limit > 0
+                  ? node.traffic_limit
+                  : periodIn + periodOut,
+              )}
+              items={trafficMeterItems}
+              formatValue={formatContextMeterBytes}
+              style={CONTEXT_METER_STYLE}
+              radius={14}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="py-4 shadow-none">
+        <CardContent className="space-y-3 px-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Network className="size-4 text-metric-traffic" />
+              <h3 className="text-sm font-bold">月度流量账本</h3>
+            </div>
+            <span className="text-xs text-text-muted">
+              {formatBandwidth(node.bandwidth_mbps) ? `${formatBandwidth(node.bandwidth_mbps)} 带宽` : ""}
+              {(() => {
+                const bwPct =
+                  node.status !== "offline"
+                    ? computeBandwidthPct(
+                        node.live.net_in_bps,
+                        node.live.net_out_bps,
+                        node.bandwidth_mbps,
+                      )
+                    : null;
+                return bwPct !== null ? ` (当前 ${bwPct}%)` : "";
+              })()}
+              {formatBandwidth(node.bandwidth_mbps) ? " · " : ""}
+              每月 {node.traffic_reset_day} 日重置 ·{" "}
+              {trafficTypeLabel(node.traffic_limit_type)}聚合
+            </span>
+          </div>
+          <Progress
+            value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : undefined}
+            variant="traffic"
+            aria-label={`${node.name} 月度流量配额`}
+            aria-valuetext={
+              node.traffic_limit > 0
+                ? undefined
+                : `已用 ${formatBytes(node.quota_used)}，无限制`
+            }
+            className="h-2 bg-surface-container"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
+            <div>
+              已用{" "}
+              <span className="font-bold text-metric-traffic">
+                {formatBytes(node.quota_used)}
+              </span>{" "}
+              <span className="text-text-secondary">
+                /{" "}
+                {node.traffic_limit > 0
+                  ? formatBytes(node.traffic_limit)
+                  : "无限制"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="text-text-secondary">
+                累计 ↑{formatBytes(periodOut)} ↓
+                {formatBytes(periodIn)}
+              </span>
+              <span className="text-metric-net-out">
+                ↑ {formatBytes(node.live.net_out_bps, true)}
+              </span>
+              <span className="text-metric-net-in">
+                ↓ {formatBytes(node.live.net_in_bps, true)}
+              </span>
+            </div>
+          </div>
+          {node.traffic_limit > 0 && (() => {
+            const fc = computeTrafficForecast(
+              node.quota_used,
+              node.traffic_limit,
+              node.traffic_reset_day || 1,
+            );
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-3 py-1.5 font-mono-num text-xs">
+                <span className="text-text-secondary">
+                  日均消耗 {formatBytes(fc.dailyAvgBytes)}/天 · 周期预计 {fc.projectedPct}%
+                </span>
+                {fc.daysUntilExhausted === 0 ? (
+                  <span className="font-semibold text-error">当月配额已用尽</span>
+                ) : fc.willExceed && fc.daysUntilExhausted > 0 ? (
+                  <span className="font-semibold text-warning">
+                    预计约 {fc.daysUntilExhausted} 天后耗尽
+                  </span>
+                ) : (
+                  <span className="text-success">
+                    周期剩余 {fc.daysRemaining} 天 · 配额充足
+                  </span>
+                )}
+              </div>
+            );
+          })()}
+        </CardContent>
+      </Card>
+
+      {billingCard}
+
+      <NodeConnsCard
+        stats={node.live.net_conns}
+        tcpTotal={node.live.tcp_conns}
+        udpTotal={node.live.udp_conns}
+        canInspect={!readOnly && (node.status === "online" || node.status === "muted")}
+        onInspect={onInspectConns}
+      />
+      <NodeGpuCard gpus={node.live.gpus} />
+      <NodeServicesCard ext={node.live.ext} />
+      {node.live.ext && Object.keys(node.live.ext).length > 0 && (
+        <Disclosure
+          open={extMetricsOpen}
+          onOpenChange={setExtMetricsOpen}
+          transition={DISCLOSURE_TRANSITION}
+          className="rounded-xl border border-border bg-card"
+        >
+          <DisclosureTrigger>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-foreground transition-colors hover:bg-surface/60"
+            >
+              <span>扩展采集指标 ({Object.keys(node.live.ext).length})</span>
+              <ChevronDown
+                className={`size-4 text-muted-foreground transition-transform duration-200 ${
+                  extMetricsOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </DisclosureTrigger>
+          <DisclosureContent className="px-3 pb-3">
+            <NodeExtMetricsCard ext={node.live.ext} />
+          </DisclosureContent>
+        </Disclosure>
+      )}
+    </>
+  );
+});
+
 export function NodeDetailDrawer({
   nodeId: nodeIdProp = null,
   node: nodeProp,
@@ -524,9 +829,9 @@ export function NodeDetailDrawer({
   onEditNode,
   onDeleteNode,
 }: NodeDetailDrawerProps) {
-  const storeNode = useNodeById(nodeIdProp);
+  const storeNodeMeta = useNodeMetaById(nodeProp !== undefined ? null : nodeIdProp);
   const storeNavList = useNodeNavList();
-  const node = nodeProp !== undefined ? nodeProp : storeNode;
+  const node: NodeDrawerMeta | null = nodeProp !== undefined ? nodeProp : storeNodeMeta;
   const nodes = nodesProp ?? storeNavList;
   const currentNodeId = node?.id ?? null;
   const currentNodeName = node?.name ?? "";
@@ -556,7 +861,6 @@ export function NodeDetailDrawer({
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [upgradingAgent, setUpgradingAgent] = useState(false);
-  const [extMetricsOpen, setExtMetricsOpen] = useState(true);
   const dockedAsideRef = useRef<HTMLElement | null>(null);
   const dockedReturnFocusRef = useRef<HTMLElement | null>(null);
   const modalReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -1037,10 +1341,6 @@ export function NodeDetailDrawer({
     return [...nodeEvents, ...nodeAudits].sort((a, b) => b.ts - a.ts);
   }, [currentNodeId, currentNodeName, remoteTimeline, events, audits]);
 
-  const ramPct =
-    node && node.mem_total > 0 ? (node.live.ram_used / node.mem_total) * 100 : 0;
-  const diskPct =
-    node && node.disk_total > 0 ? (node.live.disk_used / node.disk_total) * 100 : 0;
   const isMuted = node
     ? node.status === "muted" || node.muted_until > Math.floor(Date.now() / 1000)
     : false;
@@ -1052,7 +1352,83 @@ export function NodeDetailDrawer({
       : node.ipv4 || "--"
     : "--";
 
-  const renderHeaderActions = (currentNode: NodeItem) => (
+  const handleInspectConns = useCallback(() => {
+    setDiagInitialKind("conns");
+    setInternalTab("diag");
+    onTabChange?.("diag");
+  }, [onTabChange]);
+
+  const billingCard = useMemo(() => {
+    if (
+      !node ||
+      !(
+        node.provider ||
+        (node.price && node.price > 0) ||
+        (node.expired_at && node.expired_at > 0) ||
+        node.auto_renew ||
+        node.remark
+      )
+    ) {
+      return null;
+    }
+    const exp = formatExpiry(node.expired_at);
+    const priceText = formatPrice(node.price, node.currency, node.billing_cycle);
+    return (
+      <Card className="py-4 shadow-none">
+        <CardContent className="space-y-2.5 px-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Coins className="size-4 text-primary" />
+              <h3 className="text-sm font-bold">资产账单与到期信息</h3>
+            </div>
+            {node.auto_renew && (
+              <Badge
+                variant="secondary"
+                className="rounded-full bg-success/10 text-xs text-success"
+              >
+                自动续费已开启
+              </Badge>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+            {node.provider && (
+              <div>
+                <div className="text-text-muted">服务商</div>
+                <div className="mt-0.5 font-medium">{node.provider}</div>
+              </div>
+            )}
+            {priceText && (
+              <div>
+                <div className="text-text-muted">费用周期</div>
+                <div className="mt-0.5 font-mono-num font-semibold text-primary">
+                  {priceText}
+                </div>
+              </div>
+            )}
+            {exp.dateStr && (
+              <div>
+                <div className="text-text-muted">到期时间</div>
+                <div
+                  className={`mt-0.5 font-mono-num font-medium ${
+                    exp.urgent ? "text-warning" : ""
+                  }`}
+                >
+                  {exp.dateStr} ({exp.label})
+                </div>
+              </div>
+            )}
+          </div>
+          {node.remark && (
+            <div className="rounded border border-border-subtle bg-surface px-3 py-2 text-xs text-text-secondary">
+              备注：{node.remark}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    );
+  }, [node]);
+
+  const renderHeaderActions = (currentNode: NodeDrawerMeta) => (
     <div className="flex shrink-0 items-center gap-1.5">
       {!readOnly && (currentNode.status === "online" || currentNode.status === "muted") && (
         <Button
@@ -1401,296 +1777,15 @@ export function NodeDetailDrawer({
                 }`}
               >
                 <TabsContent value="realtime" className="animate-beacon-enter mt-0 space-y-4">
-                  <div className={docked ? "grid grid-cols-2 gap-3" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
-                    <Card className="py-3.5 shadow-none">
-                      <CardContent className="px-3.5">
-                        <div className="flex items-center justify-between text-xs text-text-secondary">
-                          <span>CPU 负载</span>
-                          <Cpu className="size-4 text-metric-cpu" />
-                        </div>
-                        <div className="mt-2 font-mono-num text-xl font-bold">
-                          {node.live.cpu.toFixed(1)}%
-                        </div>
-                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
-                          Load1: {node.live.load1.toFixed(2)}
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="py-3.5 shadow-none">
-                      <CardContent className="px-3.5">
-                        <div className="flex items-center justify-between text-xs text-text-secondary">
-                          <span>内存占用</span>
-                          <MemoryStick className="size-4 text-metric-ram" />
-                        </div>
-                        <div className="mt-2 font-mono-num text-xl font-bold">
-                          {ramPct.toFixed(1)}%
-                        </div>
-                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
-                          {formatBytes(node.live.ram_used)} / {formatBytes(node.mem_total)}
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="py-3.5 shadow-none">
-                      <CardContent className="px-3.5">
-                        <div className="flex items-center justify-between text-xs text-text-secondary">
-                          <span>磁盘占用</span>
-                          <HardDrive className="size-4 text-metric-disk" />
-                        </div>
-                        <div className="mt-2 font-mono-num text-xl font-bold">
-                          {diskPct.toFixed(1)}%
-                        </div>
-                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
-                          {formatBytes(node.live.disk_used)} / {formatBytes(node.disk_total)}
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="py-3.5 shadow-none">
-                      <CardContent className="px-3.5">
-                        <div className="flex items-center justify-between text-xs text-text-secondary">
-                          <span>运行时长</span>
-                          <Clock className="size-4 text-success" />
-                        </div>
-                        <div className="mt-2 font-mono-num text-xl font-bold">
-                          {formatUptime(node.live.uptime)}
-                        </div>
-                        <div className="mt-0.5 font-mono-num text-xs text-text-muted">
-                          {displayIp}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </div>
-
-                  <Card className="py-4 shadow-none">
-                    <CardContent className="space-y-3 px-4">
-                      <h3 className="text-sm font-bold">资源构成</h3>
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <ContextMeter
-                          title="内存"
-                          limit={Math.max(1, node.mem_total)}
-                          items={[
-                            { label: "已用", tokens: node.live.ram_used, color: "var(--metric-ram)" },
-                          ]}
-                          formatValue={(v) => formatBytes(v)}
-                          style={{ width: "100%" }}
-                          radius={14}
-                        />
-                        <ContextMeter
-                          title="磁盘"
-                          limit={Math.max(1, node.disk_total)}
-                          items={[
-                            { label: "已用", tokens: node.live.disk_used, color: "var(--metric-disk)" },
-                          ]}
-                          formatValue={(v) => formatBytes(v)}
-                          style={{ width: "100%" }}
-                          radius={14}
-                        />
-                        <ContextMeter
-                          title="本月流量"
-                          unlimited={node.traffic_limit <= 0}
-                          used={node.quota_used}
-                          limit={Math.max(
-                            1,
-                            node.traffic_limit > 0
-                              ? node.traffic_limit
-                              : (node.period_in ?? 0) + (node.period_out ?? 0),
-                          )}
-                          items={[
-                            { label: "下行", tokens: node.period_in ?? 0, color: "var(--metric-net-in)" },
-                            { label: "上行", tokens: node.period_out ?? 0, color: "var(--metric-net-out)" },
-                          ]}
-                          formatValue={(v) => formatBytes(v)}
-                          style={{ width: "100%" }}
-                          radius={14}
-                        />
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  <Card className="py-4 shadow-none">
-                    <CardContent className="space-y-3 px-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Network className="size-4 text-metric-traffic" />
-                          <h3 className="text-sm font-bold">月度流量账本</h3>
-                        </div>
-                        <span className="text-xs text-text-muted">
-                          {formatBandwidth(node.bandwidth_mbps) ? `${formatBandwidth(node.bandwidth_mbps)} 带宽` : ""}
-                          {(() => {
-                            const bwPct = node.status !== "offline" ? computeBandwidthPct(node.live.net_in_bps, node.live.net_out_bps, node.bandwidth_mbps) : null;
-                            return bwPct !== null ? ` (当前 ${bwPct}%)` : "";
-                          })()}
-                          {formatBandwidth(node.bandwidth_mbps) ? " · " : ""}
-                          每月 {node.traffic_reset_day} 日重置 ·{" "}
-                          {trafficTypeLabel(node.traffic_limit_type)}聚合
-                        </span>
-                      </div>
-                      <Progress
-                        value={node.traffic_limit > 0 ? Math.min(100, node.quota_pct) : undefined}
-                        variant="traffic"
-                        aria-label={`${node.name} 月度流量配额`}
-                        aria-valuetext={
-                          node.traffic_limit > 0
-                            ? undefined
-                            : `已用 ${formatBytes(node.quota_used)}，无限制`
-                        }
-                        className="h-2 bg-surface-container"
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
-                        <div>
-                          已用{" "}
-                          <span className="font-bold text-metric-traffic">
-                            {formatBytes(node.quota_used)}
-                          </span>{" "}
-                          <span className="text-text-secondary">
-                            /{" "}
-                            {node.traffic_limit > 0
-                              ? formatBytes(node.traffic_limit)
-                              : "无限制"}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-4">
-                          <span className="text-text-secondary">
-                            累计 ↑{formatBytes(node.period_out ?? 0)} ↓
-                            {formatBytes(node.period_in ?? 0)}
-                          </span>
-                          <span className="text-metric-net-out">
-                            ↑ {formatBytes(node.live.net_out_bps, true)}
-                          </span>
-                          <span className="text-metric-net-in">
-                            ↓ {formatBytes(node.live.net_in_bps, true)}
-                          </span>
-                        </div>
-                      </div>
-                      {node.traffic_limit > 0 && (() => {
-                        const fc = computeTrafficForecast(
-                          node.quota_used,
-                          node.traffic_limit,
-                          node.traffic_reset_day || 1,
-                        );
-                        return (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-3 py-1.5 font-mono-num text-xs">
-                            <span className="text-text-secondary">
-                              日均消耗 {formatBytes(fc.dailyAvgBytes)}/天 · 周期预计 {fc.projectedPct}%
-                            </span>
-                            {fc.daysUntilExhausted === 0 ? (
-                              <span className="font-semibold text-error">当月配额已用尽</span>
-                            ) : fc.willExceed && fc.daysUntilExhausted > 0 ? (
-                              <span className="font-semibold text-warning">
-                                预计约 {fc.daysUntilExhausted} 天后耗尽
-                              </span>
-                            ) : (
-                              <span className="text-success">
-                                周期剩余 {fc.daysRemaining} 天 · 配额充足
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </CardContent>
-                  </Card>
-
-                  {(node.provider ||
-                    (node.price && node.price > 0) ||
-                    (node.expired_at && node.expired_at > 0) ||
-                    node.auto_renew ||
-                    node.remark) && (() => {
-                    const exp = formatExpiry(node.expired_at);
-                    const priceText = formatPrice(node.price, node.currency, node.billing_cycle);
-                    return (
-                      <Card className="py-4 shadow-none">
-                        <CardContent className="space-y-2.5 px-4">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <Coins className="size-4 text-primary" />
-                              <h3 className="text-sm font-bold">资产账单与到期信息</h3>
-                            </div>
-                            {node.auto_renew && (
-                              <Badge
-                                variant="secondary"
-                                className="rounded-full bg-success/10 text-xs text-success"
-                              >
-                                自动续费已开启
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-                            {node.provider && (
-                              <div>
-                                <div className="text-text-muted">服务商</div>
-                                <div className="mt-0.5 font-medium">{node.provider}</div>
-                              </div>
-                            )}
-                            {priceText && (
-                              <div>
-                                <div className="text-text-muted">费用周期</div>
-                                <div className="mt-0.5 font-mono-num font-semibold text-primary">
-                                  {priceText}
-                                </div>
-                              </div>
-                            )}
-                            {exp.dateStr && (
-                              <div>
-                                <div className="text-text-muted">到期时间</div>
-                                <div
-                                  className={`mt-0.5 font-mono-num font-medium ${
-                                    exp.urgent ? "text-warning" : ""
-                                  }`}
-                                >
-                                  {exp.dateStr} ({exp.label})
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                          {node.remark && (
-                            <div className="rounded border border-border-subtle bg-surface px-3 py-2 text-xs text-text-secondary">
-                              备注：{node.remark}
-                            </div>
-                          )}
-                        </CardContent>
-                      </Card>
-                    );
-                  })()}
-
-                  <NodeConnsCard
-                    stats={node.live.net_conns}
-                    tcpTotal={node.live.tcp_conns}
-                    udpTotal={node.live.udp_conns}
-                    canInspect={!readOnly && (node.status === "online" || node.status === "muted")}
-                    onInspect={() => {
-                      setDiagInitialKind("conns");
-                      setTab("diag");
-                    }}
+                  <NodeRealtimeTelemetryPanel
+                    nodeId={nodeIdProp}
+                    nodeProp={nodeProp}
+                    docked={docked}
+                    readOnly={readOnly}
+                    displayIp={displayIp}
+                    billingCard={billingCard}
+                    onInspectConns={handleInspectConns}
                   />
-                  <NodeGpuCard gpus={node.live.gpus} />
-                  <NodeServicesCard ext={node.live.ext} />
-                  {node.live.ext && Object.keys(node.live.ext).length > 0 && (
-                    <Disclosure
-                      open={extMetricsOpen}
-                      onOpenChange={setExtMetricsOpen}
-                      transition={{ duration: 0.2, ease: "easeInOut" }}
-                      className="rounded-xl border border-border bg-card"
-                    >
-                      <DisclosureTrigger>
-                        <button
-                          type="button"
-                          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-foreground transition-colors hover:bg-surface/60"
-                        >
-                          <span>扩展采集指标 ({Object.keys(node.live.ext).length})</span>
-                          <ChevronDown
-                            className={`size-4 text-muted-foreground transition-transform duration-200 ${
-                              extMetricsOpen ? "rotate-180" : ""
-                            }`}
-                          />
-                        </button>
-                      </DisclosureTrigger>
-                      <DisclosureContent className="px-3 pb-3">
-                        <NodeExtMetricsCard ext={node.live.ext} />
-                      </DisclosureContent>
-                    </Disclosure>
-                  )}
 
                   <Card className="py-4 shadow-none">
                     <CardContent className="space-y-3 px-4">
@@ -2066,7 +2161,7 @@ export function NodeDetailDrawer({
   return (
     <MotionConfig
       reducedMotion="user"
-      transition={{ type: "spring", stiffness: 320, damping: 30, mass: 0.9 }}
+      transition={DRAWER_MOTION_TRANSITION}
     >
       {isDockedMode ? (
         node ? (
@@ -2075,7 +2170,7 @@ export function NodeDetailDrawer({
               ref={dockedAsideRef}
               tabIndex={-1}
               aria-label={`节点详情：${node.name}`}
-              className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm outline-none 2xl:w-[560px]"
+              className="sticky top-0 flex h-dvh w-[480px] shrink-0 flex-col overflow-hidden border-l border-border bg-card shadow-sm focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring 2xl:w-[560px]"
             >
               {body}
             </aside>
@@ -2113,7 +2208,7 @@ export function NodeDetailDrawer({
       </Suspense>
     )}
 
-    {node && onDeleteNode && (
+    {node && onDeleteNode && confirmDeleteOpen && (
       <ConfirmDialog
         open={confirmDeleteOpen}
         onOpenChange={setConfirmDeleteOpen}

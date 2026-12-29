@@ -145,13 +145,13 @@ const AreaChartDataTable = memo(function AreaChartDataTable({
   );
 });
 
-export function AreaChart(props: AreaChartProps) {
+export const AreaChart = memo(function AreaChart(props: AreaChartProps) {
   return (
     <ErrorBoundary label="趋势图表" compact>
       <AreaChartInner {...props} />
     </ErrorBoundary>
   );
-}
+});
 
 function AreaChartInner({
   series,

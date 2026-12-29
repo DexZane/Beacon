@@ -1501,16 +1501,48 @@ async function verifyOverlayFocusAndTabsAccessibility(browser) {
       await aside.waitFor({ state: "visible", timeout: 10000 });
       await page.waitForTimeout(200);
 
-      const asideFocusCheck = await page.evaluate(() => {
-        const el = document.querySelector('aside[aria-label^="节点详情："]');
-        return {
-          tabIndex: el?.getAttribute("tabindex"),
-          containsActive: Boolean(el && el.contains(document.activeElement)),
-        };
-      });
-      if (asideFocusCheck.tabIndex !== "-1" || !asideFocusCheck.containsActive) {
+      const assertDockedAsideFocusVisible = async (label) => {
+        const check = await page.evaluate(() => {
+          const el = document.querySelector('aside[aria-label^="节点详情："]');
+          if (!el) return { found: false };
+          const style = getComputedStyle(el);
+          return {
+            found: true,
+            tabIndex: el.getAttribute("tabindex"),
+            isActive: document.activeElement === el,
+            containsActive: el.contains(document.activeElement),
+            matchesFocusVisible: el.matches(":focus-visible"),
+            outlineStyle: style.outlineStyle,
+            outlineWidth: style.outlineWidth,
+            boxShadow: style.boxShadow,
+            ariaLabel: el.getAttribute("aria-label") || "",
+          };
+        });
+        if (
+          !check.found ||
+          check.tabIndex !== "-1" ||
+          !check.isActive ||
+          !check.matchesFocusVisible ||
+          check.outlineStyle === "none" ||
+          !check.boxShadow ||
+          check.boxShadow === "none"
+        ) {
+          throw new Error(
+            `Expected docked <aside> (${label}) to match :focus-visible with visible inset outline & ring boxShadow, got ${JSON.stringify(check)}`,
+          );
+        }
+        return check;
+      };
+
+      const initialFleetAside = await assertDockedAsideFocusVisible("/admin/fleet open");
+
+      // Alt+ArrowRight switches node while keeping focus & focus-visible indicator on docked <aside>
+      await page.keyboard.press("Alt+ArrowRight");
+      await page.waitForTimeout(200);
+      const switchedFleetAside = await assertDockedAsideFocusVisible("/admin/fleet Alt+ArrowRight");
+      if (switchedFleetAside.ariaLabel === initialFleetAside.ariaLabel) {
         throw new Error(
-          `Expected docked <aside> on /admin/fleet to have tabIndex="-1" and contain focus, got ${JSON.stringify(asideFocusCheck)}`,
+          `Expected Alt+ArrowRight on docked <aside> to switch node from "${initialFleetAside.ariaLabel}", got "${switchedFleetAside.ariaLabel}"`,
         );
       }
 
@@ -1594,13 +1626,7 @@ async function verifyOverlayFocusAndTabsAccessibility(browser) {
 
       await aside.waitFor({ state: "visible", timeout: 10000 });
       await page.waitForTimeout(200);
-      const overviewAsideActive = await page.evaluate(() => {
-        const el = document.querySelector('aside[aria-label^="节点详情："]');
-        return Boolean(el && el.contains(document.activeElement));
-      });
-      if (!overviewAsideActive) {
-        throw new Error("Expected docked <aside> on /admin to move focus inside <aside>");
-      }
+      await assertDockedAsideFocusVisible("/admin open");
       await page.keyboard.press("Escape");
       await aside.waitFor({ state: "hidden", timeout: 10000 });
       await page.waitForTimeout(200);

@@ -17,6 +17,8 @@ import {
   Microchip,
   Moon,
   Network,
+  Pause,
+  Play,
   Server,
   SlidersHorizontal,
   Sparkles,
@@ -125,6 +127,8 @@ interface MinimalPublicViewProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onToggleDark: () => void;
+  livePaused?: boolean;
+  onToggleLivePaused?: () => void;
   onSwitchViewMode?: (mode: string) => void;
   onSelectNode: (id: string) => void;
   onOpenConsole?: () => void;
@@ -1043,12 +1047,16 @@ interface MinimalPublicStatusSummaryBarProps {
   nodesProp?: NodeItem[];
   firingCount: number;
   description?: string;
+  livePaused?: boolean;
+  onToggleLivePaused?: () => void;
 }
 
 const MinimalPublicStatusSummaryBar = memo(function MinimalPublicStatusSummaryBar({
   nodesProp,
   firingCount,
   description,
+  livePaused = false,
+  onToggleLivePaused,
 }: MinimalPublicStatusSummaryBarProps) {
   const storeNodes = useNodes();
   const nodes = nodesProp ?? storeNodes;
@@ -1124,12 +1132,41 @@ const MinimalPublicStatusSummaryBar = memo(function MinimalPublicStatusSummaryBa
         <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
           <Clock className="h-3.5 w-3.5 shrink-0" />
           <span>
-            {t("public.sync")}:{" "}
-            {summary.latestSeen > 0
-              ? formatDateTime(summary.latestSeen)
-              : t("public.waiting")}
+            {livePaused
+              ? t("topbar.live.paused")
+              : `${t("public.sync")}: ${
+                  summary.latestSeen > 0
+                    ? formatDateTime(summary.latestSeen)
+                    : t("public.waiting")
+                }`}
           </span>
         </div>
+        {onToggleLivePaused && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onToggleLivePaused}
+            aria-pressed={livePaused}
+            aria-label={livePaused ? t("topbar.live.resume") : t("topbar.live.pause")}
+            title={livePaused ? t("topbar.live.resume") : t("topbar.live.pause")}
+            data-live-pause-toggle=""
+            className={`min-h-9 h-auto gap-1.5 whitespace-nowrap rounded-full px-3 py-1 font-sans text-xs sm:min-h-8 ${
+              livePaused
+                ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15 hover:text-warning"
+                : "border-border bg-surface/60 text-foreground hover:bg-surface"
+            }`}
+          >
+            {livePaused ? (
+              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {livePaused ? t("topbar.live.resumeShort") : t("topbar.live.pauseShort")}
+            </span>
+          </Button>
+        )}
       </div>
     </section>
   );
@@ -1279,6 +1316,8 @@ export function MinimalPublicView({
   searchQuery,
   onSearchChange,
   onToggleDark,
+  livePaused = false,
+  onToggleLivePaused,
   onSelectNode,
   onOpenConsole,
   topBanner,
@@ -1673,6 +1712,8 @@ export function MinimalPublicView({
           nodesProp={nodesProp}
           firingCount={firingCount}
           description={site.description}
+          livePaused={livePaused}
+          onToggleLivePaused={onToggleLivePaused}
         />
 
         {/* Filter Bar */}

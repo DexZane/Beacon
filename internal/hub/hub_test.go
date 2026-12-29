@@ -857,3 +857,125 @@ func BenchmarkSyncTrafficResetDayBatch(b *testing.B) {
 		}
 	})
 }
+
+func TestRedactPublicAlertEvent(t *testing.T) {
+	firing := protocol.AlertEvent{
+		ID:        "ev-1",
+		RuleID:    "rule-1",
+		RuleName:  "High CPU",
+		NodeID:    "node-1",
+		NodeName:  "prod-1",
+		Status:    "firing",
+		Message:   "cpu 当前值 95.0 >= 阈值 80.0（持续 30s）",
+		StartedAt: 1700000000,
+	}
+	redactedFiring := RedactPublicAlertEvent(firing)
+	if redactedFiring.Message != "触发状态异常告警" {
+		t.Fatalf("expected firing redacted message, got %q", redactedFiring.Message)
+	}
+	if firing.Message != "cpu 当前值 95.0 >= 阈值 80.0（持续 30s）" {
+		t.Fatalf("expected original AlertEvent value not to be mutated")
+	}
+	if redactedFiring.ID != firing.ID || redactedFiring.RuleID != firing.RuleID || redactedFiring.NodeID != firing.NodeID || redactedFiring.Status != "firing" {
+		t.Fatalf("expected non-message fields preserved, got %+v", redactedFiring)
+	}
+
+	resolved := firing
+	resolved.Status = "resolved"
+	resolved.Message = "cpu 已恢复正常，当前值 12.0"
+	redactedResolved := RedactPublicAlertEvent(resolved)
+	if redactedResolved.Message != "告警已恢复正常" {
+		t.Fatalf("expected resolved redacted message, got %q", redactedResolved.Message)
+	}
+}
+
+func TestHubBroadcastAlertRedactsPublicStream(t *testing.T) {
+	h, _, _ := newTestHub(t)
+
+	authedSrv, authedCli, cleanupAuthed := makeWSPair(t)
+	defer cleanupAuthed()
+	publicSrv, publicCli, cleanupPublic := makeWSPair(t)
+	defer cleanupPublic()
+
+	authedClient := h.RegisterStream(authedSrv, true, "sess-admin")
+	defer h.UnregisterStream(authedClient)
+	publicClient := h.RegisterStream(publicSrv, false, "")
+	defer h.UnregisterStream(publicClient)
+
+	events := []struct {
+		ev            protocol.AlertEvent
+		wantAuthedMsg string
+		wantPublicMsg string
+	}{
+		{
+			ev: protocol.AlertEvent{
+				ID:        "ev-firing",
+				RuleID:    "rule-cpu",
+				RuleName:  "CPU High",
+				NodeID:    "node-1",
+				NodeName:  "edge-1",
+				Status:    "firing",
+				Message:   "cpu 当前值 98.5 >= 阈值 85.0（持续 60s）",
+				StartedAt: 1700000100,
+			},
+			wantAuthedMsg: "cpu 当前值 98.5 >= 阈值 85.0（持续 60s）",
+			wantPublicMsg: "触发状态异常告警",
+		},
+		{
+			ev: protocol.AlertEvent{
+				ID:         "ev-resolved",
+				RuleID:     "rule-cpu",
+				RuleName:   "CPU High",
+				NodeID:     "node-1",
+				NodeName:   "edge-1",
+				Status:     "resolved",
+				Message:    "cpu 已恢复正常，当前值 22.1",
+				StartedAt:  1700000100,
+				ResolvedAt: 1700000200,
+			},
+			wantAuthedMsg: "cpu 已恢复正常，当前值 22.1",
+			wantPublicMsg: "告警已恢复正常",
+		},
+	}
+
+	readAlert := func(cli *websocket.Conn) protocol.StreamMessage {
+		t.Helper()
+		_ = cli.SetReadDeadline(time.Now().Add(2 * time.Second))
+		for {
+			var msg protocol.StreamMessage
+			if err := cli.ReadJSON(&msg); err != nil {
+				t.Fatalf("ReadJSON: %v", err)
+			}
+			if msg.Type == "alert" {
+				return msg
+			}
+		}
+	}
+
+	for _, tc := range events {
+		h.BroadcastAlert(tc.ev)
+
+		gotAuthed := readAlert(authedCli)
+		if gotAuthed.Event == nil {
+			t.Fatalf("authed client received nil event for %s", tc.ev.ID)
+		}
+		if gotAuthed.Event.Message != tc.wantAuthedMsg {
+			t.Fatalf("authed client message mismatch for %s: got %q, want %q", tc.ev.ID, gotAuthed.Event.Message, tc.wantAuthedMsg)
+		}
+		if gotAuthed.Event.Status != tc.ev.Status || gotAuthed.Event.ID != tc.ev.ID {
+			t.Fatalf("authed client metadata mismatch: got %+v, want %+v", gotAuthed.Event, tc.ev)
+		}
+
+		gotPublic := readAlert(publicCli)
+		if gotPublic.Event == nil {
+			t.Fatalf("public client received nil event for %s", tc.ev.ID)
+		}
+		if gotPublic.Event.Message != tc.wantPublicMsg {
+			t.Fatalf("public client message mismatch for %s: got %q, want %q", tc.ev.ID, gotPublic.Event.Message, tc.wantPublicMsg)
+		}
+		if gotPublic.Event.Status != tc.ev.Status || gotPublic.Event.ID != tc.ev.ID {
+			t.Fatalf("public client metadata mismatch: got %+v, want %+v", gotPublic.Event, tc.ev)
+		}
+	}
+}
+

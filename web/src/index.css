@@ -54,6 +54,8 @@
   --color-chart-6: var(--chart-6);
   --color-chart-7: var(--chart-7);
   --color-chart-8: var(--chart-8);
+  --color-uptime-nodata-border: var(--uptime-nodata-border);
+  --color-uptime-nodata-fill: var(--uptime-nodata-fill);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -174,6 +176,8 @@
   --chart-6: #0e7490;
   --chart-7: #dc2626;
   --chart-8: #475569;
+  --uptime-nodata-border: #767e8f;
+  --uptime-nodata-fill: transparent;
 
   --shadow-card: 0 1px 2px rgba(10, 11, 14, 0.05);
   --shadow-window:
@@ -268,6 +272,8 @@ html.dark {
   --chart-6: #22d3ee;
   --chart-7: #f87171;
   --chart-8: #94a3b8;
+  --uptime-nodata-border: #6e7b8f;
+  --uptime-nodata-fill: transparent;
 
   --shadow-card: none;
   --shadow-window:
@@ -337,9 +343,11 @@ html[data-design="apple"] {
   --on-error: #ffffff;
   --crit-soft: rgba(255, 59, 48, 0.14);
   --chart-1: #007aff;
-  --chart-2: #34c759;
-  --chart-3: #ff9f0a;
+  --chart-2: #1a8f3a;
+  --chart-3: #b86400;
   --chart-4: #5856d6;
+  --uptime-nodata-border: #7c7c84;
+  --uptime-nodata-fill: transparent;
   --shadow-card:
     0 10px 30px -12px rgba(15, 23, 42, 0.08),
     0 1px 2px rgba(15, 23, 42, 0.04);
@@ -390,6 +398,8 @@ html.dark[data-design="apple"] {
   --chart-2: #30d158;
   --chart-3: #ff9f0a;
   --chart-4: #5e5ce6;
+  --uptime-nodata-border: #787880;
+  --uptime-nodata-fill: transparent;
   --shadow-card:
     0 14px 36px -14px rgba(0, 0, 0, 0.56),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
@@ -491,13 +501,15 @@ html[data-palette="rainbow"] {
   --metric-disk-gradient: linear-gradient(90deg, #00d68f 0%, #00d2ff 60%, #3b82f6 100%);
   --metric-traffic-gradient: linear-gradient(90deg, #ff2e93 0%, #ff8c00 22%, #ffd000 42%, #00e5a0 62%, #00c2ff 82%, #8b5cf6 100%);
   --chart-1: #ff2e63;
-  --chart-2: #ff8c00;
-  --chart-3: #00c896;
-  --chart-4: #00b8ff;
+  --chart-2: #b85a00;
+  --chart-3: #008060;
+  --chart-4: #0076b8;
   --chart-5: #7c3aed;
   --chart-6: #ec4899;
   --chart-7: #ffd000;
   --chart-8: #06b6d4;
+  --uptime-nodata-border: #75689e;
+  --uptime-nodata-fill: transparent;
   --spatial-bg-a: #f4f2ff;
   --spatial-bg-b: #ffeef8;
   --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00e5a0 54%, #00c2ff 78%, #8b5cf6 100%);
@@ -574,6 +586,8 @@ html.dark[data-palette="rainbow"] {
   --chart-6: #ff2e93;
   --chart-7: #38bdf8;
   --chart-8: #2dd4bf;
+  --uptime-nodata-border: #7880ad;
+  --uptime-nodata-fill: transparent;
   --spatial-bg-a: #060714;
   --spatial-bg-b: #160a2e;
   --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00f5a0 54%, #00d9ff 78%, #a855f7 100%);

@@ -271,14 +271,23 @@ const metricPairs = metricTokens.flatMap((token) =>
 const tintedBadgeTokens = ["--primary", "--success", "--warning", "--error"];
 const tintedBadgeAlphas = [0.1, 0.15];
 const tintedBadgeSurfaces = ["--bg", "--card", "--surface", "--surface-dim"];
-const tintedBadgeChecks = tintedBadgeTokens.flatMap((token) =>
-  tintedBadgeAlphas.map((alpha) => ({
-    fgToken: token,
-    tintToken: token,
-    alpha,
+const tintedBadgeChecks = [
+  ...tintedBadgeTokens.flatMap((token) =>
+    tintedBadgeAlphas.map((alpha) => ({
+      fgToken: token,
+      tintToken: token,
+      alpha,
+      surfaces: tintedBadgeSurfaces,
+    })),
+  ),
+  // Compact ErrorBoundary alert: --muted-fg text over bg-error/5 tinted surfaces
+  {
+    fgToken: "--muted-fg",
+    tintToken: "--error",
+    alpha: 0.05,
     surfaces: tintedBadgeSurfaces,
-  })),
-);
+  },
+];
 
 const LIGHT_APPLE_THEME_NAME = 'apple-light (html[data-design="apple"])';
 const LIGHT_APPLE_DIALOG_SELECTOR =
@@ -314,10 +323,23 @@ const themeExtraTextPairs = {
   ],
 };
 
-// Non-text UI control / icon pairs: WCAG 2.2 SC 1.4.11 (>= 3.0:1)
+// Non-text UI control / icon / data-viz pairs: WCAG 2.2 SC 1.4.11 (>= 3.0:1)
+const chartSeriesTokens = [
+  "--chart-1",
+  "--chart-2",
+  "--chart-3",
+  "--chart-4",
+  "--chart-5",
+  "--chart-6",
+];
 const uiControlPairs = [
   ["--input", "--card"],
   ["--input", "--surface"],
+  ["--uptime-nodata-border", "--card"],
+  ...chartSeriesTokens.flatMap((token) => [
+    [token, "--card"],
+    [token, "--bg"],
+  ]),
   ["--primary", "--bg"],
   ["--primary", "--card"],
   ["--primary", "--md-sys-color-surface-container"],
@@ -566,12 +588,77 @@ for (const theme of themes) {
 
 // Forbid opacity-reduced text-muted-foreground/<opacity> modifiers across web/src/
 const MUTED_OPACITY_RE = /\btext-muted-foreground\/(?:[0-9]{1,3}|\[[^\]]+\])/g;
+// Forbid standalone utility opacity classes (opacity-50..95 or fractional opacity-[...]) on text-bearing elements.
+// Variant-prefixed modifiers (disabled:opacity-*, data-[disabled]:opacity-*, hover:opacity-*, etc.) are excluded by the negative lookbehind.
+const STANDALONE_OPACITY_RE =
+  /(?<![:\w-])opacity-(?:50|55|60|65|70|75|80|85|90|95|\[(?:0?\.\d+)\])(?![\w/-])/g;
+const SVG_PRIMITIVE_TAGS = new Set([
+  "svg",
+  "path",
+  "circle",
+  "rect",
+  "line",
+  "polyline",
+  "polygon",
+  "ellipse",
+  "g",
+  "defs",
+  "use",
+]);
 // Forbid pairing solid bg-error or bg-destructive with text-white (use text-on-error / text-destructive-foreground)
 const ERROR_BG_CLASS_RE = /(?<![\w-])(?:bg-error|bg-destructive)(?![\w/-])/;
 const TEXT_WHITE_CLASS_RE = /(?<![\w-])text-white(?![\w/-])/;
 const CLASS_LIST_RE =
   /className\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*`([^`]*)`\s*\})|`([^`]*)`|(?:^|[^\w])"([^"\r\n]*)"|(?:^|[^\w])'([^'\r\n]*)'/gm;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".css", ".html"]);
+
+function isExemptOpacityElement(content, matchIndex, classList) {
+  // Exempt decorative pointer-events-none overlays and opacity-0/hover transition pairs
+  if (/\bpointer-events-none\b/.test(classList)) return true;
+  if (
+    /\btransition-opacity\b/.test(classList) &&
+    /(?:^|[\s:])opacity-0(?![\w/-])|(?:hover|focus|focus-visible|group-hover):opacity-100(?![\w/-])/.test(
+      classList,
+    )
+  ) {
+    return true;
+  }
+
+  // Locate enclosing JSX opening tag around matchIndex
+  const lookbackStart = Math.max(0, matchIndex - 800);
+  const before = content.slice(lookbackStart, matchIndex);
+  const openTagOffset = before.lastIndexOf("<");
+  if (openTagOffset === -1) return false;
+
+  const tagStart = lookbackStart + openTagOffset;
+  const tagNameMatch = content.slice(tagStart).match(/^<([A-Za-z][A-Za-z0-9_.-]*)\b/);
+  if (!tagNameMatch) return false;
+  const tagName = tagNameMatch[1];
+
+  // Scan forward to end of opening tag (ignoring => arrow functions)
+  const lookaheadEnd = Math.min(content.length, matchIndex + 400);
+  let tagEnd = lookaheadEnd;
+  let braceDepth = 0;
+  for (let i = tagStart + 1; i < lookaheadEnd; i++) {
+    const ch = content[i];
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === ">" && braceDepth === 0 && content[i - 1] !== "=") {
+      tagEnd = i + 1;
+      break;
+    }
+  }
+  const openingTag = content.slice(tagStart, tagEnd);
+
+  // Exempt SVG primitives and decorative aria-hidden elements
+  if (SVG_PRIMITIVE_TAGS.has(tagName)) return true;
+  if (/aria-hidden\s*=\s*(?:"true"|'true'|\{\s*true\s*\})/.test(openingTag)) return true;
+
+  // Exempt self-closing decorative icon components (e.g. <Search className="size-4 opacity-60" />)
+  if (/^[A-Z]/.test(tagName) && /\/\s*>$/.test(openingTag)) return true;
+
+  return false;
+}
 
 function walkFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -600,16 +687,31 @@ for (const filePath of sourceFiles) {
   }
   if (path.extname(filePath) !== ".css") {
     totalChecks++;
-    const reportedLines = new Set();
+    const reportedErrorBadgeLines = new Set();
+    const reportedTextOpacityLines = new Set();
+    const isReactBits = relPath.replace(/\\/g, "/").startsWith("src/components/ui/react-bits/");
+    const isTestFile = /\.test\.[tj]sx?$/.test(relPath);
     for (const match of content.matchAll(CLASS_LIST_RE)) {
       const classList = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6] ?? "";
       if (ERROR_BG_CLASS_RE.test(classList) && TEXT_WHITE_CLASS_RE.test(classList)) {
         const lineNum = content.slice(0, match.index).split(/\r?\n/).length;
-        if (!reportedLines.has(lineNum)) {
-          reportedLines.add(lineNum);
+        if (!reportedErrorBadgeLines.has(lineNum)) {
+          reportedErrorBadgeLines.add(lineNum);
           failures.push(
             `[error-badge-ink] FAIL: ${relPath}:${lineNum} pairs bg-error/bg-destructive with text-white (use text-on-error or text-destructive-foreground)`,
           );
+        }
+      }
+      if (!isReactBits && !isTestFile) {
+        for (const opMatch of classList.matchAll(STANDALONE_OPACITY_RE)) {
+          if (isExemptOpacityElement(content, match.index, classList)) continue;
+          const lineNum = content.slice(0, match.index).split(/\r?\n/).length;
+          if (!reportedTextOpacityLines.has(lineNum)) {
+            reportedTextOpacityLines.add(lineNum);
+            failures.push(
+              `[text-opacity] FAIL: ${relPath}:${lineNum} uses standalone opacity class "${opMatch[0]}" on a text-bearing element (use full-opacity semantic tokens or typography hierarchy instead)`,
+            );
+          }
         }
       }
     }

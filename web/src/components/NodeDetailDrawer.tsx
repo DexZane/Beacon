@@ -92,6 +92,7 @@ import {
   type NodeDrawerMeta,
   type NodeNavEntry,
 } from "../stores/telemetryStore";
+import { resolveSeriesDashPattern } from "../utils/areaChart";
 import { computeTrafficForecast } from "../utils/forecast";
 import {
   computeBandwidthPct,
@@ -107,6 +108,7 @@ import {
 } from "../utils/format";
 import { AgentVersionBadge } from "./AgentVersionBadge";
 import { AreaChart, type ChartSeries } from "./AreaChart";
+import { SeriesLineSwatch } from "./SeriesLineSwatch";
 import { NodeConnsCard } from "./NodeConnsCard";
 import type { DiagKind } from "./NodeDiagPanel";
 import { NodeExtMetricsCard } from "./NodeExtMetricsCard";
@@ -150,7 +152,14 @@ interface NodeDetailDrawerProps {
 
 export type DetailTab = "realtime" | "history" | "probes" | "diag" | "policies" | "timeline";
 
-const PROBE_SERIES_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"] as const;
+const PROBE_SERIES_COLORS = [
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
+] as const;
 const EMPTY_TAGS: string[] = [];
 const DRAWER_MOTION_TRANSITION = {
   type: "spring",
@@ -1794,11 +1803,17 @@ export function NodeDetailDrawer({
                           <h3 className="text-sm font-bold">CPU 与内存遥测趋势</h3>
                           <div className="mt-1 flex items-center gap-4 text-xs text-text-secondary">
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2 rounded-full bg-metric-cpu" />
+                              <SeriesLineSwatch
+                                color="var(--metric-cpu)"
+                                dashPattern={resolveSeriesDashPattern(realtimeChartSeries, 0)}
+                              />
                               CPU 使用率 (%)
                             </span>
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="size-2 rounded-full bg-metric-ram" />
+                              <SeriesLineSwatch
+                                color="var(--metric-ram)"
+                                dashPattern={resolveSeriesDashPattern(realtimeChartSeries, 1)}
+                              />
                               内存占用 (%)
                             </span>
                           </div>
@@ -1977,11 +1992,17 @@ export function NodeDetailDrawer({
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    {probeSeries.map((ps, idx) => (
+                    {probeSeries.map((ps, idx) => {
+                      const probeColor = PROBE_SERIES_COLORS[idx % PROBE_SERIES_COLORS.length];
+                      const probeDash = resolveSeriesDashPattern(probeChartSeries, idx);
+                      return (
                       <Card key={ps.task_id} className="py-3.5 shadow-none">
                         <CardContent className="px-3.5 font-mono-num text-xs">
-                          <div className="flex items-center justify-between font-sans font-semibold">
-                            <span>{ps.name}</span>
+                          <div className="flex items-center justify-between gap-2 font-sans font-semibold">
+                            <span className="inline-flex min-w-0 items-center gap-1.5">
+                              <SeriesLineSwatch color={probeColor} dashPattern={probeDash} />
+                              <span className="truncate">{ps.name}</span>
+                            </span>
                             <Badge variant="outline" className="font-mono-num text-xs uppercase">
                               {ps.kind}
                             </Badge>
@@ -1989,9 +2010,7 @@ export function NodeDetailDrawer({
                           <div className="mt-2 flex items-baseline justify-between">
                             <span
                               className="text-lg font-bold"
-                              style={{
-                                color: ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"][idx % 3],
-                              }}
+                              style={{ color: probeColor }}
                             >
                               {ps.avg_ms} ms
                             </span>
@@ -2020,7 +2039,8 @@ export function NodeDetailDrawer({
                           )}
                         </CardContent>
                       </Card>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <Card className="py-4 shadow-none">

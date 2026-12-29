@@ -62,6 +62,45 @@ function formatUptimeDaySummary(day: { date: string; pct: number }, locale: Loca
   return `${day.date} · ${day.pct.toFixed(2)}% (${getUptimeStatusText(day.pct, locale)})`;
 }
 
+type UptimeDayState = "operational" | "degraded" | "outage" | "nodata";
+
+function getUptimeDayState(pct: number): UptimeDayState {
+  if (pct < 0) return "nodata";
+  if (pct >= 99) return "operational";
+  if (pct >= 95) return "degraded";
+  return "outage";
+}
+
+function getUptimeBarClasses(state: UptimeDayState): string {
+  switch (state) {
+    case "operational":
+      return "h-3.5 rounded-[1.5px] bg-success";
+    case "degraded":
+      return "h-2.5 rounded-[1px] border-t-2 border-foreground/75 bg-warning";
+    case "outage":
+      return "h-1.5 rounded-[1px] border border-foreground/80 bg-error";
+    case "nodata":
+      return "h-2 rounded-[1px] border border-uptime-nodata-border bg-uptime-nodata-fill";
+  }
+}
+
+function getUptimeLegendItems(locale: Locale): ReadonlyArray<{ state: UptimeDayState; label: string }> {
+  if (locale === "en-US") {
+    return [
+      { state: "operational", label: "Operational" },
+      { state: "degraded", label: "Degraded" },
+      { state: "outage", label: "Outage" },
+      { state: "nodata", label: "No data" },
+    ];
+  }
+  return [
+    { state: "operational", label: "正常" },
+    { state: "degraded", label: "波动" },
+    { state: "outage", label: "中断" },
+    { state: "nodata", label: "无数据" },
+  ];
+}
+
 export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicUptimeBarProps) {
   const { locale } = useI18n();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -76,6 +115,7 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
   const ariaDay = days[ariaIndex];
   const defaultRangeLabel =
     locale === "en-US" ? `${days.length}-day uptime` : `${days.length} 天可用性`;
+  const legendItems = getUptimeLegendItems(locale);
 
   const selectFromPointer = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -152,32 +192,35 @@ export const PublicUptimeBar = memo(function PublicUptimeBar({ uptime }: PublicU
         onClick={(e) => {
           e.stopPropagation();
         }}
-        className="flex min-h-6 w-full cursor-pointer items-center gap-[2px] rounded-sm py-[5px] touch-pan-y select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+        className="flex min-h-6 w-full cursor-pointer items-end gap-[2px] rounded-sm py-[5px] touch-pan-y select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
       >
         {days.map((d, idx) => {
-          const color =
-            d.pct < 0
-              ? "bg-border/60"
-              : d.pct >= 99
-                ? "bg-success"
-                : d.pct >= 95
-                  ? "bg-warning"
-                  : "bg-error";
+          const state = getUptimeDayState(d.pct);
           const isSelected = clampedActiveIndex === idx;
           return (
             <span
               key={d.date}
               aria-hidden="true"
-              className={`h-3.5 flex-1 rounded-[1.5px] transition-all ${color} ${
-                isSelected
-                  ? "scale-y-115 opacity-100 ring-1 ring-foreground/50"
-                  : clampedActiveIndex !== null
-                    ? "opacity-75"
-                    : ""
+              data-uptime-state={state}
+              className={`flex-1 box-border transition-transform ${getUptimeBarClasses(state)} ${
+                isSelected ? "origin-bottom scale-y-115 ring-1 ring-foreground/60" : ""
               }`}
             />
           );
         })}
+      </div>
+      <div
+        data-slot="uptime-status-key"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] leading-tight text-muted-foreground"
+      >
+        {legendItems.map((item) => (
+          <span key={item.state} className="inline-flex items-end gap-1">
+            <span className="inline-flex h-3.5 items-end" aria-hidden="true">
+              <span className={`inline-block w-1.5 box-border ${getUptimeBarClasses(item.state)}`} />
+            </span>
+            <span>{item.label}</span>
+          </span>
+        ))}
       </div>
     </div>
   );

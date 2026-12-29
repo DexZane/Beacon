@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <span>{this.props.label ? `${this.props.label} 渲染异常` : "组件渲染异常"}</span>
           </div>
           {this.state.message && (
-            <p className="max-w-md truncate font-mono-num text-[11px] opacity-80">
+            <p className="max-w-md truncate font-mono-num text-[11px]">
               {this.state.message}
             </p>
           )}

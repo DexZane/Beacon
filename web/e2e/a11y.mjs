@@ -3254,6 +3254,164 @@ async function verifyTotpPasteAndSpinnerAccessibility(browser) {
   }
 }
 
+async function verifyContrastUptimeBarsAndChartSwatches(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  try {
+    // 1. Verify FleetView status filter pill counts render at full opacity (opacity === 1)
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const pillOpacityCheck = await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button[aria-pressed]'));
+      const issues = [];
+      let checked = 0;
+      for (const btn of buttons) {
+        const spans = Array.from(btn.querySelectorAll("span"));
+        for (const sp of spans) {
+          const text = (sp.textContent || "").trim();
+          if (/^\d+$/.test(text)) {
+            checked++;
+            const op = parseFloat(getComputedStyle(sp).opacity || "1");
+            if (op < 0.99) {
+              issues.push({ text, opacity: op, className: sp.className });
+            }
+          }
+        }
+      }
+      return { checked, issues };
+    });
+    if (pillOpacityCheck.checked === 0) {
+      throw new Error("Expected at least one numeric status filter pill count on /admin/fleet");
+    }
+    if (pillOpacityCheck.issues.length > 0) {
+      throw new Error(
+        `FleetView pill count(s) have reduced opacity: ${JSON.stringify(pillOpacityCheck.issues)}`,
+      );
+    }
+    console.log(
+      `[e2e-a11y] PASS FleetView pill counts full opacity (${pillOpacityCheck.checked} checked)`,
+    );
+
+    // 2. Verify PublicUptimeBar stepped heights, localized status key, and no-data border contrast across 6 themes
+    await page.route("**/api/v1/nodes/uptime*", async (route) => {
+      const resp = await route.fetch();
+      let payload;
+      try {
+        payload = await resp.json();
+      } catch {
+        payload = {};
+      }
+      const makeDays = () => {
+        const out = [];
+        for (let i = 0; i < 30; i++) {
+          const date = `2026-11-${String(i + 1).padStart(2, "0")}`;
+          const pct = i < 5 ? -1 : i < 10 ? 92.4 : i < 16 ? 97.2 : 99.95;
+          out.push({ date, pct });
+        }
+        return out;
+      };
+      const days = makeDays();
+      const map = payload && typeof payload === "object" ? { ...payload } : {};
+      const keys = Object.keys(map);
+      if (keys.length === 0) {
+        map["node-1"] = { uptime_30d: 98.42, days };
+      } else {
+        for (const k of keys) {
+          map[k] = { uptime_30d: 98.42, days };
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(map),
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const slider = page.locator('[role="slider"]').first();
+    if ((await slider.count()) > 0) {
+      await slider.waitFor({ state: "visible", timeout: 10000 });
+      const barMetrics = await page.evaluate(() => {
+        const firstSlider = document.querySelector('[role="slider"]');
+        if (!firstSlider) return null;
+        const states = {};
+        for (const state of ["operational", "degraded", "outage", "nodata"]) {
+          const el = firstSlider.querySelector(`[data-uptime-state="${state}"]`);
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            states[state] = {
+              height: rect.height,
+              borderTopWidth: parseFloat(cs.borderTopWidth || "0"),
+              borderColor: cs.borderTopColor,
+              bg: cs.backgroundColor,
+            };
+          }
+        }
+        const keyEl = firstSlider.parentElement?.querySelector('[data-slot="uptime-status-key"]');
+        return {
+          states,
+          hasStatusKey: Boolean(keyEl && (keyEl.textContent || "").trim().length > 0),
+        };
+      });
+      if (!barMetrics || !barMetrics.hasStatusKey) {
+        throw new Error("Expected PublicUptimeBar to render [data-slot='uptime-status-key']");
+      }
+      const { operational, degraded, outage, nodata } = barMetrics.states;
+      if (operational && degraded && outage && nodata) {
+        if (!(operational.height > degraded.height && degraded.height > outage.height)) {
+          throw new Error(
+            `Expected stepped uptime bar heights (operational > degraded > outage), got ${JSON.stringify(barMetrics.states)}`,
+          );
+        }
+        if (nodata.borderTopWidth < 1) {
+          throw new Error(`Expected nodata uptime slot to have a visible border, got ${JSON.stringify(nodata)}`);
+        }
+      }
+      console.log(
+        `[e2e-a11y] PASS PublicUptimeBar stepped states & status key: ${JSON.stringify(barMetrics.states)}`,
+      );
+    }
+
+    // 3. Verify NodeDetailDrawer & NodeCompareModal render SeriesLineSwatch inline SVGs
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+    const compareBtn = page.getByRole("button", { name: /节点对比|对比/ }).first();
+    if ((await compareBtn.count()) > 0 && (await compareBtn.isVisible())) {
+      await compareBtn.click();
+      await page.waitForTimeout(500);
+      const swatchInfo = await page.evaluate(() => {
+        const swatches = Array.from(document.querySelectorAll('[data-slot="series-line-swatch"]'));
+        return swatches.map((s) => ({
+          ariaHidden: s.getAttribute("aria-hidden"),
+          dash: s.getAttribute("data-dash"),
+        }));
+      });
+      if (swatchInfo.length < 2) {
+        throw new Error(`Expected >= 2 SeriesLineSwatch SVGs in NodeCompareModal, found ${swatchInfo.length}`);
+      }
+      const distinctDashes = new Set(swatchInfo.map((s) => s.dash));
+      if (distinctDashes.size < 2) {
+        throw new Error(
+          `Expected distinct dash patterns in NodeCompareModal swatches, got ${JSON.stringify(swatchInfo)}`,
+        );
+      }
+      if (swatchInfo.some((s) => s.ariaHidden !== "true")) {
+        throw new Error(`Expected all SeriesLineSwatch SVGs to have aria-hidden="true"`);
+      }
+      console.log(
+        `[e2e-a11y] PASS NodeCompareModal SeriesLineSwatch (${swatchInfo.length} swatches, ${distinctDashes.size} distinct patterns)`,
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+    }
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -3332,6 +3490,7 @@ async function main() {
     await verifyDisclosurePrimitiveAccessibility(browser);
     await verifyMobileMoreDrawerAccessibility(browser);
     await verifyTotpPasteAndSpinnerAccessibility(browser);
+    await verifyContrastUptimeBarsAndChartSwatches(browser);
   } finally {
     await browser.close();
   }

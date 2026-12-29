@@ -1691,7 +1691,7 @@ export function MinimalPublicView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
                     <span lang={getInlineLang(inc.title, documentLang)}>{inc.title}</span>
-                    <span className="font-mono-num text-[11px] uppercase opacity-80">
+                    <span className="font-mono-num text-[11px] font-normal uppercase">
                       {inc.status} · {formatDateTime(inc.updated_at)}
                     </span>
                   </div>

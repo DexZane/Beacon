@@ -21,6 +21,7 @@ import {
   type ChartThreshold,
   getSeriesSchemaKey,
   getThresholdKey,
+  resolveSeriesDashPattern,
 } from "../utils/areaChart";
 import { formatShortTime } from "../utils/format";
 import {
@@ -30,6 +31,7 @@ import {
   type ChartXRange,
 } from "../utils/viewportNavigation";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { SeriesLineSwatch } from "./SeriesLineSwatch";
 import { ViewportNavigationControls } from "./ViewportNavigationControls";
 
 export interface ChartSeries {
@@ -37,6 +39,7 @@ export interface ChartSeries {
   label: string;
   color: string;
   dashed?: boolean;
+  dashPattern?: number[];
   points: Array<{ ts: number; value: number | null }>;
 }
 
@@ -195,7 +198,13 @@ function AreaChartInner({
     ts: number;
     left: number;
     top: number;
-    values: Array<{ id: string; label: string; color: string; value: number | null }>;
+    values: Array<{
+      id: string;
+      label: string;
+      color: string;
+      dashPattern?: number[];
+      value: number | null;
+    }>;
   } | null>(null);
 
   const fmtVal = useMemo(() => {
@@ -423,11 +432,13 @@ function AreaChartInner({
     const chart1Fallback = styles.getPropertyValue("--chart-1").trim() || "#1e40af";
     const chart2Fallback = styles.getPropertyValue("--chart-2").trim() || "#047857";
 
+    const suppressAreaFill = currentSeries.length >= 3;
     const resolvedSeries = currentSeries.map((s, idx) => ({
       id: s.id,
       label: s.label,
       color: s.color,
       dashed: s.dashed,
+      resolvedDash: resolveSeriesDashPattern(currentSeries, idx),
       resolvedColor: resolveColor(
         s.color,
         host,
@@ -494,21 +505,22 @@ function AreaChartInner({
           stroke: s.resolvedColor,
           width: 1.75,
           spanGaps: false,
-          dash: s.dashed ? [5, 4] : undefined,
-          fill: s.dashed
-            ? undefined
-            : (u: uPlot) => {
-                const bbox = u.bbox;
-                const grad = u.ctx.createLinearGradient(
-                  0,
-                  bbox.top,
-                  0,
-                  bbox.top + bbox.height,
-                );
-                grad.addColorStop(0, hexToRgba(s.resolvedColor, 0.18));
-                grad.addColorStop(1, hexToRgba(s.resolvedColor, 0.01));
-                return grad;
-              },
+          dash: s.resolvedDash,
+          fill:
+            suppressAreaFill || s.dashed
+              ? undefined
+              : (u: uPlot) => {
+                  const bbox = u.bbox;
+                  const grad = u.ctx.createLinearGradient(
+                    0,
+                    bbox.top,
+                    0,
+                    bbox.top + bbox.height,
+                  );
+                  grad.addColorStop(0, hexToRgba(s.resolvedColor, 0.18));
+                  grad.addColorStop(1, hexToRgba(s.resolvedColor, 0.01));
+                  return grad;
+                },
         })),
       ],
       hooks: {
@@ -633,6 +645,7 @@ function AreaChartInner({
                   id: s.id,
                   label: s.label,
                   color: s.resolvedColor,
+                  dashPattern: s.resolvedDash,
                   value: currentAlignedNow.ys[si]?.[pending.idx] ?? null,
                 })),
               });
@@ -898,9 +911,11 @@ function AreaChartInner({
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             {hoverData.values.map((v) => (
               <span key={v.id} className="inline-flex items-center gap-1">
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ background: v.color }}
+                <SeriesLineSwatch
+                  color={v.color}
+                  dashPattern={v.dashPattern}
+                  width={16}
+                  height={10}
                 />
                 <span className="text-muted-foreground">{v.label}</span>
                 <span className="font-mono-num font-semibold text-foreground">
@@ -1103,9 +1118,11 @@ function AreaChartInner({
             {hoverData.values.map((v) => (
               <div key={v.id} className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-1.5 text-foreground">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: v.color }}
+                  <SeriesLineSwatch
+                    color={v.color}
+                    dashPattern={v.dashPattern}
+                    width={16}
+                    height={10}
                   />
                   {v.label}
                 </span>

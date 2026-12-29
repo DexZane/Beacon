@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getInlineLang } from "@/components/ui/lang-region";
@@ -6,10 +6,12 @@ import { useI18n } from "../i18n";
 import { isSafeLogoUrl } from "../hooks/usePublicBranding";
 import type { AlertEvent, NodeItem, SiteSettings } from "../types/contract";
 
+type BecaMascotNode = Pick<NodeItem, "id" | "name" | "status">;
+
 interface BecaMascotProps {
   site: SiteSettings;
   dark: boolean;
-  nodes: NodeItem[];
+  nodes: readonly BecaMascotNode[];
   events: AlertEvent[];
   onSelectNode?: (id: string) => void;
 }
@@ -32,7 +34,13 @@ function shouldAutoCollapse(): boolean {
   );
 }
 
-export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMascotProps) {
+export const BecaMascot = memo(function BecaMascot({
+  site,
+  dark,
+  nodes,
+  events,
+  onSelectNode,
+}: BecaMascotProps) {
   const { locale, documentLang } = useI18n();
   const isEn = locale === "en-US";
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -109,10 +117,15 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
     let online = 0;
     let offline = 0;
     let grace = 0;
-    const attentionNodes: NodeItem[] = [];
-    const firingNodeIds = new Set(
-      events.filter((e) => e.status === "firing").map((e) => e.node_id),
-    );
+    const attentionNodes: BecaMascotNode[] = [];
+    const firingNodeIds = new Set<string>();
+    let firing = 0;
+    for (const e of events) {
+      if (e.status === "firing") {
+        firing++;
+        firingNodeIds.add(e.node_id);
+      }
+    }
     for (const n of nodes) {
       if (n.status === "offline") {
         offline++;
@@ -128,7 +141,6 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
         }
       }
     }
-    const firing = events.filter((e) => e.status === "firing").length;
     return { online, offline, grace, firing, total: nodes.length, attentionNodes };
   }, [nodes, events]);
 
@@ -359,4 +371,4 @@ export function BecaMascot({ site, dark, nodes, events, onSelectNode }: BecaMasc
       </div>
     </aside>
   );
-}
+});

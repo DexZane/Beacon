@@ -1,5 +1,5 @@
 'use client';
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import {
   MotionValue,
   motion,
@@ -76,7 +76,7 @@ type SlidingNumberProps = {
   decimalPlaces?: number;
 };
 
-export function SlidingNumber({
+export const SlidingNumber = memo(function SlidingNumber({
   value,
   padStart = false,
   decimalSeparator = '.',
@@ -121,4 +121,4 @@ export function SlidingNumber({
       )}
     </div>
   );
-}
+});

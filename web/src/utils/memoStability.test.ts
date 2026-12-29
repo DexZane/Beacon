@@ -432,3 +432,139 @@ test("regression: mobile cards and MinimalPublicCompactList rows are wrapped in 
   assert.match(minimalPublicSrc, /<MinimalPublicCompactMobileRow[\s\S]*?uptime=\{uptimeMap\[n\.id\]\}/);
   assert.match(minimalPublicSrc, /<MinimalPublicCompactDesktopRow[\s\S]*?uptime=\{uptimeMap\[n\.id\]\}/);
 });
+
+test("regression: MinimalPublicView isolates useNodes() to live subcomponents and stabilizes PublicFilterBar and BecaMascot", () => {
+  const minimalSrc = readSrc("components/MinimalPublicView.tsx");
+  const mascotSrc = readSrc("components/BecaMascot.tsx");
+
+  const shellStart = minimalSrc.indexOf("export function MinimalPublicView(");
+  assert.ok(shellStart > 0, "Expected export function MinimalPublicView in MinimalPublicView.tsx");
+  const shellBody = minimalSrc.slice(shellStart);
+
+  // Shell must subscribe to metadata selectors, never live useNodes()
+  assert.doesNotMatch(
+    shellBody,
+    /\buseNodes\s*\(/,
+    "MinimalPublicView shell must not call useNodes()",
+  );
+  assert.match(
+    shellBody,
+    /\buseNodeGroupsAndTags\s*\(/,
+    "MinimalPublicView shell must subscribe to useNodeGroupsAndTags()",
+  );
+  assert.match(
+    shellBody,
+    /\buseNodesMeta\s*\(/,
+    "MinimalPublicView shell must subscribe to useNodesMeta()",
+  );
+
+  // handleDensityChange must be wrapped in useCallback so React.memo(PublicFilterBar) holds
+  assert.match(
+    shellBody,
+    /const\s+handleDensityChange\s*=\s*useCallback\s*\(/,
+    "MinimalPublicView handleDensityChange must be wrapped in useCallback",
+  );
+
+  // Live subcomponents must be wrapped in memo and subscribe to useNodes()
+  assert.match(
+    minimalSrc,
+    /const\s+MinimalPublicStatusSummaryBar\s*=\s*memo\s*\(\s*function\s+MinimalPublicStatusSummaryBar\b/,
+  );
+  assert.match(
+    minimalSrc,
+    /const\s+MinimalPublicNodeListSection\s*=\s*memo\s*\(\s*function\s+MinimalPublicNodeListSection\b/,
+  );
+
+  // BecaMascot must be wrapped in React.memo, accept minimal node shape, and avoid duplicate events.filter passes
+  assert.match(
+    mascotSrc,
+    /export\s+const\s+BecaMascot\s*=\s*memo\s*\(\s*function\s+BecaMascot\b/,
+    "BecaMascot must be wrapped in React.memo",
+  );
+  assert.match(
+    mascotSrc,
+    /Pick<NodeItem,\s*"id"\s*\|\s*"name"\s*\|\s*"status">/,
+    "BecaMascot must accept Pick<NodeItem, 'id' | 'name' | 'status'>",
+  );
+  const filterMatches = mascotSrc.match(/events\.filter\s*\(/g) ?? [];
+  assert.ok(
+    filterMatches.length <= 1,
+    `BecaMascot must not filter events twice (found ${filterMatches.length})`,
+  );
+});
+
+test("regression: OverviewView isolates hover/map state, memoizes KPI and alerts subtrees, gates Billing DialogContent, and optimizes SlidingNumber/AnimatedListItem", () => {
+  const overviewSrc = readSrc("views/OverviewView.tsx");
+  const slidingSrc = readSrc("components/ui/sliding-number.tsx");
+  const animatedListSrc = readSrc("components/ui/animated-list.tsx");
+
+  const shellStart = overviewSrc.indexOf("export function OverviewView(");
+  assert.ok(shellStart > 0, "Expected export function OverviewView in OverviewView.tsx");
+  const shellBody = overviewSrc.slice(shellStart);
+
+  // Hover and map state must live in OverviewTopologyBento, not in OverviewView shell
+  for (const stateName of [
+    "hoveredNodeId",
+    "mapHoveredNodeIds",
+    "mapHoveredSet",
+    "flyToNodeId",
+    "mapExpanded",
+    "mapSectionRef",
+  ]) {
+    assert.doesNotMatch(
+      shellBody,
+      new RegExp(`\\b${stateName}\\b`),
+      `OverviewView shell must not contain hover/map state ${stateName}`,
+    );
+  }
+
+  // Memoized subcomponents must exist
+  for (const compName of [
+    "OverviewOnlineKpiCard",
+    "OverviewLoadKpiCard",
+    "OverviewThroughputKpiCard",
+    "OverviewBillingKpiCard",
+    "OverviewRecentAlertsCard",
+    "OverviewTopologyBento",
+    "OverviewBillingDialog",
+  ]) {
+    assert.match(
+      overviewSrc,
+      new RegExp(`const\\s+${compName}\\s*=\\s*memo\\s*\\(\\s*function\\s+${compName}\\b`),
+      `${compName} must be wrapped in React.memo`,
+    );
+  }
+
+  // Billing dialog must keep <Dialog open={open} ...> mounted and gate <DialogContent on open
+  const billingStart = overviewSrc.indexOf("const OverviewBillingDialog =");
+  assert.ok(billingStart > 0 && billingStart < shellStart);
+  const billingBody = overviewSrc.slice(billingStart, shellStart);
+  assert.match(
+    billingBody,
+    /<Dialog\s+open=\{open\}\s+onOpenChange=\{onOpenChange\}>[\s\S]*?\{open\s*\?\s*\(\s*<DialogContent\b/,
+    "OverviewBillingDialog must keep <Dialog> mounted and gate <DialogContent> on open",
+  );
+
+  // SlidingNumber must be wrapped in React.memo
+  assert.match(
+    slidingSrc,
+    /export\s+const\s+SlidingNumber\s*=\s*memo\s*\(\s*function\s+SlidingNumber\b/,
+    "SlidingNumber must be wrapped in React.memo",
+  );
+
+  // AnimatedListItem must hoist static animations object to module scope
+  assert.match(
+    animatedListSrc,
+    /^const\s+ANIMATED_LIST_ITEM_ANIMATIONS:\s*MotionProps\s*=/m,
+    "AnimatedListItem animations object must be hoisted to module scope",
+  );
+  const itemBodyStart = animatedListSrc.indexOf("export function AnimatedListItem");
+  const listStart = animatedListSrc.indexOf("export interface AnimatedListProps");
+  assert.ok(itemBodyStart > 0 && listStart > itemBodyStart);
+  const itemBody = animatedListSrc.slice(itemBodyStart, listStart);
+  assert.doesNotMatch(
+    itemBody,
+    /\bconst\s+animations\b/,
+    "AnimatedListItem must not allocate a fresh animations object on each render",
+  );
+});

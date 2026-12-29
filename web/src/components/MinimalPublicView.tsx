@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -61,7 +61,12 @@ import { fetchIncidents, fetchNodesUptime } from "../api/client";
 import { isSafeLogoUrl, usePublicBranding } from "../hooks/usePublicBranding";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import { useI18n } from "../i18n";
-import { useNodes } from "../stores/telemetryStore";
+import {
+  useNodeGroupsAndTags,
+  useNodes,
+  useNodesMeta,
+  type NodeMetaItem,
+} from "../stores/telemetryStore";
 import type {
   AlertEvent,
   IncidentItem,
@@ -1018,6 +1023,243 @@ const MinimalPublicCompactList = memo(function MinimalPublicCompactList({
   );
 });
 
+function matchesPublicNodeFilter(
+  n: Pick<NodeMetaItem, "name" | "region" | "group" | "ipv4" | "tags">,
+  selectedGroup: string,
+  normalizedQuery: string,
+): boolean {
+  if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
+  if (!normalizedQuery) return true;
+  return (
+    n.name.toLowerCase().includes(normalizedQuery) ||
+    n.region.toLowerCase().includes(normalizedQuery) ||
+    n.group.toLowerCase().includes(normalizedQuery) ||
+    (n.ipv4 ?? "").toLowerCase().includes(normalizedQuery) ||
+    n.tags.some((tag) => tag.toLowerCase().includes(normalizedQuery))
+  );
+}
+
+interface MinimalPublicStatusSummaryBarProps {
+  nodesProp?: NodeItem[];
+  firingCount: number;
+  description?: string;
+}
+
+const MinimalPublicStatusSummaryBar = memo(function MinimalPublicStatusSummaryBar({
+  nodesProp,
+  firingCount,
+  description,
+}: MinimalPublicStatusSummaryBarProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const { locale, documentLang, t } = useI18n();
+  const isEn = locale === "en-US";
+
+  const summary = useMemo(() => {
+    let online = 0;
+    let offline = 0;
+    let totalIn = 0;
+    let totalOut = 0;
+    let latestSeen = 0;
+
+    for (const n of nodes) {
+      if (n.last_seen_at > latestSeen) latestSeen = n.last_seen_at;
+      if (n.status === "online" || n.status === "muted" || n.status === "grace") {
+        online++;
+      } else {
+        offline++;
+      }
+      if (n.status !== "offline") {
+        totalIn += n.live.net_in_bps;
+        totalOut += n.live.net_out_bps;
+      }
+    }
+    return { online, offline, totalIn, totalOut, latestSeen };
+  }, [nodes]);
+
+  const allHealthy = summary.offline === 0 && firingCount === 0;
+
+  return (
+    <section className="public-surface-bar flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-xs font-medium">
+          {allHealthy ? (
+            <>
+              <span className="beacon-live-dot h-2 w-2 rounded-full bg-success text-success" />
+              <span className="text-success">{t("public.allHealthy")}</span>
+            </>
+          ) : (
+            <>
+              <AlertTriangle className="h-3.5 w-3.5 text-warning" />
+              <span className="text-warning">
+                {summary.offline > 0
+                  ? isEn
+                    ? `${summary.offline} node${summary.offline > 1 ? "s" : ""} offline`
+                    : `${summary.offline} 台节点离线`
+                  : isEn
+                    ? `${firingCount} active alert${firingCount > 1 ? "s" : ""}`
+                    : `${firingCount} 项告警触发中`}
+              </span>
+            </>
+          )}
+        </div>
+        {description && (
+          <span
+            className="truncate text-xs text-muted-foreground"
+            lang={getInlineLang(description, documentLang)}
+          >
+            {description}
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs text-muted-foreground">
+        <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
+          {t("public.online")} <span className="font-semibold text-foreground">{summary.online}</span> /{" "}
+          {nodes.length}
+        </div>
+        <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
+          ↓ {formatBytes(summary.totalIn, true)} · ↑ {formatBytes(summary.totalOut, true)}
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
+          <Clock className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t("public.sync")}:{" "}
+            {summary.latestSeen > 0
+              ? formatDateTime(summary.latestSeen)
+              : t("public.waiting")}
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+});
+
+interface MinimalPublicNodeListSectionProps {
+  nodesProp?: NodeItem[];
+  selectedGroup: string;
+  searchQuery: string;
+  sortBy: PublicSortMode;
+  onSortChange: (sort: PublicSortMode) => void;
+  density: PublicDensityMode;
+  maskConns: boolean;
+  uptimeMap: Record<string, NodeUptimeSummary>;
+  onSelectNode: (id: string) => void;
+}
+
+const MinimalPublicNodeListSection = memo(function MinimalPublicNodeListSection({
+  nodesProp,
+  selectedGroup,
+  searchQuery,
+  sortBy,
+  onSortChange,
+  density,
+  maskConns,
+  uptimeMap,
+  onSelectNode,
+}: MinimalPublicNodeListSectionProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const { t } = useI18n();
+
+  const filteredNodes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = nodes.filter((n) => matchesPublicNodeFilter(n, selectedGroup, q));
+    if (sortBy === "default") return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === "cpu") {
+        const ca = a.status === "offline" ? -1 : a.live.cpu;
+        const cb = b.status === "offline" ? -1 : b.live.cpu;
+        return cb - ca;
+      }
+      if (sortBy === "ram") {
+        const ra = a.status === "offline" || a.mem_total <= 0 ? -1 : a.live.ram_used / a.mem_total;
+        const rb = b.status === "offline" || b.mem_total <= 0 ? -1 : b.live.ram_used / b.mem_total;
+        return rb - ra;
+      }
+      if (sortBy === "traffic") {
+        const ta = a.traffic_limit > 0 ? a.quota_pct : -1;
+        const tb = b.traffic_limit > 0 ? b.quota_pct : -1;
+        if (tb !== ta) return tb - ta;
+        return ((b.period_in ?? 0) + (b.period_out ?? 0)) - ((a.period_in ?? 0) + (a.period_out ?? 0));
+      }
+      if (sortBy === "conns" && !maskConns) {
+        const ca =
+          a.status === "offline"
+            ? -1
+            : (a.live.net_conns?.tcp_established ?? a.live.tcp_conns ?? 0) +
+              (a.live.net_conns?.udp_active ?? a.live.udp_conns ?? 0);
+        const cb =
+          b.status === "offline"
+            ? -1
+            : (b.live.net_conns?.tcp_established ?? b.live.tcp_conns ?? 0) +
+              (b.live.net_conns?.udp_active ?? b.live.udp_conns ?? 0);
+        return cb - ca;
+      }
+      if (sortBy === "uptime") {
+        const ua = uptimeMap[a.id]?.uptime_30d ?? -1;
+        const ub = uptimeMap[b.id]?.uptime_30d ?? -1;
+        return ub - ua;
+      }
+      return 0;
+    });
+  }, [nodes, selectedGroup, searchQuery, sortBy, maskConns, uptimeMap]);
+
+  if (filteredNodes.length === 0) {
+    return (
+      <Card className="apple-card border-0">
+        <CardContent className="p-0">
+          <Empty className="py-10">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Server className="size-4" />
+              </EmptyMedia>
+              <EmptyTitle className="text-sm">{t("public.empty.noMatchTitle")}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (density === "table") {
+    return (
+      <MinimalPublicCompactList
+        nodes={filteredNodes}
+        uptimeMap={uptimeMap}
+        maskConns={maskConns}
+        sortBy={sortBy}
+        onSortChange={onSortChange}
+        onSelectNode={onSelectNode}
+        t={t}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={
+        density === "compact-cards"
+          ? "grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3"
+          : "grid grid-cols-1 gap-3.5 lg:grid-cols-2"
+      }
+    >
+      {filteredNodes.map((n, idx) => (
+        <MinimalPublicNodeCard
+          key={n.id}
+          node={n}
+          uptime={uptimeMap[n.id]}
+          maskConns={maskConns}
+          compact={density === "compact-cards"}
+          idx={idx}
+          onSelectNode={onSelectNode}
+          t={t}
+        />
+      ))}
+    </div>
+  );
+});
+
 export function MinimalPublicView({
   site,
   nodes: nodesProp,
@@ -1042,8 +1284,12 @@ export function MinimalPublicView({
   topBanner,
   topBannerLabel,
 }: MinimalPublicViewProps) {
-  const storeNodes = useNodes();
-  const nodes = nodesProp ?? storeNodes;
+  const storeGroupsAndTags = useNodeGroupsAndTags();
+  const storeNodesMeta = useNodesMeta();
+  const nodesMeta: readonly Pick<
+    NodeMetaItem,
+    "id" | "name" | "group" | "tags" | "region" | "ipv4" | "status"
+  >[] = nodesProp ?? storeNodesMeta;
   usePublicBranding(site);
   const { locale, documentLang, toggleLocale, t } = useI18n();
   const isEn = locale === "en-US";
@@ -1056,14 +1302,14 @@ export function MinimalPublicView({
   const [sortBy, setSortBy] = useState<PublicSortMode>("default");
   const [density, setDensity] = useState<PublicDensityMode>(loadSavedPublicDensity);
 
-  const handleDensityChange = (next: PublicDensityMode) => {
+  const handleDensityChange = useCallback((next: PublicDensityMode) => {
     setDensity(next);
     try {
       window.localStorage.setItem(PUBLIC_DENSITY_KEY, next);
     } catch {
       // ignore storage errors
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (hasPreloadedUptime && hasPreloadedIncidents) return;
@@ -1087,92 +1333,50 @@ export function MinimalPublicView({
     };
   }, [hasPreloadedUptime, hasPreloadedIncidents]);
 
-  const groupsKey = useMemo(() => {
+  const propGroupsKey = useMemo(() => {
+    if (!nodesProp) return "";
     const s = new Set<string>();
-    for (const n of nodes) {
+    for (const n of nodesProp) {
       if (n.group) s.add(n.group);
     }
     return Array.from(s).sort().join("\0");
-  }, [nodes]);
-  const groups = useMemo(() => (groupsKey ? groupsKey.split("\0") : []), [groupsKey]);
+  }, [nodesProp]);
+  const propGroups = useMemo(
+    () => (propGroupsKey ? propGroupsKey.split("\0") : []),
+    [propGroupsKey],
+  );
+  const groups = nodesProp ? propGroups : storeGroupsAndTags.groups;
 
-  const filteredNodes = useMemo(() => {
+  const totalCount = nodesMeta.length;
+  const filteredCount = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = nodes.filter((n) => {
-      if (selectedGroup !== "__all__" && n.group !== selectedGroup) return false;
-      if (!q) return true;
-      return (
-        n.name.toLowerCase().includes(q) ||
-        n.region.toLowerCase().includes(q) ||
-        n.group.toLowerCase().includes(q) ||
-        (n.ipv4 ?? "").toLowerCase().includes(q) ||
-        n.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-    if (sortBy === "default") return list;
-    return [...list].sort((a, b) => {
-      if (sortBy === "cpu") {
-        const ca = a.status === "offline" ? -1 : a.live.cpu;
-        const cb = b.status === "offline" ? -1 : b.live.cpu;
-        return cb - ca;
-      }
-      if (sortBy === "ram") {
-        const ra = a.status === "offline" || a.mem_total <= 0 ? -1 : a.live.ram_used / a.mem_total;
-        const rb = b.status === "offline" || b.mem_total <= 0 ? -1 : b.live.ram_used / b.mem_total;
-        return rb - ra;
-      }
-      if (sortBy === "traffic") {
-        const ta = a.traffic_limit > 0 ? a.quota_pct : -1;
-        const tb = b.traffic_limit > 0 ? b.quota_pct : -1;
-        if (tb !== ta) return tb - ta;
-        return ((b.period_in ?? 0) + (b.period_out ?? 0)) - ((a.period_in ?? 0) + (a.period_out ?? 0));
-      }
-      if (sortBy === "conns" && !site.mask_conns_on_public) {
-        const ca =
-          a.status === "offline"
-            ? -1
-            : (a.live.net_conns?.tcp_established ?? a.live.tcp_conns ?? 0) +
-              (a.live.net_conns?.udp_active ?? a.live.udp_conns ?? 0);
-        const cb =
-          b.status === "offline"
-            ? -1
-            : (b.live.net_conns?.tcp_established ?? b.live.tcp_conns ?? 0) +
-              (b.live.net_conns?.udp_active ?? b.live.udp_conns ?? 0);
-        return cb - ca;
-      }
-      if (sortBy === "uptime") {
-        const ua = uptimeMap[a.id]?.uptime_30d ?? -1;
-        const ub = uptimeMap[b.id]?.uptime_30d ?? -1;
-        return ub - ua;
-      }
-      return 0;
-    });
-  }, [nodes, selectedGroup, searchQuery, sortBy, site.mask_conns_on_public, uptimeMap]);
+    if (selectedGroup === "__all__" && !q) return nodesMeta.length;
+    let count = 0;
+    for (const n of nodesMeta) {
+      if (matchesPublicNodeFilter(n, selectedGroup, q)) count++;
+    }
+    return count;
+  }, [nodesMeta, selectedGroup, searchQuery]);
 
-  const summary = useMemo(() => {
-    let online = 0;
+  const firingCount = useMemo(() => {
+    let count = 0;
+    for (const e of events) {
+      if (e.status === "firing") count++;
+    }
+    return count;
+  }, [events]);
+
+  const offlineCount = useMemo(() => {
     let offline = 0;
-    let totalIn = 0;
-    let totalOut = 0;
-    let latestSeen = 0;
-
-    for (const n of nodes) {
-      if (n.last_seen_at > latestSeen) latestSeen = n.last_seen_at;
-      if (n.status === "online" || n.status === "muted" || n.status === "grace") {
-        online++;
-      } else {
+    for (const n of nodesMeta) {
+      if (n.status !== "online" && n.status !== "muted" && n.status !== "grace") {
         offline++;
       }
-      if (n.status !== "offline") {
-        totalIn += n.live.net_in_bps;
-        totalOut += n.live.net_out_bps;
-      }
     }
-    const firing = events.filter((e) => e.status === "firing").length;
-    return { online, offline, totalIn, totalOut, latestSeen, firing };
-  }, [nodes, events]);
+    return offline;
+  }, [nodesMeta]);
 
-  const allHealthy = summary.offline === 0 && summary.firing === 0;
+  const allHealthy = offlineCount === 0 && firingCount === 0;
   const recentEvents = useMemo(() => events.slice(0, 6), [events]);
   const activeIncidents = useMemo(
     () => incidents.filter((i) => i.status !== "resolved"),
@@ -1429,7 +1633,7 @@ export function MinimalPublicView({
       }
       mainClassName="relative z-10 mx-auto max-w-7xl space-y-4 px-4 pt-5 pb-[calc(var(--beacon-scroll-bottom-offset,6rem)+1rem)] sm:px-6"
       afterMain={
-        <BecaMascot site={site} dark={dark} nodes={nodes} events={events} onSelectNode={onSelectNode} />
+        <BecaMascot site={site} dark={dark} nodes={nodesMeta} events={events} onSelectNode={onSelectNode} />
       }
     >
         <PublicAnnouncementBanner site={site} />
@@ -1465,58 +1669,11 @@ export function MinimalPublicView({
           </section>
         )}
         {/* Compact Single-Row Status Summary Bar */}
-        <section className="public-surface-bar flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <div className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-xs font-medium">
-              {allHealthy ? (
-                <>
-                  <span className="beacon-live-dot h-2 w-2 rounded-full bg-success text-success" />
-                  <span className="text-success">{t("public.allHealthy")}</span>
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                  <span className="text-warning">
-                    {summary.offline > 0
-                      ? isEn
-                        ? `${summary.offline} node${summary.offline > 1 ? "s" : ""} offline`
-                        : `${summary.offline} 台节点离线`
-                      : isEn
-                        ? `${summary.firing} active alert${summary.firing > 1 ? "s" : ""}`
-                        : `${summary.firing} 项告警触发中`}
-                  </span>
-                </>
-              )}
-            </div>
-            {site.description && (
-              <span
-                className="truncate text-xs text-muted-foreground"
-                lang={getInlineLang(site.description, documentLang)}
-              >
-                {site.description}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 font-mono-num text-xs text-muted-foreground">
-            <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
-              {t("public.online")} <span className="font-semibold text-foreground">{summary.online}</span> /{" "}
-              {nodes.length}
-            </div>
-            <div className="whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
-              ↓ {formatBytes(summary.totalIn, true)} · ↑ {formatBytes(summary.totalOut, true)}
-            </div>
-            <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface/60 px-3 py-1">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {t("public.sync")}:{" "}
-                {summary.latestSeen > 0
-                  ? formatDateTime(summary.latestSeen)
-                  : t("public.waiting")}
-              </span>
-            </div>
-          </div>
-        </section>
+        <MinimalPublicStatusSummaryBar
+          nodesProp={nodesProp}
+          firingCount={firingCount}
+          description={site.description}
+        />
 
         {/* Filter Bar */}
         <PublicFilterBar
@@ -1526,8 +1683,8 @@ export function MinimalPublicView({
           onSelectGroup={onSelectGroup}
           searchQuery={searchQuery}
           onSearchChange={onSearchChange}
-          totalCount={nodes.length}
-          filteredCount={filteredNodes.length}
+          totalCount={totalCount}
+          filteredCount={filteredCount}
           sortBy={sortBy}
           onSortChange={setSortBy}
           showConnSort={!site.mask_conns_on_public}
@@ -1536,51 +1693,17 @@ export function MinimalPublicView({
         />
 
         {/* Node List: 2-Col Cards / 3-Col Compact Cards / Grouped Collapsible Table */}
-        {filteredNodes.length === 0 ? (
-          <Card className="apple-card border-0">
-            <CardContent className="p-0">
-              <Empty className="py-10">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <Server className="size-4" />
-                  </EmptyMedia>
-                  <EmptyTitle className="text-sm">{t("public.empty.noMatchTitle")}</EmptyTitle>
-                </EmptyHeader>
-              </Empty>
-            </CardContent>
-          </Card>
-        ) : density === "table" ? (
-          <MinimalPublicCompactList
-            nodes={filteredNodes}
-            uptimeMap={uptimeMap}
-            maskConns={Boolean(site.mask_conns_on_public)}
-            sortBy={sortBy}
-            onSortChange={setSortBy}
-            onSelectNode={onSelectNode}
-            t={t}
-          />
-        ) : (
-          <div
-            className={
-              density === "compact-cards"
-                ? "grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3"
-                : "grid grid-cols-1 gap-3.5 lg:grid-cols-2"
-            }
-          >
-            {filteredNodes.map((n, idx) => (
-              <MinimalPublicNodeCard
-                key={n.id}
-                node={n}
-                uptime={uptimeMap[n.id]}
-                maskConns={Boolean(site.mask_conns_on_public)}
-                compact={density === "compact-cards"}
-                idx={idx}
-                onSelectNode={onSelectNode}
-                t={t}
-              />
-            ))}
-          </div>
-        )}
+        <MinimalPublicNodeListSection
+          nodesProp={nodesProp}
+          selectedGroup={selectedGroup}
+          searchQuery={searchQuery}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          density={density}
+          maskConns={Boolean(site.mask_conns_on_public)}
+          uptimeMap={uptimeMap}
+          onSelectNode={onSelectNode}
+        />
 
         {/* Recent Incidents Section */}
         <section className="space-y-3">

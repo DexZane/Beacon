@@ -11,6 +11,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
@@ -965,4 +966,325 @@ test("regression: ProbesView, SelectorEditor, NodeEditModal, NodeCompareModal, a
     assert.match(src, /\buseNodesMeta\s*\(/, `${relPath} must subscribe via useNodesMeta()`);
     assert.doesNotMatch(src, /\buseNodes\s*\(/, `${relPath} must not subscribe via useNodes()`);
   }
+});
+
+test("telemetryStore applySnapshot splits snapshot metadata recomputation, tracks ext key removals, and expires active mutes", () => {
+  const store = createTelemetryStore();
+  const baseUnix = Math.floor(Date.now() / 1000) + 1000;
+  const n1 = makeNode("n1", {
+    group: "prod",
+    tags: ["edge"],
+    muted_until: baseUnix + 10,
+    live: {
+      ...makeNode("n1").live,
+      ext: {
+        temp_c: { value: 42 },
+        shared_k: { value: 1 },
+      },
+    },
+  });
+  const n2 = makeNode("n2", {
+    group: "staging",
+    tags: ["eu"],
+    muted_until: 0,
+    live: {
+      ...makeNode("n2").live,
+      ext: {
+        temp_c: { value: 45 },
+        shared_k: { value: 2 },
+      },
+    },
+  });
+
+  store.setNodes([n1, n2]);
+  assert.equal(store.getMutedNodeCount(), 1);
+  assert.deepEqual(store.getDiscoveredExtKeys(), ["shared_k", "temp_c"]);
+
+  const initialGroupsAndTags = store.getGroupsAndTags();
+  const initialNavList = store.getNodeNavList();
+  const initialMetaList = store.getNodeMetaList();
+  const initialExtKeys = store.getDiscoveredExtKeys();
+
+  let metaNotifications = 0;
+  store.subscribeMeta(() => metaNotifications++);
+
+  // Steady-state ticks before mute expiry: 0 meta notifications and stable refs
+  for (let tick = 1; tick <= 4; tick++) {
+    const snap1 = makeSnapshot(store.getNodeById("n1")!, tick);
+    snap1.live.ext = { temp_c: { value: 42 + tick }, shared_k: { value: 1 } };
+    store.applySnapshot([snap1], baseUnix + tick * 2);
+  }
+  assert.equal(metaNotifications, 0);
+  assert.equal(store.getGroupsAndTags(), initialGroupsAndTags);
+  assert.equal(store.getNodeNavList(), initialNavList);
+  assert.equal(store.getNodeMetaList(), initialMetaList);
+  assert.equal(store.getDiscoveredExtKeys(), initialExtKeys);
+
+  // Mute expiry: nowUnix passes muted_until -> mutedNodeCount drops to 0 and notifies once
+  const snapExpire = makeSnapshot(store.getNodeById("n1")!, 10);
+  snapExpire.live.ext = { temp_c: { value: 50 }, shared_k: { value: 1 } };
+  store.applySnapshot([snapExpire], baseUnix + 12);
+  assert.equal(store.getMutedNodeCount(), 0);
+  assert.equal(metaNotifications, 1);
+
+  // Removing shared_k from n1 only (n2 still has it) must NOT cause spurious meta notification
+  const snapRemoveOne = makeSnapshot(store.getNodeById("n1")!, 11);
+  snapRemoveOne.live.ext = { temp_c: { value: 51 } };
+  store.applySnapshot([snapRemoveOne], baseUnix + 14);
+  assert.equal(metaNotifications, 1);
+  assert.equal(store.getDiscoveredExtKeys(), initialExtKeys);
+
+  // Removing shared_k from n2 as well must update discoveredExtKeys and notify once
+  const snapRemoveBoth = makeSnapshot(store.getNodeById("n2")!, 12);
+  snapRemoveBoth.live.ext = { temp_c: { value: 46 } };
+  store.applySnapshot([snapRemoveBoth], baseUnix + 16);
+  assert.equal(metaNotifications, 2);
+  assert.deepEqual(store.getDiscoveredExtKeys(), ["temp_c"]);
+
+  // Adding a new ext key via snapshot updates discoveredExtKeys and notifies
+  const snapAddExt = makeSnapshot(store.getNodeById("n1")!, 13);
+  snapAddExt.live.ext = { temp_c: { value: 52 }, gpu_watt: { value: 120 } };
+  store.applySnapshot([snapAddExt], baseUnix + 18);
+  assert.equal(metaNotifications, 3);
+  assert.deepEqual(store.getDiscoveredExtKeys(), ["gpu_watt", "temp_c"]);
+
+  // Updating status via snapshot updates nodeMetaList and notifies
+  const metaBeforeStatus = store.getNodeMetaList();
+  const snapOffline = makeSnapshot(store.getNodeById("n1")!, 14);
+  snapOffline.status = "offline";
+  snapOffline.live.ext = { temp_c: { value: 52 }, gpu_watt: { value: 120 } };
+  store.applySnapshot([snapOffline], baseUnix + 20);
+  assert.equal(metaNotifications, 4);
+  assert.notEqual(store.getNodeMetaList(), metaBeforeStatus);
+  assert.equal(store.getNodeMetaList()[0].status, "offline");
+
+  // Updating synced_version via snapshot updates nodeMetaList and notifies
+  const metaBeforeSync = store.getNodeMetaList();
+  const snapSync = makeSnapshot(store.getNodeById("n1")!, 15);
+  snapSync.synced_version = 9;
+  snapSync.live.ext = { temp_c: { value: 52 }, gpu_watt: { value: 120 } };
+  store.applySnapshot([snapSync], baseUnix + 22);
+  assert.equal(metaNotifications, 5);
+  assert.notEqual(store.getNodeMetaList(), metaBeforeSync);
+  assert.equal(store.getNodeMetaList()[0].synced_version, 9);
+
+  // Structural invariant check: applySnapshot calls recomputeSnapshotMetadata, not recomputeMetadata
+  const storeSrc = readSrc("stores/telemetryStore.ts");
+  assert.match(storeSrc, /const recomputeSnapshotMetadata\s*=/);
+  const applySnapshotStart = storeSrc.indexOf("const applySnapshot =");
+  const resetStart = storeSrc.indexOf("const reset =");
+  assert.ok(applySnapshotStart > 0 && resetStart > applySnapshotStart);
+  const applySnapshotBody = storeSrc.slice(applySnapshotStart, resetStart);
+  assert.match(applySnapshotBody, /recomputeSnapshotMetadata\(/);
+  assert.doesNotMatch(applySnapshotBody, /recomputeMetadata\(/);
+});
+
+test("React Profiler: MinimalPublicView live isolation pattern renders shell/filter/mascot/events 0 times across 20 live ticks", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const n1 = makeNode("n1", { name: "tokyo-01", group: "prod", status: "online" });
+    const n2 = makeNode("n2", { name: "frankfurt-01", group: "eu", status: "online" });
+    store.setNodes([n1, n2]);
+
+    const commits = {
+      shell: 0,
+      filterBar: 0,
+      mascot: 0,
+      events: 0,
+      summaryBar: 0,
+      nodeList: 0,
+    };
+
+    const FilterBar = memo(function FilterBar({
+      groups,
+      totalCount,
+    }: {
+      groups: readonly string[];
+      totalCount: number;
+    }) {
+      return createElement(
+        Profiler,
+        { id: "PublicFilterBar", onRender: () => { commits.filterBar++; } },
+        createElement("div", null, `${groups.join(",")}:${totalCount}`),
+      );
+    });
+
+    const Mascot = memo(function Mascot({
+      nodes,
+    }: {
+      nodes: readonly { id: string; name: string; status: string }[];
+    }) {
+      return createElement(
+        Profiler,
+        { id: "BecaMascot", onRender: () => { commits.mascot++; } },
+        createElement("div", null, String(nodes.length)),
+      );
+    });
+
+    const EventsSection = memo(function EventsSection() {
+      return createElement(
+        Profiler,
+        { id: "RecentEvents", onRender: () => { commits.events++; } },
+        createElement("div", null, "no-events"),
+      );
+    });
+
+    const LiveSummaryBar = memo(function LiveSummaryBar() {
+      const nodes = useNodes(store);
+      const totalIn = nodes.reduce((acc, n) => acc + n.live.net_in_bps, 0);
+      return createElement(
+        Profiler,
+        { id: "LiveSummaryBar", onRender: () => { commits.summaryBar++; } },
+        createElement("div", { id: "live-bw" }, String(totalIn)),
+      );
+    });
+
+    const LiveNodeList = memo(function LiveNodeList() {
+      const nodes = useNodes(store);
+      return createElement(
+        Profiler,
+        { id: "LiveNodeList", onRender: () => { commits.nodeList++; } },
+        createElement("div", { id: "live-cpu" }, nodes.map((n) => n.live.cpu).join(",")),
+      );
+    });
+
+    function PublicShell() {
+      commits.shell++;
+      const { groups } = useNodeGroupsAndTags(store);
+      const nodesMeta = useNodesMeta(store);
+      return createElement(
+        "div",
+        null,
+        createElement(LiveSummaryBar),
+        createElement(FilterBar, { groups, totalCount: nodesMeta.length }),
+        createElement(LiveNodeList),
+        createElement(EventsSection),
+        createElement(Mascot, { nodes: nodesMeta }),
+      );
+    }
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(PublicShell));
+    });
+
+    assert.equal(commits.shell, 1);
+    assert.equal(commits.filterBar, 1);
+    assert.equal(commits.mascot, 1);
+    assert.equal(commits.events, 1);
+    assert.equal(commits.summaryBar, 1);
+    assert.equal(commits.nodeList, 1);
+
+    for (let tick = 1; tick <= 20; tick++) {
+      await act(async () => {
+        store.applySnapshot([makeSnapshot(n1, tick)], 1_700_000_000 + tick * 2);
+      });
+    }
+
+    assert.equal(commits.shell, 1, "MinimalPublicView shell must not re-render on live metric ticks");
+    assert.equal(commits.filterBar, 1, "PublicFilterBar must not re-render on live metric ticks");
+    assert.equal(commits.mascot, 1, "BecaMascot must not re-render on live metric ticks");
+    assert.equal(commits.events, 1, "RecentEvents must not re-render on live metric ticks");
+    assert.equal(commits.summaryBar, 21, "LiveSummaryBar must update on every live tick");
+    assert.equal(commits.nodeList, 21, "LiveNodeList must update on every live tick");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("React Profiler: OverviewView hover isolation and Billing dialog gating render 0 KPI/alert/closed-dialog updates on hover", async () => {
+  await withMiniDom(async (dom) => {
+    const commits = {
+      kpi: 0,
+      alerts: 0,
+      dialogBody: 0,
+      bento: 0,
+    };
+
+    const KpiCard = memo(function KpiCard({ online }: { online: number }) {
+      return createElement(
+        Profiler,
+        { id: "KpiCard", onRender: () => { commits.kpi++; } },
+        createElement("div", null, String(online)),
+      );
+    });
+
+    const AlertsCard = memo(function AlertsCard({ count }: { count: number }) {
+      return createElement(
+        Profiler,
+        { id: "AlertsCard", onRender: () => { commits.alerts++; } },
+        createElement("div", null, String(count)),
+      );
+    });
+
+    const BillingDialogBody = memo(function BillingDialogBody() {
+      return createElement(
+        Profiler,
+        { id: "BillingDialogBody", onRender: () => { commits.dialogBody++; } },
+        createElement("div", null, "billing-details"),
+      );
+    });
+
+    let triggerHover: ((id: string | null) => void) | null = null;
+    const TopologyBento = memo(function TopologyBento({
+      recentAlertsSlot,
+    }: {
+      recentAlertsSlot: ReturnType<typeof createElement>;
+    }) {
+      const [hoveredId, setHoveredId] = useState<string | null>(null);
+      triggerHover = setHoveredId;
+      return createElement(
+        Profiler,
+        { id: "TopologyBento", onRender: () => { commits.bento++; } },
+        createElement("div", null, hoveredId ?? "none", recentAlertsSlot),
+      );
+    });
+
+    let triggerOpenDialog: ((open: boolean) => void) | null = null;
+    function OverviewShell() {
+      const [billingOpen, setBillingOpen] = useState(false);
+      triggerOpenDialog = setBillingOpen;
+      const alertsSlot = useMemo(() => createElement(AlertsCard, { count: 3 }), []);
+      return createElement(
+        "div",
+        null,
+        createElement(KpiCard, { online: 5 }),
+        createElement(TopologyBento, { recentAlertsSlot: alertsSlot }),
+        billingOpen ? createElement(BillingDialogBody) : null,
+      );
+    }
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(OverviewShell));
+    });
+
+    assert.equal(commits.kpi, 1);
+    assert.equal(commits.alerts, 1);
+    assert.equal(commits.dialogBody, 0, "Closed Billing dialog body must not render while closed");
+    assert.equal(commits.bento, 1);
+
+    // 10 hover transitions inside TopologyBento must not re-render KPI, alerts, or closed dialog
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        triggerHover?.(i % 2 === 0 ? `node-${i}` : null);
+      });
+    }
+    assert.equal(commits.bento, 11);
+    assert.equal(commits.kpi, 1, "Hover must not re-render KPI cards");
+    assert.equal(commits.alerts, 1, "Hover must not re-render recent alerts slot");
+    assert.equal(commits.dialogBody, 0, "Hover must not render closed Billing dialog");
+
+    // Opening Billing dialog mounts its body once
+    await act(async () => {
+      triggerOpenDialog?.(true);
+    });
+    assert.equal(commits.dialogBody, 1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

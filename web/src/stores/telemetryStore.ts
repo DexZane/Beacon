@@ -40,6 +40,28 @@ type Listener = () => void;
 
 const NOOP_UNSUBSCRIBE = () => {};
 
+function haveExtKeysChanged(
+  prevExt?: Record<string, unknown>,
+  nextExt?: Record<string, unknown>,
+): boolean {
+  if (prevExt === nextExt) return false;
+  if (!prevExt) {
+    return nextExt !== undefined && Object.keys(nextExt).length > 0;
+  }
+  if (!nextExt) {
+    return Object.keys(prevExt).length > 0;
+  }
+  const prevKeys = Object.keys(prevExt);
+  const nextKeys = Object.keys(nextExt);
+  if (prevKeys.length !== nextKeys.length) return true;
+  for (const k of prevKeys) {
+    if (!Object.prototype.hasOwnProperty.call(nextExt, k)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function computeDiscoveredExtKeys(nodes: readonly NodeItem[]): {
   key: string;
   keys: string[];
@@ -210,6 +232,43 @@ export function createTelemetryStore(): TelemetryStore {
     return metaChanged;
   };
 
+  const recomputeSnapshotMetadata = (
+    nextNodes: readonly NodeItem[],
+    nowUnix: number,
+    nodeMetaChanged: boolean,
+    extKeysChanged: boolean,
+  ): boolean => {
+    let metaChanged = false;
+
+    if (mutedNodeCount > 0) {
+      const nextMutedCount = computeMutedCount(nextNodes, nowUnix);
+      if (nextMutedCount !== mutedNodeCount) {
+        mutedNodeCount = nextMutedCount;
+        metaChanged = true;
+      }
+    }
+
+    if (extKeysChanged) {
+      const nextExt = computeDiscoveredExtKeys(nextNodes);
+      if (nextExt.key !== discoveredExtKeysKey) {
+        discoveredExtKeysKey = nextExt.key;
+        discoveredExtKeys = nextExt.keys;
+        metaChanged = true;
+      }
+    }
+
+    if (nodeMetaChanged) {
+      const nextMeta = computeNodeMetaList(nextNodes);
+      if (nextMeta.key !== nodeMetaListKey) {
+        nodeMetaListKey = nextMeta.key;
+        nodeMetaList = nextMeta.items;
+        metaChanged = true;
+      }
+    }
+
+    return metaChanged;
+  };
+
   const setNodes = (nextOrUpdater: NodesUpdater) => {
     const nextNodes =
       typeof nextOrUpdater === "function" ? nextOrUpdater(nodes) : nextOrUpdater;
@@ -266,6 +325,8 @@ export function createTelemetryStore(): TelemetryStore {
     }
 
     let anyChanged = false;
+    let nodeMetaChanged = false;
+    let extKeysChanged = false;
     const changedIds: string[] = [];
     const nextById = new Map<string, NodeItem>();
 
@@ -284,12 +345,19 @@ export function createTelemetryStore(): TelemetryStore {
         n.live.ram_used === snap.live.ram_used &&
         n.live.net_in_bps === snap.live.net_in_bps &&
         n.live.net_out_bps === snap.live.net_out_bps &&
-        n.live.tcp_conns === snap.live.tcp_conns
+        n.live.tcp_conns === snap.live.tcp_conns &&
+        !haveExtKeysChanged(n.live?.ext, snap.live?.ext)
       ) {
         nextById.set(n.id, n);
         return n;
       }
       anyChanged = true;
+      if (n.status !== snap.status || n.synced_version !== snap.synced_version) {
+        nodeMetaChanged = true;
+      }
+      if (!extKeysChanged && haveExtKeysChanged(n.live?.ext, snap.live?.ext)) {
+        extKeysChanged = true;
+      }
       const updated: NodeItem = {
         ...n,
         status: snap.status,
@@ -313,7 +381,12 @@ export function createTelemetryStore(): TelemetryStore {
     nodes = nextNodes;
     nodesById = nextById;
 
-    const metaChanged = recomputeMetadata(nextNodes, nowUnix);
+    const metaChanged = recomputeSnapshotMetadata(
+      nextNodes,
+      nowUnix,
+      nodeMetaChanged,
+      extKeysChanged,
+    );
 
     notifyListeners(liveListeners);
     if (changedIds.length > 0) {

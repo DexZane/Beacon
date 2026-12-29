@@ -5,7 +5,7 @@
  * be sold or redistributed standalone. Local changes: Beacon design tokens,
  * lucide icons instead of @hugeicons, reduced-motion respect.
  */
-import { useId, useState, useRef, type CSSProperties } from 'react';
+import { memo, useId, useState, useRef, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ChevronDown } from 'lucide-react';
 
@@ -53,7 +53,7 @@ const palette = ['var(--metric-cpu)', 'var(--metric-ram)', 'var(--metric-disk)',
 const amount = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
 const format = (n: number) => n.toLocaleString('en-US');
 
-export default function ContextMeter({
+const ContextMeter = memo(function ContextMeter({
   items = examples,
   limit = 128000,
   used,
@@ -171,17 +171,20 @@ export default function ContextMeter({
                 const lit = chosen && owner === current;
                 return (
                   <g key={i} transform={`rotate(${(360 * i) / count} 40 40)`}>
-                    <motion.line
+                    <line
                       x1="40"
                       y1="3"
                       x2="40"
-                      y2="12"
+                      y2={lit ? 15 : open ? 12 : 14}
                       stroke={segment?.color ?? 'var(--cm-empty)'}
                       strokeWidth={Math.min(5, 138 / count)}
                       strokeLinecap="round"
-                      initial={false}
-                      animate={{ opacity: chosen && !lit ? 0.24 : 1, y2: lit ? 15 : open ? 12 : 14 }}
-                      transition={{ duration: time * 0.5, delay: lit ? (time * 0.18 * i) / count : 0 }}
+                      style={{
+                        opacity: chosen && !lit ? 0.24 : 1,
+                        transition: reduce
+                          ? 'none'
+                          : `opacity ${time * 0.5}s ease ${lit ? (time * 0.18 * i) / count : 0}s, stroke ${time * 0.35}s ease`,
+                      }}
                     />
                   </g>
                 );
@@ -304,4 +307,6 @@ export default function ContextMeter({
       </motion.div>
     </div>
   );
-}
+});
+
+export default ContextMeter;

@@ -288,11 +288,36 @@ export default function App() {
   const [publicSearch, setPublicSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const [livePaused, setLivePaused] = useState(false);
+
   const pauseSnapshot =
-    surface === "console" && domain === "overview" && timeWindow !== "Live";
+    livePaused || (surface === "console" && domain === "overview" && timeWindow !== "Live");
 
   const cp = useControlPlane(pauseSnapshot);
   const { locale, t } = useI18n();
+
+  const livePausedRef = useRef(livePaused);
+  livePausedRef.current = livePaused;
+
+  const toggleLivePaused = useCallback(() => {
+    const next = !livePausedRef.current;
+    setLivePaused(next);
+    cp.setLiveAnnouncement(
+      next ? t("topbar.live.pausedAnnouncement") : t("topbar.live.resumedAnnouncement"),
+    );
+  }, [cp.setLiveAnnouncement, t]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (livePaused) {
+      root.dataset.livePaused = "true";
+    } else {
+      delete root.dataset.livePaused;
+    }
+    return () => {
+      delete root.dataset.livePaused;
+    };
+  }, [livePaused]);
 
   // 按需加载探测任务与主题列表，不阻塞公开状态页首屏 bootstrap
   useEffect(() => {
@@ -803,6 +828,8 @@ export default function App() {
             searchQuery={publicSearch}
             onSearchChange={setPublicSearch}
             onToggleDark={() => setDark((d) => !d)}
+            livePaused={livePaused}
+            onToggleLivePaused={toggleLivePaused}
             onSwitchViewMode={handlePublicViewSwitch}
             onSelectNode={setSelectedNodeId}
             onOpenConsole={() => navigateSurface("console")}
@@ -1126,6 +1153,8 @@ export default function App() {
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         wsConnected={cp.wsConnected}
+        livePaused={livePaused}
+        onToggleLivePaused={toggleLivePaused}
         appVer={cp.appVer}
         adminUsername={cp.adminUsername}
         nodeCount={nodeCount}

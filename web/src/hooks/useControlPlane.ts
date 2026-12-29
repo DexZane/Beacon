@@ -102,6 +102,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
 
   const pauseSnapshotRef = useRef(pauseSnapshot);
   pauseSnapshotRef.current = pauseSnapshot;
+  const pendingSnapshotRef = useRef<SnapshotNode[] | null>(null);
   const probesLoadedRef = useRef(false);
   const probesPromiseRef = useRef<Promise<void> | null>(null);
   const themesLoadedRef = useRef(false);
@@ -236,22 +237,36 @@ export function useControlPlane(pauseSnapshot: boolean) {
     };
   }, [loadPublicData, loadAdminData]);
 
+  const applySnapshot = useCallback((incomingNodes: SnapshotNode[]) => {
+    const { hasUnknownNode } = applyTelemetrySnapshot(incomingNodes);
+    if (hasUnknownNode) {
+      void fetchNodes()
+        .then((fresh) => setTelemetryNodes(fresh ?? []))
+        .catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
-    let pendingSnapshot: SnapshotNode[] | null = null;
+    if (
+      !pauseSnapshot &&
+      pendingSnapshotRef.current &&
+      (typeof document === "undefined" || document.visibilityState !== "hidden")
+    ) {
+      const flush = pendingSnapshotRef.current;
+      pendingSnapshotRef.current = null;
+      applySnapshot(flush);
+    }
+  }, [pauseSnapshot, applySnapshot]);
 
-    const applySnapshot = (incomingNodes: SnapshotNode[]) => {
-      const { hasUnknownNode } = applyTelemetrySnapshot(incomingNodes);
-      if (hasUnknownNode) {
-        void fetchNodes()
-          .then((fresh) => setTelemetryNodes(fresh ?? []))
-          .catch(() => {});
-      }
-    };
-
+  useEffect(() => {
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible" && pendingSnapshot && !pauseSnapshotRef.current) {
-        const flush = pendingSnapshot;
-        pendingSnapshot = null;
+      if (
+        document.visibilityState === "visible" &&
+        pendingSnapshotRef.current &&
+        !pauseSnapshotRef.current
+      ) {
+        const flush = pendingSnapshotRef.current;
+        pendingSnapshotRef.current = null;
         applySnapshot(flush);
       }
     };
@@ -259,10 +274,13 @@ export function useControlPlane(pauseSnapshot: boolean) {
 
     const disconnect = connectStream((msg) => {
       if (msg.type === "snapshot") {
-        if (pauseSnapshotRef.current) return;
         const incomingNodes = Array.isArray(msg.nodes) ? msg.nodes : [];
+        if (pauseSnapshotRef.current) {
+          pendingSnapshotRef.current = incomingNodes;
+          return;
+        }
         if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-          pendingSnapshot = incomingNodes;
+          pendingSnapshotRef.current = incomingNodes;
           return;
         }
         applySnapshot(incomingNodes);
@@ -302,7 +320,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       disconnect();
     };
-  }, []);
+  }, [applySnapshot]);
 
   return {
     bootstrapping,
@@ -317,6 +335,7 @@ export function useControlPlane(pauseSnapshot: boolean) {
     passkeyEnabled,
     wsConnected,
     liveAnnouncement,
+    setLiveAnnouncement,
     site,
     setSite,
     themes,

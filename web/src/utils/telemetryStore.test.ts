@@ -23,6 +23,7 @@ import {
   useNodeCount,
   useNodeExists,
   useNodeGroupsAndTags,
+  useNodeMetaById,
   useNodeNavList,
   useNodes,
   useNodesMeta,
@@ -1287,4 +1288,267 @@ test("React Profiler: OverviewView hover isolation and Billing dialog gating ren
       root.unmount();
     });
   });
+});
+
+test("telemetryStore getNodeMetaById & useNodeMetaById isolate drawer shell from live ticks and invalidate on structural changes", async () => {
+  const store = createTelemetryStore();
+  const n1 = makeNode("n1", {
+    name: "tokyo-01",
+    region: "JP",
+    status: "online",
+    muted_until: 0,
+    synced_version: 1,
+    config_version: 2,
+    agent_version: "1.2.3",
+    os: "linux",
+    arch: "amd64",
+    cpu_cores: 4,
+    bandwidth_mbps: 1000,
+    group: "prod",
+    isp: "NTT",
+    asn: "AS2914",
+    tags: ["edge", "jp"],
+    ipv4: "10.0.0.1",
+    mem_total: 8_000_000_000,
+    disk_total: 100_000_000_000,
+    provider: "Vultr",
+    price: 20,
+    currency: "USD",
+    billing_cycle: 1,
+    expired_at: 1_800_000_000,
+    auto_renew: true,
+    remark: "primary edge",
+  });
+  const n2 = makeNode("n2", { name: "sg-01", region: "SG", status: "online" });
+  store.setNodes([n1, n2]);
+
+  const initialMeta = store.getNodeMetaById("n1");
+  assert.ok(initialMeta);
+  assert.equal(initialMeta.name, "tokyo-01");
+  assert.equal(initialMeta.provider, "Vultr");
+  assert.equal(initialMeta.remark, "primary edge");
+  assert.equal(store.getNodeMetaById("missing"), null);
+
+  let metaNotifications = 0;
+  store.subscribeMeta(() => metaNotifications++);
+
+  // 30 live-only snapshots produce 0 meta notifications and preserve exact reference
+  for (let tick = 1; tick <= 30; tick++) {
+    store.applySnapshot(
+      [
+        {
+          ...makeSnapshot(n1, tick),
+          live: {
+            ...n1.live,
+            ts: 1_700_000_000 + tick * 2,
+            cpu: 20 + tick,
+            ram_used: 2_000_000_000 + tick * 10_000_000,
+            disk_used: n1.live.disk_used,
+          },
+        },
+      ],
+      1_700_000_000 + tick * 2,
+    );
+  }
+  assert.equal(metaNotifications, 0, "Live-only snapshots must not notify subscribeMeta");
+  assert.strictEqual(
+    store.getNodeMetaById("n1"),
+    initialMeta,
+    "getNodeMetaById must remain referentially stable across live-only snapshots",
+  );
+
+  // Structural change on n2 preserves n1's reference
+  store.setNodes([n1, { ...n2, name: "sg-02" }]);
+  assert.strictEqual(
+    store.getNodeMetaById("n1"),
+    initialMeta,
+    "Structural change on another node must preserve n1 meta reference",
+  );
+
+  // Status change via applySnapshot immediately invalidates n1 meta
+  store.applySnapshot([{ ...makeSnapshot(n1, 31), status: "offline" }], 1_700_000_100);
+  const offlineMeta = store.getNodeMetaById("n1");
+  assert.ok(offlineMeta);
+  assert.notStrictEqual(offlineMeta, initialMeta);
+  assert.equal(offlineMeta.status, "offline");
+
+  // synced_version change via applySnapshot immediately invalidates n1 meta
+  store.applySnapshot(
+    [{ ...makeSnapshot(n1, 32), status: "offline", synced_version: 2 }],
+    1_700_000_102,
+  );
+  const syncedMeta = store.getNodeMetaById("n1");
+  assert.ok(syncedMeta);
+  assert.notStrictEqual(syncedMeta, offlineMeta);
+  assert.equal(syncedMeta.synced_version, 2);
+
+  // muted_until and remark changes via setNodes immediately invalidate n1 meta
+  const currentN1 = store.getNodeById("n1")!;
+  store.setNodes([{ ...currentN1, muted_until: 1_900_000_000, remark: "maintenance" }, n2]);
+  const mutedMeta = store.getNodeMetaById("n1");
+  assert.ok(mutedMeta);
+  assert.notStrictEqual(mutedMeta, syncedMeta);
+  assert.equal(mutedMeta.muted_until, 1_900_000_000);
+  assert.equal(mutedMeta.remark, "maintenance");
+
+  // React render isolation test: drawer shell (useNodeMetaById) + static chart + closed dialog stay at 1/0 commits across 30 live ticks,
+  // while only the Memory meter re-renders when only CPU & RAM change.
+  await withMiniDom(async (dom) => {
+    const commits = {
+      shell: 0,
+      areaChart: 0,
+      confirmDialog: 0,
+      realtimePanel: 0,
+      ramMeter: 0,
+      diskMeter: 0,
+      trafficMeter: 0,
+    };
+
+    const MockAreaChart = memo(function MockAreaChart({ label }: { label: string }) {
+      commits.areaChart++;
+      return createElement("div", null, label);
+    });
+    const MockConfirmDialog = memo(function MockConfirmDialog() {
+      commits.confirmDialog++;
+      return createElement("div", null, "confirm");
+    });
+    const MockMeter = memo(function MockMeter({
+      kind,
+      items,
+      limit,
+    }: {
+      kind: "ram" | "disk" | "traffic";
+      items: readonly { tokens: number }[];
+      limit: number;
+    }) {
+      if (kind === "ram") commits.ramMeter++;
+      else if (kind === "disk") commits.diskMeter++;
+      else commits.trafficMeter++;
+      return createElement("div", null, `${kind}:${items[0]?.tokens ?? 0}/${limit}`);
+    });
+
+    const RealtimePanel = memo(function RealtimePanel({ nodeId }: { nodeId: string }) {
+      const liveNode = useNodeById(nodeId, store);
+      commits.realtimePanel++;
+      const ramUsed = liveNode?.live.ram_used ?? 0;
+      const diskUsed = liveNode?.live.disk_used ?? 0;
+      const periodIn = liveNode?.period_in ?? 0;
+      const ramItems = useMemo(() => [{ tokens: ramUsed }], [ramUsed]);
+      const diskItems = useMemo(() => [{ tokens: diskUsed }], [diskUsed]);
+      const trafficItems = useMemo(() => [{ tokens: periodIn }], [periodIn]);
+      if (!liveNode) return null;
+      return createElement(
+        "div",
+        null,
+        createElement(MockMeter, { kind: "ram", items: ramItems, limit: liveNode.mem_total }),
+        createElement(MockMeter, { kind: "disk", items: diskItems, limit: liveNode.disk_total }),
+        createElement(MockMeter, { kind: "traffic", items: trafficItems, limit: 1000 }),
+      );
+    });
+
+    function DrawerShell({ nodeId, tab }: { nodeId: string; tab: "realtime" | "history" }) {
+      const meta = useNodeMetaById(nodeId, store);
+      const [confirmDeleteOpen] = useState(false);
+      commits.shell++;
+      if (!meta) return null;
+      return createElement(
+        "div",
+        null,
+        createElement("header", null, `${meta.name}:${meta.status}`),
+        tab === "realtime" ? createElement(RealtimePanel, { nodeId }) : null,
+        createElement(MockAreaChart, { label: meta.name }),
+        confirmDeleteOpen ? createElement(MockConfirmDialog) : null,
+      );
+    }
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(DrawerShell, { nodeId: "n1", tab: "realtime" }));
+    });
+    assert.equal(commits.shell, 1);
+    assert.equal(commits.areaChart, 1);
+    assert.equal(commits.confirmDialog, 0);
+    assert.equal(commits.realtimePanel, 1);
+    assert.equal(commits.ramMeter, 1);
+    assert.equal(commits.diskMeter, 1);
+    assert.equal(commits.trafficMeter, 1);
+
+    const latestN1 = store.getNodeById("n1")!;
+    for (let tick = 1; tick <= 30; tick++) {
+      await act(async () => {
+        store.applySnapshot(
+          [
+            {
+              id: "n1",
+              status: latestN1.status,
+              quota_used: latestN1.quota_used,
+              quota_pct: latestN1.quota_pct,
+              period_in: latestN1.period_in,
+              period_out: latestN1.period_out,
+              synced_version: latestN1.synced_version,
+              last_seen_at: 1_700_000_200 + tick * 2,
+              live: {
+                ...latestN1.live,
+                ts: 1_700_000_200 + tick * 2,
+                cpu: 10 + tick,
+                ram_used: latestN1.live.ram_used + tick * 1024,
+              },
+            },
+          ],
+          1_700_000_200 + tick * 2,
+        );
+      });
+    }
+
+    assert.equal(commits.shell, 1, "Drawer shell must execute 0 commits on live-only ticks");
+    assert.equal(commits.areaChart, 1, "AreaChart must execute 0 commits on live-only ticks");
+    assert.equal(commits.confirmDialog, 0, "Closed ConfirmDialog must execute 0 commits");
+    assert.equal(commits.realtimePanel, 31, "RealtimePanel must update on each live tick");
+    assert.equal(commits.ramMeter, 31, "Changed Memory meter must update on each live tick");
+    assert.equal(commits.diskMeter, 1, "Unchanged Disk meter must execute 0 re-renders");
+    assert.equal(commits.trafficMeter, 1, "Unchanged Traffic meter must execute 0 re-renders");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("regression: Batch 5 drawer perf, docked focus-visible, live pause, and static progress bar invariants", () => {
+  const drawerSrc = readSrc("components/NodeDetailDrawer.tsx");
+  const contextMeterSrc = readSrc("components/ui/react-bits/ContextMeter.tsx");
+  const areaChartSrc = readSrc("components/AreaChart.tsx");
+  const controlPlaneSrc = readSrc("hooks/useControlPlane.ts");
+  const indexCssSrc = readSrc("index.css");
+
+  assert.match(drawerSrc, /\buseNodeMetaById\s*\(/, "NodeDetailDrawer shell must use useNodeMetaById");
+  assert.match(drawerSrc, /const\s+NodeRealtimeTelemetryPanel\s*=\s*memo\s*\(/);
+  assert.match(drawerSrc, /const\s+DRAWER_MOTION_TRANSITION\s*=/);
+  assert.match(drawerSrc, /const\s+DISCLOSURE_TRANSITION\s*=/);
+  assert.match(drawerSrc, /confirmDeleteOpen\s*&&\s*\(\s*<ConfirmDialog/);
+  assert.match(
+    drawerSrc,
+    /focus-visible:outline-solid[\s\S]*focus-visible:outline-2[\s\S]*focus-visible:-outline-offset-2[\s\S]*focus-visible:ring-inset/,
+    "Docked NodeDetailDrawer <aside> must apply inset focus-visible outline and ring",
+  );
+
+  assert.match(contextMeterSrc, /const\s+ContextMeter\s*=\s*memo\s*\(/);
+  assert.doesNotMatch(contextMeterSrc, /<motion\.line\b/, "ContextMeter must not render <motion.line>");
+
+  assert.match(areaChartSrc, /export\s+const\s+AreaChart\s*=\s*memo\s*\(/);
+
+  assert.match(controlPlaneSrc, /pendingSnapshotRef\.current\s*=\s*incomingNodes/);
+  assert.match(controlPlaneSrc, /setLiveAnnouncement/);
+
+  assert.match(indexCssSrc, /html\[data-live-paused="true"\]\s+\.beacon-live-dot::after/);
+  const progressRule =
+    indexCssSrc.match(
+      /html\[data-palette="rainbow"\]:root\s+\[data-slot="progress-indicator"\]\[data-variant="traffic"\][^}]*\}/,
+    )?.[0] ?? "";
+  assert.ok(progressRule.length > 0, "Expected rainbow traffic/default progress-indicator rule");
+  assert.doesNotMatch(
+    progressRule,
+    /rainbow-aurora-flow/,
+    "Rainbow progress-indicator must not run infinite rainbow-aurora-flow animation",
+  );
 });

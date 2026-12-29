@@ -16,6 +16,8 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -100,6 +102,8 @@ interface ConsoleLayoutProps {
   dark: boolean;
   onToggleDark: () => void;
   wsConnected: boolean;
+  livePaused?: boolean;
+  onToggleLivePaused?: () => void;
   appVer: string;
   adminUsername: string;
   nodeCount: number;
@@ -566,6 +570,8 @@ export function ConsoleLayout({
   dark,
   onToggleDark,
   wsConnected,
+  livePaused = false,
+  onToggleLivePaused,
   appVer,
   adminUsername,
   nodeCount,
@@ -865,27 +871,82 @@ export function ConsoleLayout({
               </button>
             )}
 
-            {/* Single WS Status Pill */}
-            <div
-              role="status"
-              data-ws-status={wsConnected ? "connected" : "reconnecting"}
-              className="flex min-h-9 h-auto max-w-full shrink items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs sm:min-h-8 sm:px-2.5 lg:px-3"
-              title={wsConnected ? t("topbar.ws.okTitle") : t("topbar.ws.reconnectingTitle")}
-            >
-              <StatusMark
-                status={wsConnected ? "online" : "running"}
-                size={13}
-                strokeWidth={2.2}
-                color={wsConnected ? "var(--success)" : "var(--warning)"}
-                decorative={true}
-              />
-              <span
-                className={`text-muted-foreground ${
-                  hasRightPanel ? "sr-only 2xl:not-sr-only" : "sr-only lg:not-sr-only"
+            {/* Single WS Status Pill + Live Pause/Resume Toggle */}
+            <div className="flex max-w-full shrink items-center gap-1">
+              <div
+                role="status"
+                data-ws-status={wsConnected ? "connected" : "reconnecting"}
+                data-live-paused={livePaused ? "true" : undefined}
+                className={`flex min-h-9 h-auto max-w-full shrink items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs sm:min-h-8 sm:px-2.5 lg:px-3 ${
+                  livePaused
+                    ? "border-warning/40 bg-warning/10"
+                    : "border-border bg-card"
                 }`}
+                title={
+                  livePaused
+                    ? t("topbar.live.pausedTitle")
+                    : wsConnected
+                      ? t("topbar.ws.okTitle")
+                      : t("topbar.ws.reconnectingTitle")
+                }
               >
-                {wsConnected ? t("topbar.ws.ok") : t("topbar.ws.reconnecting")}
-              </span>
+                <StatusMark
+                  status={livePaused ? "warning" : wsConnected ? "online" : "running"}
+                  size={13}
+                  strokeWidth={2.2}
+                  color={
+                    livePaused
+                      ? "var(--warning)"
+                      : wsConnected
+                        ? "var(--success)"
+                        : "var(--warning)"
+                  }
+                  decorative={true}
+                />
+                <span
+                  className={`${
+                    livePaused ? "font-medium text-warning" : "text-muted-foreground"
+                  } ${
+                    hasRightPanel ? "sr-only 2xl:not-sr-only" : "sr-only lg:not-sr-only"
+                  }`}
+                >
+                  {livePaused
+                    ? t("topbar.live.paused")
+                    : wsConnected
+                      ? t("topbar.ws.ok")
+                      : t("topbar.ws.reconnecting")}
+                </span>
+              </div>
+              {onToggleLivePaused && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onToggleLivePaused}
+                  aria-pressed={livePaused}
+                  aria-label={livePaused ? t("topbar.live.resume") : t("topbar.live.pause")}
+                  title={livePaused ? t("topbar.live.resume") : t("topbar.live.pause")}
+                  data-live-pause-toggle=""
+                  className={`h-9 min-w-9 shrink-0 gap-1.5 rounded-full px-2.5 text-xs sm:h-8 sm:min-w-8 ${
+                    livePaused
+                      ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15 hover:text-warning"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {livePaused ? (
+                    <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span
+                    className={
+                      hasRightPanel ? "sr-only 2xl:not-sr-only" : "sr-only lg:not-sr-only"
+                    }
+                  >
+                    {livePaused ? t("topbar.live.resumeShort") : t("topbar.live.pauseShort")}
+                  </span>
+                </Button>
+              )}
             </div>
 
             {/* One-Click Color Palette Switcher & Theme Studio (hidden on <sm; compact icon when docked) */}

@@ -1271,6 +1271,10 @@ html.dark .spatial-light-glass {
   animation: beacon-pulse-ring 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
+html[data-live-paused="true"] .beacon-live-dot::after {
+  animation: none !important;
+}
+
 .uplot {
   font-family: var(--font-mono) !important;
   font-weight: 500;
@@ -1734,8 +1738,6 @@ html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant=
 html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="traffic"]:not(.bg-error):not(.bg-warning),
 html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="default"]:not(.bg-error):not(.bg-warning) {
   background: var(--metric-traffic-gradient);
-  background-size: 200% 100%;
-  animation: rainbow-aurora-flow 6s linear infinite;
   box-shadow: 0 0 12px rgba(168, 85, 247, 0.55);
 }
 

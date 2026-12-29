@@ -34,6 +34,35 @@ export interface NodeMetaItem {
   readonly config_version: number;
 }
 
+export interface NodeDrawerMeta {
+  readonly id: string;
+  readonly name: string;
+  readonly region: string;
+  readonly status: NodeStatus;
+  readonly muted_until: number;
+  readonly synced_version: number;
+  readonly config_version: number;
+  readonly agent_version?: string;
+  readonly os: string;
+  readonly arch: string;
+  readonly cpu_cores: number;
+  readonly bandwidth_mbps?: number;
+  readonly group: string;
+  readonly isp?: string;
+  readonly asn?: string;
+  readonly tags: string[];
+  readonly ipv4?: string;
+  readonly mem_total: number;
+  readonly disk_total: number;
+  readonly provider?: string;
+  readonly price?: number;
+  readonly currency?: string;
+  readonly billing_cycle?: number;
+  readonly expired_at?: number;
+  readonly auto_renew?: boolean;
+  readonly remark?: string;
+}
+
 export type NodesUpdater = NodeItem[] | ((prev: NodeItem[]) => NodeItem[]);
 
 type Listener = () => void;
@@ -115,6 +144,68 @@ function computeNodeMetaList(nodes: readonly NodeItem[]): {
   return { key, items };
 }
 
+function computeNodeDrawerMetaKey(n: NodeItem): string {
+  return [
+    n.id,
+    n.name,
+    n.region,
+    n.status,
+    n.muted_until,
+    n.synced_version,
+    n.config_version,
+    n.agent_version ?? "",
+    n.os,
+    n.arch,
+    n.cpu_cores,
+    n.bandwidth_mbps ?? "",
+    n.group,
+    n.isp ?? "",
+    n.asn ?? "",
+    n.tags.join("\x1d"),
+    n.ipv4 ?? "",
+    n.mem_total,
+    n.disk_total,
+    n.provider ?? "",
+    n.price ?? "",
+    n.currency ?? "",
+    n.billing_cycle ?? "",
+    n.expired_at ?? "",
+    n.auto_renew ? "1" : "0",
+    n.remark ?? "",
+  ].join("\x1f");
+}
+
+function toNodeDrawerMeta(n: NodeItem): NodeDrawerMeta {
+  return {
+    id: n.id,
+    name: n.name,
+    region: n.region,
+    status: n.status,
+    muted_until: n.muted_until,
+    synced_version: n.synced_version,
+    config_version: n.config_version,
+    agent_version: n.agent_version,
+    os: n.os,
+    arch: n.arch,
+    cpu_cores: n.cpu_cores,
+    bandwidth_mbps: n.bandwidth_mbps,
+    group: n.group,
+    isp: n.isp,
+    asn: n.asn,
+    tags: n.tags,
+    ipv4: n.ipv4,
+    mem_total: n.mem_total,
+    disk_total: n.disk_total,
+    provider: n.provider,
+    price: n.price,
+    currency: n.currency,
+    billing_cycle: n.billing_cycle,
+    expired_at: n.expired_at,
+    auto_renew: n.auto_renew,
+    remark: n.remark,
+  };
+}
+
 function computeMutedCount(nodes: readonly NodeItem[], nowUnix: number): number {
   let count = 0;
   for (const n of nodes) {
@@ -126,6 +217,7 @@ function computeMutedCount(nodes: readonly NodeItem[], nowUnix: number): number 
 export interface TelemetryStore {
   getNodes: () => NodeItem[];
   getNodeById: (nodeId: string) => NodeItem | null;
+  getNodeMetaById: (nodeId: string) => NodeDrawerMeta | null;
   hasNode: (nodeId: string) => boolean;
   getNodeCount: () => number;
   getGroupsAndTags: () => NodeGroupsAndTags;
@@ -159,6 +251,8 @@ export function createTelemetryStore(): TelemetryStore {
   let nodeNavList: readonly NodeNavEntry[] = [];
   let nodeMetaListKey = "0\x1e";
   let nodeMetaList: readonly NodeMetaItem[] = [];
+  let nodeDrawerMetaById = new Map<string, NodeDrawerMeta>();
+  let nodeDrawerMetaKeys = new Map<string, string>();
 
   const liveListeners = new Set<Listener>();
   const metaListeners = new Set<Listener>();
@@ -177,6 +271,28 @@ export function createTelemetryStore(): TelemetryStore {
         notifyListeners(set);
       }
     }
+  };
+
+  const syncNodeDrawerMetaMap = (nextNodes: readonly NodeItem[]): boolean => {
+    let changed = nextNodes.length !== nodeDrawerMetaById.size;
+    const nextMap = new Map<string, NodeDrawerMeta>();
+    const nextKeys = new Map<string, string>();
+    for (const n of nextNodes) {
+      const nextKey = computeNodeDrawerMetaKey(n);
+      nextKeys.set(n.id, nextKey);
+      const prevMeta = nodeDrawerMetaById.get(n.id);
+      if (prevMeta && nodeDrawerMetaKeys.get(n.id) === nextKey) {
+        nextMap.set(n.id, prevMeta);
+      } else {
+        nextMap.set(n.id, toNodeDrawerMeta(n));
+        changed = true;
+      }
+    }
+    if (changed) {
+      nodeDrawerMetaById = nextMap;
+      nodeDrawerMetaKeys = nextKeys;
+    }
+    return changed;
   };
 
   const recomputeMetadata = (
@@ -229,6 +345,10 @@ export function createTelemetryStore(): TelemetryStore {
       metaChanged = true;
     }
 
+    if (syncNodeDrawerMetaMap(nextNodes)) {
+      metaChanged = true;
+    }
+
     return metaChanged;
   };
 
@@ -262,6 +382,9 @@ export function createTelemetryStore(): TelemetryStore {
       if (nextMeta.key !== nodeMetaListKey) {
         nodeMetaListKey = nextMeta.key;
         nodeMetaList = nextMeta.items;
+        metaChanged = true;
+      }
+      if (syncNodeDrawerMetaMap(nextNodes)) {
         metaChanged = true;
       }
     }
@@ -416,6 +539,7 @@ export function createTelemetryStore(): TelemetryStore {
   return {
     getNodes: () => nodes,
     getNodeById: (nodeId: string) => nodesById.get(nodeId) ?? null,
+    getNodeMetaById: (nodeId: string) => nodeDrawerMetaById.get(nodeId) ?? null,
     hasNode: (nodeId: string) => nodesById.has(nodeId),
     getNodeCount: () => nodeCount,
     getGroupsAndTags: () => groupsAndTags,
@@ -497,6 +621,22 @@ export function useNodeById(
   );
   const getSnapshot = useCallback(
     () => (nodeId ? store.getNodeById(nodeId) : null),
+    [nodeId, store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useNodeMetaById(
+  nodeId: string | null,
+  store: TelemetryStore = defaultTelemetryStore,
+): NodeDrawerMeta | null {
+  const subscribe = useCallback(
+    (listener: Listener) =>
+      nodeId ? store.subscribeMeta(listener) : NOOP_UNSUBSCRIBE,
+    [nodeId, store],
+  );
+  const getSnapshot = useCallback(
+    () => (nodeId ? store.getNodeMetaById(nodeId) : null),
     [nodeId, store],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

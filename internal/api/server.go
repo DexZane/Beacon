@@ -2642,11 +2642,7 @@ func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 	_, authed := s.currentActor(r)
 	if !authed && !s.hasValidBearerScope(r, scopeEventsRead) {
 		for i := range evs {
-			if evs[i].Status == "firing" {
-				evs[i].Message = "触发状态异常告警"
-			} else {
-				evs[i].Message = "告警已恢复正常"
-			}
+			evs[i] = hub.RedactPublicAlertEvent(evs[i])
 		}
 	}
 	writeOK(w, http.StatusOK, evs)
@@ -3054,40 +3050,97 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		s.handleAgentWSFrame(nodeID, raw)
+	}
+}
+
+func skipJSONSpace(raw []byte, i int) int {
+	for i < len(raw) {
+		switch raw[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// peekJSONLeadingType extracts the leading "type" JSON string literal without allocating.
+// Returns (nil, false) whenever "type" is not the first key, uses different casing,
+// contains escape sequences/control characters, or is not a JSON string.
+func peekJSONLeadingType(raw []byte) ([]byte, bool) {
+	i := skipJSONSpace(raw, 0)
+	if i >= len(raw) || raw[i] != '{' {
+		return nil, false
+	}
+	i = skipJSONSpace(raw, i+1)
+
+	const typeKey = `"type"`
+	if len(raw)-i < len(typeKey) || string(raw[i:i+len(typeKey)]) != typeKey {
+		return nil, false
+	}
+	i = skipJSONSpace(raw, i+len(typeKey))
+	if i >= len(raw) || raw[i] != ':' {
+		return nil, false
+	}
+	i = skipJSONSpace(raw, i+1)
+	if i >= len(raw) || raw[i] != '"' {
+		return nil, false
+	}
+	i++
+	start := i
+	for i < len(raw) {
+		c := raw[i]
+		if c == '"' {
+			return raw[start:i], true
+		}
+		if c == '\\' || c < 0x20 {
+			return nil, false
+		}
+		i++
+	}
+	return nil, false
+}
+
+func (s *Server) handleAgentWSFrame(nodeID string, raw []byte) {
+	msgType, ok := peekJSONLeadingType(raw)
+	if !ok {
 		var env struct {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(raw, &env); err != nil {
-			continue
+			return
 		}
-		switch env.Type {
-		case "telemetry.report":
-			var rep protocol.TelemetryReport
-			if err := json.Unmarshal(raw, &rep); err == nil {
-				s.hub.HandleTelemetry(nodeID, rep)
+		msgType = []byte(env.Type)
+	}
+	switch string(msgType) {
+	case "telemetry.report":
+		var rep protocol.TelemetryReport
+		if err := json.Unmarshal(raw, &rep); err == nil {
+			s.hub.HandleTelemetry(nodeID, rep)
+		}
+	case protocol.CapabilityTelemetryBackfill:
+		var batch protocol.TelemetryBackfill
+		if err := json.Unmarshal(raw, &batch); err == nil {
+			if len(batch.Points) > 0 && len(batch.Points) <= protocol.MaxTelemetryBackfillPoints {
+				s.hub.HandleTelemetryBackfill(nodeID, batch)
 			}
-		case protocol.CapabilityTelemetryBackfill:
-			var batch protocol.TelemetryBackfill
-			if err := json.Unmarshal(raw, &batch); err == nil {
-				if len(batch.Points) > 0 && len(batch.Points) <= protocol.MaxTelemetryBackfillPoints {
-					s.hub.HandleTelemetryBackfill(nodeID, batch)
-				}
-			}
-		case "diag.res":
-			var res protocol.AgentDiagResult
-			if err := json.Unmarshal(raw, &res); err == nil {
-				s.hub.HandleDiagResult(nodeID, res)
-			}
-		case "ops.res":
-			var res protocol.AgentOpsResult
-			if err := json.Unmarshal(raw, &res); err == nil {
-				s.hub.HandleOpsResult(nodeID, res)
-			}
-		case "pty.out", "pty.close":
-			var msg protocol.AgentPTYMessage
-			if err := json.Unmarshal(raw, &msg); err == nil {
-				s.hub.HandlePTYMessage(nodeID, msg)
-			}
+		}
+	case "diag.res":
+		var res protocol.AgentDiagResult
+		if err := json.Unmarshal(raw, &res); err == nil {
+			s.hub.HandleDiagResult(nodeID, res)
+		}
+	case "ops.res":
+		var res protocol.AgentOpsResult
+		if err := json.Unmarshal(raw, &res); err == nil {
+			s.hub.HandleOpsResult(nodeID, res)
+		}
+	case "pty.out", "pty.close":
+		var msg protocol.AgentPTYMessage
+		if err := json.Unmarshal(raw, &msg); err == nil {
+			s.hub.HandlePTYMessage(nodeID, msg)
 		}
 	}
 }

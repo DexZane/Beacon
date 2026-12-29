@@ -297,12 +297,18 @@ type Hub struct {
 	nodeIdxByID     map[string]int
 	nodesLoaded     bool
 	nodesCacheGen   uint64
+	nodeSelectorGen atomic.Uint64
 	nodesDBLoads    atomic.Int64
 	nodesLoad       *nodesLoadCall
 	settingsCache   protocol.SiteSettings
 	settingsLoaded  bool
 	latestSSEAuthed []byte
 	latestSSEPublic []byte
+
+	allowedProbesMu      sync.RWMutex
+	allowedProbesGen     uint64
+	allowedProbesNodeGen uint64
+	allowedProbesByNode  map[string]map[string]struct{}
 
 	syncMu          sync.Mutex
 	syncAllPending  bool
@@ -392,10 +398,23 @@ func (h *Hub) Close() {
 	}
 }
 
+func nodeSelectorChanged(a, b protocol.NodeItem) bool {
+	if a.Group != b.Group || len(a.Tags) != len(b.Tags) {
+		return true
+	}
+	for i := range a.Tags {
+		if a.Tags[i] != b.Tags[i] {
+			return true
+		}
+	}
+	return false
+}
+
 // InvalidateNodesCache clears the cached node metadata so subsequent reads reload from core.db.
 func (h *Hub) InvalidateNodesCache() {
 	h.cacheMu.Lock()
 	h.nodesCacheGen++
+	h.nodeSelectorGen.Add(1)
 	h.nodesLoaded = false
 	h.nodesLoad = nil
 	h.nodesCache = nil
@@ -416,6 +435,7 @@ func (h *Hub) UpdateCachedNode(node protocol.NodeItem) {
 	h.latestSSEAuthed = nil
 	h.latestSSEPublic = nil
 	if !h.nodesLoaded {
+		h.nodeSelectorGen.Add(1)
 		h.nodesLoad = nil
 		return
 	}
@@ -423,11 +443,15 @@ func (h *Hub) UpdateCachedNode(node protocol.NodeItem) {
 	existing, ok := h.nodeByID[node.ID]
 	idx, idxOK := h.nodeIdxByID[node.ID]
 	if ok && existing.SortOrder == node.SortOrder && idxOK && idx >= 0 && idx < len(h.nodesCache) && h.nodesCache[idx].ID == node.ID {
+		if nodeSelectorChanged(existing, node) {
+			h.nodeSelectorGen.Add(1)
+		}
 		h.nodeByID[node.ID] = node
 		h.nodesCache[idx] = node
 		return
 	}
 
+	h.nodeSelectorGen.Add(1)
 	h.nodesLoaded = false
 	h.nodesLoad = nil
 	h.nodesCache = nil
@@ -444,17 +468,22 @@ func (h *Hub) UpsertCachedNode(node protocol.NodeItem) {
 	h.latestSSEAuthed = nil
 	h.latestSSEPublic = nil
 	if !h.nodesLoaded {
+		h.nodeSelectorGen.Add(1)
 		return
 	}
 
 	existing, ok := h.nodeByID[node.ID]
 	idx, idxOK := h.nodeIdxByID[node.ID]
 	if ok && existing.SortOrder == node.SortOrder && idxOK && idx >= 0 && idx < len(h.nodesCache) && h.nodesCache[idx].ID == node.ID {
+		if nodeSelectorChanged(existing, node) {
+			h.nodeSelectorGen.Add(1)
+		}
 		h.nodeByID[node.ID] = node
 		h.nodesCache[idx] = node
 		return
 	}
 	if !ok && (len(h.nodesCache) == 0 || h.nodesCache[len(h.nodesCache)-1].SortOrder >= node.SortOrder) {
+		h.nodeSelectorGen.Add(1)
 		newIdx := len(h.nodesCache)
 		h.nodesCache = append(h.nodesCache, node)
 		h.nodeByID[node.ID] = node
@@ -463,6 +492,7 @@ func (h *Hub) UpsertCachedNode(node protocol.NodeItem) {
 	}
 
 	h.nodesCacheGen++
+	h.nodeSelectorGen.Add(1)
 	h.nodesLoaded = false
 	h.nodesLoad = nil
 	h.nodesCache = nil
@@ -597,21 +627,28 @@ func (h *Hub) getNodesCached() ([]protocol.NodeItem, error) {
 }
 
 func (h *Hub) getNodeCached(nodeID string) (protocol.NodeItem, bool) {
+	n, _, ok := h.getNodeCachedWithGen(nodeID)
+	return n, ok
+}
+
+func (h *Hub) getNodeCachedWithGen(nodeID string) (protocol.NodeItem, uint64, bool) {
 	h.cacheMu.RLock()
 	if h.nodesLoaded {
 		n, ok := h.nodeByID[nodeID]
+		nodeGen := h.nodeSelectorGen.Load()
 		h.cacheMu.RUnlock()
-		return n, ok
+		return n, nodeGen, ok
 	}
 	h.cacheMu.RUnlock()
 
 	if _, err := h.getNodesCached(); err != nil {
-		return protocol.NodeItem{}, false
+		return protocol.NodeItem{}, 0, false
 	}
 	h.cacheMu.RLock()
 	n, ok := h.nodeByID[nodeID]
+	nodeGen := h.nodeSelectorGen.Load()
 	h.cacheMu.RUnlock()
-	return n, ok
+	return n, nodeGen, ok
 }
 
 func (h *Hub) getSettingsCached() (protocol.SiteSettings, error) {
@@ -991,24 +1028,67 @@ func (h *Hub) HandlePTYMessage(nodeID string, msg protocol.AgentPTYMessage) {
 	h.mu.RUnlock()
 }
 
-func (h *Hub) allowedProbeTasksForNode(node protocol.NodeItem) map[string]struct{} {
-	var (
-		probes []protocol.ProbeTask
-		err    error
-	)
-	if h.loadProbesFn != nil {
-		probes, err = h.loadProbesFn()
-	} else if h.core != nil {
-		probes, err = h.core.ListProbes()
-	}
-	if err != nil || len(probes) == 0 {
+func buildAllowedProbeTasks(node protocol.NodeItem, probes []protocol.ProbeTask) map[string]struct{} {
+	if len(probes) == 0 {
 		return nil
 	}
-	allowed := make(map[string]struct{}, len(probes))
+	var allowed map[string]struct{}
 	for _, p := range probes {
 		if p.Enabled && p.ID != "" && matcher.Matches(node.Group, node.Tags, p.Selector) {
+			if allowed == nil {
+				allowed = make(map[string]struct{}, 4)
+			}
 			allowed[p.ID] = struct{}{}
 		}
+	}
+	return allowed
+}
+
+func (h *Hub) allowedProbeTasksForNode(node protocol.NodeItem) map[string]struct{} {
+	return h.allowedProbeTasksForNodeWithGen(node, h.nodeSelectorGen.Load())
+}
+
+func (h *Hub) allowedProbeTasksForNodeWithGen(node protocol.NodeItem, nodeGen uint64) map[string]struct{} {
+	if h.loadProbesFn != nil {
+		probes, err := h.loadProbesFn()
+		if err != nil {
+			return nil
+		}
+		return buildAllowedProbeTasks(node, probes)
+	}
+	if h.core == nil {
+		return nil
+	}
+
+	probesGen := h.core.ProbesCacheGen()
+	if node.ID != "" && h.nodeSelectorGen.Load() == nodeGen {
+		h.allowedProbesMu.RLock()
+		if h.allowedProbesByNode != nil && h.allowedProbesGen == probesGen && h.allowedProbesNodeGen == nodeGen {
+			if allowed, ok := h.allowedProbesByNode[node.ID]; ok {
+				h.allowedProbesMu.RUnlock()
+				return allowed
+			}
+		}
+		h.allowedProbesMu.RUnlock()
+	}
+
+	probes, err := h.core.ListProbes()
+	if err != nil {
+		return nil
+	}
+	allowed := buildAllowedProbeTasks(node, probes)
+
+	if node.ID != "" {
+		h.allowedProbesMu.Lock()
+		if h.core.ProbesCacheGen() == probesGen && h.nodeSelectorGen.Load() == nodeGen {
+			if h.allowedProbesByNode == nil || h.allowedProbesGen != probesGen || h.allowedProbesNodeGen != nodeGen {
+				h.allowedProbesGen = probesGen
+				h.allowedProbesNodeGen = nodeGen
+				h.allowedProbesByNode = make(map[string]map[string]struct{})
+			}
+			h.allowedProbesByNode[node.ID] = allowed
+		}
+		h.allowedProbesMu.Unlock()
 	}
 	return allowed
 }
@@ -1022,7 +1102,7 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	}
 
 	resetDay := 1
-	node, hasNode := h.getNodeCached(nodeID)
+	node, nodeGen, hasNode := h.getNodeCachedWithGen(nodeID)
 	if hasNode && node.TrafficResetDay > 0 {
 		resetDay = node.TrafficResetDay
 	}
@@ -1072,7 +1152,7 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	if len(rep.ProbeResults) == 0 || !hasNode {
 		return
 	}
-	allowedTasks := h.allowedProbeTasksForNode(node)
+	allowedTasks := h.allowedProbeTasksForNodeWithGen(node, nodeGen)
 	if len(allowedTasks) == 0 {
 		return
 	}
@@ -2127,16 +2207,68 @@ func (h *Hub) broadcastSnapshot(nodes []protocol.NodeItem) {
 	}
 }
 
+// RedactPublicAlertEvent replaces detailed alert messages with generic status text
+// for unauthenticated REST and WebSocket stream clients.
+func RedactPublicAlertEvent(ev protocol.AlertEvent) protocol.AlertEvent {
+	if ev.Status == "firing" {
+		ev.Message = "触发状态异常告警"
+	} else {
+		ev.Message = "告警已恢复正常"
+	}
+	return ev
+}
+
 func (h *Hub) BroadcastAlert(ev protocol.AlertEvent) {
-	if !h.hasStreams(false) {
+	h.mu.RLock()
+	if len(h.streams) == 0 {
+		h.mu.RUnlock()
 		return
 	}
-	raw, err := json.Marshal(protocol.StreamMessage{
-		Type:  "alert",
-		Event: &ev,
-	})
-	if err == nil {
-		h.broadcastFiltered(raw, false)
+	clients := make([]*StreamClient, 0, len(h.streams))
+	var hasAuthed, hasPublic bool
+	for c := range h.streams {
+		clients = append(clients, c)
+		if c.authed {
+			hasAuthed = true
+		} else {
+			hasPublic = true
+		}
+	}
+	h.mu.RUnlock()
+
+	var authedRaw, publicRaw []byte
+	var errAuthed, errPublic error
+	if hasAuthed {
+		authedRaw, errAuthed = json.Marshal(protocol.StreamMessage{
+			Type:  "alert",
+			Event: &ev,
+		})
+	}
+	if hasPublic {
+		redacted := RedactPublicAlertEvent(ev)
+		publicRaw, errPublic = json.Marshal(protocol.StreamMessage{
+			Type:  "alert",
+			Event: &redacted,
+		})
+	}
+	if errAuthed != nil && errPublic != nil {
+		return
+	}
+
+	for _, c := range clients {
+		payload := publicRaw
+		if c.authed {
+			payload = authedRaw
+		}
+		if len(payload) == 0 {
+			continue
+		}
+		if !c.enqueue(payload, false) {
+			h.UnregisterStream(c)
+			if c.conn != nil {
+				_ = c.conn.Close()
+			}
+		}
 	}
 }
 

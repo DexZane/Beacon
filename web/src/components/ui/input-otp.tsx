@@ -3,16 +3,29 @@ import { cn } from "@/lib/utils"
 import { OTPInput, OTPInputContext } from "input-otp"
 import { MinusIcon } from "lucide-react"
 
+const defaultNumericPasteTransformer = (pasted: string) =>
+  pasted.normalize("NFKC").replace(/\D/g, "")
+
 function InputOTP({
   className,
   containerClassName,
+  inputMode,
+  pasteTransformer,
   ...props
 }: React.ComponentProps<typeof OTPInput> & {
   containerClassName?: string
 }) {
+  const effectivePasteTransformer =
+    pasteTransformer ??
+    (inputMode === undefined || inputMode === "numeric"
+      ? defaultNumericPasteTransformer
+      : undefined)
+
   return (
     <OTPInput
       data-slot="input-otp"
+      inputMode={inputMode}
+      pasteTransformer={effectivePasteTransformer}
       containerClassName={cn(
         "flex items-center gap-2 has-disabled:opacity-50",
         containerClassName

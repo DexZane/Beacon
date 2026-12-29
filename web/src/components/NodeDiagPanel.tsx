@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { AlertTriangle, Cable, ChevronDown, Play, Route, ShieldCheck, Terminal } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { LiveStatusRegion } from "@/components/ui/live-status-region";
 import { Spinner } from "@/components/ui/spinner";
 import { fetchNodesBackhaul } from "../api/client";
 import type { BackhaulNodeRecord, BackhaulRoutePayload, ConnDiagPayload } from "../types/contract";
 import { formatDateTime } from "../utils/format";
+import { isAbortError } from "../utils/historicalSummary";
 
 export type DiagKind = "dns" | "tcp" | "http" | "traceroute" | "route" | "conns";
 
@@ -58,6 +60,11 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [expandedRoutes, setExpandedRoutes] = useState<Record<string, boolean>>({});
   const [cachedBackhaul, setCachedBackhaul] = useState<BackhaulNodeRecord | null>(null);
+  const [liveStatus, setLiveStatus] = useState<{ text: string; key: number }>({
+    text: "",
+    key: 0,
+  });
+  const routePanelIdPrefix = useId();
 
   useEffect(() => {
     if (!initialKind) return;
@@ -66,18 +73,19 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
   }, [initialKind]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchNodesBackhaul()
+    const controller = new AbortController();
+    fetchNodesBackhaul(controller.signal, nodeId)
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const hit = res.items.find((item) => item.node_id === nodeId) ?? null;
         setCachedBackhaul(hit && hit.routes.length > 0 ? hit : null);
       })
-      .catch(() => {
-        if (!cancelled) setCachedBackhaul(null);
+      .catch((err) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setCachedBackhaul(null);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [nodeId]);
 
@@ -108,15 +116,30 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!target.trim() || running) return;
+    const trimmedTarget = target.trim();
+    if (!trimmedTarget || running) return;
+    const kindLabel = KIND_LABELS.find(([k]) => k === kind)?.[1] ?? kind.toUpperCase();
     setRunning(true);
     setErrMsg(null);
+    setLiveStatus((prev) => ({
+      text: `正在执行 ${kindLabel} 诊断，目标 ${trimmedTarget}`,
+      key: prev.key + 1,
+    }));
     try {
-      const res = await onRun({ kind, target: target.trim() });
+      const res = await onRun({ kind, target: trimmedTarget });
       setResult(res);
       setExpandedRoutes({});
+      const sslPart =
+        typeof res.cert_days_left === "number"
+          ? `，SSL 剩 ${res.cert_days_left} 天`
+          : "";
+      setLiveStatus((prev) => ({
+        text: `诊断${res.ok ? "成功" : "失败"}：${res.kind.toUpperCase()} ${res.target}${sslPart}，耗时 ${res.duration_ms} ms`,
+        key: prev.key + 1,
+      }));
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "诊断执行失败");
+      setLiveStatus((prev) => ({ text: "", key: prev.key }));
     } finally {
       setRunning(false);
     }
@@ -247,6 +270,12 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
           </div>
         )}
 
+        <LiveStatusRegion
+          visuallyHidden
+          message={liveStatus.text}
+          announcementKey={liveStatus.key}
+        />
+
         {result && (
           <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -284,9 +313,10 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
             </div>
             {parsedRoute ? (
               <div className="divide-y divide-border/80 overflow-hidden rounded-lg border border-border bg-background">
-                {parsedRoute.routes.map((entry) => {
+                {parsedRoute.routes.map((entry, idx) => {
                   const key = `${entry.code}-${entry.target}`;
                   const isExpanded = Boolean(expandedRoutes[key]);
+                  const panelId = `${routePanelIdPrefix}-hop-${idx}`;
                   const badgeCls =
                     entry.grade === "premium"
                       ? "border-success/35 bg-success/12 text-success"
@@ -319,16 +349,19 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
                           {entry.raw && (
                             <button
                               type="button"
+                              aria-expanded={isExpanded}
+                              aria-controls={panelId}
                               onClick={() =>
                                 setExpandedRoutes((prev) => ({
                                   ...prev,
                                   [key]: !prev[key],
                                 }))
                               }
-                              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface/80 px-2 py-0.5 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                              className="inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface/80 px-2 py-0.5 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
                             >
                               <span>{isExpanded ? "收起跳数" : "原始跳数"}</span>
                               <ChevronDown
+                                aria-hidden="true"
                                 className={`size-3 transition-transform duration-150 ${
                                   isExpanded ? "rotate-180" : ""
                                 }`}
@@ -342,10 +375,14 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
                         <div className="mt-1.5 text-[11px] text-error">{entry.error}</div>
                       )}
 
-                      {entry.raw && isExpanded && (
-                        <pre className="mt-2.5 max-h-52 max-w-full overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
-                          {entry.raw}
-                        </pre>
+                      {entry.raw && (
+                        <div id={panelId} hidden={!isExpanded}>
+                          {isExpanded && (
+                            <pre className="mt-2.5 max-h-52 max-w-full overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
+                              {entry.raw}
+                            </pre>
+                          )}
+                        </div>
                       )}
                     </div>
                   );

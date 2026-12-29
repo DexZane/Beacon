@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { LiveStatusRegion } from "@/components/ui/live-status-region";
 import { Spinner } from "@/components/ui/spinner";
 
 export type OpsAction =
@@ -45,16 +46,30 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
   const [result, setResult] = useState<OpsResult | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<{ text: string; key: number }>({
+    text: "",
+    key: 0,
+  });
 
   const execute = async (action: OpsAction, target?: string) => {
     if (!online || runningAction) return;
+    const trimmedTarget = target?.trim() || undefined;
     setRunningAction(action);
     setErrMsg(null);
+    setLiveStatus((prev) => ({
+      text: `正在执行远程指令 ${action}${trimmedTarget ? ` (${trimmedTarget})` : ""}`,
+      key: prev.key + 1,
+    }));
     try {
-      const res = await onRun({ action, target: target?.trim() || undefined });
+      const res = await onRun({ action, target: trimmedTarget });
       setResult(res);
+      setLiveStatus((prev) => ({
+        text: `指令${res.ok ? "成功" : "失败"}：${res.action}${res.target ? ` (${res.target})` : ""}，耗时 ${res.duration_ms} ms`,
+        key: prev.key + 1,
+      }));
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "远程指令执行失败");
+      setLiveStatus((prev) => ({ text: "", key: prev.key }));
     } finally {
       setRunningAction(null);
     }
@@ -152,6 +167,12 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
               </AlertDescription>
             </Alert>
           )}
+
+          <LiveStatusRegion
+            visuallyHidden
+            message={liveStatus.text}
+            announcementKey={liveStatus.key}
+          />
 
           {result && (
             <div className="space-y-2 rounded-lg border border-border bg-surface p-3">

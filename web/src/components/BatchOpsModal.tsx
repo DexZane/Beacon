@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FormInputField } from "@/components/ui/form-field";
+import { LiveStatusRegion } from "@/components/ui/live-status-region";
 import { runBatchNodeOps } from "../api/client";
 import type { BatchOpsResponse, NodeItem } from "../types/contract";
 
@@ -41,6 +42,10 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<BatchOpsResponse | null>(null);
+  const [liveStatus, setLiveStatus] = useState<{ text: string; key: number }>({
+    text: "",
+    key: 0,
+  });
 
   const targetRef = useRef<HTMLInputElement>(null);
   const submitErrorId = "batch-ops-server-error";
@@ -56,20 +61,30 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
       targetRef.current?.focus();
       return;
     }
+    const trimmedTarget = selectedOp.needsTarget ? target.trim() : undefined;
     setTargetError(null);
     setRunning(true);
     setResult(null);
+    setLiveStatus((prev) => ({
+      text: `正在对 ${nodes.length} 台节点批量执行 ${selectedOp.label}${trimmedTarget ? ` (${trimmedTarget})` : ""}`,
+      key: prev.key + 1,
+    }));
     try {
       const res = await runBatchNodeOps({
         ids: nodes.map((n) => n.id),
         action,
-        target: selectedOp.needsTarget ? target.trim() : undefined,
+        target: trimmedTarget,
         timeout_sec: 12,
       });
       setResult(res);
+      setLiveStatus((prev) => ({
+        text: `批量执行完成：${res.action}，成功 ${res.success} / ${res.total} 台节点`,
+        key: prev.key + 1,
+      }));
       toast.success(`批量执行完成：${res.success}/${res.total} 台节点成功`);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "批量执行失败");
+      setLiveStatus((prev) => ({ text: "", key: prev.key }));
     } finally {
       setRunning(false);
     }
@@ -82,6 +97,7 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
         if (!nextOpen) {
           setTargetError(null);
           setSubmitError(null);
+          setLiveStatus((prev) => ({ text: "", key: prev.key }));
         }
         onOpenChange(nextOpen);
       }}
@@ -172,6 +188,12 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
               )}
             </Button>
           </div>
+
+          <LiveStatusRegion
+            visuallyHidden
+            message={liveStatus.text}
+            announcementKey={liveStatus.key}
+          />
 
           {result && (
             <div className="space-y-2.5">

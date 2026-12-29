@@ -12,6 +12,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { createTerminalTicket } from "../api/client";
 import { copyToClipboard } from "../utils/clipboard";
+import {
+  appendTerminalOutputChunks,
+  scheduleAnimationFrame,
+} from "../utils/terminalOutputBuffer";
 
 interface NodeTerminalModalProps {
   open: boolean;
@@ -26,12 +30,6 @@ const QUICK_COMMANDS = [
   { label: "free -m", cmd: "free -m" },
   { label: "Top CPU", cmd: "ps aux --sort=-%cpu | head -n 10" },
 ];
-
-// Strip ANSI escape sequences for clean zero-dependency terminal rendering
-function stripAnsi(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  return raw.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
-}
 
 export function NodeTerminalModal({
   open,
@@ -51,6 +49,34 @@ export function NodeTerminalModal({
   const wsRef = useRef<WebSocket | null>(null);
   const outRef = useRef<HTMLPreElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const pendingChunksRef = useRef<string[]>([]);
+  const cancelOutputFlushRef = useRef<(() => void) | null>(null);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
+
+  const cancelPendingOutputFlush = () => {
+    cancelOutputFlushRef.current?.();
+    cancelOutputFlushRef.current = null;
+    pendingChunksRef.current = [];
+  };
+
+  const flushPendingOutput = () => {
+    cancelOutputFlushRef.current?.();
+    cancelOutputFlushRef.current = null;
+    if (pendingChunksRef.current.length === 0) return;
+    const chunks = pendingChunksRef.current;
+    pendingChunksRef.current = [];
+    setOutput((prev) => appendTerminalOutputChunks(prev, chunks));
+  };
+
+  const enqueueOutputChunk = (chunk: string) => {
+    pendingChunksRef.current.push(chunk);
+    if (!cancelOutputFlushRef.current) {
+      cancelOutputFlushRef.current = scheduleAnimationFrame(() => {
+        cancelOutputFlushRef.current = null;
+        flushPendingOutput();
+      });
+    }
+  };
 
   // Adapt modal height dynamically when mobile soft keyboard opens/closes
   useEffect(() => {
@@ -77,6 +103,7 @@ export function NodeTerminalModal({
 
   useEffect(() => {
     if (!open || !nodeId) {
+      cancelPendingOutputFlush();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -86,6 +113,7 @@ export function NodeTerminalModal({
     }
 
     let cancelled = false;
+    cancelPendingOutputFlush();
     setOutput("");
     setErrorMsg(null);
     setStatus("connecting");
@@ -111,11 +139,9 @@ export function NodeTerminalModal({
               error?: string;
             };
             if (msg.type === "pty.out" && msg.data) {
-              setOutput((prev) => {
-                const next = prev + stripAnsi(msg.data ?? "");
-                return next.length > 120_000 ? next.slice(-100_000) : next;
-              });
+              enqueueOutputChunk(msg.data);
             } else if (msg.type === "pty.close") {
+              flushPendingOutput();
               if (msg.error) {
                 setErrorMsg(msg.error);
               }
@@ -127,11 +153,13 @@ export function NodeTerminalModal({
         };
 
         ws.onerror = () => {
+          flushPendingOutput();
           setErrorMsg("WebSocket 终端连接异常");
           setStatus("closed");
         };
 
         ws.onclose = () => {
+          flushPendingOutput();
           setStatus("closed");
         };
       })
@@ -143,6 +171,7 @@ export function NodeTerminalModal({
 
     return () => {
       cancelled = true;
+      cancelPendingOutputFlush();
       const ws = wsRef.current;
       if (ws) {
         if (ws.readyState === WebSocket.OPEN) {
@@ -159,9 +188,18 @@ export function NodeTerminalModal({
   }, [open, nodeId, reconnectTick]);
 
   useEffect(() => {
-    if (outRef.current) {
-      outRef.current.scrollTop = outRef.current.scrollHeight;
-    }
+    if (!outRef.current) return;
+    cancelScrollRef.current?.();
+    cancelScrollRef.current = scheduleAnimationFrame(() => {
+      cancelScrollRef.current = null;
+      if (outRef.current) {
+        outRef.current.scrollTop = outRef.current.scrollHeight;
+      }
+    });
+    return () => {
+      cancelScrollRef.current?.();
+      cancelScrollRef.current = null;
+    };
   }, [output]);
 
   const sendData = (data: string) => {
@@ -173,6 +211,7 @@ export function NodeTerminalModal({
   const runCommand = (rawLine: string) => {
     if (status !== "connected") return;
     const trimmed = rawLine.trim();
+    flushPendingOutput();
     setOutput((prev) => `${prev}$ ${rawLine}\n`);
     sendData(rawLine + "\n");
     if (trimmed) {
@@ -311,7 +350,10 @@ export function NodeTerminalModal({
                 type="button"
                 size="xs"
                 variant="outline"
-                onClick={() => setOutput("")}
+                onClick={() => {
+                  cancelPendingOutputFlush();
+                  setOutput("");
+                }}
                 title="清空屏幕"
               >
                 <Trash2 className="size-3" />

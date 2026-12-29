@@ -525,9 +525,16 @@ export function fetchNodesUptime(
   );
 }
 
-export function fetchNodesBackhaul(signal?: AbortSignal): Promise<BackhaulOverviewResponse> {
+export function fetchNodesBackhaul(
+  signal?: AbortSignal,
+  nodeId?: string,
+): Promise<BackhaulOverviewResponse> {
+  const trimmedNodeId = nodeId?.trim();
+  const path = trimmedNodeId
+    ? `/api/v1/nodes/backhaul?node_id=${encodeURIComponent(trimmedNodeId)}`
+    : "/api/v1/nodes/backhaul";
   return apiFetch<BackhaulOverviewResponse>(
-    "/api/v1/nodes/backhaul",
+    path,
     signal ? { signal } : undefined,
   );
 }

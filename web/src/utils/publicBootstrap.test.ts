@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { fetchIncidents, fetchNodesUptime } from "../api/client.ts";
+import {
+  fetchAlertEvents,
+  fetchIncidents,
+  fetchNodes,
+  fetchNodesUptime,
+} from "../api/client.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webSrcDir = path.resolve(__dirname, "..");
@@ -105,45 +110,132 @@ test("aborting AbortController cancels in-flight fetchNodesUptime and fetchIncid
   );
 });
 
-test("useControlPlane parallelizes uptime(30) and incidents(10) during bootstrap and defers probes/themes", () => {
+test("fetchNodes and fetchAlertEvents forward optional AbortSignal and stay backwards-compatible", async () => {
+  await withMockFetch(
+    async () => jsonOkResponse([]),
+    async (calls) => {
+      const controller = new AbortController();
+
+      await fetchNodes(controller.signal);
+      await fetchAlertEvents(50, controller.signal);
+
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].url, "/api/v1/nodes");
+      assert.equal(calls[0].init?.signal, controller.signal);
+      assert.equal(calls[1].url, "/api/v1/alerts/events?limit=50");
+      assert.equal(calls[1].init?.signal, controller.signal);
+
+      // Omitting signal preserves backwards compatibility
+      await fetchNodes();
+      await fetchAlertEvents();
+
+      assert.equal(calls.length, 4);
+      assert.equal(calls[2].url, "/api/v1/nodes");
+      assert.equal(calls[2].init?.signal, undefined);
+      assert.equal(calls[3].url, "/api/v1/alerts/events?limit=50");
+      assert.equal(calls[3].init?.signal, undefined);
+    },
+  );
+});
+
+test("aborting AbortController cancels in-flight fetchNodes and fetchAlertEvents requests", async () => {
+  await withMockFetch(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        const sig = init?.signal;
+        if (!sig) {
+          reject(new Error("expected AbortSignal to be forwarded"));
+          return;
+        }
+        const onAbort = () => {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        };
+        if (sig.aborted) {
+          onAbort();
+        } else {
+          sig.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    async (calls) => {
+      const controller = new AbortController();
+      const nodesPromise = fetchNodes(controller.signal);
+      const eventsPromise = fetchAlertEvents(50, controller.signal);
+
+      assert.equal(calls.length, 2);
+      controller.abort();
+
+      await assert.rejects(nodesPromise, { name: "AbortError" });
+      await assert.rejects(eventsPromise, { name: "AbortError" });
+    },
+  );
+});
+
+test("useControlPlane splits loadCoreData and deduplicated loadPublicStatusData by route and defers probes/themes", () => {
   const src = readSrc("hooks/useControlPlane.ts");
 
-  const loadPublicBlock = src.slice(
-    src.indexOf("const loadPublicData = useCallback"),
+  assert.match(
+    src,
+    /export function useControlPlane\(pauseSnapshot:\s*boolean,\s*surface:\s*SurfaceMode\)/,
+    "useControlPlane must accept surface parameter",
+  );
+  assert.doesNotMatch(
+    src,
+    /\bloadPublicData\b/,
+    "loadPublicData should be split into loadCoreData and loadPublicStatusData",
+  );
+
+  const loadCoreBlock = src.slice(
+    src.indexOf("const loadCoreData = useCallback"),
+    src.indexOf("const loadPublicStatusData = useCallback"),
+  );
+  assert.ok(loadCoreBlock.length > 0, "expected loadCoreData block in useControlPlane.ts");
+  assert.match(loadCoreBlock, /fetchNodes\(signal\)/);
+  assert.match(loadCoreBlock, /fetchAlertEvents\(50,\s*signal\)/);
+  assert.doesNotMatch(loadCoreBlock, /\bfetchNodesUptime\s*\(/);
+  assert.doesNotMatch(loadCoreBlock, /\bfetchIncidents\s*\(/);
+  assert.doesNotMatch(loadCoreBlock, /\bfetchProbes\s*\(/);
+  assert.doesNotMatch(loadCoreBlock, /\bfetchThemes\s*\(/);
+
+  const loadPublicStatusBlock = src.slice(
+    src.indexOf("const loadPublicStatusData = useCallback"),
     src.indexOf("const loadProbes = useCallback"),
   );
-  assert.ok(loadPublicBlock.length > 0, "expected loadPublicData block in useControlPlane.ts");
-
-  // Must not block public startup on probes or themes
-  assert.doesNotMatch(
-    loadPublicBlock,
-    /\bfetchProbes\s*\(/,
-    "loadPublicData must not call fetchProbes() during blocking startup",
+  assert.ok(
+    loadPublicStatusBlock.length > 0,
+    "expected loadPublicStatusData block in useControlPlane.ts",
   );
-  assert.doesNotMatch(
-    loadPublicBlock,
-    /\bfetchThemes\s*\(/,
-    "loadPublicData must not call fetchThemes() during blocking startup",
-  );
-
-  // Must fetch nodes, alert events, uptime(30), and incidents(10) in parallel with AbortSignal
-  assert.match(loadPublicBlock, /fetchNodes\(\)/);
-  assert.match(loadPublicBlock, /fetchAlertEvents\(50\)/);
-  assert.match(loadPublicBlock, /fetchNodesUptime\(30,\s*signal\)\.catch\(/);
-  assert.match(loadPublicBlock, /fetchIncidents\(10,\s*signal\)\.catch\(/);
+  assert.match(loadPublicStatusBlock, /publicStatusLoadedRef\.current/);
+  assert.match(loadPublicStatusBlock, /publicStatusPromiseRef\.current/);
+  assert.match(loadPublicStatusBlock, /fetchNodesUptime\(30,\s*signal\)\.catch\(/);
+  assert.match(loadPublicStatusBlock, /fetchIncidents\(10,\s*signal\)\.catch\(/);
 
   // Must expose on-demand loaders for probes and themes
   assert.match(src, /const loadProbes = useCallback/);
   assert.match(src, /const loadThemes = useCallback/);
 
-  // Bootstrap effect must pass AbortController signal and abort on unmount / uninitialized
+  // Bootstrap effect must skip /setup speculative calls, gate public status by surface, and abort on unmount/uninitialized
   const bootstrapEffect = src.slice(
     src.indexOf("const controller = new AbortController();"),
-    src.indexOf("}, [loadPublicData, loadAdminData]);"),
+    src.indexOf("}, [loadCoreData, loadPublicStatusData, loadAdminData]);"),
   );
-  assert.match(bootstrapEffect, /loadPublicData\(controller\.signal\)/);
+  assert.match(bootstrapEffect, /window\.location\.pathname === "\/setup"/);
+  assert.match(bootstrapEffect, /isSetupPath[\s\S]*loadCoreData\(controller\.signal\)/);
+  assert.match(bootstrapEffect, /isPublicMount[\s\S]*loadPublicStatusData\(controller\.signal\)/);
   assert.match(bootstrapEffect, /if \(!boot\.initialized\)[\s\S]*controller\.abort\(\)/);
   assert.match(bootstrapEffect, /return \(\) => \{[\s\S]*controller\.abort\(\)/);
+
+  // Route-transition effect must load public status on demand when switching to public surface
+  assert.match(
+    src,
+    /if \(!initialized \|\| bootstrapping \|\| surface !== "public"\) return;[\s\S]*if \(publicStatusLoadedRef\.current\) return;[\s\S]*loadPublicStatusData\(controller\.signal\)/,
+    "useControlPlane must load public status data on demand when transitioning to public surface",
+  );
+
+  // Stream effect must gate on shouldEnableTelemetryStream and use createVisibilityManagedStream
+  assert.match(src, /shouldEnableTelemetryStream\(/);
+  assert.match(src, /createVisibilityManagedStream\(/);
 });
 
 test("App.tsx excludes static MotionConfig, StepUpAuthModal, and webauthn from root entry and loads them lazily", () => {
@@ -179,6 +271,14 @@ test("App.tsx excludes static MotionConfig, StepUpAuthModal, and webauthn from r
   assert.match(src, /incidents=\{cp\.incidents\}/);
   assert.match(src, /cp\.loadProbes\(\)/);
   assert.match(src, /cp\.loadThemes\(\)/);
+  assert.match(src, /useControlPlane\(pauseSnapshot,\s*surface\)/);
+  assert.doesNotMatch(src, /cp\.loadPublicData/, "App.tsx must not call cp.loadPublicData");
+  const coreRefreshMatches = src.match(/cp\.loadCoreData/g) ?? [];
+  assert.equal(
+    coreRefreshMatches.length,
+    5,
+    "App.tsx should call cp.loadCoreData at all 5 admin/setup refresh call sites",
+  );
 });
 
 test("MinimalPublicView and SpatialPublicView skip duplicate mount fetches when preloaded and use AbortSignal fallbacks", () => {

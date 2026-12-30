@@ -293,7 +293,7 @@ export default function App() {
   const pauseSnapshot =
     livePaused || (surface === "console" && domain === "overview" && timeWindow !== "Live");
 
-  const cp = useControlPlane(pauseSnapshot);
+  const cp = useControlPlane(pauseSnapshot, surface);
   const { locale, t } = useI18n();
 
   const livePausedRef = useRef(livePaused);
@@ -710,7 +710,7 @@ export default function App() {
     cp.setRules([]);
     cp.setChannels([]);
     cp.setAudits([]);
-    void cp.loadPublicData().catch(() => {});
+    void cp.loadCoreData().catch(() => {});
     toast.info("已退出登录并清除会话 Cookie");
   };
 
@@ -763,7 +763,7 @@ export default function App() {
               cp.setActiveEnrollToken(res.enroll_token);
               cp.setSite(res.site);
               navigateSurface("console");
-              await Promise.all([cp.loadPublicData(), cp.loadAdminData()]);
+              await Promise.all([cp.loadCoreData(), cp.loadAdminData()]);
               toast.success(`初始化完成，欢迎 ${res.username}`);
               return null;
             } catch (err) {
@@ -921,7 +921,7 @@ export default function App() {
               }
               cp.setAuthenticated(true);
               cp.setAdminUsername(res.username);
-              await Promise.all([cp.loadPublicData(), cp.loadAdminData()]);
+              await Promise.all([cp.loadCoreData(), cp.loadAdminData()]);
               toast.success(`欢迎回来，${res.username}`);
               return { ok: true };
             } catch (err) {
@@ -937,7 +937,7 @@ export default function App() {
               const res = await loginWithPasskey();
               cp.setAuthenticated(true);
               cp.setAdminUsername(res.username);
-              await Promise.all([cp.loadPublicData(), cp.loadAdminData()]);
+              await Promise.all([cp.loadCoreData(), cp.loadAdminData()]);
               toast.success(`Passkey 验证成功，欢迎回来 ${res.username}`);
               return { ok: true };
             } catch (err) {
@@ -1200,7 +1200,7 @@ export default function App() {
             nodeId={editingNodeId}
             onClose={() => setEditingNodeId(null)}
             onSave={handleSaveNode}
-            onMigrated={cp.loadPublicData}
+            onMigrated={cp.loadCoreData}
           />
         </Suspense>
       )}

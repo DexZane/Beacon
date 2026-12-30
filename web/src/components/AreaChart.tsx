@@ -105,7 +105,12 @@ const AreaChartDataTable = memo(function AreaChartDataTable({
 }: AreaChartDataTableProps) {
   return (
     <div className="rounded-lg border border-border bg-card/60">
-      <Table containerClassName="max-h-56 overflow-y-auto" className="text-xs">
+      <Table
+        scrollable
+        containerAriaLabel={caption}
+        containerClassName="max-h-56 overflow-y-auto"
+        className="text-xs"
+      >
         <TableCaption className="sr-only">{caption}</TableCaption>
         <TableHeader className="sticky top-0 z-10 bg-surface/95 backdrop-blur-xs">
           <TableRow>

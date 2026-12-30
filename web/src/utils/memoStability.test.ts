@@ -574,3 +574,52 @@ test("regression: OverviewView isolates hover/map state, memoizes KPI and alerts
     "AnimatedListItem must not allocate a fresh animations object on each render",
   );
 });
+
+test("regression: FleetView shell uses metadata selectors (useNodesMeta + useMutedNodeCount) and isolates live rows", () => {
+  const fleetViewSrc = readSrc("views/FleetView.tsx");
+  const shellStart = fleetViewSrc.indexOf("export function FleetView(");
+  assert.ok(shellStart > 0, "Expected export function FleetView in FleetView.tsx");
+  const shellBody = fleetViewSrc.slice(shellStart);
+
+  // Shell must subscribe to metadata selectors, never live useNodes()
+  assert.doesNotMatch(
+    shellBody,
+    /\buseNodes\s*\(/,
+    "FleetView shell must not call useNodes()",
+  );
+  assert.match(
+    shellBody,
+    /\buseNodesMeta\s*\(/,
+    "FleetView shell must subscribe to useNodesMeta()",
+  );
+  assert.match(
+    shellBody,
+    /\buseMutedNodeCount\s*\(/,
+    "FleetView shell must subscribe to useMutedNodeCount()",
+  );
+
+  // Batch upgrade and BatchOpsModal must read live nodes on demand
+  assert.match(
+    shellBody,
+    /\bgetTelemetryNodes\s*\(\)/,
+    "FleetView must read getTelemetryNodes() on demand for batch actions",
+  );
+
+  // Isolated live list and per-row components must be memoized
+  assert.match(
+    fleetViewSrc,
+    /const\s+FleetLiveRowItem\s*=\s*memo\s*\(\s*function\s+FleetLiveRowItem\b/,
+    "FleetLiveRowItem must be wrapped in React.memo",
+  );
+  assert.match(
+    fleetViewSrc,
+    /const\s+FleetLiveSortedList\s*=\s*memo\s*\(\s*function\s+FleetLiveSortedList\b/,
+    "FleetLiveSortedList must be wrapped in React.memo",
+  );
+  assert.match(
+    fleetViewSrc,
+    /const\s+FleetLiveNodeList\s*=\s*memo\s*\(\s*function\s+FleetLiveNodeList\b/,
+    "FleetLiveNodeList must be wrapped in React.memo",
+  );
+});
+

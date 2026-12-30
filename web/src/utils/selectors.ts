@@ -81,11 +81,13 @@ export function parseUniqueListKey(key: string): string[] {
   return JSON.parse(key) as string[];
 }
 
-export function filterNodesByQuery(
-  nodes: readonly NodeItem[],
+export function filterNodesByQuery<
+  T extends Pick<NodeItem, "name" | "group" | "region" | "ipv4" | "tags">,
+>(
+  nodes: readonly T[],
   normalizedQuery: string,
-): NodeItem[] {
-  if (!normalizedQuery) return nodes as NodeItem[];
+): T[] {
+  if (!normalizedQuery) return nodes as T[];
   return nodes.filter(
     (n) =>
       n.name.toLowerCase().includes(normalizedQuery) ||

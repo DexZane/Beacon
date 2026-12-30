@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { LiveStatusRegion } from "@/components/ui/live-status-region";
+import { ScrollableOutput } from "@/components/ui/scrollable-output";
 import { Spinner } from "@/components/ui/spinner";
 
 export type OpsAction =
@@ -195,9 +196,12 @@ export function NodeOpsPanel({ online, onRun }: NodeOpsPanelProps) {
                   {result.duration_ms} ms
                 </span>
               </div>
-              <pre className="max-h-72 overflow-auto rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+              <ScrollableOutput
+                aria-label="远程运维命令输出"
+                className="max-h-72 rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground"
+              >
                 <code>{result.output || result.error || "(无输出)"}</code>
-              </pre>
+              </ScrollableOutput>
             </div>
           )}
         </CardContent>

@@ -272,7 +272,7 @@ export function NodeTerminalModal({
     title: string;
     action: () => void;
   }> = [
-    { label: "Ctrl+C", title: "中断当前进程", action: () => sendData("\x03") },
+    { label: "Ctrl+C", title: "Ctrl+C 中断当前进程", action: () => sendData("\x03") },
     { label: "Tab", title: "发送 Tab 补全", action: () => sendData("\t") },
     { label: "Esc", title: "发送 Esc", action: () => sendData("\x1b") },
     { label: "↑", title: "上一条历史命令", action: () => stepHistory("up") },

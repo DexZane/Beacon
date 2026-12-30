@@ -1891,3 +1891,167 @@ test("regression: WorldMapCard and OverviewView root decouple from useNodes() vi
     "OverviewLiveMetricsSection must be extracted and wrapped in React.memo",
   );
 });
+
+test("regression: NodeEditModal subscribes via useNodeMetaById, seeds usage via getTelemetryNodeById, and memoizes derived lists", () => {
+  const editModalSrc = readSrc("components/NodeEditModal.tsx");
+  assert.match(editModalSrc, /\buseNodeMetaById\s*\(/, "NodeEditModal must subscribe via useNodeMetaById()");
+  assert.doesNotMatch(editModalSrc, /\buseNodeById\s*\(/, "NodeEditModal must not subscribe via useNodeById()");
+  assert.match(
+    editModalSrc,
+    /\bgetTelemetryNodeById\s*\(/,
+    "NodeEditModal must read initial period_in/period_out on demand via getTelemetryNodeById()",
+  );
+  assert.match(
+    editModalSrc,
+    /const\s+otherNodes\s*=\s*useMemo\s*\(/,
+    "NodeEditModal must memoize otherNodes",
+  );
+  assert.match(
+    editModalSrc,
+    /const\s+migrateSourceNode\s*=\s*useMemo\s*\(/,
+    "NodeEditModal must memoize migrateSourceNode",
+  );
+});
+
+test("telemetryStore NodeMetaItem (muted_until/expired_at) and NodeDrawerMeta edit fields isolate live ticks and invalidate on metadata edits", async () => {
+  const store = createTelemetryStore();
+  const n1 = makeNode("n1", {
+    name: "tokyo-edit",
+    muted_until: 0,
+    expired_at: 1_800_000_000,
+    geo_city: "Tokyo",
+    geo_lat: 35.6762,
+    geo_lon: 139.6503,
+    sort_order: 1,
+    traffic_limit: 500 * 1024 ** 3,
+    traffic_limit_type: "sum",
+    traffic_reset_day: 1,
+    ipv6: "2001:db8::1",
+    period_in: 120 * 1024 * 1024,
+    period_out: 80 * 1024 * 1024,
+  });
+  store.setNodes([n1]);
+
+  // Verify NodeMetaItem exposes muted_until and expired_at
+  const initialList = store.getNodeMetaList();
+  assert.equal(initialList[0].muted_until, 0);
+  assert.equal(initialList[0].expired_at, 1_800_000_000);
+
+  // Verify NodeDrawerMeta exposes all 8 static edit fields and excludes period_in/period_out
+  const initialDrawerMeta = store.getNodeMetaById("n1");
+  assert.ok(initialDrawerMeta);
+  assert.equal(initialDrawerMeta.geo_city, "Tokyo");
+  assert.equal(initialDrawerMeta.geo_lat, 35.6762);
+  assert.equal(initialDrawerMeta.geo_lon, 139.6503);
+  assert.equal(initialDrawerMeta.sort_order, 1);
+  assert.equal(initialDrawerMeta.traffic_limit, 500 * 1024 ** 3);
+  assert.equal(initialDrawerMeta.traffic_limit_type, "sum");
+  assert.equal(initialDrawerMeta.traffic_reset_day, 1);
+  assert.equal(initialDrawerMeta.ipv6, "2001:db8::1");
+  assert.equal("period_in" in initialDrawerMeta, false);
+  assert.equal("period_out" in initialDrawerMeta, false);
+
+  // React Profiler verification: 0 re-renders on live-only snapshots (including period_in/period_out changes)
+  await withMiniDom(async (dom) => {
+    let commits = 0;
+    let seededUsage = "";
+
+    const EditModalConsumer = ({ nodeId }: { nodeId: string }) => {
+      const meta = useNodeMetaById(nodeId, store);
+      const [usageText, setUsageText] = useState("");
+      useEffect(() => {
+        if (!meta) return;
+        const live = store.getNodeById(meta.id);
+        const text = `${live?.period_in ?? 0}/${live?.period_out ?? 0}`;
+        seededUsage = text;
+        setUsageText(text);
+      }, [meta?.id]);
+      return createElement(
+        Profiler,
+        {
+          id: "EditModalConsumer",
+          onRender: () => {
+            commits++;
+          },
+        },
+        createElement("div", null, `${meta?.name ?? ""}:${meta?.geo_city ?? ""}:${usageText}`),
+      );
+    };
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(EditModalConsumer, { nodeId: "n1" }));
+    });
+    const baselineCommits = commits;
+    assert.equal(seededUsage, `${120 * 1024 * 1024}/${80 * 1024 * 1024}`);
+
+    // 10 live ticks mutating cpu, ram_used, period_in, period_out, quota_used
+    for (let tick = 1; tick <= 10; tick++) {
+      const cur = store.getNodeById("n1")!;
+      const snap = makeSnapshot(cur, tick);
+      snap.period_in = (120 + tick) * 1024 * 1024;
+      snap.period_out = (80 + tick) * 1024 * 1024;
+      await act(async () => {
+        store.applySnapshot([snap], 1_700_000_200 + tick * 2);
+      });
+    }
+    assert.equal(
+      commits,
+      baselineCommits,
+      "NodeEditModal consumer must perform 0 re-renders on live-only snapshots including period_in/period_out",
+    );
+    assert.strictEqual(store.getNodeMetaList(), initialList);
+    assert.strictEqual(store.getNodeMetaById("n1"), initialDrawerMeta);
+
+    // Every one of the 8 static edit fields invalidates NodeDrawerMeta on setNodes
+    const editMutations: Array<[string, Partial<NodeItem>]> = [
+      ["geo_city", { geo_city: "Osaka" }],
+      ["geo_lat", { geo_lat: 34.6937 }],
+      ["geo_lon", { geo_lon: 135.5023 }],
+      ["sort_order", { sort_order: 5 }],
+      ["traffic_limit", { traffic_limit: 1000 * 1024 ** 3 }],
+      ["traffic_limit_type", { traffic_limit_type: "max" }],
+      ["traffic_reset_day", { traffic_reset_day: 15 }],
+      ["ipv6", { ipv6: "2001:db8::2" }],
+    ];
+
+    let expectedCommits = baselineCommits;
+    for (const [label, patch] of editMutations) {
+      const prevMeta = store.getNodeMetaById("n1");
+      await act(async () => {
+        store.setNodes((prev) =>
+          prev.map((n) => (n.id === "n1" ? { ...n, ...patch } : n)),
+        );
+      });
+      expectedCommits++;
+      assert.notStrictEqual(
+        store.getNodeMetaById("n1"),
+        prevMeta,
+        `NodeDrawerMeta must invalidate when ${label} changes`,
+      );
+      assert.equal(
+        commits,
+        expectedCommits,
+        `useNodeMetaById consumer must re-render when ${label} changes`,
+      );
+    }
+
+    // muted_until and expired_at edits invalidate NodeMetaItem
+    const prevList = store.getNodeMetaList();
+    await act(async () => {
+      store.setNodes((prev) =>
+        prev.map((n) =>
+          n.id === "n1" ? { ...n, muted_until: 1_900_000_000, expired_at: 1_850_000_000 } : n,
+        ),
+      );
+    });
+    assert.notStrictEqual(store.getNodeMetaList(), prevList);
+    assert.equal(store.getNodeMetaList()[0].muted_until, 1_900_000_000);
+    assert.equal(store.getNodeMetaList()[0].expired_at, 1_850_000_000);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+

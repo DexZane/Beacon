@@ -6,10 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -29,17 +32,20 @@ import (
 	"beacon/internal/protocol"
 )
 
+const (
+	defaultICMPCapabilityTTL = 5 * time.Minute
+	defaultICMPDNSTTL        = 45 * time.Second
+	defaultICMPDNSMaxEntries = 512
+)
+
 var (
 	icmpSeq    uint32
 	icmpEchoID = os.Getpid() & 0xffff
 	pingTimeRe = regexp.MustCompile(`(?i)time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms`)
 
-	icmpReadBufPool = sync.Pool{
-		New: func() any {
-			buf := make([]byte, 1500)
-			return &buf
-		},
-	}
+	errICMPListenerClosed = errors.New("icmp listener closed")
+
+	defaultICMPManager = newICMPManager()
 
 	httpProbeAuto = newHTTPProbeClient("auto", nil)
 	httpProbeV4   = newHTTPProbeClient("ipv4", nil)
@@ -367,87 +373,145 @@ func extractHost(raw string) string {
 	return strings.Trim(s, "[]")
 }
 
-func runICMP(ctx context.Context, target, family string, timeout time.Duration) float64 {
-	host := extractHost(target)
-	if host == "" {
-		return -1
-	}
-	resolver := net.Resolver{}
-	dctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+type icmpTransportMode uint8
 
-	lookupNet := "ip"
-	switch family {
-	case "ipv4":
-		lookupNet = "ip4"
-	case "ipv6":
-		lookupNet = "ip6"
-	}
-	ips, err := resolver.LookupNetIP(dctx, lookupNet, host)
-	if err != nil || len(ips) == 0 {
-		return -1
-	}
-	ipAddr := net.IPAddr{IP: net.IP(ips[0].AsSlice()), Zone: ips[0].Zone()}
+const (
+	icmpModeUnknown icmpTransportMode = iota
+	icmpModeUDP
+	icmpModeRaw
+	icmpModePing
+)
 
-	// 1. 优先尝试非特权 UDP-ICMP Socket（macOS 与开启 ping_group_range 的 Linux 无需 root）
-	if lat, ok := pingSocket(dctx, ipAddr, false, timeout); ok {
-		return lat
-	}
-	if dctx.Err() != nil {
-		return -1
-	}
-	// 2. 降级尝试特权 Raw ICMP Socket（root / CAP_NET_RAW / Windows 管理员）
-	if lat, ok := pingSocket(dctx, ipAddr, true, timeout); ok {
-		return lat
-	}
-	if dctx.Err() != nil {
-		return -1
-	}
-	// 3. 若当前进程无 ICMP Socket 权限，降级调用系统 setuid ping 命令解析真实 ICMP RTT
-	return pingCommandFallback(ctx, ipAddr.IP.String(), timeout)
+type icmpPacketConn interface {
+	ReadFrom(b []byte) (int, net.Addr, error)
+	WriteTo(b []byte, dst net.Addr) (int, error)
+	Close() error
 }
 
-func pingSocket(ctx context.Context, ipAddr net.IPAddr, privileged bool, timeout time.Duration) (float64, bool) {
-	if ctx.Err() != nil {
-		return -1, true
-	}
-	isV4 := ipAddr.IP.To4() != nil
-	var (
-		network string
-		listen  string
-		dst     net.Addr
-		proto   int
-		msgType icmp.Type
-	)
+type icmpWaiterKey struct {
+	seq   int
+	token [16]byte
+}
+
+type sharedICMPListener struct {
+	conn    icmpPacketConn
+	proto   int
+	mode    icmpTransportMode
+	isV4    bool
+	now     func() time.Time
+	onFatal func(*sharedICMPListener)
+
+	mu        sync.Mutex
+	waiters   map[icmpWaiterKey]chan time.Time
+	closed    bool
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+func newSharedICMPListener(
+	conn icmpPacketConn,
+	isV4 bool,
+	mode icmpTransportMode,
+	now func() time.Time,
+	onFatal func(*sharedICMPListener),
+) *sharedICMPListener {
+	proto := 58 // ICMPv6
 	if isV4 {
 		proto = 1 // ICMPv4
-		msgType = ipv4.ICMPTypeEcho
-		listen = "0.0.0.0"
-		if privileged {
-			network = "ip4:icmp"
-			dst = &net.IPAddr{IP: ipAddr.IP.To4()}
-		} else {
-			network = "udp4"
-			dst = &net.UDPAddr{IP: ipAddr.IP.To4()}
-		}
-	} else {
-		proto = 58 // ICMPv6
-		msgType = ipv6.ICMPTypeEchoRequest
-		listen = "::"
-		if privileged {
-			network = "ip6:ipv6-icmp"
-			dst = &net.IPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}
-		} else {
-			network = "udp6"
-			dst = &net.UDPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}
-		}
+	}
+	l := &sharedICMPListener{
+		conn:    conn,
+		proto:   proto,
+		mode:    mode,
+		isV4:    isV4,
+		now:     now,
+		onFatal: onFatal,
+		waiters: make(map[icmpWaiterKey]chan time.Time),
+		done:    make(chan struct{}),
+	}
+	go l.readLoop()
+	return l
+}
+
+func (l *sharedICMPListener) isClosed() bool {
+	l.mu.Lock()
+	c := l.closed
+	l.mu.Unlock()
+	return c
+}
+
+func (l *sharedICMPListener) close() {
+	l.closeOnce.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		clear(l.waiters)
+		l.mu.Unlock()
+		_ = l.conn.Close()
+	})
+}
+
+func (l *sharedICMPListener) removeWaiter(key icmpWaiterKey) {
+	l.mu.Lock()
+	delete(l.waiters, key)
+	l.mu.Unlock()
+}
+
+func (l *sharedICMPListener) readLoop() {
+	defer close(l.done)
+	rb := make([]byte, 1500)
+	wantType := icmp.Type(ipv6.ICMPTypeEchoReply)
+	if l.isV4 {
+		wantType = ipv4.ICMPTypeEchoReply
 	}
 
-	conn, err := icmp.ListenPacket(network, listen)
-	if err != nil {
-		return -1, false
+	for {
+		n, _, err := l.conn.ReadFrom(rb)
+		if err != nil {
+			if l.isClosed() {
+				return
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			l.close()
+			if l.onFatal != nil {
+				l.onFatal(l)
+			}
+			return
+		}
+		recvAt := l.now()
+		rm, err := icmp.ParseMessage(l.proto, rb[:n])
+		if err != nil || rm.Type != wantType {
+			continue
+		}
+		echo, ok := rm.Body.(*icmp.Echo)
+		if !ok || len(echo.Data) != 16 {
+			continue
+		}
+		var key icmpWaiterKey
+		key.seq = echo.Seq
+		copy(key.token[:], echo.Data)
+
+		l.mu.Lock()
+		ch, found := l.waiters[key]
+		if found {
+			delete(l.waiters, key)
+		}
+		l.mu.Unlock()
+
+		if found {
+			select {
+			case ch <- recvAt:
+			default:
+			}
+		}
 	}
-	defer conn.Close()
+}
+
+func (l *sharedICMPListener) roundTrip(ctx context.Context, dst net.Addr, msgType icmp.Type) (float64, error) {
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 
 	var token [16]byte
 	_, _ = rand.Read(token[:])
@@ -464,48 +528,423 @@ func pingSocket(ctx context.Context, ipAddr net.IPAddr, privileged bool, timeout
 	}
 	wb, err := wm.Marshal(nil)
 	if err != nil {
-		return -1, false
+		return -1, err
 	}
 
-	deadline := time.Now().Add(timeout)
-	_ = conn.SetDeadline(deadline)
-	stopCancel := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Now())
-	})
-	defer stopCancel()
-	start := time.Now()
-	if _, err := conn.WriteTo(wb, dst); err != nil {
-		// 若因权限不足导致发送被拒，返回 ok=false 触发下一级回退
-		if isPermissionOrSocketErr(err) {
-			return -1, false
-		}
-		return -1, true
+	key := icmpWaiterKey{seq: seq, token: token}
+	ch := make(chan time.Time, 1)
+
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return -1, errICMPListenerClosed
+	}
+	l.waiters[key] = ch
+	l.mu.Unlock()
+	defer l.removeWaiter(key)
+
+	start := l.now()
+	if _, err := l.conn.WriteTo(wb, dst); err != nil {
+		return -1, err
 	}
 
-	bufPtr := icmpReadBufPool.Get().(*[]byte)
-	defer icmpReadBufPool.Put(bufPtr)
-	rb := *bufPtr
-	for {
-		n, _, err := conn.ReadFrom(rb)
-		if err != nil {
-			return -1, true
+	select {
+	case recvAt := <-ch:
+		return roundMs(recvAt.Sub(start)), nil
+	case <-l.done:
+		return -1, errICMPListenerClosed
+	case <-ctx.Done():
+		return -1, ctx.Err()
+	}
+}
+
+type icmpDNSKey struct {
+	network string
+	host    string
+}
+
+type icmpDNSEntry struct {
+	addr      net.IPAddr
+	expiresAt time.Time
+}
+
+type icmpDNSCache struct {
+	mu         sync.Mutex
+	entries    map[icmpDNSKey]icmpDNSEntry
+	ttl        time.Duration
+	maxEntries int
+	now        func() time.Time
+	lookup     func(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
+func newICMPDNSCache(ttl time.Duration, maxEntries int, now func() time.Time) *icmpDNSCache {
+	resolver := &net.Resolver{}
+	return &icmpDNSCache{
+		entries:    make(map[icmpDNSKey]icmpDNSEntry),
+		ttl:        ttl,
+		maxEntries: maxEntries,
+		now:        now,
+		lookup:     resolver.LookupNetIP,
+	}
+}
+
+func (c *icmpDNSCache) resolve(ctx context.Context, family, host string) (net.IPAddr, bool) {
+	// Fast path: IP literals bypass DNS completely.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		switch family {
+		case "ipv4":
+			if addr.Is4In6() {
+				addr = addr.Unmap()
+			}
+			if !addr.Is4() {
+				return net.IPAddr{}, false
+			}
+		case "ipv6":
+			if !addr.Is6() || addr.Is4In6() {
+				return net.IPAddr{}, false
+			}
+		default:
+			if addr.Is4In6() {
+				addr = addr.Unmap()
+			}
 		}
-		rm, err := icmp.ParseMessage(proto, rb[:n])
+		return net.IPAddr{IP: net.IP(addr.AsSlice()), Zone: addr.Zone()}, true
+	}
+
+	lookupNet := "ip"
+	switch family {
+	case "ipv4":
+		lookupNet = "ip4"
+	case "ipv6":
+		lookupNet = "ip6"
+	}
+	key := icmpDNSKey{network: lookupNet, host: strings.ToLower(host)}
+
+	now := c.now()
+	c.mu.Lock()
+	if ent, ok := c.entries[key]; ok && now.Before(ent.expiresAt) {
+		c.mu.Unlock()
+		return ent.addr, true
+	}
+	c.mu.Unlock()
+
+	ips, err := c.lookup(ctx, lookupNet, host)
+	if err != nil || len(ips) == 0 {
+		return net.IPAddr{}, false
+	}
+	ipAddr := net.IPAddr{IP: net.IP(ips[0].AsSlice()), Zone: ips[0].Zone()}
+
+	now = c.now()
+	c.mu.Lock()
+	if c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+		for k, v := range c.entries {
+			if !now.Before(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= c.maxEntries {
+			var oldestKey icmpDNSKey
+			var oldestExp time.Time
+			first := true
+			for k, v := range c.entries {
+				if first || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+					first = false
+				}
+			}
+			if !first {
+				delete(c.entries, oldestKey)
+			}
+		}
+	}
+	c.entries[key] = icmpDNSEntry{
+		addr:      ipAddr,
+		expiresAt: now.Add(c.ttl),
+	}
+	c.mu.Unlock()
+	return ipAddr, true
+}
+
+type icmpFamilyState struct {
+	isV4           bool
+	discoverMu     sync.Mutex // lock order: discoverMu before mu
+	mu             sync.Mutex
+	mode           icmpTransportMode
+	discoveredAt   time.Time
+	listener       *sharedICMPListener
+	fallbackLogged bool
+}
+
+type icmpManager struct {
+	v4            *icmpFamilyState
+	v6            *icmpFamilyState
+	dns           *icmpDNSCache
+	capabilityTTL time.Duration
+	now           func() time.Time
+	listenPacket  func(network, address string) (icmpPacketConn, error)
+	pingFallback  func(ctx context.Context, ip string, timeout time.Duration) float64
+	logNotice     func(format string, args ...any)
+}
+
+func newICMPManager() *icmpManager {
+	nowFn := time.Now
+	return &icmpManager{
+		v4:            &icmpFamilyState{isV4: true},
+		v6:            &icmpFamilyState{isV4: false},
+		dns:           newICMPDNSCache(defaultICMPDNSTTL, defaultICMPDNSMaxEntries, nowFn),
+		capabilityTTL: defaultICMPCapabilityTTL,
+		now:           nowFn,
+		listenPacket: func(network, address string) (icmpPacketConn, error) {
+			return icmp.ListenPacket(network, address)
+		},
+		pingFallback: pingCommandFallback,
+		logNotice:    log.Printf,
+	}
+}
+
+func (m *icmpManager) close() {
+	for _, fam := range []*icmpFamilyState{m.v4, m.v6} {
+		fam.discoverMu.Lock()
+		fam.mu.Lock()
+		l := fam.listener
+		fam.listener = nil
+		fam.mode = icmpModeUnknown
+		fam.discoveredAt = time.Time{}
+		fam.mu.Unlock()
+		fam.discoverMu.Unlock()
+		if l != nil {
+			l.close()
+			<-l.done
+		}
+	}
+}
+
+func (m *icmpManager) familyState(isV4 bool) *icmpFamilyState {
+	if isV4 {
+		return m.v4
+	}
+	return m.v6
+}
+
+func icmpListenSpec(isV4 bool, mode icmpTransportMode) (network, listenAddr string) {
+	if isV4 {
+		if mode == icmpModeRaw {
+			return "ip4:icmp", "0.0.0.0"
+		}
+		return "udp4", "0.0.0.0"
+	}
+	if mode == icmpModeRaw {
+		return "ip6:ipv6-icmp", "::"
+	}
+	return "udp6", "::"
+}
+
+func icmpDstAndType(ipAddr net.IPAddr, isV4 bool, mode icmpTransportMode) (net.Addr, icmp.Type) {
+	if isV4 {
+		if mode == icmpModeRaw {
+			return &net.IPAddr{IP: ipAddr.IP.To4()}, ipv4.ICMPTypeEcho
+		}
+		return &net.UDPAddr{IP: ipAddr.IP.To4()}, ipv4.ICMPTypeEcho
+	}
+	if mode == icmpModeRaw {
+		return &net.IPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}, ipv6.ICMPTypeEchoRequest
+	}
+	return &net.UDPAddr{IP: ipAddr.IP, Zone: ipAddr.Zone}, ipv6.ICMPTypeEchoRequest
+}
+
+func (m *icmpManager) detachListener(fam *icmpFamilyState, target *sharedICMPListener) {
+	fam.mu.Lock()
+	if fam.listener == target {
+		fam.listener = nil
+	}
+	fam.mu.Unlock()
+}
+
+func (m *icmpManager) acquireTransport(fam *icmpFamilyState) (icmpTransportMode, *sharedICMPListener) {
+	now := m.now()
+
+	// Fast path: cached mode within TTL and active listener (or ping fallback).
+	fam.mu.Lock()
+	if fam.mode != icmpModeUnknown && now.Sub(fam.discoveredAt) < m.capabilityTTL {
+		if fam.mode == icmpModePing {
+			fam.mu.Unlock()
+			return icmpModePing, nil
+		}
+		if fam.listener != nil && !fam.listener.isClosed() {
+			mode, l := fam.mode, fam.listener
+			fam.mu.Unlock()
+			return mode, l
+		}
+	}
+	fam.mu.Unlock()
+
+	fam.discoverMu.Lock()
+	defer fam.discoverMu.Unlock()
+
+	now = m.now()
+	fam.mu.Lock()
+	curMode := fam.mode
+	curDiscovered := fam.discoveredAt
+	curListener := fam.listener
+	fam.mu.Unlock()
+
+	withinTTL := curMode != icmpModeUnknown && now.Sub(curDiscovered) < m.capabilityTTL
+	if withinTTL {
+		if curMode == icmpModePing {
+			return icmpModePing, nil
+		}
+		if curListener != nil && !curListener.isClosed() {
+			return curMode, curListener
+		}
+		// Reopen listener for known mode within TTL.
+		netName, listenAddr := icmpListenSpec(fam.isV4, curMode)
+		conn, err := m.listenPacket(netName, listenAddr)
+		if err == nil {
+			newL := newSharedICMPListener(conn, fam.isV4, curMode, m.now, func(dead *sharedICMPListener) {
+				m.detachListener(fam, dead)
+			})
+			fam.mu.Lock()
+			oldL := fam.listener
+			fam.listener = newL
+			fam.mu.Unlock()
+			if oldL != nil {
+				oldL.close()
+			}
+			return curMode, newL
+		}
+		if !isPermissionOrSocketErr(err) {
+			return curMode, nil
+		}
+		// Permission/socket error on reopen -> fall through to full re-discovery.
+	}
+
+	return m.discoverLocked(fam, icmpModeUDP)
+}
+
+func (m *icmpManager) stepDownTransport(fam *icmpFamilyState, failed *sharedICMPListener, failedMode icmpTransportMode) {
+	fam.discoverMu.Lock()
+	defer fam.discoverMu.Unlock()
+
+	fam.mu.Lock()
+	same := fam.listener == failed && fam.mode == failedMode
+	fam.mu.Unlock()
+	if !same {
+		return
+	}
+
+	switch failedMode {
+	case icmpModeUDP:
+		_, _ = m.discoverLocked(fam, icmpModeRaw)
+	default:
+		_, _ = m.discoverLocked(fam, icmpModePing)
+	}
+}
+
+func (m *icmpManager) discoverLocked(fam *icmpFamilyState, startMode icmpTransportMode) (icmpTransportMode, *sharedICMPListener) {
+	now := m.now()
+	candidates := []icmpTransportMode{icmpModeUDP, icmpModeRaw}
+	if startMode == icmpModeRaw {
+		candidates = []icmpTransportMode{icmpModeRaw}
+	} else if startMode == icmpModePing {
+		candidates = nil
+	}
+
+	for _, mode := range candidates {
+		netName, listenAddr := icmpListenSpec(fam.isV4, mode)
+		conn, err := m.listenPacket(netName, listenAddr)
 		if err != nil {
 			continue
 		}
-		switch rm.Type {
-		case ipv4.ICMPTypeEchoReply, ipv6.ICMPTypeEchoReply:
-			echo, ok := rm.Body.(*icmp.Echo)
-			if !ok {
-				continue
-			}
-			// 通过随机 payload token 精确匹配本次请求（兼容 udp4 内核重写 Echo ID 的行为）
-			if echo.Seq == seq && bytes.Equal(echo.Data, token[:]) {
-				return roundMs(time.Since(start)), true
-			}
+		newL := newSharedICMPListener(conn, fam.isV4, mode, m.now, func(dead *sharedICMPListener) {
+			m.detachListener(fam, dead)
+		})
+		fam.mu.Lock()
+		oldL := fam.listener
+		fam.mode = mode
+		fam.discoveredAt = now
+		fam.listener = newL
+		fam.fallbackLogged = false
+		fam.mu.Unlock()
+		if oldL != nil {
+			oldL.close()
 		}
+		return mode, newL
 	}
+
+	fam.mu.Lock()
+	oldL := fam.listener
+	fam.mode = icmpModePing
+	fam.discoveredAt = now
+	fam.listener = nil
+	shouldLog := !fam.fallbackLogged
+	fam.fallbackLogged = true
+	fam.mu.Unlock()
+	if oldL != nil {
+		oldL.close()
+	}
+	if shouldLog && m.logNotice != nil {
+		famName := "IPv6"
+		if fam.isV4 {
+			famName = "IPv4"
+		}
+		m.logNotice("probe: ICMP %s sockets unavailable, using system ping fallback", famName)
+	}
+	return icmpModePing, nil
+}
+
+func (m *icmpManager) run(ctx context.Context, target, family string, timeout time.Duration) float64 {
+	host := extractHost(target)
+	if host == "" {
+		return -1
+	}
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if dctx.Err() != nil {
+		return -1
+	}
+
+	ipAddr, ok := m.dns.resolve(dctx, family, host)
+	if !ok {
+		return -1
+	}
+	isV4 := ipAddr.IP.To4() != nil
+	fam := m.familyState(isV4)
+
+	for attempt := 0; attempt < 3; attempt++ {
+		if dctx.Err() != nil {
+			return -1
+		}
+		mode, listener := m.acquireTransport(fam)
+		if mode == icmpModePing {
+			return m.pingFallback(ctx, ipAddr.IP.String(), timeout)
+		}
+		if listener == nil {
+			return -1
+		}
+		dst, msgType := icmpDstAndType(ipAddr, isV4, mode)
+		lat, err := listener.roundTrip(dctx, dst, msgType)
+		if err == nil {
+			return lat
+		}
+		if dctx.Err() != nil {
+			return -1
+		}
+		if isPermissionOrSocketErr(err) {
+			m.stepDownTransport(fam, listener, mode)
+			continue
+		}
+		if errors.Is(err, errICMPListenerClosed) {
+			m.detachListener(fam, listener)
+			continue
+		}
+		return -1
+	}
+	return -1
+}
+
+func runICMP(ctx context.Context, target, family string, timeout time.Duration) float64 {
+	return defaultICMPManager.run(ctx, target, family, timeout)
 }
 
 func isPermissionOrSocketErr(err error) bool {

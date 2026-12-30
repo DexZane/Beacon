@@ -581,6 +581,59 @@ func (s *Store) EnqueueProbe(r ProbeRow) {
 	s.mu.Unlock()
 }
 
+func (s *Store) EnqueueProbes(rows []ProbeRow) {
+	if len(rows) == 0 {
+		return
+	}
+	if len(rows) >= maxBufferPoints {
+		rows = rows[len(rows)-maxBufferPoints:]
+		minTS, maxTS := rows[0].TS, rows[0].TS
+		for _, r := range rows[1:] {
+			if r.TS < minTS {
+				minTS = r.TS
+			}
+			if r.TS > maxTS {
+				maxTS = r.TS
+			}
+		}
+		s.mu.Lock()
+		s.pBuf = append(s.pBuf[:0], rows...)
+		s.pBufMinTS = minTS
+		s.pBufMaxTS = maxTS
+		s.mu.Unlock()
+		return
+	}
+
+	minTS, maxTS := rows[0].TS, rows[0].TS
+	for _, r := range rows[1:] {
+		if r.TS < minTS {
+			minTS = r.TS
+		}
+		if r.TS > maxTS {
+			maxTS = r.TS
+		}
+	}
+
+	s.mu.Lock()
+	if len(s.pBuf) == 0 {
+		s.pBufMinTS = minTS
+		s.pBufMaxTS = maxTS
+	} else {
+		if minTS < s.pBufMinTS {
+			s.pBufMinTS = minTS
+		}
+		if maxTS > s.pBufMaxTS {
+			s.pBufMaxTS = maxTS
+		}
+	}
+	overflow := len(s.pBuf) + len(rows) - maxBufferPoints
+	if overflow > 0 {
+		s.pBuf = s.pBuf[overflow:]
+	}
+	s.pBuf = append(s.pBuf, rows...)
+	s.mu.Unlock()
+}
+
 func (s *Store) requeueFailed(metrics []MetricRow, probes []ProbeRow) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

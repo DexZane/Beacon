@@ -71,6 +71,10 @@ type Store struct {
 	alertRulesCache       []protocol.AlertRule
 	alertRulesLoaded      bool
 	alertRulesCacheGen    uint64
+	incidentsMu           sync.RWMutex
+	incidentsCache        []protocol.IncidentItem
+	incidentsLoaded       bool
+	incidentsCacheGen     uint64
 	passkeysMu            sync.RWMutex
 	hasPasskeys           bool
 	hasPasskeysLoaded     bool
@@ -84,18 +88,26 @@ type Store struct {
 	apiTokenHashByID      map[string]string
 	apiTokensCacheMax     int
 	apiTokensCacheGen     uint64
-	listNodesQueries      atomic.Int64
-	listProbesQueries     atomic.Int64
-	listAlertRulesQueries atomic.Int64
-	hasPasskeysQueries    atomic.Int64
-	apiTokenReads         atomic.Int64
-	hookChangeMu           sync.RWMutex
-	hookChangeNextID       uint64
-	hookChangeListeners    map[uint64]func(hookID string, removed bool)
-	eventHooksVersion      atomic.Uint64
-	channelChangeMu        sync.RWMutex
-	channelChangeNextID    uint64
-	channelChangeListeners map[uint64]func(channelID string, removed bool)
+	listNodesQueries       atomic.Int64
+	listProbesQueries      atomic.Int64
+	listAlertRulesQueries  atomic.Int64
+	listIncidentsQueries   atomic.Int64
+	listAlertEventsQueries atomic.Int64
+	hasPasskeysQueries     atomic.Int64
+	apiTokenReads          atomic.Int64
+	hookChangeMu               sync.RWMutex
+	hookChangeNextID           uint64
+	hookChangeListeners        map[uint64]func(hookID string, removed bool)
+	eventHooksVersion          atomic.Uint64
+	channelChangeMu            sync.RWMutex
+	channelChangeNextID        uint64
+	channelChangeListeners     map[uint64]func(channelID string, removed bool)
+	incidentsChangeMu          sync.RWMutex
+	incidentsChangeNextID      uint64
+	incidentsChangeListeners   map[uint64]func()
+	alertEventsChangeMu        sync.RWMutex
+	alertEventsChangeNextID    uint64
+	alertEventsChangeListeners map[uint64]func()
 	hookDeliveryInserts map[string]int
 	hookDeliveryPrunes  atomic.Int64
 	hookDeliveryWrites  atomic.Int64
@@ -215,6 +227,92 @@ func (s *Store) AlertRulesCacheGen() uint64 {
 	gen := s.alertRulesCacheGen
 	s.alertRulesMu.RUnlock()
 	return gen
+}
+
+// IncidentListQueryCount returns cumulative SELECT queries executed by ListIncidents.
+func (s *Store) IncidentListQueryCount() int64 {
+	return s.listIncidentsQueries.Load()
+}
+
+// IncidentsCacheGen returns the current invalidation generation of the in-memory incidents cache.
+func (s *Store) IncidentsCacheGen() uint64 {
+	s.incidentsMu.RLock()
+	gen := s.incidentsCacheGen
+	s.incidentsMu.RUnlock()
+	return gen
+}
+
+// AlertEventListQueryCount returns cumulative SELECT queries executed by ListAlertEvents.
+func (s *Store) AlertEventListQueryCount() int64 {
+	return s.listAlertEventsQueries.Load()
+}
+
+// OnIncidentsChanged registers a callback invoked after CreateIncident, UpdateIncident,
+// or DeleteIncident succeeds. Returns an unsubscribe function.
+func (s *Store) OnIncidentsChanged(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.incidentsChangeMu.Lock()
+	s.incidentsChangeNextID++
+	id := s.incidentsChangeNextID
+	if s.incidentsChangeListeners == nil {
+		s.incidentsChangeListeners = make(map[uint64]func())
+	}
+	s.incidentsChangeListeners[id] = fn
+	s.incidentsChangeMu.Unlock()
+
+	return func() {
+		s.incidentsChangeMu.Lock()
+		delete(s.incidentsChangeListeners, id)
+		s.incidentsChangeMu.Unlock()
+	}
+}
+
+func (s *Store) notifyIncidentsChanged() {
+	s.incidentsChangeMu.RLock()
+	listeners := make([]func(), 0, len(s.incidentsChangeListeners))
+	for _, fn := range s.incidentsChangeListeners {
+		listeners = append(listeners, fn)
+	}
+	s.incidentsChangeMu.RUnlock()
+	for _, fn := range listeners {
+		fn()
+	}
+}
+
+// OnAlertEventsChanged registers a callback invoked after CreateAlertEvent, ResolveAlertEvent,
+// BatchPersistAlertEvents, or PruneAlertEvents mutates alert_events. Returns an unsubscribe function.
+func (s *Store) OnAlertEventsChanged(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.alertEventsChangeMu.Lock()
+	s.alertEventsChangeNextID++
+	id := s.alertEventsChangeNextID
+	if s.alertEventsChangeListeners == nil {
+		s.alertEventsChangeListeners = make(map[uint64]func())
+	}
+	s.alertEventsChangeListeners[id] = fn
+	s.alertEventsChangeMu.Unlock()
+
+	return func() {
+		s.alertEventsChangeMu.Lock()
+		delete(s.alertEventsChangeListeners, id)
+		s.alertEventsChangeMu.Unlock()
+	}
+}
+
+func (s *Store) notifyAlertEventsChanged() {
+	s.alertEventsChangeMu.RLock()
+	listeners := make([]func(), 0, len(s.alertEventsChangeListeners))
+	for _, fn := range s.alertEventsChangeListeners {
+		listeners = append(listeners, fn)
+	}
+	s.alertEventsChangeMu.RUnlock()
+	for _, fn := range listeners {
+		fn()
+	}
 }
 
 // HasAnyPasskeysQueryCount returns cumulative SELECT queries executed by HasAnyPasskeys.
@@ -532,6 +630,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   resolved_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_incidents_active_updated ON incidents(updated_at DESC) WHERE status != 'resolved';
+CREATE INDEX IF NOT EXISTS idx_incidents_resolved_updated ON incidents(updated_at DESC) WHERE status = 'resolved';
 `
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -3184,6 +3284,7 @@ func (s *Store) ListAlertEvents(limit int) ([]protocol.AlertEvent, error) {
 	if limit > maxAlertEventQueryLimit {
 		limit = maxAlertEventQueryLimit
 	}
+	s.listAlertEventsQueries.Add(1)
 	rows, err := s.db.Query(`
 		SELECT id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at
 		FROM alert_events ORDER BY started_at DESC LIMIT ?
@@ -3257,21 +3358,27 @@ func (s *Store) CountFiringAlertEvents() (int, error) {
 
 func (s *Store) CreateAlertEvent(ev protocol.AlertEvent) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(`
 		INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, ev.ID, ev.RuleID, ev.RuleName, ev.NodeID, ev.NodeName, ev.Status, ev.Value, ev.Message, ev.StartedAt, ev.ResolvedAt)
+	s.writeMu.Unlock()
+	if err == nil {
+		s.notifyAlertEventsChanged()
+	}
 	return err
 }
 
 func (s *Store) ResolveAlertEvent(id string) error {
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(
 		`UPDATE alert_events SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'firing'`,
 		time.Now().Unix(), id,
 	)
+	s.writeMu.Unlock()
+	if err == nil {
+		s.notifyAlertEventsChanged()
+	}
 	return err
 }
 
@@ -3286,46 +3393,52 @@ func (s *Store) BatchPersistAlertEvents(created []protocol.AlertEvent, resolvedI
 	}
 
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	err := func() error {
+		defer s.writeMu.Unlock()
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if len(created) > 0 {
-		stmt, err := tx.Prepare(`
-			INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
+		tx, err := s.db.Begin()
 		if err != nil {
 			return err
 		}
-		for _, ev := range created {
-			if _, err := stmt.Exec(ev.ID, ev.RuleID, ev.RuleName, ev.NodeID, ev.NodeName, ev.Status, ev.Value, ev.Message, ev.StartedAt, ev.ResolvedAt); err != nil {
-				_ = stmt.Close()
+		defer func() { _ = tx.Rollback() }()
+
+		if len(created) > 0 {
+			stmt, err := tx.Prepare(`
+				INSERT INTO alert_events(id, rule_id, rule_name, node_id, node_name, status, value, message, started_at, resolved_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`)
+			if err != nil {
 				return err
 			}
+			for _, ev := range created {
+				if _, err := stmt.Exec(ev.ID, ev.RuleID, ev.RuleName, ev.NodeID, ev.NodeName, ev.Status, ev.Value, ev.Message, ev.StartedAt, ev.ResolvedAt); err != nil {
+					_ = stmt.Close()
+					return err
+				}
+			}
+			_ = stmt.Close()
 		}
-		_ = stmt.Close()
-	}
 
-	if len(resolvedIDs) > 0 {
-		stmt, err := tx.Prepare(`UPDATE alert_events SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'firing'`)
-		if err != nil {
-			return err
-		}
-		for _, id := range resolvedIDs {
-			if _, err := stmt.Exec(resolvedAt, id); err != nil {
-				_ = stmt.Close()
+		if len(resolvedIDs) > 0 {
+			stmt, err := tx.Prepare(`UPDATE alert_events SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'firing'`)
+			if err != nil {
 				return err
 			}
+			for _, id := range resolvedIDs {
+				if _, err := stmt.Exec(resolvedAt, id); err != nil {
+					_ = stmt.Close()
+					return err
+				}
+			}
+			_ = stmt.Close()
 		}
-		_ = stmt.Close()
-	}
 
-	return tx.Commit()
+		return tx.Commit()
+	}()
+	if err == nil {
+		s.notifyAlertEventsChanged()
+	}
+	return err
 }
 
 // ---------- 操作审计 ----------
@@ -3632,6 +3745,11 @@ func (s *Store) PruneAuditLogs(maxAge time.Duration, maxRows int) (int64, error)
 // so concurrent writers are not stalled.
 func (s *Store) PruneAlertEvents(maxAge time.Duration, maxRows int) (int64, error) {
 	var totalDeleted int64
+	defer func() {
+		if totalDeleted > 0 {
+			s.notifyAlertEventsChanged()
+		}
+	}()
 
 	if maxAge > 0 {
 		cutoff := time.Now().Add(-maxAge).Unix()

@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"beacon/internal/protocol"
 )
@@ -37,12 +39,85 @@ type ExternalTheme struct {
 	EntryPath string // real absolute path to entry HTML file
 }
 
+const defaultExternalThemeCacheTTL = 5 * time.Second
+
+type cachedExternalTheme struct {
+	theme     ExternalTheme
+	expiresAt time.Time
+}
+
 type Manager struct {
 	dir string
+
+	mu       sync.RWMutex
+	ttl      time.Duration
+	now      func() time.Time
+	gen      uint64
+	rootReal string
+	cache    map[string]cachedExternalTheme
 }
 
 func NewManager(themesDir string) *Manager {
-	return &Manager{dir: themesDir}
+	return &Manager{
+		dir:   themesDir,
+		ttl:   defaultExternalThemeCacheTTL,
+		now:   time.Now,
+		cache: make(map[string]cachedExternalTheme),
+	}
+}
+
+func (m *Manager) nowFn() func() time.Time {
+	if m != nil && m.now != nil {
+		return m.now
+	}
+	return time.Now
+}
+
+func (m *Manager) ttlDuration() time.Duration {
+	if m != nil && m.ttl > 0 {
+		return m.ttl
+	}
+	return defaultExternalThemeCacheTTL
+}
+
+// Invalidate removes a single external theme from the metadata cache.
+func (m *Manager) Invalidate(id string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.gen++
+	delete(m.cache, id)
+	m.mu.Unlock()
+}
+
+// InvalidateAll clears all cached external theme metadata and the cached canonical root path.
+func (m *Manager) InvalidateAll() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.gen++
+	clear(m.cache)
+	m.rootReal = ""
+	m.mu.Unlock()
+}
+
+// EvictExpired removes all expired entries from the metadata cache.
+func (m *Manager) EvictExpired(now time.Time) int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	removed := 0
+	for id, entry := range m.cache {
+		if !now.Before(entry.expiresAt) {
+			delete(m.cache, id)
+			removed++
+		}
+	}
+	return removed
 }
 
 func BuiltinThemes() []protocol.ThemeInfo {
@@ -111,7 +186,7 @@ func (m *Manager) List() []protocol.ThemeInfo {
 	return append(result, externals...)
 }
 
-// GetExternal loads and validates a single external theme by ID.
+// GetExternal loads and validates a single external theme by ID, reusing cached metadata within TTL.
 func (m *Manager) GetExternal(id string) (*ExternalTheme, error) {
 	if m == nil || strings.TrimSpace(m.dir) == "" {
 		return nil, ErrThemeNotFound
@@ -119,7 +194,41 @@ func (m *Manager) GetExternal(id string) (*ExternalTheme, error) {
 	if !IsValidID(id) || IsBuiltin(id) {
 		return nil, ErrInvalidThemeID
 	}
-	return m.loadExternal(id)
+
+	now := m.nowFn()()
+	m.mu.RLock()
+	if entry, ok := m.cache[id]; ok && now.Before(entry.expiresAt) {
+		cp := entry.theme
+		m.mu.RUnlock()
+		return &cp, nil
+	}
+	gen := m.gen
+	m.mu.RUnlock()
+
+	ext, err := m.loadExternal(id)
+	if err != nil {
+		// Never cache negative lookups; delete any stale entry on refresh failure.
+		m.mu.Lock()
+		delete(m.cache, id)
+		m.mu.Unlock()
+		return nil, err
+	}
+
+	storeNow := m.nowFn()()
+	m.mu.Lock()
+	if m.gen == gen {
+		if m.cache == nil {
+			m.cache = make(map[string]cachedExternalTheme)
+		}
+		m.cache[id] = cachedExternalTheme{
+			theme:     *ext,
+			expiresAt: storeNow.Add(m.ttlDuration()),
+		}
+	}
+	m.mu.Unlock()
+
+	cp := *ext
+	return &cp, nil
 }
 
 // IsValidViewMode reports whether mode is a built-in mode or an existing valid external theme ID.
@@ -140,14 +249,36 @@ func (m *Manager) ResolveAsset(id, relPath string) (string, error) {
 	return resolveWithinDir(ext.Dir, relPath)
 }
 
-func (m *Manager) loadExternal(id string) (*ExternalTheme, error) {
+func (m *Manager) resolveRootReal() (string, error) {
+	m.mu.RLock()
+	cached := m.rootReal
+	gen := m.gen
+	m.mu.RUnlock()
+	if cached != "" {
+		return cached, nil
+	}
+
 	rootAbs, err := filepath.Abs(m.dir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	rootReal, err := filepath.EvalSymlinks(rootAbs)
 	if err != nil {
-		return nil, ErrThemeNotFound
+		return "", ErrThemeNotFound
+	}
+
+	m.mu.Lock()
+	if m.gen == gen {
+		m.rootReal = rootReal
+	}
+	m.mu.Unlock()
+	return rootReal, nil
+}
+
+func (m *Manager) loadExternal(id string) (*ExternalTheme, error) {
+	rootReal, err := m.resolveRootReal()
+	if err != nil {
+		return nil, err
 	}
 
 	themeDir := filepath.Join(rootReal, id)

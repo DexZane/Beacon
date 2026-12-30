@@ -196,6 +196,12 @@ type Server struct {
 	queryNodesUptime         func(days int) (map[string]protocol.NodeUptimeSummary, error)
 	nodesResponseCache       *nodesResponseCache
 	snapshotNodesFn          func(applyMask, maskIP, maskBilling, maskConns bool) ([]protocol.NodeItem, error)
+	incidentsResponseCache   *gzipResponseCache[incidentsResponseCacheKey]
+	listIncidentsFn          func(limit int) ([]protocol.IncidentItem, error)
+	alertEventsResponseCache *gzipResponseCache[alertEventsResponseCacheKey]
+	listAlertEventsFn        func(limit int) ([]protocol.AlertEvent, error)
+	unsubIncidents           func()
+	unsubAlertEvents         func()
 	metricsSummaryCache      *metricsSummaryCache
 	queryNodesMetricsSummary func(from, to int64) (map[string]ts.NodeMetricsSummary, error)
 	nodeMetricsCache         *ttlResponseCache[nodeMetricsCacheKey]
@@ -274,11 +280,15 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 	}
 	lowMem := t != nil && t.LowMemory()
 	nodesRespMaxEntries, nodesRespMaxBytes := defaultNodesResponseCacheMaxEntries, defaultNodesResponseCacheMaxBytes
+	incidentsRespMaxEntries, incidentsRespMaxBytes := defaultIncidentsResponseCacheMaxEntries, defaultIncidentsResponseCacheMaxBytes
+	alertEventsRespMaxEntries, alertEventsRespMaxBytes := defaultAlertEventsResponseCacheMaxEntries, defaultAlertEventsResponseCacheMaxBytes
 	nodeMetricsMaxEntries, nodeMetricsMaxBytes := defaultNodeMetricsCacheMaxEntries, defaultNodeMetricsCacheMaxBytes
 	nodeProbesMaxEntries, nodeProbesMaxBytes := defaultNodeProbesCacheMaxEntries, defaultNodeProbesCacheMaxBytes
 	probeMatrixMaxEntries, probeMatrixMaxBytes := defaultProbeMatrixCacheMaxEntries, defaultProbeMatrixCacheMaxBytes
 	if lowMem {
 		nodesRespMaxEntries, nodesRespMaxBytes = lowMemNodesResponseCacheMaxEntries, lowMemNodesResponseCacheMaxBytes
+		incidentsRespMaxEntries, incidentsRespMaxBytes = lowMemIncidentsResponseCacheMaxEntries, lowMemIncidentsResponseCacheMaxBytes
+		alertEventsRespMaxEntries, alertEventsRespMaxBytes = lowMemAlertEventsResponseCacheMaxEntries, lowMemAlertEventsResponseCacheMaxBytes
 		nodeMetricsMaxEntries, nodeMetricsMaxBytes = lowMemNodeMetricsCacheMaxEntries, lowMemNodeMetricsCacheMaxBytes
 		nodeProbesMaxEntries, nodeProbesMaxBytes = lowMemNodeProbesCacheMaxEntries, lowMemNodeProbesCacheMaxBytes
 		probeMatrixMaxEntries, probeMatrixMaxBytes = lowMemProbeMatrixCacheMaxEntries, lowMemProbeMatrixCacheMaxBytes
@@ -311,6 +321,8 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		uptimeCache:              newUptimeCache(defaultUptimeCacheTTL),
 		queryNodesUptime:         t.QueryNodesUptime,
 		nodesResponseCache:       newNodesResponseCache(defaultNodesResponseCacheTTL, nodesRespMaxEntries, nodesRespMaxBytes),
+		incidentsResponseCache:   newGzipResponseCache[incidentsResponseCacheKey](defaultIncidentsResponseCacheTTL, incidentsRespMaxEntries, incidentsRespMaxBytes),
+		alertEventsResponseCache: newGzipResponseCache[alertEventsResponseCacheKey](defaultAlertEventsResponseCacheTTL, alertEventsRespMaxEntries, alertEventsRespMaxBytes),
 		metricsSummaryCache:      newMetricsSummaryCache(defaultMetricsSummaryCacheTTL, defaultMetricsSummaryCacheMaxEntries),
 		queryNodesMetricsSummary: t.QueryNodesMetricsSummary,
 		nodeMetricsCache:         newTTLResponseCache[nodeMetricsCacheKey](defaultTSReadCacheTTL, nodeMetricsMaxEntries, nodeMetricsMaxBytes),
@@ -329,6 +341,10 @@ func newServerWithConfig(c *core.Store, t *ts.Store, h *hub.Hub, webDir string, 
 		stopCtx:             stopCtx,
 		stopCancel:          stopCancel,
 		stopCh:              make(chan struct{}),
+	}
+	if c != nil {
+		s.unsubIncidents = c.OnIncidentsChanged(s.invalidateIncidentsResponseCache)
+		s.unsubAlertEvents = c.OnAlertEventsChanged(s.invalidateAlertEventsResponseCache)
 	}
 	s.registerRoutes()
 	s.startMaintenance()
@@ -371,10 +387,13 @@ func (s *Server) evictExpiredCaches(now time.Time) {
 	s.passkeyChallenges.evictExpired(now)
 	s.uptimeCache.evictExpired(now)
 	s.nodesResponseCache.evictExpired(now)
+	s.incidentsResponseCache.evictExpired(now)
+	s.alertEventsResponseCache.evictExpired(now)
 	s.metricsSummaryCache.evictExpired(now)
 	s.nodeMetricsCache.evictExpired(now)
 	s.nodeProbesCache.evictExpired(now)
 	s.probeMatrixCache.evictExpired(now)
+	s.themes.EvictExpired(now)
 	if s.onEvict != nil {
 		s.onEvict(now)
 	}
@@ -425,6 +444,12 @@ func (s *Server) startMaintenance() {
 // Close stops background maintenance goroutines owned by Server.
 func (s *Server) Close() {
 	s.stopOnce.Do(func() {
+		if s.unsubIncidents != nil {
+			s.unsubIncidents()
+		}
+		if s.unsubAlertEvents != nil {
+			s.unsubAlertEvents()
+		}
 		if s.stopCancel != nil {
 			s.stopCancel()
 		}
@@ -2671,6 +2696,19 @@ func sanitizeTestChannelError(err error) string {
 	return "通知发送失败: 无法完成发送，请查看服务端日志了解详情"
 }
 
+func (s *Server) listAlertEvents(limit int) ([]protocol.AlertEvent, error) {
+	if s.listAlertEventsFn != nil {
+		return s.listAlertEventsFn(limit)
+	}
+	return s.core.ListAlertEvents(limit)
+}
+
+func (s *Server) invalidateAlertEventsResponseCache() {
+	if s.alertEventsResponseCache != nil {
+		s.alertEventsResponseCache.Invalidate()
+	}
+}
+
 func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 	limit := int(queryInt64(r, "limit", 50))
 	if limit <= 0 {
@@ -2679,18 +2717,31 @@ func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 	if limit > 500 {
 		limit = 500
 	}
-	evs, err := s.core.ListAlertEvents(limit)
+	_, authed := s.currentActor(r)
+	redacted := !authed && !s.hasValidBearerScope(r, scopeEventsRead)
+	key := alertEventsResponseCacheKey{
+		limit:    limit,
+		redacted: redacted,
+	}
+	payload, err := s.alertEventsResponseCache.getOrLoad(key, func() (gzipResponsePayload, error) {
+		evs, err := s.listAlertEvents(limit)
+		if err != nil {
+			return gzipResponsePayload{}, err
+		}
+		if redacted {
+			redactedEvs := make([]protocol.AlertEvent, len(evs))
+			for i := range evs {
+				redactedEvs[i] = hub.RedactPublicAlertEvent(evs[i])
+			}
+			evs = redactedEvs
+		}
+		return encodeGzipResponse(evs)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	_, authed := s.currentActor(r)
-	if !authed && !s.hasValidBearerScope(r, scopeEventsRead) {
-		for i := range evs {
-			evs[i] = hub.RedactPublicAlertEvent(evs[i])
-		}
-	}
-	writeOK(w, http.StatusOK, evs)
+	writeCachedJSONResponse(w, r, payload)
 }
 
 func (s *Server) handleResolveAlertEvent(w http.ResponseWriter, r *http.Request) {

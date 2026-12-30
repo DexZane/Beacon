@@ -1,20 +1,83 @@
 package api
 
 import (
-	"fmt"
+	"bytes"
 	"net/http"
-	"strings"
+	"strconv"
 	"sync"
 	"time"
 
 	"beacon/internal/protocol"
 )
 
-func promEscapeLabel(v string) string {
-	v = strings.ReplaceAll(v, `\`, `\\`)
-	v = strings.ReplaceAll(v, `"`, `\"`)
-	v = strings.ReplaceAll(v, "\n", `\n`)
-	return v
+const maxPromBufPoolCap = 4 << 20 // 4 MiB
+
+var promBufPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
+
+func appendPromEscapedLabel(dst []byte, v string) []byte {
+	start := 0
+	for i := 0; i < len(v); i++ {
+		var esc string
+		switch v[i] {
+		case '\\':
+			esc = `\\`
+		case '"':
+			esc = `\"`
+		case '\n':
+			esc = `\n`
+		default:
+			continue
+		}
+		dst = append(dst, v[start:i]...)
+		dst = append(dst, esc...)
+		start = i + 1
+	}
+	return append(dst, v[start:]...)
+}
+
+func writePromEscapedLabel(buf *bytes.Buffer, v string) {
+	start := 0
+	for i := 0; i < len(v); i++ {
+		var esc string
+		switch v[i] {
+		case '\\':
+			esc = `\\`
+		case '"':
+			esc = `\"`
+		case '\n':
+			esc = `\n`
+		default:
+			continue
+		}
+		buf.WriteString(v[start:i])
+		buf.WriteString(esc)
+		start = i + 1
+	}
+	buf.WriteString(v[start:])
+}
+
+type promLabelSpan struct {
+	start int
+	end   int
+}
+
+func writePromIntMetric(buf *bytes.Buffer, name string, labels []byte, val int64, numBuf []byte) {
+	buf.WriteString(name)
+	buf.WriteByte('{')
+	buf.Write(labels)
+	buf.WriteString("} ")
+	buf.Write(strconv.AppendInt(numBuf[:0], val, 10))
+	buf.WriteByte('\n')
+}
+
+func writePromScalarIntMetric(buf *bytes.Buffer, prefix string, val int64, numBuf []byte) {
+	buf.WriteString(prefix)
+	buf.Write(strconv.AppendInt(numBuf[:0], val, 10))
+	buf.WriteByte('\n')
 }
 
 // handlePrometheusMetrics exports node telemetry and active alert counts in Prometheus text exposition format.
@@ -26,121 +89,160 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 	}
 	firingCount, _ := s.core.CountFiringAlertEvents()
 
-	var b strings.Builder
-	b.WriteString("# HELP beacon_node_up Node online status (1 = online/grace/muted, 0 = offline)\n")
-	b.WriteString("# TYPE beacon_node_up gauge\n")
-	for _, n := range nodes {
-		up := 0
-		if n.Status == "online" || n.Status == "grace" || n.Status == "muted" {
-			up = 1
+	var labelBuf []byte
+	var spans []promLabelSpan
+	if len(nodes) > 0 {
+		labelBuf = make([]byte, 0, len(nodes)*96)
+		spans = make([]promLabelSpan, len(nodes))
+		for i, n := range nodes {
+			start := len(labelBuf)
+			labelBuf = append(labelBuf, `id="`...)
+			labelBuf = appendPromEscapedLabel(labelBuf, n.ID)
+			labelBuf = append(labelBuf, `",name="`...)
+			labelBuf = appendPromEscapedLabel(labelBuf, n.Name)
+			labelBuf = append(labelBuf, `",group="`...)
+			labelBuf = appendPromEscapedLabel(labelBuf, n.Group)
+			labelBuf = append(labelBuf, '"')
+			spans[i] = promLabelSpan{start: start, end: len(labelBuf)}
 		}
-		fmt.Fprintf(&b, "beacon_node_up{id=%q,name=%q,group=%q,region=%q} %d\n",
-			promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group), promEscapeLabel(n.Region), up)
 	}
 
-	b.WriteString("# HELP beacon_node_cpu_percent Current CPU utilization percentage\n")
-	b.WriteString("# TYPE beacon_node_cpu_percent gauge\n")
-	for _, n := range nodes {
-		fmt.Fprintf(&b, "beacon_node_cpu_percent{id=%q,name=%q,group=%q} %.2f\n",
-			promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group), n.Live.CPU)
+	buf := promBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	estSize := 1024 + len(nodes)*1800
+	if buf.Cap() < estSize {
+		buf.Grow(estSize)
+	}
+	defer func() {
+		if buf.Cap() <= maxPromBufPoolCap {
+			buf.Reset()
+			promBufPool.Put(buf)
+		}
+	}()
+
+	var numBuf [64]byte
+
+	buf.WriteString("# HELP beacon_node_up Node online status (1 = online/grace/muted, 0 = offline)\n")
+	buf.WriteString("# TYPE beacon_node_up gauge\n")
+	for i, n := range nodes {
+		buf.WriteString("beacon_node_up{")
+		buf.Write(labelBuf[spans[i].start:spans[i].end])
+		buf.WriteString(`,region="`)
+		writePromEscapedLabel(buf, n.Region)
+		buf.WriteString(`"} `)
+		if n.Status == "online" || n.Status == "grace" || n.Status == "muted" {
+			buf.WriteByte('1')
+		} else {
+			buf.WriteByte('0')
+		}
+		buf.WriteByte('\n')
 	}
 
-	b.WriteString("# HELP beacon_node_memory_used_bytes Current RAM used in bytes\n")
-	b.WriteString("# TYPE beacon_node_memory_used_bytes gauge\n")
-	b.WriteString("# HELP beacon_node_memory_total_bytes Total RAM in bytes\n")
-	b.WriteString("# TYPE beacon_node_memory_total_bytes gauge\n")
-	for _, n := range nodes {
-		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
-		fmt.Fprintf(&b, "beacon_node_memory_used_bytes{%s} %d\n", labels, n.Live.RAMUsed)
-		fmt.Fprintf(&b, "beacon_node_memory_total_bytes{%s} %d\n", labels, n.MemTotal)
+	buf.WriteString("# HELP beacon_node_cpu_percent Current CPU utilization percentage\n")
+	buf.WriteString("# TYPE beacon_node_cpu_percent gauge\n")
+	for i, n := range nodes {
+		buf.WriteString("beacon_node_cpu_percent{")
+		buf.Write(labelBuf[spans[i].start:spans[i].end])
+		buf.WriteString("} ")
+		buf.Write(strconv.AppendFloat(numBuf[:0], n.Live.CPU, 'f', 2, 64))
+		buf.WriteByte('\n')
 	}
 
-	b.WriteString("# HELP beacon_node_disk_used_bytes Current disk used in bytes\n")
-	b.WriteString("# TYPE beacon_node_disk_used_bytes gauge\n")
-	b.WriteString("# HELP beacon_node_disk_total_bytes Total disk capacity in bytes\n")
-	b.WriteString("# TYPE beacon_node_disk_total_bytes gauge\n")
-	for _, n := range nodes {
-		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
-		fmt.Fprintf(&b, "beacon_node_disk_used_bytes{%s} %d\n", labels, n.Live.DiskUsed)
-		fmt.Fprintf(&b, "beacon_node_disk_total_bytes{%s} %d\n", labels, n.DiskTotal)
+	buf.WriteString("# HELP beacon_node_memory_used_bytes Current RAM used in bytes\n")
+	buf.WriteString("# TYPE beacon_node_memory_used_bytes gauge\n")
+	buf.WriteString("# HELP beacon_node_memory_total_bytes Total RAM in bytes\n")
+	buf.WriteString("# TYPE beacon_node_memory_total_bytes gauge\n")
+	for i, n := range nodes {
+		labels := labelBuf[spans[i].start:spans[i].end]
+		writePromIntMetric(buf, "beacon_node_memory_used_bytes", labels, n.Live.RAMUsed, numBuf[:0])
+		writePromIntMetric(buf, "beacon_node_memory_total_bytes", labels, n.MemTotal, numBuf[:0])
 	}
 
-	b.WriteString("# HELP beacon_node_net_in_bps Current inbound network throughput in bytes/sec\n")
-	b.WriteString("# TYPE beacon_node_net_in_bps gauge\n")
-	b.WriteString("# HELP beacon_node_net_out_bps Current outbound network throughput in bytes/sec\n")
-	b.WriteString("# TYPE beacon_node_net_out_bps gauge\n")
-	for _, n := range nodes {
-		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
-		fmt.Fprintf(&b, "beacon_node_net_in_bps{%s} %d\n", labels, n.Live.NetInBps)
-		fmt.Fprintf(&b, "beacon_node_net_out_bps{%s} %d\n", labels, n.Live.NetOutBps)
+	buf.WriteString("# HELP beacon_node_disk_used_bytes Current disk used in bytes\n")
+	buf.WriteString("# TYPE beacon_node_disk_used_bytes gauge\n")
+	buf.WriteString("# HELP beacon_node_disk_total_bytes Total disk capacity in bytes\n")
+	buf.WriteString("# TYPE beacon_node_disk_total_bytes gauge\n")
+	for i, n := range nodes {
+		labels := labelBuf[spans[i].start:spans[i].end]
+		writePromIntMetric(buf, "beacon_node_disk_used_bytes", labels, n.Live.DiskUsed, numBuf[:0])
+		writePromIntMetric(buf, "beacon_node_disk_total_bytes", labels, n.DiskTotal, numBuf[:0])
 	}
 
-	b.WriteString("# HELP beacon_node_traffic_quota_used_bytes Traffic used in current billing cycle\n")
-	b.WriteString("# TYPE beacon_node_traffic_quota_used_bytes gauge\n")
-	b.WriteString("# HELP beacon_node_traffic_quota_limit_bytes Traffic limit in bytes (0 = unlimited)\n")
-	b.WriteString("# TYPE beacon_node_traffic_quota_limit_bytes gauge\n")
-	for _, n := range nodes {
-		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
-		fmt.Fprintf(&b, "beacon_node_traffic_quota_used_bytes{%s} %d\n", labels, n.QuotaUsed)
-		fmt.Fprintf(&b, "beacon_node_traffic_quota_limit_bytes{%s} %d\n", labels, n.TrafficLimit)
+	buf.WriteString("# HELP beacon_node_net_in_bps Current inbound network throughput in bytes/sec\n")
+	buf.WriteString("# TYPE beacon_node_net_in_bps gauge\n")
+	buf.WriteString("# HELP beacon_node_net_out_bps Current outbound network throughput in bytes/sec\n")
+	buf.WriteString("# TYPE beacon_node_net_out_bps gauge\n")
+	for i, n := range nodes {
+		labels := labelBuf[spans[i].start:spans[i].end]
+		writePromIntMetric(buf, "beacon_node_net_in_bps", labels, n.Live.NetInBps, numBuf[:0])
+		writePromIntMetric(buf, "beacon_node_net_out_bps", labels, n.Live.NetOutBps, numBuf[:0])
 	}
 
-	b.WriteString("# HELP beacon_node_uptime_seconds Node uptime in seconds\n")
-	b.WriteString("# TYPE beacon_node_uptime_seconds gauge\n")
-	for _, n := range nodes {
-		fmt.Fprintf(&b, "beacon_node_uptime_seconds{id=%q,name=%q,group=%q} %d\n",
-			promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group), n.Live.Uptime)
+	buf.WriteString("# HELP beacon_node_traffic_quota_used_bytes Traffic used in current billing cycle\n")
+	buf.WriteString("# TYPE beacon_node_traffic_quota_used_bytes gauge\n")
+	buf.WriteString("# HELP beacon_node_traffic_quota_limit_bytes Traffic limit in bytes (0 = unlimited)\n")
+	buf.WriteString("# TYPE beacon_node_traffic_quota_limit_bytes gauge\n")
+	for i, n := range nodes {
+		labels := labelBuf[spans[i].start:spans[i].end]
+		writePromIntMetric(buf, "beacon_node_traffic_quota_used_bytes", labels, n.QuotaUsed, numBuf[:0])
+		writePromIntMetric(buf, "beacon_node_traffic_quota_limit_bytes", labels, n.TrafficLimit, numBuf[:0])
 	}
 
-	b.WriteString("# HELP beacon_node_tcp_conns Current active (ESTABLISHED) TCP connections inside node network namespace\n")
-	b.WriteString("# TYPE beacon_node_tcp_conns gauge\n")
-	b.WriteString("# HELP beacon_node_udp_conns Current active UDP connections inside node network namespace\n")
-	b.WriteString("# TYPE beacon_node_udp_conns gauge\n")
-	for _, n := range nodes {
-		labels := fmt.Sprintf("id=%q,name=%q,group=%q", promEscapeLabel(n.ID), promEscapeLabel(n.Name), promEscapeLabel(n.Group))
+	buf.WriteString("# HELP beacon_node_uptime_seconds Node uptime in seconds\n")
+	buf.WriteString("# TYPE beacon_node_uptime_seconds gauge\n")
+	for i, n := range nodes {
+		writePromIntMetric(buf, "beacon_node_uptime_seconds", labelBuf[spans[i].start:spans[i].end], n.Live.Uptime, numBuf[:0])
+	}
+
+	buf.WriteString("# HELP beacon_node_tcp_conns Current active (ESTABLISHED) TCP connections inside node network namespace\n")
+	buf.WriteString("# TYPE beacon_node_tcp_conns gauge\n")
+	buf.WriteString("# HELP beacon_node_udp_conns Current active UDP connections inside node network namespace\n")
+	buf.WriteString("# TYPE beacon_node_udp_conns gauge\n")
+	for i, n := range nodes {
+		labels := labelBuf[spans[i].start:spans[i].end]
 		tcpVal := n.Live.TCPConns
 		udpVal := n.Live.UDPConns
 		if n.Live.NetConns != nil {
 			tcpVal = n.Live.NetConns.TCPEstablished
 			udpVal = n.Live.NetConns.UDPActive
 		}
-		fmt.Fprintf(&b, "beacon_node_tcp_conns{%s} %d\n", labels, tcpVal)
-		fmt.Fprintf(&b, "beacon_node_udp_conns{%s} %d\n", labels, udpVal)
+		writePromIntMetric(buf, "beacon_node_tcp_conns", labels, int64(tcpVal), numBuf[:0])
+		writePromIntMetric(buf, "beacon_node_udp_conns", labels, int64(udpVal), numBuf[:0])
 		if n.Live.NetConns != nil {
-			fmt.Fprintf(&b, "beacon_node_tcp_total{%s} %d\n", labels, n.Live.NetConns.TCPTotal)
-			fmt.Fprintf(&b, "beacon_node_tcp_time_wait{%s} %d\n", labels, n.Live.NetConns.TCPTimeWait)
+			writePromIntMetric(buf, "beacon_node_tcp_total", labels, int64(n.Live.NetConns.TCPTotal), numBuf[:0])
+			writePromIntMetric(buf, "beacon_node_tcp_time_wait", labels, int64(n.Live.NetConns.TCPTimeWait), numBuf[:0])
 			if n.Live.NetConns.ConntrackMax > 0 {
-				fmt.Fprintf(&b, "beacon_node_conntrack_used{%s} %d\n", labels, n.Live.NetConns.ConntrackUsed)
-				fmt.Fprintf(&b, "beacon_node_conntrack_max{%s} %d\n", labels, n.Live.NetConns.ConntrackMax)
+				writePromIntMetric(buf, "beacon_node_conntrack_used", labels, int64(n.Live.NetConns.ConntrackUsed), numBuf[:0])
+				writePromIntMetric(buf, "beacon_node_conntrack_max", labels, int64(n.Live.NetConns.ConntrackMax), numBuf[:0])
 			}
 		}
 	}
 
-	b.WriteString("# HELP beacon_alerts_firing_total Total number of currently firing alerts\n")
-	b.WriteString("# TYPE beacon_alerts_firing_total gauge\n")
-	fmt.Fprintf(&b, "beacon_alerts_firing_total %d\n", firingCount)
+	buf.WriteString("# HELP beacon_alerts_firing_total Total number of currently firing alerts\n")
+	buf.WriteString("# TYPE beacon_alerts_firing_total gauge\n")
+	writePromScalarIntMetric(buf, "beacon_alerts_firing_total ", int64(firingCount), numBuf[:0])
 
 	agentsOnline, wsStreams := s.hub.Stats()
-	b.WriteString("# HELP beacon_server_agents_online Number of currently connected online agents\n")
-	b.WriteString("# TYPE beacon_server_agents_online gauge\n")
-	fmt.Fprintf(&b, "beacon_server_agents_online %d\n", agentsOnline)
+	buf.WriteString("# HELP beacon_server_agents_online Number of currently connected online agents\n")
+	buf.WriteString("# TYPE beacon_server_agents_online gauge\n")
+	writePromScalarIntMetric(buf, "beacon_server_agents_online ", int64(agentsOnline), numBuf[:0])
 
-	b.WriteString("# HELP beacon_server_ws_streams Number of active browser WebSocket stream subscribers\n")
-	b.WriteString("# TYPE beacon_server_ws_streams gauge\n")
-	fmt.Fprintf(&b, "beacon_server_ws_streams %d\n", wsStreams)
+	buf.WriteString("# HELP beacon_server_ws_streams Number of active browser WebSocket stream subscribers\n")
+	buf.WriteString("# TYPE beacon_server_ws_streams gauge\n")
+	writePromScalarIntMetric(buf, "beacon_server_ws_streams ", int64(wsStreams), numBuf[:0])
 
-	b.WriteString("# HELP beacon_server_ts_buffer_len Pending time-series metric and probe points in memory buffer\n")
-	b.WriteString("# TYPE beacon_server_ts_buffer_len gauge\n")
-	fmt.Fprintf(&b, "beacon_server_ts_buffer_len %d\n", s.ts.BufferLen())
+	buf.WriteString("# HELP beacon_server_ts_buffer_len Pending time-series metric and probe points in memory buffer\n")
+	buf.WriteString("# TYPE beacon_server_ts_buffer_len gauge\n")
+	writePromScalarIntMetric(buf, "beacon_server_ts_buffer_len ", int64(s.ts.BufferLen()), numBuf[:0])
 
-	b.WriteString("# HELP beacon_server_db_bytes On-disk size of SQLite databases (including WAL/SHM)\n")
-	b.WriteString("# TYPE beacon_server_db_bytes gauge\n")
-	fmt.Fprintf(&b, "beacon_server_db_bytes{db=\"core\"} %d\n", s.core.DBSizeBytes())
-	fmt.Fprintf(&b, "beacon_server_db_bytes{db=\"ts\"} %d\n", s.ts.DBSizeBytes())
+	buf.WriteString("# HELP beacon_server_db_bytes On-disk size of SQLite databases (including WAL/SHM)\n")
+	buf.WriteString("# TYPE beacon_server_db_bytes gauge\n")
+	writePromScalarIntMetric(buf, `beacon_server_db_bytes{db="core"} `, s.core.DBSizeBytes(), numBuf[:0])
+	writePromScalarIntMetric(buf, `beacon_server_db_bytes{db="ts"} `, s.ts.DBSizeBytes(), numBuf[:0])
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = w.Write(buf.Bytes())
 }
 
 type sseStreamEntry struct {

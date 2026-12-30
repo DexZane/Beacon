@@ -532,3 +532,209 @@ func TestPrometheusMetricsCountsFiringAlertsBeyond200(t *testing.T) {
 		t.Fatalf("expected beacon_alerts_firing_total 3 in metrics output, got: %s", rec.Body.String())
 	}
 }
+
+func TestPrometheusMetricsFormatAndEscaping(t *testing.T) {
+	dir := t.TempDir()
+	cs, err := core.Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		t.Fatalf("open core: %v", err)
+	}
+	defer cs.Close()
+
+	tss, err := ts.Open(filepath.Join(dir, "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts: %v", err)
+	}
+	defer tss.Close()
+
+	_, _, _, err = cs.SetupInitialSystem(protocol.SetupRequest{
+		Username: "admin",
+		Password: "password123",
+		SiteName: "Test Beacon",
+	}, sessionTTL)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	h := hub.New(cs, tss)
+	defer h.Close()
+	srv := NewServer(cs, tss, h, "")
+	defer srv.Close()
+
+	// 1. Empty node list should succeed with exact content type and headers.
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	recEmpty := httptest.NewRecorder()
+	srv.handlePrometheusMetrics(recEmpty, reqEmpty)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("empty /metrics status = %d", recEmpty.Code)
+	}
+	if ct := recEmpty.Header().Get("Content-Type"); ct != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Fatalf("unexpected Content-Type: %q", ct)
+	}
+	if !strings.Contains(recEmpty.Body.String(), "# HELP beacon_node_up ") ||
+		!strings.Contains(recEmpty.Body.String(), `beacon_server_db_bytes{db="core"} `) ||
+		!strings.Contains(recEmpty.Body.String(), `beacon_server_db_bytes{db="ts"} `) {
+		t.Fatalf("missing expected headers/metrics on empty fleet: %s", recEmpty.Body.String())
+	}
+
+	// 2. Enroll nodes with special characters and varied statuses/NetConns.
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{
+		Name:      "edge\"1\\a\nb",
+		Group:     "grp\"\\x\ny",
+		Region:    "us\"east\\1\nz",
+		OS:        "linux",
+		Arch:      "amd64",
+		CPUCores:  4,
+		MemTotal:  8 << 30,
+		DiskTotal: 100 << 30,
+	}, "198.51.100.1")
+	if err != nil {
+		t.Fatalf("enroll n1: %v", err)
+	}
+	n2, _, err := cs.EnrollNode(protocol.AgentHello{
+		Name:      "offline-node",
+		Group:     "prod",
+		Region:    "eu-west",
+		OS:        "linux",
+		Arch:      "amd64",
+		CPUCores:  2,
+		MemTotal:  4 << 30,
+		DiskTotal: 50 << 30,
+	}, "198.51.100.2")
+	if err != nil {
+		t.Fatalf("enroll n2: %v", err)
+	}
+	if err := cs.UpdateNodeSync(n2.ID, 0, time.Now().Unix()-3600); err != nil {
+		t.Fatalf("age n2 last_seen_at: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	// Inject live state for n1 (online with NetConns + ConntrackMax > 0)
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Live: protocol.LiveSnapshot{
+			TS:        time.Now().Unix(),
+			CPU:       12.345,
+			RAMUsed:   2 << 30,
+			DiskUsed:  10 << 30,
+			NetInBps:  1234,
+			NetOutBps: 5678,
+			Uptime:    9999,
+			TCPConns:  11,
+			UDPConns:  2,
+			NetConns: &protocol.NetConnStat{
+				TCPEstablished: 42,
+				UDPActive:      7,
+				TCPTotal:       80,
+				TCPTimeWait:    15,
+				ConntrackUsed:  500,
+				ConntrackMax:   65536,
+			},
+		},
+	})
+	_ = n2 // n2 remains offline with nil NetConns
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	srv.handlePrometheusMetrics(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// Verify single-pass Prometheus 0.0.4 label escaping (no double escaping).
+	wantLabels := fmt.Sprintf(`id="%s",name="edge\"1\\a\nb",group="grp\"\\x\ny"`, n1.ID)
+	wantUpLine := fmt.Sprintf(`beacon_node_up{%s,region="us\"east\\1\nz"} 1`, wantLabels)
+	if !strings.Contains(body, wantUpLine+"\n") {
+		t.Fatalf("missing expected escaped beacon_node_up line:\nwant: %s\ngot:\n%s", wantUpLine, body)
+	}
+	// Verify CPU %.2f precision.
+	wantCPULine := fmt.Sprintf("beacon_node_cpu_percent{%s} 12.35\n", wantLabels)
+	if !strings.Contains(body, wantCPULine) {
+		t.Fatalf("missing expected CPU line %q in:\n%s", wantCPULine, body)
+	}
+	// Verify optional NetConns and ConntrackMax series emitted for n1, and omitted for n2.
+	for _, want := range []string{
+		fmt.Sprintf("beacon_node_tcp_conns{%s} 42\n", wantLabels),
+		fmt.Sprintf("beacon_node_udp_conns{%s} 7\n", wantLabels),
+		fmt.Sprintf("beacon_node_tcp_total{%s} 80\n", wantLabels),
+		fmt.Sprintf("beacon_node_tcp_time_wait{%s} 15\n", wantLabels),
+		fmt.Sprintf("beacon_node_conntrack_used{%s} 500\n", wantLabels),
+		fmt.Sprintf("beacon_node_conntrack_max{%s} 65536\n", wantLabels),
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing expected series %q", want)
+		}
+	}
+	n2Labels := fmt.Sprintf(`id="%s",name="offline-node",group="prod"`, n2.ID)
+	if !strings.Contains(body, fmt.Sprintf(`beacon_node_up{%s,region="eu-west"} 0`+"\n", n2Labels)) {
+		t.Fatalf("expected offline node up=0 in:\n%s", body)
+	}
+	if strings.Contains(body, fmt.Sprintf("beacon_node_tcp_total{%s}", n2Labels)) {
+		t.Fatalf("unexpected optional NetConns series for offline node without NetConns")
+	}
+}
+
+func BenchmarkHandlePrometheusMetrics(b *testing.B) {
+	for _, numNodes := range []int{50, 200, 1000} {
+		b.Run(fmt.Sprintf("nodes=%d", numNodes), func(b *testing.B) {
+			dir := b.TempDir()
+			cs, err := core.Open(filepath.Join(dir, "core.db"))
+			if err != nil {
+				b.Fatalf("open core: %v", err)
+			}
+			defer cs.Close()
+
+			tss, err := ts.Open(filepath.Join(dir, "ts.db"))
+			if err != nil {
+				b.Fatalf("open ts: %v", err)
+			}
+			defer tss.Close()
+
+			_, _, _, err = cs.SetupInitialSystem(protocol.SetupRequest{
+				Username: "admin",
+				Password: "password123",
+				SiteName: "Bench Beacon",
+			}, sessionTTL)
+			if err != nil {
+				b.Fatalf("setup: %v", err)
+			}
+
+			for i := 0; i < numNodes; i++ {
+				_, _, err := cs.EnrollNode(protocol.AgentHello{
+					Name:      fmt.Sprintf("prom-node-%04d", i),
+					Group:     "prod",
+					Region:    "us-east",
+					OS:        "linux",
+					Arch:      "amd64",
+					CPUCores:  4,
+					MemTotal:  8 << 30,
+					DiskTotal: 100 << 30,
+				}, fmt.Sprintf("10.0.%d.%d", i/250, (i%250)+1))
+				if err != nil {
+					b.Fatalf("enroll node %d: %v", i, err)
+				}
+			}
+
+			h := hub.New(cs, tss)
+			defer h.Close()
+			srv := NewServer(cs, tss, h, "")
+			defer srv.Close()
+
+			// Warm nodes cache in hub.
+			if _, err := h.SnapshotNodes(false, false, false); err != nil {
+				b.Fatalf("warm snapshot: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				rec := httptest.NewRecorder()
+				srv.handlePrometheusMetrics(rec, req)
+				if rec.Code != http.StatusOK {
+					b.Fatalf("status %d", rec.Code)
+				}
+			}
+		})
+	}
+}

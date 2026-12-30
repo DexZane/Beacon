@@ -9,14 +9,40 @@ import (
 	"beacon/internal/protocol"
 )
 
+func (s *Server) listIncidents(limit int) ([]protocol.IncidentItem, error) {
+	if s.listIncidentsFn != nil {
+		return s.listIncidentsFn(limit)
+	}
+	return s.core.ListIncidents(limit)
+}
+
+func (s *Server) invalidateIncidentsResponseCache() {
+	if s.incidentsResponseCache != nil {
+		s.incidentsResponseCache.Invalidate()
+	}
+}
+
 func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 	limit := int(queryInt64(r, "limit", 30))
-	items, err := s.core.ListIncidents(limit)
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	key := incidentsResponseCacheKey{limit: limit}
+	payload, err := s.incidentsResponseCache.getOrLoad(key, func() (gzipResponsePayload, error) {
+		items, err := s.listIncidents(limit)
+		if err != nil {
+			return gzipResponsePayload{}, err
+		}
+		return encodeGzipResponse(items)
+	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, protocol.ErrInternal, err.Error())
 		return
 	}
-	writeOK(w, http.StatusOK, items)
+	writeCachedJSONResponse(w, r, payload)
 }
 
 func (s *Server) handleCreateIncident(w http.ResponseWriter, r *http.Request) {

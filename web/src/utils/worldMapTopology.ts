@@ -329,6 +329,155 @@ export function buildTopologyClusters(
   return { clusters: out, preciseCount: preciseNodes };
 }
 
+function buildMergedClusterLabel(
+  members: readonly TopologyCluster[],
+  locale: "zh-CN" | "en-US",
+): string {
+  const ordered = [...members].sort((a, b) => {
+    if (b.nodeIds.length !== a.nodeIds.length) {
+      return b.nodeIds.length - a.nodeIds.length;
+    }
+    const labelCmp = a.label.localeCompare(b.label);
+    if (labelCmp !== 0) return labelCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  const uniqueLabels: string[] = [];
+  for (const m of ordered) {
+    const clean = m.label.trim();
+    if (clean && !uniqueLabels.includes(clean)) {
+      uniqueLabels.push(clean);
+    }
+  }
+
+  if (uniqueLabels.length === 0) {
+    return locale === "en-US" ? "Merged region" : "合并区域";
+  }
+  if (uniqueLabels.length === 1) {
+    return uniqueLabels[0];
+  }
+  if (uniqueLabels.length === 2) {
+    return `${uniqueLabels[0]} + ${uniqueLabels[1]}`;
+  }
+  const restCount = uniqueLabels.length - 1;
+  return locale === "en-US"
+    ? `${uniqueLabels[0]} + ${restCount} regions`
+    : `${uniqueLabels[0]} + ${restCount} 区域`;
+}
+
+/**
+ * Deterministically merges TopologyClusters whose projected SVG centers sit closer
+ * than `minSeparationSvg`, ensuring non-overlapping interactive hit targets
+ * (WCAG 2.2 SC 2.5.8 Target Size Minimum) at any zoom level.
+ */
+export function mergeScreenSpaceClusters(
+  clusters: readonly TopologyCluster[],
+  minSeparationSvg: number,
+  locale: "zh-CN" | "en-US" = "zh-CN",
+): TopologyCluster[] {
+  if (clusters.length <= 1 || !Number.isFinite(minSeparationSvg) || minSeparationSvg <= 0) {
+    return clusters.slice();
+  }
+
+  interface WorkingCluster {
+    members: TopologyCluster[];
+    sortedIdsKey: string;
+    x: number;
+    y: number;
+    lat: number;
+    lon: number;
+    weight: number;
+  }
+
+  const working: WorkingCluster[] = clusters.map((c) => ({
+    members: [c],
+    sortedIdsKey: c.id,
+    x: c.x,
+    y: c.y,
+    lat: c.lat,
+    lon: c.lon,
+    weight: Math.max(1, c.nodeIds.length),
+  }));
+
+  while (working.length > 1) {
+    let bestI = -1;
+    let bestJ = -1;
+    let bestDist = minSeparationSvg;
+
+    for (let i = 0; i < working.length; i++) {
+      const a = working[i];
+      for (let j = i + 1; j < working.length; j++) {
+        const b = working[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist < minSeparationSvg) {
+          const isCloser = dist < bestDist - 1e-9;
+          const isTie = Math.abs(dist - bestDist) <= 1e-9;
+          if (
+            bestI === -1 ||
+            isCloser ||
+            (isTie &&
+              `${a.sortedIdsKey}+${b.sortedIdsKey}` <
+                `${working[bestI].sortedIdsKey}+${working[bestJ].sortedIdsKey}`)
+          ) {
+            bestDist = dist;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+    }
+
+    if (bestI === -1 || bestJ === -1) break;
+
+    const a = working[bestI];
+    const b = working[bestJ];
+    const totalWeight = a.weight + b.weight;
+    const members = [...a.members, ...b.members];
+    const sortedIds = members.map((m) => m.id).sort();
+
+    working[bestI] = {
+      members,
+      sortedIdsKey: sortedIds.join("+"),
+      x: Math.round(((a.x * a.weight + b.x * b.weight) / totalWeight) * 10) / 10,
+      y: Math.round(((a.y * a.weight + b.y * b.weight) / totalWeight) * 10) / 10,
+      lat: (a.lat * a.weight + b.lat * b.weight) / totalWeight,
+      lon: (a.lon * a.weight + b.lon * b.weight) / totalWeight,
+      weight: totalWeight,
+    };
+    working.splice(bestJ, 1);
+  }
+
+  return working.map((w) => {
+    if (w.members.length === 1) {
+      return w.members[0];
+    }
+
+    const sortedMembers = [...w.members].sort((a, b) => a.id.localeCompare(b.id));
+    const sortedIds = sortedMembers.map((m) => m.id);
+    const countryCodes = new Set<string>();
+    const nodeIds: string[] = [];
+    let precise = false;
+    for (const m of sortedMembers) {
+      if (m.countryCode) countryCodes.add(m.countryCode);
+      for (const nid of m.nodeIds) nodeIds.push(nid);
+      if (m.precise) precise = true;
+    }
+
+    return {
+      id: `merged:${sortedIds.join("+")}`,
+      code: sortedMembers.map((m) => m.code).join("+"),
+      label: buildMergedClusterLabel(sortedMembers, locale),
+      countryCode: countryCodes.size === 1 ? Array.from(countryCodes)[0] : "",
+      lat: w.lat,
+      lon: w.lon,
+      x: w.x,
+      y: w.y,
+      precise,
+      nodeIds,
+    };
+  });
+}
+
 function isNodeOnlineStatus(status: NodeItem["status"]): boolean {
   return status === "online" || status === "grace" || status === "muted";
 }

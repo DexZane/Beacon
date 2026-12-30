@@ -27,9 +27,17 @@ import {
   useNodeNavList,
   useNodes,
   useNodesMeta,
+  useTelemetryMetaVersion,
   type SnapshotNode,
   type TelemetryStore,
 } from "../stores/telemetryStore.ts";
+import {
+  computeStaticBillingKey,
+  computeStaticBillingSummary,
+  computeTrafficQuotaKey,
+  computeTrafficWarnings,
+} from "./forecast.ts";
+import { computeNodeIdsKey } from "./historicalSummary.ts";
 import type {
   AlertEvent,
   AlertRule,
@@ -885,6 +893,22 @@ test("telemetryStore getNodeMetaList & useNodesMeta ignore live-metric-only snap
   expectStructuralUpdate("ipv4", () => {
     store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, ipv4: "10.0.0.2" } : n)));
   });
+  expectStructuralUpdate("geo_lat", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, geo_lat: 35.6762 } : n)));
+  });
+  expectStructuralUpdate("geo_lon", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, geo_lon: 139.6503 } : n)));
+  });
+  expectStructuralUpdate("provider", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, provider: "Vultr" } : n)));
+  });
+  expectStructuralUpdate("isp", () => {
+    store.setNodes((prev) => prev.map((n) => (n.id === "n1" ? { ...n, isp: "NTT" } : n)));
+  });
+  assert.equal(store.getNodeMetaList()[0].geo_lat, 35.6762);
+  assert.equal(store.getNodeMetaList()[0].geo_lon, 139.6503);
+  assert.equal(store.getNodeMetaList()[0].provider, "Vultr");
+  assert.equal(store.getNodeMetaList()[0].isp, "NTT");
   expectStructuralUpdate("status via snapshot", () => {
     const cur = store.getNodeById("n1")!;
     const snap = makeSnapshot(cur, 20);
@@ -1550,5 +1574,320 @@ test("regression: Batch 5 drawer perf, docked focus-visible, live pause, and sta
     progressRule,
     /rainbow-aurora-flow/,
     "Rainbow progress-indicator must not run infinite rainbow-aurora-flow animation",
+  );
+});
+
+test("React Profiler: WorldMapCard + WorldMapClusterMarker perform 0 re-renders across 10 live ticks while open overlay leaf CPU updates via useNodeById", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const n1 = makeNode("n1", {
+      name: "fra-01",
+      region: "DE",
+      geo_lat: 50.1109,
+      geo_lon: 8.6821,
+      geo_city: "Frankfurt",
+      provider: "Hetzner",
+    });
+    const n2 = makeNode("n2", {
+      name: "tyo-01",
+      region: "JP",
+      geo_lat: 35.6762,
+      geo_lon: 139.6503,
+      geo_city: "Tokyo",
+      provider: "Vultr",
+    });
+    store.setNodes([n1, n2]);
+
+    const commits = {
+      mapCard: 0,
+      markers: 0,
+      cpuLeaf: 0,
+    };
+
+    const MockClusterMarker = memo(function MockClusterMarker({
+      id,
+      status,
+    }: {
+      id: string;
+      status: string;
+    }) {
+      return createElement(
+        Profiler,
+        { id: `marker-${id}`, onRender: () => { commits.markers++; } },
+        createElement("g", null, `${id}:${status}`),
+      );
+    });
+
+    const MockCpuLeaf = memo(function MockCpuLeaf({ nodeId }: { nodeId: string }) {
+      const liveNode = useNodeById(nodeId, store);
+      return createElement(
+        Profiler,
+        { id: "WorldMapNodeCpuReadout", onRender: () => { commits.cpuLeaf++; } },
+        createElement("span", { id: "leaf-cpu" }, `CPU ${Math.round(liveNode?.live.cpu ?? 0)}%`),
+      );
+    });
+
+    let toggleOverlay: ((nodeId: string | null) => void) | null = null;
+    const MockWorldMapCard = memo(function MockWorldMapCard() {
+      commits.mapCard++;
+      const nodesMeta = useNodesMeta(store);
+      const [openNodeId, setOpenNodeId] = useState<string | null>(null);
+      toggleOverlay = setOpenNodeId;
+      return createElement(
+        "div",
+        null,
+        ...nodesMeta.map((n) =>
+          createElement(MockClusterMarker, { key: n.id, id: n.id, status: n.status }),
+        ),
+        openNodeId ? createElement(MockCpuLeaf, { nodeId: openNodeId }) : null,
+      );
+    });
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(MockWorldMapCard));
+    });
+
+    assert.equal(commits.mapCard, 1);
+    assert.equal(commits.markers, 2);
+    assert.equal(commits.cpuLeaf, 0);
+
+    // 10 live-metric-only ticks with no overlay open -> 0 re-renders of mapCard or markers
+    for (let tick = 1; tick <= 10; tick++) {
+      await act(async () => {
+        store.applySnapshot(
+          [makeSnapshot(n1, tick), makeSnapshot(n2, tick)],
+          1_700_000_000 + tick * 2,
+        );
+      });
+    }
+    assert.equal(commits.mapCard, 1, "WorldMapCard must perform 0 re-renders on live-only ticks");
+    assert.equal(commits.markers, 2, "WorldMapClusterMarker must perform 0 re-renders on live-only ticks");
+
+    // Open overlay for n1: leaf CPU mounts and updates on next live tick without re-rendering markers
+    await act(async () => {
+      toggleOverlay?.("n1");
+    });
+    assert.equal(commits.mapCard, 2);
+    assert.equal(commits.markers, 2, "Opening overlay must not re-render memoized markers");
+    assert.equal(commits.cpuLeaf, 1);
+    assert.ok(dom.container.textContent.includes("CPU 50%"));
+
+    await act(async () => {
+      store.applySnapshot([makeSnapshot(n1, 15)], 1_700_000_100);
+    });
+    assert.equal(commits.mapCard, 2, "Live CPU tick must not re-render WorldMapCard");
+    assert.equal(commits.markers, 2, "Live CPU tick must not re-render WorldMapClusterMarker");
+    assert.equal(commits.cpuLeaf, 2, "Open overlay leaf CPU must update via useNodeById");
+    assert.ok(dom.container.textContent.includes("CPU 65%"));
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("React Profiler: OverviewView metadata shell, header, and closed OverviewBillingDialog perform 0 re-renders and 0 metadata scans across 10 live snapshots with active quota updates", async () => {
+  await withMiniDom(async (dom) => {
+    const store = createTelemetryStore();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const n1 = makeNode("n1", {
+      name: "tokyo-01",
+      price: 100,
+      currency: "CNY",
+      billing_cycle: 30,
+      expired_at: nowSec + 5 * 86400,
+      traffic_limit: 100 * 1024 ** 3,
+      quota_used: 85 * 1024 ** 3,
+      quota_pct: 85,
+    });
+    const n2 = makeNode("n2", {
+      name: "fra-01",
+      price: 20,
+      currency: "USD",
+      billing_cycle: 30,
+    });
+    store.setNodes([n1, n2]);
+
+    const commits = {
+      shell: 0,
+      header: 0,
+      onlineKpi: 0,
+      liveMetrics: 0,
+      trafficWarnings: 0,
+      billingDialog: 0,
+    };
+    let nodeIdsKeyScans = 0;
+    let staticBillingKeyScans = 0;
+
+    const MockHeader = () =>
+      createElement(
+        Profiler,
+        { id: "OverviewHeader", onRender: () => { commits.header++; } },
+        createElement("header", null, "Overview"),
+      );
+
+    const MockOnlineKpi = memo(function MockOnlineKpi({ online }: { online: number }) {
+      return createElement(
+        Profiler,
+        { id: "OverviewOnlineKpiCard", onRender: () => { commits.onlineKpi++; } },
+        createElement("div", null, `online:${online}`),
+      );
+    });
+
+    const MockLiveMetrics = memo(function MockLiveMetrics() {
+      const nodes = useNodes(store);
+      const avgCpu = nodes.reduce((sum, n) => sum + n.live.cpu, 0) / Math.max(1, nodes.length);
+      return createElement(
+        Profiler,
+        { id: "OverviewLiveMetricsSection", onRender: () => { commits.liveMetrics++; } },
+        createElement("div", null, `cpu:${avgCpu.toFixed(1)}`),
+      );
+    });
+
+    const MockTrafficWarnings = memo(function MockTrafficWarnings() {
+      const nodes = useNodes(store);
+      const qKey = useMemo(() => computeTrafficQuotaKey(nodes), [nodes]);
+      const warnings = useMemo(
+        () => computeTrafficWarnings(nodes, nowSec),
+        [qKey],
+      );
+      return createElement(
+        Profiler,
+        { id: "OverviewTrafficWarnings", onRender: () => { commits.trafficWarnings++; } },
+        createElement("div", null, `warnings:${warnings.length}`),
+      );
+    });
+
+    const MockBillingDialog = memo(function MockBillingDialog({
+      monthlyCnyTotal,
+    }: {
+      monthlyCnyTotal: number;
+    }) {
+      return createElement(
+        Profiler,
+        { id: "OverviewBillingDialog", onRender: () => { commits.billingDialog++; } },
+        createElement("div", null, `billing:${monthlyCnyTotal.toFixed(2)}`),
+      );
+    });
+
+    let setDialogOpen: ((open: boolean) => void) | null = null;
+    function MockOverviewShell() {
+      commits.shell++;
+      const nodesMeta = useNodesMeta(store);
+      const metaVersion = useTelemetryMetaVersion(store);
+      const [billingOpen, setBillingOpen] = useState(false);
+      setDialogOpen = setBillingOpen;
+
+      const nodeIdsKey = useMemo(() => {
+        nodeIdsKeyScans++;
+        return computeNodeIdsKey(nodesMeta);
+      }, [nodesMeta]);
+
+      const billingNodes = useMemo(() => store.getNodes(), [metaVersion]);
+      const staticBillingKey = useMemo(() => {
+        staticBillingKeyScans++;
+        return computeStaticBillingKey(billingNodes);
+      }, [billingNodes]);
+      const staticBilling = useMemo(
+        () => computeStaticBillingSummary(billingNodes, nowSec),
+        [staticBillingKey],
+      );
+
+      const onlineCount = useMemo(
+        () => nodesMeta.filter((n) => n.status !== "offline").length,
+        [nodesMeta],
+      );
+
+      return createElement(
+        "div",
+        { "data-ids": nodeIdsKey },
+        createElement(MockHeader),
+        createElement(MockOnlineKpi, { online: onlineCount }),
+        createElement(MockLiveMetrics),
+        createElement(MockTrafficWarnings),
+        billingOpen
+          ? createElement(MockBillingDialog, { monthlyCnyTotal: staticBilling.monthlyCnyTotal })
+          : null,
+      );
+    }
+
+    const root = createRoot(dom.container as unknown as Element);
+    await act(async () => {
+      root.render(createElement(MockOverviewShell));
+    });
+
+    assert.equal(commits.shell, 1);
+    assert.equal(commits.header, 1);
+    assert.equal(commits.onlineKpi, 1);
+    assert.equal(commits.liveMetrics, 1);
+    assert.equal(commits.trafficWarnings, 1);
+    assert.equal(commits.billingDialog, 0, "Closed OverviewBillingDialog must not mount");
+    assert.equal(nodeIdsKeyScans, 1);
+    assert.equal(staticBillingKeyScans, 1);
+
+    // 10 live snapshots with active quota_used & CPU/RAM/network updates
+    for (let tick = 1; tick <= 10; tick++) {
+      await act(async () => {
+        store.applySnapshot(
+          [makeSnapshot(n1, tick), makeSnapshot(n2, tick)],
+          nowSec + tick * 2,
+        );
+      });
+    }
+
+    assert.equal(commits.shell, 1, "OverviewView shell must perform 0 re-renders on live ticks");
+    assert.equal(commits.header, 1, "OverviewView header must perform 0 re-renders on live ticks");
+    assert.equal(commits.onlineKpi, 1, "OverviewOnlineKpiCard must perform 0 re-renders on live ticks");
+    assert.equal(commits.billingDialog, 0, "Closed OverviewBillingDialog must perform 0 re-renders");
+    assert.equal(nodeIdsKeyScans, 1, "computeNodeIdsKey must execute 0 times on live-only ticks");
+    assert.equal(staticBillingKeyScans, 1, "computeStaticBillingKey must execute 0 times on live-only ticks");
+    assert.equal(commits.liveMetrics, 11, "OverviewLiveMetricsSection must update on every live tick");
+    assert.equal(commits.trafficWarnings, 11, "Traffic warning consumer must update on active quota ticks");
+
+    // Opening billing dialog mounts it once with accurate monthly total (100 CNY + 20 USD * 7.25 = 245)
+    await act(async () => {
+      setDialogOpen?.(true);
+    });
+    assert.equal(commits.billingDialog, 1);
+    assert.ok(dom.container.textContent.includes("billing:245.00"));
+
+    // Closing unmounts it
+    await act(async () => {
+      setDialogOpen?.(false);
+    });
+    assert.ok(!dom.container.textContent.includes("billing:245.00"));
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});
+
+test("regression: WorldMapCard and OverviewView root decouple from useNodes() via useNodesMeta()", () => {
+  const worldMapSrc = readSrc("components/WorldMapCard.tsx");
+  const overviewSrc = readSrc("views/OverviewView.tsx");
+
+  // WorldMapCard must subscribe to useNodesMeta + leaf useNodeById, never useNodes()
+  assert.match(worldMapSrc, /\buseNodesMeta\s*\(/, "WorldMapCard must subscribe to useNodesMeta()");
+  assert.match(worldMapSrc, /\buseNodeById\s*\(/, "WorldMapCard leaf readout must subscribe to useNodeById()");
+  assert.doesNotMatch(worldMapSrc, /\buseNodes\s*\(/, "WorldMapCard must not subscribe to live useNodes()");
+
+  // OverviewView root must subscribe to useNodesMeta(), never useNodes()
+  const shellStart = overviewSrc.indexOf("export function OverviewView(");
+  assert.ok(shellStart > 0, "Expected export function OverviewView in OverviewView.tsx");
+  const shellBody = overviewSrc.slice(shellStart);
+  assert.doesNotMatch(shellBody, /\buseNodes\s*\(/, "OverviewView root must not call useNodes()");
+  assert.match(shellBody, /\buseNodesMeta\s*\(/, "OverviewView root must call useNodesMeta()");
+  assert.match(shellBody, /computeNodeIdsKey\(nodesMeta\)/, "OverviewView must compute nodeIdsKey from nodesMeta");
+  assert.match(
+    shellBody,
+    /\{billingDialogOpen\s*\?\s*\(\s*<OverviewBillingDialog/,
+    "OverviewView must mount OverviewBillingDialog only when billingDialogOpen is true",
+  );
+  assert.match(
+    overviewSrc,
+    /const\s+OverviewLiveMetricsSection\s*=\s*memo\s*\(\s*function\s+OverviewLiveMetricsSection\b/,
+    "OverviewLiveMetricsSection must be extracted and wrapped in React.memo",
   );
 });

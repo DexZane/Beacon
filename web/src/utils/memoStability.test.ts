@@ -190,6 +190,7 @@ test("regression: WorldMapCard headerAction is memoized and flyToNodeId effect i
   const worldMapSrc = readSrc("components/WorldMapCard.tsx");
 
   // OverviewView must not pass inline JSX <Button to WorldMapCard headerAction
+  // and must not pass the live `nodes` array to WorldMapCard
   const worldMapJsxMatches = overviewSrc.match(/<WorldMapCard[\s\S]*?\/>/g) ?? [];
   assert.equal(worldMapJsxMatches.length, 2, "Expected 2 WorldMapCard call sites in OverviewView.tsx");
   for (const jsx of worldMapJsxMatches) {
@@ -197,6 +198,11 @@ test("regression: WorldMapCard headerAction is memoized and flyToNodeId effect i
       jsx,
       /headerAction=\{\s*<Button/,
       "OverviewView must memoize headerAction instead of passing inline JSX to WorldMapCard",
+    );
+    assert.doesNotMatch(
+      jsx,
+      /\bnodes=\{nodes\}/,
+      "OverviewView must not pass live nodes array to WorldMapCard",
     );
   }
 

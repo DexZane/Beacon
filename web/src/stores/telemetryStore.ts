@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { NodeItem, NodeStatus, WsStreamMessage } from "../types/contract.ts";
+import type { NodeItem, NodeStatus, TrafficLimitType, WsStreamMessage } from "../types/contract.ts";
 import {
   computeUniqueGroupsKey,
   computeUniqueTagsKey,
@@ -34,6 +34,8 @@ export interface NodeMetaItem {
   readonly provider?: string;
   readonly isp?: string;
   readonly status: NodeStatus;
+  readonly muted_until: number;
+  readonly expired_at?: number;
   readonly synced_version: number;
   readonly config_version: number;
 }
@@ -56,6 +58,14 @@ export interface NodeDrawerMeta {
   readonly asn?: string;
   readonly tags: string[];
   readonly ipv4?: string;
+  readonly ipv6?: string;
+  readonly geo_city?: string;
+  readonly geo_lat?: number;
+  readonly geo_lon?: number;
+  readonly sort_order?: number;
+  readonly traffic_limit: number;
+  readonly traffic_limit_type: TrafficLimitType;
+  readonly traffic_reset_day: number;
   readonly mem_total: number;
   readonly disk_total: number;
   readonly provider?: string;
@@ -131,7 +141,7 @@ function computeNodeMetaList(nodes: readonly NodeItem[]): {
   let key = `${nodes.length}\x1e`;
   const items: NodeMetaItem[] = [];
   for (const n of nodes) {
-    key += `${n.id}\x1f${n.name}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.region}\x1f${n.geo_lat ?? ""}\x1f${n.geo_lon ?? ""}\x1f${n.geo_city ?? ""}\x1f${n.ipv4 ?? ""}\x1f${n.provider ?? ""}\x1f${n.isp ?? ""}\x1f${n.status}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
+    key += `${n.id}\x1f${n.name}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.region}\x1f${n.geo_lat ?? ""}\x1f${n.geo_lon ?? ""}\x1f${n.geo_city ?? ""}\x1f${n.ipv4 ?? ""}\x1f${n.provider ?? ""}\x1f${n.isp ?? ""}\x1f${n.status}\x1f${n.muted_until}\x1f${n.expired_at ?? ""}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
     items.push({
       id: n.id,
       name: n.name,
@@ -145,6 +155,8 @@ function computeNodeMetaList(nodes: readonly NodeItem[]): {
       provider: n.provider,
       isp: n.isp,
       status: n.status,
+      muted_until: n.muted_until,
+      expired_at: n.expired_at,
       synced_version: n.synced_version,
       config_version: n.config_version,
     });
@@ -171,6 +183,14 @@ function computeNodeDrawerMetaKey(n: NodeItem): string {
     n.asn ?? "",
     n.tags.join("\x1d"),
     n.ipv4 ?? "",
+    n.ipv6 ?? "",
+    n.geo_city ?? "",
+    n.geo_lat ?? "",
+    n.geo_lon ?? "",
+    n.sort_order ?? "",
+    n.traffic_limit,
+    n.traffic_limit_type,
+    n.traffic_reset_day,
     n.mem_total,
     n.disk_total,
     n.provider ?? "",
@@ -202,6 +222,14 @@ function toNodeDrawerMeta(n: NodeItem): NodeDrawerMeta {
     asn: n.asn,
     tags: n.tags,
     ipv4: n.ipv4,
+    ipv6: n.ipv6,
+    geo_city: n.geo_city,
+    geo_lat: n.geo_lat,
+    geo_lon: n.geo_lon,
+    sort_order: n.sort_order,
+    traffic_limit: n.traffic_limit,
+    traffic_limit_type: n.traffic_limit_type,
+    traffic_reset_day: n.traffic_reset_day,
     mem_total: n.mem_total,
     disk_total: n.disk_total,
     provider: n.provider,

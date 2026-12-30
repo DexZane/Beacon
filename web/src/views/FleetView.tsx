@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpCircle,
   ArrowUpDown,
@@ -40,7 +40,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
-import { useNodes } from "../stores/telemetryStore";
+import {
+  getTelemetryNodes,
+  useMutedNodeCount,
+  useNodeById,
+  useNodes,
+  useNodesMeta,
+  type NodeMetaItem,
+} from "../stores/telemetryStore";
 import { DEFAULT_BATCH_CONCURRENCY, runWithConcurrency } from "../utils/batchAsync";
 import {
   batchPatchNodes,
@@ -133,6 +140,222 @@ function loadFleetPrefs(): {
   }
 }
 
+function isLiveFleetSort(sort: FleetSortKey): boolean {
+  return sort !== "default" && sort !== "expiry";
+}
+
+interface FleetLiveRowItemProps {
+  nodeId: string;
+  nodeProp?: NodeItem;
+  mode: "table" | "mobile";
+  serverVersion: string;
+  nowUnix: number;
+  isChecked: boolean;
+  canCompare: boolean;
+  upgradingBatch: boolean;
+  onToggleCheck: (id: string, checked: boolean) => void;
+  onSelect: (id: string) => void;
+  onEdit: (id: string) => void;
+  onCompare: (ids: string[]) => void;
+  onUpgrade: (ids: string[]) => void;
+}
+
+const FleetLiveRowItem = memo(function FleetLiveRowItem({
+  nodeId,
+  nodeProp,
+  mode,
+  serverVersion,
+  nowUnix,
+  isChecked,
+  canCompare,
+  upgradingBatch,
+  onToggleCheck,
+  onSelect,
+  onEdit,
+  onCompare,
+  onUpgrade,
+}: FleetLiveRowItemProps) {
+  const storeNode = useNodeById(nodeProp ? null : nodeId);
+  const node = nodeProp ?? storeNode;
+  if (!node) return null;
+  const isMuted = node.muted_until > nowUnix;
+  if (mode === "mobile") {
+    return (
+      <FleetMobileNodeCard
+        node={node}
+        serverVersion={serverVersion}
+        isMuted={isMuted}
+        isChecked={isChecked}
+        canCompare={canCompare}
+        upgradingBatch={upgradingBatch}
+        onToggleCheck={onToggleCheck}
+        onSelect={onSelect}
+        onEdit={onEdit}
+        onCompare={onCompare}
+        onUpgrade={onUpgrade}
+      />
+    );
+  }
+  return (
+    <FleetNodeRow
+      node={node}
+      serverVersion={serverVersion}
+      isMuted={isMuted}
+      isChecked={isChecked}
+      canCompare={canCompare}
+      upgradingBatch={upgradingBatch}
+      onToggleCheck={onToggleCheck}
+      onSelect={onSelect}
+      onEdit={onEdit}
+      onCompare={onCompare}
+      onUpgrade={onUpgrade}
+    />
+  );
+});
+
+interface FleetLiveNodeListProps {
+  filteredIds: readonly string[];
+  nodesProp?: NodeItem[];
+  fleetSort: FleetSortKey;
+  mode: "table" | "mobile";
+  serverVersion: string;
+  nowUnix: number;
+  checkedSet: ReadonlySet<string>;
+  canCompare: boolean;
+  upgradingBatch: boolean;
+  onToggleCheck: (id: string, checked: boolean) => void;
+  onSelect: (id: string) => void;
+  onEdit: (id: string) => void;
+  onCompare: (ids: string[]) => void;
+  onUpgrade: (ids: string[]) => void;
+}
+
+const FleetLiveSortedList = memo(function FleetLiveSortedList({
+  filteredIds,
+  nodesProp,
+  fleetSort,
+  mode,
+  serverVersion,
+  nowUnix,
+  checkedSet,
+  canCompare,
+  upgradingBatch,
+  onToggleCheck,
+  onSelect,
+  onEdit,
+  onCompare,
+  onUpgrade,
+}: FleetLiveNodeListProps) {
+  const storeNodes = useNodes();
+  const liveNodes = nodesProp ?? storeNodes;
+  const forecastCacheRef = useRef<TrafficForecastCache>(new Map());
+  const filteredIdSet = useMemo(() => new Set(filteredIds), [filteredIds]);
+  const sortedNodes = useMemo(() => {
+    if (filteredIdSet.size === 0) return [];
+    const subset = liveNodes.filter((n) => filteredIdSet.has(n.id));
+    return sortFleetNodes(subset, fleetSort, nowUnix * 1000, forecastCacheRef.current);
+  }, [liveNodes, filteredIdSet, fleetSort, nowUnix]);
+
+  if (mode === "mobile") {
+    return (
+      <>
+        {sortedNodes.map((n) => (
+          <FleetMobileNodeCard
+            key={n.id}
+            node={n}
+            serverVersion={serverVersion}
+            isMuted={n.muted_until > nowUnix}
+            isChecked={checkedSet.has(n.id)}
+            canCompare={canCompare}
+            upgradingBatch={upgradingBatch}
+            onToggleCheck={onToggleCheck}
+            onSelect={onSelect}
+            onEdit={onEdit}
+            onCompare={onCompare}
+            onUpgrade={onUpgrade}
+          />
+        ))}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {sortedNodes.map((n) => (
+        <FleetNodeRow
+          key={n.id}
+          node={n}
+          serverVersion={serverVersion}
+          isMuted={n.muted_until > nowUnix}
+          isChecked={checkedSet.has(n.id)}
+          canCompare={canCompare}
+          upgradingBatch={upgradingBatch}
+          onToggleCheck={onToggleCheck}
+          onSelect={onSelect}
+          onEdit={onEdit}
+          onCompare={onCompare}
+          onUpgrade={onUpgrade}
+        />
+      ))}
+    </>
+  );
+});
+
+const FleetLiveNodeList = memo(function FleetLiveNodeList(props: FleetLiveNodeListProps) {
+  const {
+    filteredIds,
+    nodesProp,
+    fleetSort,
+    mode,
+    serverVersion,
+    nowUnix,
+    checkedSet,
+    canCompare,
+    upgradingBatch,
+    onToggleCheck,
+    onSelect,
+    onEdit,
+    onCompare,
+    onUpgrade,
+  } = props;
+
+  const nodesByIdProp = useMemo(() => {
+    if (!nodesProp) return null;
+    const map = new Map<string, NodeItem>();
+    for (const n of nodesProp) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [nodesProp]);
+
+  if (isLiveFleetSort(fleetSort)) {
+    return <FleetLiveSortedList {...props} />;
+  }
+
+  return (
+    <>
+      {filteredIds.map((id) => (
+        <FleetLiveRowItem
+          key={id}
+          nodeId={id}
+          nodeProp={nodesByIdProp?.get(id)}
+          mode={mode}
+          serverVersion={serverVersion}
+          nowUnix={nowUnix}
+          isChecked={checkedSet.has(id)}
+          canCompare={canCompare}
+          upgradingBatch={upgradingBatch}
+          onToggleCheck={onToggleCheck}
+          onSelect={onSelect}
+          onEdit={onEdit}
+          onCompare={onCompare}
+          onUpgrade={onUpgrade}
+        />
+      ))}
+    </>
+  );
+});
+
 export function FleetView({
   nodes: nodesProp,
   searchFilteredNodes: searchFilteredNodesProp,
@@ -147,12 +370,13 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
-  const storeNodes = useNodes();
-  const nodes = nodesProp ?? storeNodes;
+  const storeNodesMeta = useNodesMeta();
+  const mutedNodeCount = useMutedNodeCount();
+  const nodesMeta: readonly NodeMetaItem[] = nodesProp ?? storeNodesMeta;
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const searchFilteredNodes = useMemo(
-    () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
-    [searchFilteredNodesProp, nodes, normalizedQuery],
+  const searchFilteredMeta: readonly NodeMetaItem[] = useMemo(
+    () => searchFilteredNodesProp ?? filterNodesByQuery(nodesMeta, normalizedQuery),
+    [searchFilteredNodesProp, nodesMeta, normalizedQuery],
   );
   usePageShellScrollChrome({ stickySubbar: true });
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
@@ -196,14 +420,14 @@ export function FleetView({
   const [upgradingBatch, setUpgradingBatch] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const selectAllCheckboxRef = useRef<HTMLButtonElement | null>(null);
-  const nodesRef = useRef(nodes);
-  nodesRef.current = nodes;
+  const nodesPropRef = useRef(nodesProp);
+  nodesPropRef.current = nodesProp;
   const upgradingBatchRef = useRef(upgradingBatch);
   upgradingBatchRef.current = upgradingBatch;
 
   const handleBatchUpgrade = useCallback(async (targetIds?: string[]) => {
     if (upgradingBatchRef.current) return;
-    const currentNodes = nodesRef.current;
+    const currentNodes = nodesPropRef.current ?? getTelemetryNodes();
     const targetIdSet = targetIds && targetIds.length > 0 ? new Set(targetIds) : null;
     const candidates = currentNodes.filter(
       (n) =>
@@ -267,22 +491,21 @@ export function FleetView({
     }
   }, []);
 
-  const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodes]);
-  const forecastCacheRef = useRef<TrafficForecastCache>(new Map());
+  const nowUnix = useMemo(() => Math.floor(Date.now() / 1000), [nodesMeta, mutedNodeCount]);
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const { onlineCount, offlineCount, graceCount, mutedCount } = useMemo(() => {
     let online = 0;
     let offline = 0;
     let grace = 0;
     let muted = 0;
-    for (const n of nodes) {
+    for (const n of nodesMeta) {
       if (n.status === "online" || n.status === "muted") online++;
       else if (n.status === "offline") offline++;
       else if (n.status === "grace") grace++;
       if (n.muted_until > nowUnix) muted++;
     }
     return { onlineCount: online, offlineCount: offline, graceCount: grace, mutedCount: muted };
-  }, [nodes, nowUnix]);
+  }, [nodesMeta, nowUnix]);
 
   const handleToggleCheck = useCallback((id: string, checked: boolean) => {
     setCheckedIds((prev) =>
@@ -313,7 +536,7 @@ export function FleetView({
 
   const filteredFleetNodes = useMemo(() => {
     const localQ = fleetSearch.trim().toLowerCase();
-    const list = searchFilteredNodes.filter((n) => {
+    return searchFilteredMeta.filter((n) => {
       if (fleetGroup !== "__all__" && n.group !== fleetGroup) return false;
       if (fleetTag !== "__all__" && !n.tags.includes(fleetTag)) return false;
       const isMuted = n.muted_until > nowUnix;
@@ -333,8 +556,21 @@ export function FleetView({
       }
       return true;
     });
-    return sortFleetNodes(list, fleetSort, nowUnix * 1000, forecastCacheRef.current);
-  }, [searchFilteredNodes, fleetGroup, fleetTag, fleetStatus, fleetSort, fleetSearch, nowUnix]);
+  }, [searchFilteredMeta, fleetGroup, fleetTag, fleetStatus, fleetSearch, nowUnix]);
+
+  const isExpirySort = fleetSort === "expiry";
+  const filteredFleetIds = useMemo(() => {
+    if (!isExpirySort) {
+      return filteredFleetNodes.map((n) => n.id);
+    }
+    return [...filteredFleetNodes]
+      .sort(
+        (a, b) =>
+          (a.expired_at || Number.MAX_SAFE_INTEGER) -
+          (b.expired_at || Number.MAX_SAFE_INTEGER),
+      )
+      .map((n) => n.id);
+  }, [filteredFleetNodes, isExpirySort]);
 
   const handleBatchMute = async () => {
     if (checkedIds.length === 0) return;
@@ -453,7 +689,7 @@ export function FleetView({
             基础设施
           </h1>
           {([
-            { key: "__all__" as const, label: "全部", count: nodes.length, dot: "bg-primary" },
+            { key: "__all__" as const, label: "全部", count: nodesMeta.length, dot: "bg-primary" },
             { key: "online" as const, label: "在线", count: onlineCount, dot: "bg-success" },
             { key: "offline" as const, label: "离线", count: offlineCount, dot: "bg-error" },
             ...(graceCount > 0 || fleetStatus === "grace"
@@ -510,7 +746,7 @@ export function FleetView({
               </span>
             </Button>
           )}
-          {nodes.length >= 2 && (
+          {nodesMeta.length >= 2 && (
             <Button
               type="button"
               size="sm"
@@ -701,7 +937,7 @@ export function FleetView({
         {!isDesktop ? (
           /* Mobile Card List (natural scroll, no nested scroll trap) */
           <div className="divide-y divide-border">
-          {filteredFleetNodes.length === 0 && (
+          {filteredFleetIds.length === 0 && (
             <Empty className="py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -726,14 +962,16 @@ export function FleetView({
               </EmptyContent>
             </Empty>
           )}
-          {filteredFleetNodes.map((n) => (
-            <FleetMobileNodeCard
-              key={n.id}
-              node={n}
+          {filteredFleetIds.length > 0 && (
+            <FleetLiveNodeList
+              filteredIds={filteredFleetIds}
+              nodesProp={nodesProp}
+              fleetSort={fleetSort}
+              mode="mobile"
               serverVersion={serverVersion}
-              isMuted={n.muted_until > nowUnix}
-              isChecked={checkedSet.has(n.id)}
-              canCompare={nodes.length >= 2}
+              nowUnix={nowUnix}
+              checkedSet={checkedSet}
+              canCompare={nodesMeta.length >= 2}
               upgradingBatch={upgradingBatch}
               onToggleCheck={handleToggleCheck}
               onSelect={onSelectNode}
@@ -741,7 +979,7 @@ export function FleetView({
               onCompare={onOpenCompare}
               onUpgrade={handleRowUpgrade}
             />
-          ))}
+          )}
           </div>
         ) : (
           /* Desktop Table (natural canvas scroll) */
@@ -755,11 +993,11 @@ export function FleetView({
                     ref={selectAllCheckboxRef}
                     aria-label="全选当前列表节点"
                     checked={
-                      filteredFleetNodes.length > 0 &&
-                      checkedIds.length === filteredFleetNodes.length
+                      filteredFleetIds.length > 0 &&
+                      checkedIds.length === filteredFleetIds.length
                     }
                     onCheckedChange={(checked) =>
-                      setCheckedIds(checked ? filteredFleetNodes.map((n) => n.id) : [])
+                      setCheckedIds(checked ? filteredFleetIds : [])
                     }
                   />
                 </TableHead>
@@ -791,7 +1029,7 @@ export function FleetView({
               </TableRow>
             </TableHeader>
             <TableBody className="text-sm">
-              {filteredFleetNodes.length === 0 && (
+              {filteredFleetIds.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={9} className="p-0">
                     <Empty className="py-10">
@@ -820,14 +1058,16 @@ export function FleetView({
                   </TableCell>
                 </TableRow>
               )}
-              {filteredFleetNodes.map((n) => (
-                <FleetNodeRow
-                  key={n.id}
-                  node={n}
+              {filteredFleetIds.length > 0 && (
+                <FleetLiveNodeList
+                  filteredIds={filteredFleetIds}
+                  nodesProp={nodesProp}
+                  fleetSort={fleetSort}
+                  mode="table"
                   serverVersion={serverVersion}
-                  isMuted={n.muted_until > nowUnix}
-                  isChecked={checkedSet.has(n.id)}
-                  canCompare={nodes.length >= 2}
+                  nowUnix={nowUnix}
+                  checkedSet={checkedSet}
+                  canCompare={nodesMeta.length >= 2}
                   upgradingBatch={upgradingBatch}
                   onToggleCheck={handleToggleCheck}
                   onSelect={onSelectNode}
@@ -835,7 +1075,7 @@ export function FleetView({
                   onCompare={onOpenCompare}
                   onUpgrade={handleRowUpgrade}
                 />
-              ))}
+              )}
             </TableBody>
           </Table>
           </div>
@@ -874,7 +1114,7 @@ export function FleetView({
           <BatchOpsModal
             open={batchOpsOpen}
             onOpenChange={setBatchOpsOpen}
-            nodes={nodes.filter((n) => checkedSet.has(n.id))}
+            nodes={(nodesProp ?? getTelemetryNodes()).filter((n) => checkedSet.has(n.id))}
           />
         </Suspense>
       )}

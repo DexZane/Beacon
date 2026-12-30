@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { LiveStatusRegion } from "@/components/ui/live-status-region";
+import { ScrollableOutput } from "@/components/ui/scrollable-output";
 import { Spinner } from "@/components/ui/spinner";
 import { fetchNodesBackhaul } from "../api/client";
 import type { BackhaulNodeRecord, BackhaulRoutePayload, ConnDiagPayload } from "../types/contract";
@@ -378,9 +379,12 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
                       {entry.raw && (
                         <div id={panelId} hidden={!isExpanded}>
                           {isExpanded && (
-                            <pre className="mt-2.5 max-h-52 max-w-full overflow-auto rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll">
+                            <ScrollableOutput
+                              aria-label={`${entry.carrier} ${entry.city} 原始跳数输出`}
+                              className="mt-2.5 max-h-52 max-w-full rounded-md border border-border-subtle bg-surface p-2.5 font-mono-num text-[11px] leading-relaxed whitespace-pre text-foreground beacon-scroll"
+                            >
                               {entry.raw}
-                            </pre>
+                            </ScrollableOutput>
                           )}
                         </div>
                       )}
@@ -524,9 +528,12 @@ export function NodeDiagPanel({ nodeId, online, initialKind, onRun }: NodeDiagPa
                 </div>
               </div>
             ) : (
-              <pre className="max-h-72 overflow-auto rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+              <ScrollableOutput
+                aria-label="节点诊断命令输出"
+                className="max-h-72 rounded border border-border-subtle bg-background p-3 font-mono-num text-xs leading-relaxed whitespace-pre-wrap text-foreground"
+              >
                 <code>{result.output || result.error || "(无输出)"}</code>
-              </pre>
+              </ScrollableOutput>
             )}
           </div>
         )}

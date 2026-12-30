@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -13,7 +13,13 @@ import {
 } from "@/components/ui/dialog";
 import { LangRegion } from "@/components/ui/lang-region";
 import { migrateNodeData, refreshNodeGeo } from "../api/client";
-import { useNodeById, useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
+import {
+  getTelemetryNodeById,
+  useNodeMetaById,
+  useNodesMeta,
+  type NodeDrawerMeta,
+  type NodeMetaItem,
+} from "../stores/telemetryStore";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
 import { NodeBasicSection, PRESET_REGION_CODES } from "./node-edit/NodeBasicSection";
 import { NodeBillingSection } from "./node-edit/NodeBillingSection";
@@ -57,9 +63,10 @@ export function NodeEditModal({
   onSave,
   onMigrated,
 }: NodeEditModalProps) {
-  const storeNode = useNodeById(nodeId);
+  const storeNode = useNodeMetaById(nodeId);
   const storeAllNodes = useNodesMeta();
-  const node = nodeProp !== undefined ? nodeProp : storeNode;
+  const node: NodeItem | NodeDrawerMeta | null =
+    nodeProp !== undefined ? nodeProp : storeNode;
   const allNodes = allNodesProp ?? storeAllNodes;
   const [saving, setSaving] = useState(false);
   const [migrateSourceId, setMigrateSourceId] = useState("");
@@ -138,8 +145,10 @@ export function NodeEditModal({
         ? String(Math.round((node.traffic_limit / GB_BYTES) * 100) / 100)
         : "0",
     );
-    const pin = node.period_in ?? 0;
-    const pout = node.period_out ?? 0;
+    const usageSource =
+      nodeProp !== undefined ? nodeProp : getTelemetryNodeById(node.id);
+    const pin = usageSource?.period_in ?? 0;
+    const pout = usageSource?.period_out ?? 0;
     setInUsedMb(pin > 0 ? String(Math.round((pin / MB_BYTES) * 100) / 100) : "0");
     setOutUsedMb(pout > 0 ? String(Math.round((pout / MB_BYTES) * 100) / 100) : "0");
     setInUsedDirty(false);
@@ -190,8 +199,14 @@ export function NodeEditModal({
     }
   };
 
-  const otherNodes = node ? allNodes.filter((n) => n.id !== node.id) : [];
-  const migrateSourceNode = otherNodes.find((n) => n.id === migrateSourceId);
+  const otherNodes = useMemo(
+    () => (node ? allNodes.filter((n) => n.id !== node.id) : []),
+    [allNodes, node?.id],
+  );
+  const migrateSourceNode = useMemo(
+    () => otherNodes.find((n) => n.id === migrateSourceId),
+    [otherNodes, migrateSourceId],
+  );
 
   const requestMigrate = () => {
     if (!node || !migrateSourceId || migrating) return;

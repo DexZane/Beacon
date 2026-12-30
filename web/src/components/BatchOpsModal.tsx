@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { FormInputField } from "@/components/ui/form-field";
 import { LiveStatusRegion } from "@/components/ui/live-status-region";
+import { ScrollableOutput } from "@/components/ui/scrollable-output";
 import { runBatchNodeOps } from "../api/client";
 import type { BatchOpsResponse, NodeItem } from "../types/contract";
 
@@ -248,9 +249,12 @@ export function BatchOpsModal({ open, onOpenChange, nodes }: BatchOpsModalProps)
                         {item.error}
                       </div>
                     ) : (
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-surface/70 p-2 font-mono text-[11px] leading-relaxed text-foreground">
+                      <ScrollableOutput
+                        aria-label={`${item.node_name} 批量操作输出`}
+                        className="max-h-40 whitespace-pre-wrap rounded bg-surface/70 p-2 font-mono text-[11px] leading-relaxed text-foreground"
+                      >
                         {item.output || "(无输出)"}
-                      </pre>
+                      </ScrollableOutput>
                     )}
                   </div>
                 ))}

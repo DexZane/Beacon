@@ -1,15 +1,35 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
+interface TableProps extends React.ComponentProps<"table"> {
+  containerClassName?: string
+  scrollable?: boolean
+  containerAriaLabel?: string
+  containerRole?: React.AriaRole
+}
+
 function Table({
   className,
   containerClassName,
+  scrollable = false,
+  containerAriaLabel,
+  containerRole,
   ...props
-}: React.ComponentProps<"table"> & { containerClassName?: string }) {
+}: TableProps) {
+  const resolvedRole =
+    containerRole ?? (scrollable && containerAriaLabel ? "region" : undefined)
   return (
     <div
       data-slot="table-container"
-      className={cn("relative w-full overflow-x-auto", containerClassName)}
+      tabIndex={scrollable ? 0 : undefined}
+      role={resolvedRole}
+      aria-label={containerAriaLabel}
+      className={cn(
+        "relative w-full overflow-x-auto",
+        scrollable &&
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        containerClassName
+      )}
     >
       <table
         data-slot="table"

@@ -2963,7 +2963,7 @@ async function verifyLocalizedUiPrimitivesAndTerminalShortcuts(browser) {
       "↑": "上一条历史命令",
       "↓": "下一条历史命令",
       "|": "插入管道符",
-      "Ctrl+C": "中断当前进程",
+      "Ctrl+C": "Ctrl+C 中断当前进程",
       "Tab": "发送 Tab 补全",
       "Esc": "发送 Esc",
     };
@@ -2975,6 +2975,12 @@ async function verifyLocalizedUiPrimitivesAndTerminalShortcuts(browser) {
       }
     }
     console.log(`[e2e-a11y] PASS NodeTerminalModal mobile shortcuts expose Chinese aria-labels: ${JSON.stringify(shortcutLabels)}`);
+    const terminalViolations = await runAxeAudit(mobilePage, "NodeTerminalModal (mobile)");
+    if (terminalViolations.length > 0) {
+      throw new Error(
+        `axe violations found on mobile NodeTerminalModal: ${terminalViolations.map((v) => v.id).join(", ")}`,
+      );
+    }
     await mobilePage.keyboard.press("Escape");
     await mobilePage.waitForTimeout(200);
   } finally {

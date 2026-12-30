@@ -138,11 +138,11 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-          <div className="space-y-1">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3 text-xs">
+          <div className="min-w-0 space-y-1">
             <label htmlFor="digest-schedule" className="block text-muted-foreground">推送周期</label>
             <Select value={schedule} onValueChange={(v) => setSchedule(v as "weekly" | "monthly")}>
-              <SelectTrigger id="digest-schedule" className="h-8 bg-surface text-xs">
+              <SelectTrigger id="digest-schedule" size="sm" className="bg-surface text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -153,10 +153,10 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
           </div>
 
           {schedule === "weekly" && (
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1">
               <label htmlFor="digest-weekday" className="block text-muted-foreground">推送星期</label>
               <Select value={weekday} onValueChange={setWeekday}>
-                <SelectTrigger id="digest-weekday" className="h-8 bg-surface text-xs">
+                <SelectTrigger id="digest-weekday" size="sm" className="bg-surface text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -170,10 +170,10 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
             </div>
           )}
 
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <label htmlFor="digest-hour" className="block text-muted-foreground">推送整点（服务器时区）</label>
             <Select value={hour} onValueChange={setHour}>
-              <SelectTrigger id="digest-hour" className="h-8 bg-surface font-mono-num text-xs">
+              <SelectTrigger id="digest-hour" size="sm" className="bg-surface font-mono-num text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

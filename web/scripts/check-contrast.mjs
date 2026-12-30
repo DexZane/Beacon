@@ -331,10 +331,16 @@ const chartSeriesTokens = [
   "--chart-4",
   "--chart-5",
   "--chart-6",
+  "--chart-7",
+  "--chart-8",
 ];
 const uiControlPairs = [
   ["--input", "--card"],
   ["--input", "--surface"],
+  ["--progress-track-border", "--card"],
+  ["--progress-track-border", "--surface"],
+  ["--md-sys-color-outline", "--md-sys-color-surface-container-highest"],
+  ["--md-sys-color-outline", "--card"],
   ["--uptime-nodata-border", "--card"],
   ...chartSeriesTokens.flatMap((token) => [
     [token, "--card"],
@@ -361,6 +367,18 @@ totalChecks++;
 if (!/--color-input\s*:\s*var\(\s*--input\s*\)\s*;/.test(cssText)) {
   failures.push(
     "[theme-mapping] FAIL: @theme must map --color-input: var(--input) (distinct from decorative --border)",
+  );
+}
+totalChecks++;
+if (!/--color-progress-track\s*:\s*var\(\s*--progress-track\s*\)\s*;/.test(cssText)) {
+  failures.push(
+    "[theme-mapping] FAIL: @theme must map --color-progress-track: var(--progress-track)",
+  );
+}
+totalChecks++;
+if (!/--color-progress-track-border\s*:\s*var\(\s*--progress-track-border\s*\)\s*;/.test(cssText)) {
+  failures.push(
+    "[theme-mapping] FAIL: @theme must map --color-progress-track-border: var(--progress-track-border)",
   );
 }
 
@@ -584,6 +602,53 @@ for (const theme of themes) {
       }
     }
   }
+
+  // Verify every stop of --metric-*-gradient meets >= 3.0:1 against --progress-track and --card
+  const metricGradientTokens = [
+    "--metric-cpu-gradient",
+    "--metric-ram-gradient",
+    "--metric-disk-gradient",
+    "--metric-traffic-gradient",
+  ];
+  const trackRaw = resolveToken(theme.tokens, "--progress-track");
+  const trackParsed = parseColor(trackRaw);
+  const cardRawForGrad = resolveToken(theme.tokens, "--card");
+  const cardParsedForGrad = parseColor(cardRawForGrad);
+  for (const gradToken of metricGradientTokens) {
+    const metricGradRaw = resolveToken(theme.tokens, gradToken);
+    if (!metricGradRaw) continue;
+    if (!trackParsed || !cardParsedForGrad) {
+      failures.push(
+        `[${theme.name}] Unable to parse --progress-track (${trackRaw}) or --card (${cardRawForGrad}) for ${gradToken}`,
+      );
+      continue;
+    }
+    const effectiveTrack =
+      trackParsed.a < 1 ? compositeOver(trackParsed, baseBg) : trackParsed;
+    const effectiveCard =
+      cardParsedForGrad.a < 1 ? compositeOver(cardParsedForGrad, baseBg) : cardParsedForGrad;
+    const stops = [...metricGradRaw.matchAll(/#[0-9a-fA-F]{3,6}/g)].map((m) => m[0]);
+    if (stops.length === 0) {
+      failures.push(`[${theme.name}] No hex color stops found in ${gradToken} (${metricGradRaw})`);
+      continue;
+    }
+    for (const stop of stops) {
+      const stopRgb = parseColor(stop);
+      if (!stopRgb) continue;
+      for (const [surfaceLabel, surfaceRgb] of [
+        ["--progress-track", effectiveTrack],
+        ["--card", effectiveCard],
+      ]) {
+        const ratio = contrastRatio(stopRgb, surfaceRgb);
+        totalChecks++;
+        if (ratio < UI_MIN_RATIO) {
+          failures.push(
+            `[${theme.name}] metric-gradient FAIL: ${gradToken} stop ${stop} on ${surfaceLabel} (${formatRgb(surfaceRgb)}) = ${ratio.toFixed(2)}:1 (required >= ${UI_MIN_RATIO.toFixed(1)}:1)`,
+          );
+        }
+      }
+    }
+  }
 }
 
 // Forbid opacity-reduced text-muted-foreground/<opacity> modifiers across web/src/
@@ -608,6 +673,8 @@ const SVG_PRIMITIVE_TAGS = new Set([
 // Forbid pairing solid bg-error or bg-destructive with text-white (use text-on-error / text-destructive-foreground)
 const ERROR_BG_CLASS_RE = /(?<![\w-])(?:bg-error|bg-destructive)(?![\w/-])/;
 const TEXT_WHITE_CLASS_RE = /(?<![\w-])text-white(?![\w/-])/;
+const CONTROL_BORDER_OVERRIDE_TAG_RE = /<(SearchInput|SelectTrigger)\b[^>]*>/g;
+const FORBIDDEN_CONTROL_BORDER_RE = /(?<![:\w-])border-(?:transparent|border)(?![\w/-])/;
 const CLASS_LIST_RE =
   /className\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*`([^`]*)`\s*\})|`([^`]*)`|(?:^|[^\w])"([^"\r\n]*)"|(?:^|[^\w])'([^'\r\n]*)'/gm;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".css", ".html"]);
@@ -712,6 +779,20 @@ for (const filePath of sourceFiles) {
               `[text-opacity] FAIL: ${relPath}:${lineNum} uses standalone opacity class "${opMatch[0]}" on a text-bearing element (use full-opacity semantic tokens or typography hierarchy instead)`,
             );
           }
+        }
+      }
+    }
+    if (!isTestFile) {
+      totalChecks++;
+      for (const tagMatch of content.matchAll(CONTROL_BORDER_OVERRIDE_TAG_RE)) {
+        const tagText = tagMatch[0];
+        const componentName = tagMatch[1];
+        const badBorder = tagText.match(FORBIDDEN_CONTROL_BORDER_RE);
+        if (badBorder) {
+          const lineNum = content.slice(0, tagMatch.index).split(/\r?\n/).length;
+          failures.push(
+            `[control-border] FAIL: ${relPath}:${lineNum} overrides <${componentName}> border with "${badBorder[0]}" (inherit border-input for WCAG 2.2 SC 1.4.11 >= 3:1 contrast)`,
+          );
         }
       }
     }

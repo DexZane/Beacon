@@ -313,10 +313,10 @@ const OverviewThroughputKpiCard = memo(function OverviewThroughputKpiCard({
     <SpotlightCard intensity={0.1} spotlightSize={220} borderGlow={0.35} className="h-full rounded-xl">
       <Card className="m3-outlined-card h-full py-0">
         <CardContent className="p-3 sm:p-4">
-          <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
-            <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+            <span className="inline-flex min-w-0 items-center gap-1">
               <ArrowUpDown className="size-3.5 shrink-0 text-metric-net-in" />
-              <span className="truncate">{t("overview.kpi.throughput")}</span>
+              <span>{t("overview.kpi.throughput")}</span>
             </span>
             <span className="whitespace-nowrap font-mono-num text-[11px] text-muted-foreground sm:text-xs">
               {isEn
@@ -375,8 +375,8 @@ const OverviewBillingKpiCard = memo(function OverviewBillingKpiCard({
         className="m3-outlined-card py-0 hover:border-primary/50"
       >
         <CardContent className="p-3 sm:p-4">
-          <div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
-            <span className="truncate">{t("overview.kpi.billing")}</span>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground sm:text-xs">
+            <span>{t("overview.kpi.billing")}</span>
             {expiringSoonCount > 0 ? (
               <span className="whitespace-nowrap rounded-full bg-error/10 px-1.5 py-0.5 text-[10px] font-medium text-error sm:px-2 sm:text-[11px]">
                 {isEn
@@ -581,8 +581,8 @@ const OverviewLiveMetricsSection = memo(function OverviewLiveMetricsSection({
 
   return (
     <>
-      {/* 4 Material 3 Outlined KPI Summary Cards (2x2 compact grid on mobile) */}
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
+      {/* 4 Material 3 Outlined KPI Summary Cards (auto-fit rem grid for 100% and 200% zoom) */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2.5 sm:gap-4">
         {onlineKpiSlot}
 
         <OverviewLoadKpiCard

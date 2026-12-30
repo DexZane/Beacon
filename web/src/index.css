@@ -56,6 +56,8 @@
   --color-chart-8: var(--chart-8);
   --color-uptime-nodata-border: var(--uptime-nodata-border);
   --color-uptime-nodata-fill: var(--uptime-nodata-fill);
+  --color-progress-track: var(--progress-track);
+  --color-progress-track-border: var(--progress-track-border);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -178,6 +180,8 @@
   --chart-8: #475569;
   --uptime-nodata-border: #767e8f;
   --uptime-nodata-fill: transparent;
+  --progress-track: #eceef2;
+  --progress-track-border: #767e8f;
 
   --shadow-card: 0 1px 2px rgba(10, 11, 14, 0.05);
   --shadow-window:
@@ -219,7 +223,7 @@ html.dark {
   --md-sys-color-surface-container-highest: #2b313f;
   --md-sys-color-on-surface: #f8fafc;
   --md-sys-color-on-surface-variant: #a8b1c2;
-  --md-sys-color-outline: #64748b;
+  --md-sys-color-outline: #8a99ad;
   --md-sys-color-outline-variant: #334155;
 
   /* Semantic Aliases */
@@ -274,6 +278,8 @@ html.dark {
   --chart-8: #94a3b8;
   --uptime-nodata-border: #6e7b8f;
   --uptime-nodata-fill: transparent;
+  --progress-track: #171a21;
+  --progress-track-border: #64748b;
 
   --shadow-card: none;
   --shadow-window:
@@ -348,6 +354,8 @@ html[data-design="apple"] {
   --chart-4: #5856d6;
   --uptime-nodata-border: #7c7c84;
   --uptime-nodata-fill: transparent;
+  --progress-track: #ececf1;
+  --progress-track-border: #7c7c84;
   --shadow-card:
     0 10px 30px -12px rgba(15, 23, 42, 0.08),
     0 1px 2px rgba(15, 23, 42, 0.04);
@@ -400,6 +408,8 @@ html.dark[data-design="apple"] {
   --chart-4: #5e5ce6;
   --uptime-nodata-border: #787880;
   --uptime-nodata-fill: transparent;
+  --progress-track: #242426;
+  --progress-track-border: #787880;
   --shadow-card:
     0 14px 36px -14px rgba(0, 0, 0, 0.56),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
@@ -496,20 +506,22 @@ html[data-palette="rainbow"] {
   --metric-conns: #7c3aed;
   --metric-net-in: #00649e;
   --metric-net-out: #6d28d9;
-  --metric-cpu-gradient: linear-gradient(90deg, #ff2e93 0%, #ff6b35 55%, #ffb800 100%);
-  --metric-ram-gradient: linear-gradient(90deg, #ff7b00 0%, #ffd000 55%, #00e5a0 100%);
-  --metric-disk-gradient: linear-gradient(90deg, #00d68f 0%, #00d2ff 60%, #3b82f6 100%);
-  --metric-traffic-gradient: linear-gradient(90deg, #ff2e93 0%, #ff8c00 22%, #ffd000 42%, #00e5a0 62%, #00c2ff 82%, #8b5cf6 100%);
+  --metric-cpu-gradient: linear-gradient(90deg, #d41468 0%, #c2410c 55%, #a16207 100%);
+  --metric-ram-gradient: linear-gradient(90deg, #b45309 0%, #9a5b00 55%, #047857 100%);
+  --metric-disk-gradient: linear-gradient(90deg, #047857 0%, #0e7490 60%, #1d4ed8 100%);
+  --metric-traffic-gradient: linear-gradient(90deg, #d41468 0%, #b45309 22%, #9a5b00 42%, #047857 62%, #0369a1 82%, #7c3aed 100%);
   --chart-1: #ff2e63;
   --chart-2: #b85a00;
   --chart-3: #008060;
   --chart-4: #0076b8;
   --chart-5: #7c3aed;
   --chart-6: #ec4899;
-  --chart-7: #ffd000;
-  --chart-8: #06b6d4;
+  --chart-7: #a16207;
+  --chart-8: #0e7490;
   --uptime-nodata-border: #75689e;
   --uptime-nodata-fill: transparent;
+  --progress-track: #f1eeff;
+  --progress-track-border: #75689e;
   --spatial-bg-a: #f4f2ff;
   --spatial-bg-b: #ffeef8;
   --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00e5a0 54%, #00c2ff 78%, #8b5cf6 100%);
@@ -542,6 +554,7 @@ html.dark[data-palette="rainbow"] {
   --md-sys-color-surface-container: #131733;
   --md-sys-color-surface-container-high: #1b2042;
   --md-sys-color-surface-container-highest: #252c57;
+  --md-sys-color-outline: #8f98c7;
   --bg: #060714;
   --fg: #f8faff;
   --card: rgba(13, 16, 36, 0.78);
@@ -588,6 +601,8 @@ html.dark[data-palette="rainbow"] {
   --chart-8: #2dd4bf;
   --uptime-nodata-border: #7880ad;
   --uptime-nodata-fill: transparent;
+  --progress-track: #141936;
+  --progress-track-border: #7880ad;
   --spatial-bg-a: #060714;
   --spatial-bg-b: #160a2e;
   --spatial-mint-grad: linear-gradient(135deg, #ff2e93 0%, #ff8c00 26%, #00f5a0 54%, #00d9ff 78%, #a855f7 100%);

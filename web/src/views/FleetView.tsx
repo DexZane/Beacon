@@ -796,7 +796,8 @@ export function FleetView({
             <SelectTrigger
               aria-label="按分组筛选节点"
               size="sm"
-              className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
+              width="auto"
+              className="min-h-8 min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
             >
               <span className="text-muted-foreground">分组:</span>
               <SelectValue />
@@ -816,7 +817,8 @@ export function FleetView({
               <SelectTrigger
                 aria-label="按标签筛选节点"
                 size="sm"
-                className="h-8 w-auto min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
+                width="auto"
+                className="min-h-8 min-w-[104px] rounded-full bg-surface/60 px-3 text-xs"
               >
                 <span className="text-muted-foreground">标签:</span>
                 <SelectValue />
@@ -839,7 +841,8 @@ export function FleetView({
             <SelectTrigger
               aria-label="节点排序方式"
               size="sm"
-              className="h-8 w-auto min-w-[118px] rounded-full bg-surface/60 px-3 text-xs"
+              width="auto"
+              className="min-h-8 min-w-[118px] rounded-full bg-surface/60 px-3 text-xs"
             >
               <span className="text-muted-foreground">排序:</span>
               <SelectValue />

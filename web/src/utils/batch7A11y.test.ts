@@ -97,23 +97,187 @@ test("dialogFocus: restoreFocusToOpener restores connected opener when focus dro
   assert.equal(detached.focusedWith.length, 0);
 });
 
-test("regression: Dialog and AlertDialog restore focus on close and unmount while respecting event.defaultPrevented", () => {
+test("dialogFocus: captureFocusOpener resolves single-level dropdown items via aria-labelledby and aria-controls fallback", () => {
+  const body = makeFakeElement(true);
+  const html = makeFakeElement(true);
+  const triggerBtn = makeFakeElement(true);
+
+  // Case 1: aria-labelledby -> trigger id
+  const menuByLabel = {
+    getAttribute(name: string) {
+      if (name === "aria-labelledby") return "palette-menu-trigger";
+      return null;
+    },
+  };
+  const menuItem = {
+    ...makeFakeElement(true),
+    closest(selector: string) {
+      return selector.includes('[role="menu"]') ? menuByLabel : null;
+    },
+  };
+
+  const docByLabel: DocumentFocusLike = {
+    activeElement: menuItem,
+    body,
+    documentElement: html,
+    getElementById(id: string) {
+      return id === "palette-menu-trigger" ? triggerBtn : null;
+    },
+  };
+  assert.equal(
+    captureFocusOpener(docByLabel),
+    triggerBtn as unknown as HTMLElement,
+  );
+
+  // Case 2: fallback via aria-controls when aria-labelledby is absent
+  const menuByControls = {
+    getAttribute(name: string) {
+      if (name === "id") return "node-actions-menu";
+      return null;
+    },
+  };
+  const menuItemControls = {
+    ...makeFakeElement(true),
+    closest(selector: string) {
+      return selector.includes('[data-slot="dropdown-menu-content"]')
+        ? menuByControls
+        : null;
+    },
+  };
+  const docByControls: DocumentFocusLike = {
+    activeElement: menuItemControls,
+    body,
+    documentElement: html,
+    getElementById() {
+      return null;
+    },
+    querySelector(selector: string) {
+      return selector.includes("node-actions-menu") ? triggerBtn : null;
+    },
+  };
+  assert.equal(
+    captureFocusOpener(docByControls),
+    triggerBtn as unknown as HTMLElement,
+  );
+});
+
+test("dialogFocus: captureFocusOpener walks nested submenus and safely handles disconnected openers and cycles", () => {
+  const body = makeFakeElement(true);
+  const html = makeFakeElement(true);
+  const rootTrigger = makeFakeElement(true);
+
+  const rootMenu = {
+    getAttribute(name: string) {
+      return name === "aria-labelledby" ? "root-trigger" : null;
+    },
+  };
+  const subTrigger = {
+    ...makeFakeElement(true),
+    closest(selector: string) {
+      return selector.includes('[role="menu"]') ? rootMenu : null;
+    },
+  };
+  const subMenu = {
+    getAttribute(name: string) {
+      return name === "aria-labelledby" ? "sub-trigger" : null;
+    },
+  };
+  const subMenuItem = {
+    ...makeFakeElement(true),
+    closest(selector: string) {
+      return selector.includes('[role="menu"]') ? subMenu : null;
+    },
+  };
+
+  const docNested: DocumentFocusLike = {
+    activeElement: subMenuItem,
+    body,
+    documentElement: html,
+    getElementById(id: string) {
+      if (id === "sub-trigger") return subTrigger;
+      if (id === "root-trigger") return rootTrigger;
+      return null;
+    },
+  };
+  assert.equal(
+    captureFocusOpener(docNested),
+    rootTrigger as unknown as HTMLElement,
+  );
+
+  // Disconnected direct opener or disconnected resolved trigger -> returns null
+  const detachedDirect = makeFakeElement(false);
+  assert.equal(
+    captureFocusOpener({ activeElement: detachedDirect, body, documentElement: html }),
+    null,
+  );
+
+  const detachedTrigger = makeFakeElement(false);
+  const docDetachedTrigger: DocumentFocusLike = {
+    activeElement: subMenuItem,
+    body,
+    documentElement: html,
+    getElementById(id: string) {
+      if (id === "sub-trigger") return subTrigger;
+      if (id === "root-trigger") return detachedTrigger;
+      return null;
+    },
+  };
+  assert.equal(captureFocusOpener(docDetachedTrigger), null);
+
+  // Cyclic menu references terminate safely and return null
+  const cyclicMenu = {
+    getAttribute(name: string) {
+      return name === "aria-labelledby" ? "cyclic-item" : null;
+    },
+  };
+  const cyclicItem = {
+    ...makeFakeElement(true),
+    closest() {
+      return cyclicMenu;
+    },
+  };
+  assert.equal(
+    captureFocusOpener({
+      activeElement: cyclicItem,
+      body,
+      documentElement: html,
+      getElementById(id: string) {
+        return id === "cyclic-item" ? cyclicItem : null;
+      },
+    }),
+    null,
+  );
+});
+
+test("regression: Dialog and AlertDialog share useDialogFocusRestore and guard restoreOnClose on target.isConnected", () => {
   for (const relPath of ["components/ui/dialog.tsx", "components/ui/alert-dialog.tsx"]) {
     const src = readSrc(relPath);
-    assert.match(src, /captureFocusOpener/, `${relPath} must capture focus opener on open`);
-    assert.match(src, /restoreFocusToOpener/, `${relPath} must restore focus to opener`);
+    assert.match(
+      src,
+      /useDialogFocusRestore/,
+      `${relPath} must use the shared useDialogFocusRestore hook`,
+    );
     assert.match(src, /onCloseAutoFocus/, `${relPath} must wire onCloseAutoFocus`);
-    assert.match(
-      src,
-      /if\s*\(event\.defaultPrevented\)/,
-      `${relPath} must respect caller event.defaultPrevented in onCloseAutoFocus`,
-    );
-    assert.match(
-      src,
-      /requestAnimationFrame/,
-      `${relPath} must schedule safe focus restoration via requestAnimationFrame on close/unmount`,
-    );
   }
+
+  const hookSrc = readSrc("components/ui/use-dialog-focus-restore.ts");
+  assert.match(hookSrc, /captureFocusOpener/, "useDialogFocusRestore must capture focus opener on open");
+  assert.match(hookSrc, /restoreFocusToOpener/, "useDialogFocusRestore must restore focus to opener");
+  assert.match(
+    hookSrc,
+    /if\s*\(event\.defaultPrevented\)/,
+    "useDialogFocusRestore must respect caller event.defaultPrevented in restoreOnClose",
+  );
+  assert.match(
+    hookSrc,
+    /if\s*\(!target\s*\|\|\s*!target\.isConnected\)\s*return;/,
+    "useDialogFocusRestore must guard restoreOnClose so event.preventDefault() is not called for disconnected openers",
+  );
+  assert.match(
+    hookSrc,
+    /requestAnimationFrame/,
+    "useDialogFocusRestore must schedule safe focus restoration via requestAnimationFrame on close/unmount",
+  );
 });
 
 test("regression: clear and remove buttons hand off keyboard focus before unmounting", () => {

@@ -6,19 +6,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
-  captureFocusOpener,
-  restoreFocusToOpener,
-} from "@/utils/dialogFocus";
-
-interface AlertDialogFocusContextValue {
-  openerRef: React.MutableRefObject<HTMLElement | null>;
-  restoredRef: React.MutableRefObject<boolean>;
-  hasTriggerRef: React.MutableRefObject<boolean>;
-  restoreOnClose: (event: Event) => void;
-}
+  useDialogFocusRestore,
+  type DialogFocusContextValue,
+} from "@/components/ui/use-dialog-focus-restore";
 
 const AlertDialogFocusContext =
-  React.createContext<AlertDialogFocusContextValue | null>(null);
+  React.createContext<DialogFocusContextValue | null>(null);
 
 function AlertDialog({
   open,
@@ -26,95 +19,11 @@ function AlertDialog({
   onOpenChange,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  const openerRef = React.useRef<HTMLElement | null>(null);
-  const restoredRef = React.useRef(false);
-  const hasTriggerRef = React.useRef(false);
-  const wasOpenRef = React.useRef(false);
-
-  if (open !== undefined) {
-    if (open && !wasOpenRef.current) {
-      openerRef.current = captureFocusOpener();
-      restoredRef.current = false;
-    }
-    wasOpenRef.current = open;
-  } else if (defaultOpen && !wasOpenRef.current) {
-    openerRef.current = captureFocusOpener();
-    restoredRef.current = false;
-    wasOpenRef.current = true;
-  }
-
-  const scheduleSafeRestore = React.useCallback((target: HTMLElement | null) => {
-    if (!target) return;
-    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(() => {
-        restoreFocusToOpener(target);
-      });
-    } else {
-      restoreFocusToOpener(target);
-    }
-  }, []);
-
-  const restoreOnClose = React.useCallback(
-    (event: Event) => {
-      if (event.defaultPrevented) {
-        restoredRef.current = true;
-        return;
-      }
-      if (hasTriggerRef.current) {
-        restoredRef.current = true;
-        return;
-      }
-      const target = openerRef.current;
-      if (!target) return;
-      event.preventDefault();
-      restoredRef.current = true;
-      restoreFocusToOpener(target, { force: true });
-      scheduleSafeRestore(target);
-    },
-    [scheduleSafeRestore],
-  );
-
-  React.useEffect(() => {
-    if (open === false && !restoredRef.current && openerRef.current && !hasTriggerRef.current) {
-      const target = openerRef.current;
-      restoredRef.current = true;
-      scheduleSafeRestore(target);
-    }
-  }, [open, scheduleSafeRestore]);
-
-  React.useEffect(() => {
-    return () => {
-      if (wasOpenRef.current && !restoredRef.current && openerRef.current) {
-        const target = openerRef.current;
-        restoredRef.current = true;
-        scheduleSafeRestore(target);
-      }
-    };
-  }, [scheduleSafeRestore]);
-
-  const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
-      if (open === undefined) {
-        if (nextOpen && !wasOpenRef.current) {
-          openerRef.current = captureFocusOpener();
-          restoredRef.current = false;
-        }
-        wasOpenRef.current = nextOpen;
-      }
-      onOpenChange?.(nextOpen);
-    },
-    [onOpenChange, open],
-  );
-
-  const focusCtx = React.useMemo<AlertDialogFocusContextValue>(
-    () => ({
-      openerRef,
-      restoredRef,
-      hasTriggerRef,
-      restoreOnClose,
-    }),
-    [restoreOnClose],
-  );
+  const { focusCtx, handleOpenChange } = useDialogFocusRestore({
+    open,
+    defaultOpen,
+    onOpenChange,
+  });
 
   return (
     <AlertDialogFocusContext.Provider value={focusCtx}>

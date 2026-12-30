@@ -104,7 +104,7 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
                 noValidate
                 className="space-y-3"
               >
-                <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] items-end gap-3">
                   <FormInputField
                     id="security-current-password"
                     ref={oldPasswordRef}
@@ -139,7 +139,7 @@ export function SecurityView({ adminUsername, appVer }: SecurityViewProps) {
                     aria-describedby={submitError ? submitErrorId : undefined}
                     className="bg-surface/60"
                   />
-                  <div className="sm:pt-[22px]">
+                  <div>
                     <Button
                       type="submit"
                       disabled={submitting}

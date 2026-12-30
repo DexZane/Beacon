@@ -59,7 +59,13 @@ import { OverviewMobileNodeCard } from "../components/OverviewMobileNodeCard";
 import { OverviewNodeRow } from "../components/OverviewNodeRow";
 import { MEDIA_QUERY_MD, MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { useReducedMotion } from "../hooks/useReducedMotion";
-import { useNodes } from "../stores/telemetryStore";
+import {
+  getTelemetryNodes,
+  useNodes,
+  useNodesMeta,
+  useTelemetryMetaVersion,
+  type NodeMetaItem,
+} from "../stores/telemetryStore";
 import { filterNodesByQuery } from "../utils/selectors";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getInlineLang } from "@/components/ui/lang-region";
@@ -80,6 +86,7 @@ import {
   computeStaticBillingSummary,
   computeTrafficQuotaKey,
   computeTrafficWarnings,
+  type StaticBillingSummary,
   type TrafficForecastCache,
 } from "../utils/forecast";
 import {
@@ -110,9 +117,23 @@ interface OverviewViewProps {
   onNavigateDomain: (domain: "fleet" | "alerting") => void;
 }
 
-type OverviewBillingSummary = ReturnType<typeof computeStaticBillingSummary> & {
-  trafficWarnings: ReturnType<typeof computeTrafficWarnings>;
-};
+function useOverviewTrafficWarnings(nodesProp?: NodeItem[]) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const forecastCacheRef = useRef<TrafficForecastCache>(new Map());
+  const trafficQuotaKey = useMemo(() => computeTrafficQuotaKey(nodes), [nodes]);
+  return useMemo(
+    () =>
+      computeTrafficWarnings(
+        nodesRef.current,
+        Math.floor(Date.now() / 1000),
+        forecastCacheRef.current,
+      ),
+    [trafficQuotaKey],
+  );
+}
 
 interface OverviewOnlineKpiCardProps {
   onlineCount: number;
@@ -403,6 +424,225 @@ const OverviewBillingKpiCard = memo(function OverviewBillingKpiCard({
   );
 });
 
+interface OverviewBillingKpiSectionProps {
+  nodesProp?: NodeItem[];
+  pricedNodeCount: number;
+  monthlyCnyTotal: number;
+  yearlyCnyTotal: number;
+  expiringSoonCount: number;
+  onOpenBilling: () => void;
+}
+
+const OverviewBillingKpiSection = memo(function OverviewBillingKpiSection({
+  nodesProp,
+  pricedNodeCount,
+  monthlyCnyTotal,
+  yearlyCnyTotal,
+  expiringSoonCount,
+  onOpenBilling,
+}: OverviewBillingKpiSectionProps) {
+  const trafficWarnings = useOverviewTrafficWarnings(nodesProp);
+  return (
+    <OverviewBillingKpiCard
+      pricedNodeCount={pricedNodeCount}
+      monthlyCnyTotal={monthlyCnyTotal}
+      yearlyCnyTotal={yearlyCnyTotal}
+      expiringSoonCount={expiringSoonCount}
+      trafficWarningsCount={trafficWarnings.length}
+      onOpenBilling={onOpenBilling}
+    />
+  );
+});
+
+interface OverviewTrafficWarningPillProps {
+  nodesProp?: NodeItem[];
+  onOpenBilling: () => void;
+}
+
+const OverviewTrafficWarningPill = memo(function OverviewTrafficWarningPill({
+  nodesProp,
+  onOpenBilling,
+}: OverviewTrafficWarningPillProps) {
+  const { locale } = useI18n();
+  const isEn = locale === "en-US";
+  const trafficWarnings = useOverviewTrafficWarnings(nodesProp);
+  if (trafficWarnings.length === 0) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenBilling}
+      className="inline-flex items-center gap-1.5 rounded-full border border-error/35 bg-error/10 px-3 py-1 font-medium text-error transition-colors hover:bg-error/15"
+    >
+      <Flame className="size-3.5 shrink-0" />
+      <span>
+        {isEn
+          ? `${trafficWarnings.length} traffic warnings`
+          : `${trafficWarnings.length} 台流量预警`}
+      </span>
+    </button>
+  );
+});
+
+interface OverviewLiveMetricsSectionProps {
+  nodesProp?: NodeItem[];
+  timeWindow: OverviewTimeWindow;
+  histByNode: Record<string, HistSummary>;
+  onlineCount: number;
+  probeCount: number;
+  prefersReducedMotion: boolean;
+  onlineKpiSlot: ReactNode;
+  billingKpiSlot: ReactNode;
+  expiringPillSlot: ReactNode;
+  trafficWarningPillSlot: ReactNode;
+  onNavigateFleet: () => void;
+}
+
+const OverviewLiveMetricsSection = memo(function OverviewLiveMetricsSection({
+  nodesProp,
+  timeWindow,
+  histByNode,
+  onlineCount,
+  probeCount,
+  prefersReducedMotion,
+  onlineKpiSlot,
+  billingKpiSlot,
+  expiringPillSlot,
+  trafficWarningPillSlot,
+  onNavigateFleet,
+}: OverviewLiveMetricsSectionProps) {
+  const { locale } = useI18n();
+  const isEn = locale === "en-US";
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+
+  const liveMetrics = useMemo(() => {
+    let cpuSum = 0;
+    let ramPctSum = 0;
+    let totalInBps = 0;
+    let totalOutBps = 0;
+
+    for (const n of nodes) {
+      const hist = timeWindow !== "Live" ? histByNode[n.id] : undefined;
+      if (hist) {
+        cpuSum += hist.cpuAvg;
+        ramPctSum += hist.ramAvg;
+        totalInBps += hist.inBpsAvg;
+        totalOutBps += hist.outBpsAvg;
+      } else if (n.status !== "offline") {
+        cpuSum += n.live.cpu;
+        ramPctSum += n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
+        totalInBps += n.live.net_in_bps;
+        totalOutBps += n.live.net_out_bps;
+      }
+    }
+
+    const activeSampleCount =
+      timeWindow !== "Live"
+        ? Math.max(1, Object.keys(histByNode).length || onlineCount)
+        : Math.max(1, onlineCount);
+
+    return {
+      avgCpu: nodes.length > 0 ? cpuSum / activeSampleCount : 0,
+      avgRamPct: nodes.length > 0 ? ramPctSum / activeSampleCount : 0,
+      totalInBps,
+      totalOutBps,
+    };
+  }, [nodes, timeWindow, histByNode, onlineCount]);
+
+  const formattedInRate = formatBytes(liveMetrics.totalInBps, true);
+  const formattedOutRate = formatBytes(liveMetrics.totalOutBps, true);
+
+  const gpuSummary = useMemo(() => {
+    let totalCards = 0;
+    let gpuNodes = 0;
+    let usedMB = 0;
+    let totalMB = 0;
+    let maxTemp = 0;
+    let idleCards = 0;
+    for (const n of nodes) {
+      const s = summarizeNodeGPUs(n.live.gpus);
+      if (!s || !n.live.gpus) continue;
+      gpuNodes++;
+      totalCards += s.count;
+      usedMB += s.usedMB;
+      totalMB += s.totalMB;
+      if (s.maxTemp > maxTemp) maxTemp = s.maxTemp;
+      for (const g of n.live.gpus) {
+        if (g.mem_total_mb > 0 && g.mem_used_mb / g.mem_total_mb < 0.1) {
+          idleCards++;
+        }
+      }
+    }
+    if (totalCards === 0) return null;
+    const pct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
+    return { totalCards, gpuNodes, usedMB, totalMB, maxTemp, idleCards, pct };
+  }, [nodes]);
+
+  return (
+    <>
+      {/* 4 Material 3 Outlined KPI Summary Cards (2x2 compact grid on mobile) */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
+        {onlineKpiSlot}
+
+        <OverviewLoadKpiCard
+          avgCpu={liveMetrics.avgCpu}
+          avgRamPct={liveMetrics.avgRamPct}
+        />
+
+        <OverviewThroughputKpiCard
+          formattedInRate={formattedInRate}
+          formattedOutRate={formattedOutRate}
+          probeCount={probeCount}
+          prefersReducedMotion={prefersReducedMotion}
+        />
+
+        {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
+        {billingKpiSlot}
+      </div>
+
+      {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}
+      <div className="flex flex-wrap items-center gap-2 text-xs empty:hidden">
+        {expiringPillSlot}
+        {trafficWarningPillSlot}
+        {gpuSummary && (
+          <button
+            type="button"
+            onClick={onNavigateFleet}
+            className="inline-flex flex-wrap items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 font-mono-num text-foreground transition-colors hover:bg-primary/12"
+          >
+            <span className="inline-flex items-center gap-1 font-medium text-primary">
+              <Microchip className="size-3.5 shrink-0" />
+              <span>
+                {isEn
+                  ? `GPU ${gpuSummary.gpuNodes}n/${gpuSummary.totalCards}c`
+                  : `GPU ${gpuSummary.gpuNodes}台/${gpuSummary.totalCards}卡`}
+              </span>
+            </span>
+            <span className="text-muted-foreground">
+              {isEn ? "VRAM" : "显存"} {(gpuSummary.usedMB / 1024).toFixed(1)}/{(gpuSummary.totalMB / 1024).toFixed(1)}G ({gpuSummary.pct}%)
+            </span>
+            <span className="text-success">
+              {isEn ? `Idle ${gpuSummary.idleCards}` : `空闲 ${gpuSummary.idleCards}`}
+            </span>
+            <span
+              className={
+                gpuSummary.maxTemp >= 80
+                  ? "text-error"
+                  : gpuSummary.maxTemp >= 65
+                    ? "text-warning"
+                    : "text-muted-foreground"
+              }
+            >
+              {gpuSummary.maxTemp.toFixed(0)}°C
+            </span>
+          </button>
+        )}
+      </div>
+    </>
+  );
+});
+
 interface OverviewRecentAlertsCardProps {
   recentEvents: AlertEvent[];
   onSelectNode: (id: string) => void;
@@ -510,8 +750,8 @@ const OverviewRecentAlertsCard = memo(function OverviewRecentAlertsCard({
 });
 
 interface OverviewTopologyBentoProps {
-  nodes: NodeItem[];
-  searchFilteredNodes: NodeItem[];
+  nodes?: NodeItem[];
+  searchFilteredNodes?: NodeItem[];
   searchQuery: string;
   serverVersion: string;
   isDesktop: boolean;
@@ -522,8 +762,8 @@ interface OverviewTopologyBentoProps {
 }
 
 const OverviewTopologyBento = memo(function OverviewTopologyBento({
-  nodes,
-  searchFilteredNodes,
+  nodes: nodesProp,
+  searchFilteredNodes: searchFilteredNodesProp,
   searchQuery,
   serverVersion,
   isDesktop,
@@ -532,6 +772,14 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
   onNavigateFleet,
   recentAlertsSlot,
 }: OverviewTopologyBentoProps) {
+  const storeNodes = useNodes();
+  const nodes = nodesProp ?? storeNodes;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const searchFilteredNodes = useMemo(
+    () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
+    [searchFilteredNodesProp, nodes, normalizedQuery],
+  );
+  const hasNodes = nodes.length > 0;
   const { t, locale } = useI18n();
   const isEn = locale === "en-US";
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -591,7 +839,7 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
   return (
     <>
       {/* Full-Width Expanded World Map (when user toggles expand) */}
-      {nodes.length > 0 && mapExpanded && (
+      {hasNodes && mapExpanded && (
         <div ref={mapSectionRef}>
           <ErrorBoundary label="全球拓扑地图" compact>
             <Suspense
@@ -604,7 +852,7 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
               }
             >
               <WorldMapCard
-                nodes={nodes}
+                {...(nodesProp ? { nodes: nodesProp } : {})}
                 onSelectNode={onSelectNode}
                 highlightedNodeId={hoveredNodeId}
                 flyToNodeId={flyToNodeId}
@@ -734,7 +982,7 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
 
         {/* Right Bento Column: Compact World Map + Recent Events */}
         <div className={`space-y-5 ${mapExpanded ? "xl:col-span-4" : "xl:col-span-5"}`}>
-          {nodes.length > 0 && !mapExpanded && (
+          {hasNodes && !mapExpanded && (
             <div ref={mapSectionRef}>
               <ErrorBoundary label="全球拓扑地图" compact>
                 <Suspense
@@ -747,7 +995,7 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
                   }
                 >
                   <WorldMapCard
-                    nodes={nodes}
+                    {...(nodesProp ? { nodes: nodesProp } : {})}
                     compact
                     onSelectNode={onSelectNode}
                     highlightedNodeId={hoveredNodeId}
@@ -770,8 +1018,9 @@ const OverviewTopologyBento = memo(function OverviewTopologyBento({
 interface OverviewBillingDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  billingSummary: OverviewBillingSummary;
+  staticBilling: StaticBillingSummary;
   pricedOrExpiringNodes: NodeItem[];
+  nodesProp?: NodeItem[];
   isSmUp: boolean;
   onSelectNode: (id: string) => void;
   onRenewNode?: (node: NodeItem) => Promise<void>;
@@ -780,8 +1029,9 @@ interface OverviewBillingDialogProps {
 const OverviewBillingDialog = memo(function OverviewBillingDialog({
   open,
   onOpenChange,
-  billingSummary,
+  staticBilling,
   pricedOrExpiringNodes,
+  nodesProp,
   isSmUp,
   onSelectNode,
   onRenewNode,
@@ -789,6 +1039,11 @@ const OverviewBillingDialog = memo(function OverviewBillingDialog({
   const { t, locale, documentLang } = useI18n();
   const isEn = locale === "en-US";
   const [renewingId, setRenewingId] = useState<string | null>(null);
+  const trafficWarnings = useOverviewTrafficWarnings(nodesProp);
+  const billingSummary = useMemo(
+    () => ({ ...staticBilling, trafficWarnings }),
+    [staticBilling, trafficWarnings],
+  );
 
   const handleRenew = async (node: NodeItem) => {
     if (!onRenewNode || renewingId) return;
@@ -1148,13 +1403,10 @@ export function OverviewView({
   onOpenCompare,
   onNavigateDomain,
 }: OverviewViewProps) {
-  const storeNodes = useNodes();
-  const nodes = nodesProp ?? storeNodes;
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const searchFilteredNodes = useMemo(
-    () => searchFilteredNodesProp ?? filterNodesByQuery(nodes, normalizedQuery),
-    [searchFilteredNodesProp, nodes, normalizedQuery],
-  );
+  const storeNodesMeta = useNodesMeta();
+  const metaVersion = useTelemetryMetaVersion();
+  const nodesMeta: readonly Pick<NodeMetaItem, "id" | "name" | "status">[] =
+    nodesProp ?? storeNodesMeta;
   const { t, locale } = useI18n();
   const isEn = locale === "en-US";
   const isDesktop = useMediaQuery(MEDIA_QUERY_MD);
@@ -1176,7 +1428,7 @@ export function OverviewView({
     setBillingDialogOpen(true);
   }, []);
 
-  const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodes), [nodes]);
+  const nodeIdsKey = useMemo(() => computeNodeIdsKey(nodesMeta), [nodesMeta]);
 
   useEffect(() => {
     if (!active || timeWindow === "Live" || !nodeIdsKey) {
@@ -1193,57 +1445,34 @@ export function OverviewView({
     });
   }, [active, timeWindow, nodeIdsKey]);
 
-  const metrics = useMemo(() => {
+  const statusMetrics = useMemo(() => {
     let onlineCount = 0;
     let offlineCount = 0;
-    let cpuSum = 0;
-    let ramPctSum = 0;
-    let totalInBps = 0;
-    let totalOutBps = 0;
 
-    for (const n of nodes) {
+    for (const n of nodesMeta) {
       if (n.status === "online" || n.status === "muted" || n.status === "grace") {
         onlineCount++;
       } else {
         offlineCount++;
       }
-      const hist = timeWindow !== "Live" ? histByNode[n.id] : undefined;
-      if (hist) {
-        cpuSum += hist.cpuAvg;
-        ramPctSum += hist.ramAvg;
-        totalInBps += hist.inBpsAvg;
-        totalOutBps += hist.outBpsAvg;
-      } else if (n.status !== "offline") {
-        cpuSum += n.live.cpu;
-        ramPctSum += n.mem_total > 0 ? (n.live.ram_used / n.mem_total) * 100 : 0;
-        totalInBps += n.live.net_in_bps;
-        totalOutBps += n.live.net_out_bps;
-      }
     }
-
-    const activeSampleCount =
-      timeWindow !== "Live"
-        ? Math.max(1, Object.keys(histByNode).length || onlineCount)
-        : Math.max(1, onlineCount);
 
     const firingCount = events.filter((e) => e.status === "firing").length;
     return {
       onlineCount,
       offlineCount,
-      avgCpu: nodes.length > 0 ? cpuSum / activeSampleCount : 0,
-      avgRamPct: nodes.length > 0 ? ramPctSum / activeSampleCount : 0,
-      totalInBps,
-      totalOutBps,
+      totalNodes: nodesMeta.length,
       firingCount,
     };
-  }, [nodes, events, timeWindow, histByNode]);
+  }, [nodesMeta, events]);
 
-  const formattedInRate = formatBytes(metrics.totalInBps, true);
-  const formattedOutRate = formatBytes(metrics.totalOutBps, true);
-
+  // Static billing reacts only to structural/metadata changes (never 2s live telemetry ticks)
+  const nodes = useMemo(
+    () => nodesProp ?? getTelemetryNodes(),
+    [nodesProp, metaVersion],
+  );
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
-  const forecastCacheRef = useRef<TrafficForecastCache>(new Map());
   const utcDay = Math.floor(Date.now() / 86_400_000);
 
   const staticBillingKey = useMemo(() => computeStaticBillingKey(nodes), [nodes]);
@@ -1255,46 +1484,82 @@ export function OverviewView({
     () => nodesRef.current.filter((n) => (n.price ?? 0) > 0 || (n.expired_at ?? 0) > 0),
     [staticBillingKey],
   );
-  const trafficQuotaKey = useMemo(() => computeTrafficQuotaKey(nodes), [nodes]);
-  const trafficWarnings = useMemo(
-    () =>
-      computeTrafficWarnings(
-        nodesRef.current,
-        Math.floor(Date.now() / 1000),
-        forecastCacheRef.current,
-      ),
-    [trafficQuotaKey],
-  );
-  const billingSummary = useMemo(
-    () => ({ ...staticBilling, trafficWarnings }),
-    [staticBilling, trafficWarnings],
-  );
   const recentEvents = useMemo(() => events.slice(0, 30), [events]);
-  const gpuSummary = useMemo(() => {
-    let totalCards = 0;
-    let gpuNodes = 0;
-    let usedMB = 0;
-    let totalMB = 0;
-    let maxTemp = 0;
-    let idleCards = 0;
-    for (const n of nodes) {
-      const s = summarizeNodeGPUs(n.live.gpus);
-      if (!s || !n.live.gpus) continue;
-      gpuNodes++;
-      totalCards += s.count;
-      usedMB += s.usedMB;
-      totalMB += s.totalMB;
-      if (s.maxTemp > maxTemp) maxTemp = s.maxTemp;
-      for (const g of n.live.gpus) {
-        if (g.mem_total_mb > 0 && g.mem_used_mb / g.mem_total_mb < 0.1) {
-          idleCards++;
-        }
-      }
-    }
-    if (totalCards === 0) return null;
-    const pct = totalMB > 0 ? Math.round((usedMB / totalMB) * 100) : 0;
-    return { totalCards, gpuNodes, usedMB, totalMB, maxTemp, idleCards, pct };
-  }, [nodes]);
+
+  const onlineKpiSlot = useMemo(
+    () => (
+      <OverviewOnlineKpiCard
+        onlineCount={statusMetrics.onlineCount}
+        totalNodes={statusMetrics.totalNodes}
+        offlineCount={statusMetrics.offlineCount}
+        firingCount={statusMetrics.firingCount}
+        onOpenAlerting={handleOpenAlerting}
+      />
+    ),
+    [
+      statusMetrics.onlineCount,
+      statusMetrics.totalNodes,
+      statusMetrics.offlineCount,
+      statusMetrics.firingCount,
+      handleOpenAlerting,
+    ],
+  );
+
+  const billingKpiSlot = useMemo(
+    () => (
+      <OverviewBillingKpiSection
+        nodesProp={nodesProp}
+        pricedNodeCount={staticBilling.pricedNodeCount}
+        monthlyCnyTotal={staticBilling.monthlyCnyTotal}
+        yearlyCnyTotal={staticBilling.yearlyCnyTotal}
+        expiringSoonCount={staticBilling.expiringSoon.length}
+        onOpenBilling={handleOpenBilling}
+      />
+    ),
+    [
+      nodesProp,
+      staticBilling.pricedNodeCount,
+      staticBilling.monthlyCnyTotal,
+      staticBilling.yearlyCnyTotal,
+      staticBilling.expiringSoon.length,
+      handleOpenBilling,
+    ],
+  );
+
+  const expiringPillSlot = useMemo(
+    () =>
+      staticBilling.expiringSoon.length > 0 ? (
+        <button
+          type="button"
+          onClick={handleOpenBilling}
+          className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/10 px-3 py-1 font-medium text-warning transition-colors hover:bg-warning/15"
+        >
+          <CalendarClock className="size-3.5 shrink-0" />
+          <span>
+            {isEn
+              ? `${staticBilling.expiringSoon.length} due: ${staticBilling.expiringSoon
+                  .slice(0, 2)
+                  .map((x) => x.node.name)
+                  .join(", ")}${staticBilling.expiringSoon.length > 2 ? " …" : ""}`
+              : `${staticBilling.expiringSoon.length} 台临期：${staticBilling.expiringSoon
+                  .slice(0, 2)
+                  .map((x) => x.node.name)
+                  .join("、")}${staticBilling.expiringSoon.length > 2 ? " 等" : ""}`}
+          </span>
+        </button>
+      ) : null,
+    [staticBilling.expiringSoon, handleOpenBilling, isEn],
+  );
+
+  const trafficWarningPillSlot = useMemo(
+    () => (
+      <OverviewTrafficWarningPill
+        nodesProp={nodesProp}
+        onOpenBilling={handleOpenBilling}
+      />
+    ),
+    [nodesProp, handleOpenBilling],
+  );
 
   const recentAlertsSlot = useMemo(
     () => (
@@ -1365,118 +1630,25 @@ export function OverviewView({
         </div>
       </div>
 
-      {/* 4 Material 3 Outlined KPI Summary Cards (2x2 compact grid on mobile) */}
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
-        <OverviewOnlineKpiCard
-          onlineCount={metrics.onlineCount}
-          totalNodes={nodes.length}
-          offlineCount={metrics.offlineCount}
-          firingCount={metrics.firingCount}
-          onOpenAlerting={handleOpenAlerting}
-        />
-
-        <OverviewLoadKpiCard
-          avgCpu={metrics.avgCpu}
-          avgRamPct={metrics.avgRamPct}
-        />
-
-        <OverviewThroughputKpiCard
-          formattedInRate={formattedInRate}
-          formattedOutRate={formattedOutRate}
-          probeCount={probes.length}
-          prefersReducedMotion={prefersReducedMotion}
-        />
-
-        {/* 4th KPI Summary Tile: Assets & Renewals (click to open detail modal) */}
-        <OverviewBillingKpiCard
-          pricedNodeCount={billingSummary.pricedNodeCount}
-          monthlyCnyTotal={billingSummary.monthlyCnyTotal}
-          yearlyCnyTotal={billingSummary.yearlyCnyTotal}
-          expiringSoonCount={billingSummary.expiringSoon.length}
-          trafficWarningsCount={billingSummary.trafficWarnings.length}
-          onOpenBilling={handleOpenBilling}
-        />
-      </div>
-
-      {/* Merged Compact Capsule Bar: Renewal/Traffic Warnings + GPU Cluster Summary */}
-      {(billingSummary.expiringSoon.length > 0 ||
-        billingSummary.trafficWarnings.length > 0 ||
-        gpuSummary) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {billingSummary.expiringSoon.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setBillingDialogOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-warning/35 bg-warning/10 px-3 py-1 font-medium text-warning transition-colors hover:bg-warning/15"
-            >
-              <CalendarClock className="size-3.5 shrink-0" />
-              <span>
-                {isEn
-                  ? `${billingSummary.expiringSoon.length} due: ${billingSummary.expiringSoon
-                      .slice(0, 2)
-                      .map((x) => x.node.name)
-                      .join(", ")}${billingSummary.expiringSoon.length > 2 ? " …" : ""}`
-                  : `${billingSummary.expiringSoon.length} 台临期：${billingSummary.expiringSoon
-                      .slice(0, 2)
-                      .map((x) => x.node.name)
-                      .join("、")}${billingSummary.expiringSoon.length > 2 ? " 等" : ""}`}
-              </span>
-            </button>
-          )}
-          {billingSummary.trafficWarnings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setBillingDialogOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-error/35 bg-error/10 px-3 py-1 font-medium text-error transition-colors hover:bg-error/15"
-            >
-              <Flame className="size-3.5 shrink-0" />
-              <span>
-                {isEn
-                  ? `${billingSummary.trafficWarnings.length} traffic warnings`
-                  : `${billingSummary.trafficWarnings.length} 台流量预警`}
-              </span>
-            </button>
-          )}
-          {gpuSummary && (
-            <button
-              type="button"
-              onClick={() => onNavigateDomain("fleet")}
-              className="inline-flex flex-wrap items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 font-mono-num text-foreground transition-colors hover:bg-primary/12"
-            >
-              <span className="inline-flex items-center gap-1 font-medium text-primary">
-                <Microchip className="size-3.5 shrink-0" />
-                <span>
-                  {isEn
-                    ? `GPU ${gpuSummary.gpuNodes}n/${gpuSummary.totalCards}c`
-                    : `GPU ${gpuSummary.gpuNodes}台/${gpuSummary.totalCards}卡`}
-                </span>
-              </span>
-              <span className="text-muted-foreground">
-                {isEn ? "VRAM" : "显存"} {(gpuSummary.usedMB / 1024).toFixed(1)}/{(gpuSummary.totalMB / 1024).toFixed(1)}G ({gpuSummary.pct}%)
-              </span>
-              <span className="text-success">
-                {isEn ? `Idle ${gpuSummary.idleCards}` : `空闲 ${gpuSummary.idleCards}`}
-              </span>
-              <span
-                className={
-                  gpuSummary.maxTemp >= 80
-                    ? "text-error"
-                    : gpuSummary.maxTemp >= 65
-                      ? "text-warning"
-                      : "text-muted-foreground"
-                }
-              >
-                {gpuSummary.maxTemp.toFixed(0)}°C
-              </span>
-            </button>
-          )}
-        </div>
-      )}
+      {/* Live-Isolated KPI Grid & Capsule Bar */}
+      <OverviewLiveMetricsSection
+        nodesProp={nodesProp}
+        timeWindow={timeWindow}
+        histByNode={histByNode}
+        onlineCount={statusMetrics.onlineCount}
+        probeCount={probes.length}
+        prefersReducedMotion={prefersReducedMotion}
+        onlineKpiSlot={onlineKpiSlot}
+        billingKpiSlot={billingKpiSlot}
+        expiringPillSlot={expiringPillSlot}
+        trafficWarningPillSlot={trafficWarningPillSlot}
+        onNavigateFleet={handleOpenFleet}
+      />
 
       {/* Hover-Isolated World Map + Snapshot Bento Section */}
       <OverviewTopologyBento
-        nodes={nodes}
-        searchFilteredNodes={searchFilteredNodes}
+        nodes={nodesProp}
+        searchFilteredNodes={searchFilteredNodesProp}
         searchQuery={searchQuery}
         serverVersion={serverVersion}
         isDesktop={isDesktop}
@@ -1486,16 +1658,19 @@ export function OverviewView({
         recentAlertsSlot={recentAlertsSlot}
       />
 
-      {/* Billing & Renewal Detail Modal */}
-      <OverviewBillingDialog
-        open={billingDialogOpen}
-        onOpenChange={setBillingDialogOpen}
-        billingSummary={billingSummary}
-        pricedOrExpiringNodes={pricedOrExpiringNodes}
-        isSmUp={isSmUp}
-        onSelectNode={onSelectNode}
-        onRenewNode={onRenewNode}
-      />
+      {/* Billing & Renewal Detail Modal (mounted only while open) */}
+      {billingDialogOpen ? (
+        <OverviewBillingDialog
+          open={billingDialogOpen}
+          onOpenChange={setBillingDialogOpen}
+          staticBilling={staticBilling}
+          pricedOrExpiringNodes={pricedOrExpiringNodes}
+          nodesProp={nodesProp}
+          isSmUp={isSmUp}
+          onSelectNode={onSelectNode}
+          onRenewNode={onRenewNode}
+        />
+      ) : null}
     </div>
   );
 }

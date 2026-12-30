@@ -42,7 +42,7 @@ import {
 import { MEDIA_QUERY_SM, useMediaQuery } from "../hooks/useMediaQuery";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 import { useI18n } from "../i18n";
-import type { NodeItem } from "../types/contract";
+import { useNodeById, useNodesMeta, type NodeMetaItem } from "../stores/telemetryStore";
 import {
   clampMapTransform,
   getMapPanAvailability,
@@ -54,12 +54,15 @@ import {
   buildTopologyClusters,
   computeTopologyKey,
   hydrateClustersWithLiveNodes,
+  mergeScreenSpaceClusters,
   type HydratedCluster,
 } from "../utils/worldMapTopology";
 import { ViewportNavigationControls } from "./ViewportNavigationControls";
 
+type WorldMapNodeInput = NodeMetaItem & { live?: { cpu: number } };
+
 interface WorldMapCardProps {
-  nodes: NodeItem[];
+  nodes?: readonly WorldMapNodeInput[];
   onSelectNode?: (nodeId: string) => void;
   highlightedNodeId?: string | null;
   flyToNodeId?: string | null;
@@ -90,7 +93,21 @@ interface CountryPathItem {
   d: string;
 }
 
-type RegionCluster = HydratedCluster<NodeItem>;
+type RegionCluster = HydratedCluster<WorldMapNodeInput>;
+
+const WorldMapNodeCpuReadout = memo(function WorldMapNodeCpuReadout({
+  nodeId,
+  liveCpu,
+  className,
+}: {
+  nodeId: string;
+  liveCpu?: number;
+  className?: string;
+}) {
+  const liveNode = useNodeById(liveCpu === undefined ? nodeId : null);
+  const cpu = liveCpu ?? liveNode?.live.cpu ?? 0;
+  return <span className={className}>CPU {Math.round(cpu)}%</span>;
+});
 
 // Precompute Natural Earth 110m Mercator paths once at module load (excluding Antarctica id "010")
 const MAP_MODEL = (() => {
@@ -352,34 +369,37 @@ const WorldMapClusterMarker = memo(function WorldMapClusterMarker({
       )}
 
       {/* Region label badge on hover / select */}
-      {isActive && (
-        <g transform="translate(0, -15)">
-          <rect
-            x={-36}
-            y={-12}
-            width={72}
-            height={18}
-            rx={9}
-            className="fill-slate-900/90 dark:fill-slate-950/95"
-            stroke="rgba(255,255,255,0.18)"
-            strokeWidth="0.8"
-          />
-          <text
-            y={0.5}
-            textAnchor="middle"
-            fill="#f8fafc"
-            style={{ fontSize: "10px", fontWeight: 600 }}
-          >
-            {c.label} · {c.nodes.length}
-          </text>
-        </g>
-      )}
+      {isActive && (() => {
+        const badgeWidth = Math.max(72, Math.min(220, visibleBadgeLabel.length * 6.5 + 20));
+        return (
+          <g transform="translate(0, -15)">
+            <rect
+              x={-badgeWidth / 2}
+              y={-12}
+              width={badgeWidth}
+              height={18}
+              rx={9}
+              className="fill-slate-900/90 dark:fill-slate-950/95"
+              stroke="rgba(255,255,255,0.18)"
+              strokeWidth="0.8"
+            />
+            <text
+              y={0.5}
+              textAnchor="middle"
+              fill="#f8fafc"
+              style={{ fontSize: "10px", fontWeight: 600 }}
+            >
+              {visibleBadgeLabel}
+            </text>
+          </g>
+        );
+      })()}
     </g>
   );
 });
 
 export const WorldMapCard = memo(function WorldMapCard({
-  nodes,
+  nodes: nodesProp,
   onSelectNode,
   highlightedNodeId = null,
   flyToNodeId = null,
@@ -387,6 +407,8 @@ export const WorldMapCard = memo(function WorldMapCard({
   compact = false,
   headerAction,
 }: WorldMapCardProps) {
+  const storeNodesMeta = useNodesMeta();
+  const nodes: readonly WorldMapNodeInput[] = nodesProp ?? storeNodesMeta;
   const { t, locale, documentLang } = useI18n();
   const isEn = locale === "en-US";
   const mapTitleId = useId();
@@ -783,6 +805,8 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
 
   const topologyKey = useMemo(
     () => `${computeTopologyKey(nodes)}|${locale}`,
@@ -795,8 +819,26 @@ export const WorldMapCard = memo(function WorldMapCard({
     return { topologyClusters: nextClusters, preciseCount: nextPreciseCount };
   }, [topologyKey]);
 
+  // Counter-scale markers so dots, halos, and badges stay crisp while nearby cities spread apart
+  const invMarkerScale = 1 / Math.pow(transform.scale, 0.88);
+  // Guarantee >= 24x24 CSS px hit target (26px nominal for subpixel safety) at any viewport/zoom
+  const hitTargetRadius = Math.max(
+    12,
+    13 / Math.max(0.1, invMarkerScale * transform.scale * svgFitScale),
+  );
+  // Screen-space minimum center separation (depends only on scale & svgFitScale, never tx/ty)
+  const minSeparationSvg = Math.max(
+    26 / Math.max(0.1, transform.scale * svgFitScale),
+    2 * hitTargetRadius * invMarkerScale,
+  );
+
+  const displayTopologyClusters = useMemo(
+    () => mergeScreenSpaceClusters(topologyClusters, minSeparationSvg, locale),
+    [topologyClusters, minSeparationSvg, locale],
+  );
+
   const nodesById = useMemo(() => {
-    const map = new Map<string, NodeItem>();
+    const map = new Map<string, WorldMapNodeInput>();
     for (const n of nodes) {
       map.set(n.id, n);
     }
@@ -804,21 +846,49 @@ export const WorldMapCard = memo(function WorldMapCard({
   }, [nodes]);
 
   const clusters = useMemo(
-    () => hydrateClustersWithLiveNodes(topologyClusters, nodesById),
-    [topologyClusters, nodesById],
+    () => hydrateClustersWithLiveNodes(displayTopologyClusters, nodesById),
+    [displayTopologyClusters, nodesById],
   );
 
   const topologyClustersRef = useRef(topologyClusters);
   topologyClustersRef.current = topologyClusters;
 
+  // Reconcile open/hovered/focused cluster IDs cleanly when zooming splits or merges clusters
+  useEffect(() => {
+    if (selectedClusterId !== null && !clusters.some((c) => c.id === selectedClusterId)) {
+      setSelectedClusterId(null);
+    }
+    if (hoveredId !== null && !clusters.some((c) => c.id === hoveredId)) {
+      setHoveredId(null);
+    }
+    if (focusedId !== null && !clusters.some((c) => c.id === focusedId)) {
+      setFocusedId(null);
+    }
+  }, [clusters, focusedId, hoveredId, selectedClusterId]);
+
   // Fly-to a specific node's cluster when triggered from the node list
   useEffect(() => {
     if (!flyToNodeId) return;
-    const targetCluster = topologyClustersRef.current.find((c) =>
+    const nextScale = 2.8;
+    const targetInvMarkerScale = 1 / Math.pow(nextScale, 0.88);
+    const fitScale = svgFitScaleRef.current || 0.5;
+    const targetHitTargetRadius = Math.max(
+      12,
+      13 / Math.max(0.1, targetInvMarkerScale * nextScale * fitScale),
+    );
+    const targetMinSep = Math.max(
+      26 / Math.max(0.1, nextScale * fitScale),
+      2 * targetHitTargetRadius * targetInvMarkerScale,
+    );
+    const targetDisplayClusters = mergeScreenSpaceClusters(
+      topologyClustersRef.current,
+      targetMinSep,
+      localeRef.current,
+    );
+    const targetCluster = targetDisplayClusters.find((c) =>
       c.nodeIds.includes(flyToNodeId),
     );
     if (!targetCluster) return;
-    const nextScale = 2.8;
     const nextTx = VIEW_W / 2 - targetCluster.x * nextScale;
     const nextTy = VIEW_H / 2 - targetCluster.y * nextScale;
     const next = clampTransform(nextScale, nextTx, nextTy);
@@ -1000,13 +1070,6 @@ export const WorldMapCard = memo(function WorldMapCard({
 
   const navState = getMapPanAvailability(transform, MAP_BOUNDS);
   const { isZoomed } = navState;
-  // Counter-scale markers so dots, halos, and badges stay crisp while nearby cities spread apart
-  const invMarkerScale = 1 / Math.pow(transform.scale, 0.88);
-  // Guarantee >= 24x24 CSS px hit target (26px nominal for subpixel safety) at any viewport/zoom
-  const hitTargetRadius = Math.max(
-    12,
-    13 / Math.max(0.1, invMarkerScale * transform.scale * svgFitScale),
-  );
 
   return (
     <Card className="m3-outlined-card overflow-hidden py-0">
@@ -1023,8 +1086,8 @@ export const WorldMapCard = memo(function WorldMapCard({
               className="shrink-0 rounded-full font-mono-num text-[11px] text-muted-foreground"
             >
               {isEn
-                ? `${clusters.length} regions · ${nodes.length} nodes`
-                : `${clusters.length} 区域 · ${nodes.length} 节点`}
+                ? `${topologyClusters.length} regions · ${nodes.length} nodes`
+                : `${topologyClusters.length} 区域 · ${nodes.length} 节点`}
             </Badge>
             {!compact && preciseCount > 0 && (
               <Badge
@@ -1355,9 +1418,11 @@ export const WorldMapCard = memo(function WorldMapCard({
                             )}
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <span className="font-mono-num text-[11px] text-muted-foreground">
-                              CPU {Math.round(n.live?.cpu ?? 0)}%
-                            </span>
+                            <WorldMapNodeCpuReadout
+                              nodeId={n.id}
+                              liveCpu={n.live?.cpu}
+                              className="font-mono-num text-[11px] text-muted-foreground"
+                            />
                             <ChevronRight
                               className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
                               aria-hidden="true"
@@ -1471,9 +1536,11 @@ export const WorldMapCard = memo(function WorldMapCard({
                               )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="font-mono-num text-[11px] text-muted-foreground">
-                                CPU {Math.round(n.live?.cpu ?? 0)}%
-                              </span>
+                              <WorldMapNodeCpuReadout
+                                nodeId={n.id}
+                                liveCpu={n.live?.cpu}
+                                className="font-mono-num text-[11px] text-muted-foreground"
+                              />
                               <ChevronRight
                                 className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
                                 aria-hidden="true"
@@ -1534,9 +1601,11 @@ export const WorldMapCard = memo(function WorldMapCard({
                           {n.name}
                         </span>
                       </span>
-                      <span className="shrink-0 font-mono-num text-muted-foreground">
-                        CPU {Math.round(n.live?.cpu ?? 0)}%
-                      </span>
+                      <WorldMapNodeCpuReadout
+                        nodeId={n.id}
+                        liveCpu={n.live?.cpu}
+                        className="shrink-0 font-mono-num text-muted-foreground"
+                      />
                     </div>
                   );
                 })}

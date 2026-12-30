@@ -27,8 +27,12 @@ export interface NodeMetaItem {
   readonly group: string;
   readonly tags: string[];
   readonly region: string;
+  readonly geo_lat?: number;
+  readonly geo_lon?: number;
   readonly geo_city?: string;
   readonly ipv4?: string;
+  readonly provider?: string;
+  readonly isp?: string;
   readonly status: NodeStatus;
   readonly synced_version: number;
   readonly config_version: number;
@@ -127,15 +131,19 @@ function computeNodeMetaList(nodes: readonly NodeItem[]): {
   let key = `${nodes.length}\x1e`;
   const items: NodeMetaItem[] = [];
   for (const n of nodes) {
-    key += `${n.id}\x1f${n.name}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.region}\x1f${n.geo_city ?? ""}\x1f${n.ipv4 ?? ""}\x1f${n.status}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
+    key += `${n.id}\x1f${n.name}\x1f${n.group}\x1f${n.tags.join("\x1d")}\x1f${n.region}\x1f${n.geo_lat ?? ""}\x1f${n.geo_lon ?? ""}\x1f${n.geo_city ?? ""}\x1f${n.ipv4 ?? ""}\x1f${n.provider ?? ""}\x1f${n.isp ?? ""}\x1f${n.status}\x1f${n.synced_version}\x1f${n.config_version}\x1e`;
     items.push({
       id: n.id,
       name: n.name,
       group: n.group,
       tags: n.tags,
       region: n.region,
+      geo_lat: n.geo_lat,
+      geo_lon: n.geo_lon,
       geo_city: n.geo_city,
       ipv4: n.ipv4,
+      provider: n.provider,
+      isp: n.isp,
       status: n.status,
       synced_version: n.synced_version,
       config_version: n.config_version,
@@ -225,6 +233,7 @@ export interface TelemetryStore {
   getDiscoveredExtKeys: () => string[];
   getNodeNavList: () => readonly NodeNavEntry[];
   getNodeMetaList: () => readonly NodeMetaItem[];
+  getMetaVersion: () => number;
   subscribeLive: (listener: Listener) => () => void;
   subscribeNode: (nodeId: string, listener: Listener) => () => void;
   subscribeMeta: (listener: Listener) => () => void;
@@ -251,6 +260,7 @@ export function createTelemetryStore(): TelemetryStore {
   let nodeNavList: readonly NodeNavEntry[] = [];
   let nodeMetaListKey = "0\x1e";
   let nodeMetaList: readonly NodeMetaItem[] = [];
+  let metaVersion = 0;
   let nodeDrawerMetaById = new Map<string, NodeDrawerMeta>();
   let nodeDrawerMetaKeys = new Map<string, string>();
 
@@ -426,6 +436,7 @@ export function createTelemetryStore(): TelemetryStore {
       notifyNodeIds(changedIds);
     }
     if (metaChanged) {
+      metaVersion++;
       notifyListeners(metaListeners);
     }
   };
@@ -516,6 +527,7 @@ export function createTelemetryStore(): TelemetryStore {
       notifyNodeIds(changedIds);
     }
     if (metaChanged) {
+      metaVersion++;
       notifyListeners(metaListeners);
     }
 
@@ -532,6 +544,7 @@ export function createTelemetryStore(): TelemetryStore {
       notifyNodeIds(prevIds);
     }
     if (metaChanged) {
+      metaVersion++;
       notifyListeners(metaListeners);
     }
   };
@@ -547,6 +560,7 @@ export function createTelemetryStore(): TelemetryStore {
     getDiscoveredExtKeys: () => discoveredExtKeys,
     getNodeNavList: () => nodeNavList,
     getNodeMetaList: () => nodeMetaList,
+    getMetaVersion: () => metaVersion,
     subscribeLive: (listener: Listener) => {
       liveListeners.add(listener);
       return () => {
@@ -708,5 +722,15 @@ export function useNodesMeta(
     store.subscribeMeta,
     store.getNodeMetaList,
     store.getNodeMetaList,
+  );
+}
+
+export function useTelemetryMetaVersion(
+  store: TelemetryStore = defaultTelemetryStore,
+): number {
+  return useSyncExternalStore(
+    store.subscribeMeta,
+    store.getMetaVersion,
+    store.getMetaVersion,
   );
 }

@@ -5,6 +5,7 @@ import {
   buildTopologyClusters,
   computeTopologyKey,
   hydrateClustersWithLiveNodes,
+  mergeScreenSpaceClusters,
   resolveNodePoint,
   type ProjectGeoFn,
   type TopologyCluster,
@@ -268,4 +269,105 @@ test("resolveNodePoint and buildTopologyClusters handle IP coords, CITY_HINTS, R
   assert.equal(clusters.length, 3);
   const metro = clusters.find((c) => c.nodeIds.includes("n-ip"))!;
   assert.deepEqual(metro.nodeIds, ["n-ip", "n-suburb"]);
+});
+
+test("mergeScreenSpaceClusters prevents overlapping pins at 100% zoom, builds stable composite IDs/labels, omits multi-country codes, and splits on zoom-in", () => {
+  // Approximate Natural Earth 110m Mercator projection onto 1000x500 viewBox
+  const mercatorProject: ProjectGeoFn = ([lon, lat]) => {
+    const x = ((lon + 180) / 360) * 960 + 20;
+    const rad = (lat * Math.PI) / 180;
+    const mercY = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+    const y = 250 - (mercY / Math.PI) * 240;
+    return [x, y];
+  };
+
+  const fleet = [
+    makeNode({ id: "fra-1", name: "fra-01", region: "DE", geo_lat: 50.1109, geo_lon: 8.6821, geo_city: "Frankfurt", status: "online" }),
+    makeNode({ id: "lon-1", name: "lon-01", region: "GB", geo_lat: 51.5074, geo_lon: -0.1278, geo_city: "London", status: "offline" }),
+    makeNode({ id: "hk-1", name: "hk-01", region: "HK", geo_lat: 22.3193, geo_lon: 114.1694, geo_city: "Hong Kong", status: "online" }),
+    makeNode({ id: "sg-1", name: "sg-01", region: "SG", geo_lat: 1.3521, geo_lon: 103.8198, geo_city: "Singapore", status: "online" }),
+    makeNode({ id: "tyo-1", name: "tyo-01", region: "JP", geo_lat: 35.6762, geo_lon: 139.6503, geo_city: "Tokyo", status: "online" }),
+    makeNode({ id: "lax-1", name: "lax-01", region: "US", geo_lat: 34.0522, geo_lon: -118.2437, geo_city: "Los Angeles", status: "online" }),
+  ];
+
+  const { clusters: baseClustersEn } = buildTopologyClusters(fleet, mercatorProject, "en-US");
+  assert.equal(baseClustersEn.length, 6, "All 6 cities should be separate geographic topology clusters");
+
+  // At 100% zoom on a ~600px wide map (svgFitScale = 0.6), 26 CSS px -> ~43.33 SVG units
+  const minSep100 = 26 / 0.6;
+  const mergedEn = mergeScreenSpaceClusters(baseClustersEn, minSep100, "en-US");
+  assert.ok(mergedEn.length < baseClustersEn.length, "Nearby cities must merge at 100% zoom");
+
+  // Every pair of rendered clusters must be >= minSep100 apart (zero overlapping hit targets)
+  for (let i = 0; i < mergedEn.length; i++) {
+    for (let j = i + 1; j < mergedEn.length; j++) {
+      const dist = Math.hypot(mergedEn[i].x - mergedEn[j].x, mergedEn[i].y - mergedEn[j].y);
+      assert.ok(
+        dist >= minSep100,
+        `Clusters ${mergedEn[i].id} and ${mergedEn[j].id} are too close (${dist.toFixed(2)} < ${minSep100.toFixed(2)})`,
+      );
+    }
+  }
+
+  // Frankfurt + London merged cluster checks
+  const euCluster = mergedEn.find(
+    (c) => c.nodeIds.includes("fra-1") && c.nodeIds.includes("lon-1"),
+  );
+  assert.ok(euCluster, "Frankfurt and London should merge at 100% zoom");
+  assert.ok(euCluster.id.startsWith("merged:"), "Merged cluster must use stable merged: composite ID");
+  assert.equal(euCluster.label, "Frankfurt + London");
+  assert.equal(euCluster.countryCode, "", "Multi-country merge must omit countryCode");
+
+  // Determinism: reversing input order yields identical composite IDs and coordinates
+  const mergedReversed = mergeScreenSpaceClusters([...baseClustersEn].reverse(), minSep100, "en-US");
+  const euReversed = mergedReversed.find((c) => c.nodeIds.includes("fra-1"));
+  assert.ok(euReversed);
+  assert.equal(euReversed.id, euCluster.id);
+  assert.equal(euReversed.x, euCluster.x);
+  assert.equal(euReversed.y, euCluster.y);
+
+  // Hydrating merged cluster reflects live status updates (partial -> all online)
+  const hydratedBefore = hydrateClustersWithLiveNodes(
+    mergedEn,
+    new Map(fleet.map((n) => [n.id, n])),
+  );
+  const euHydratedBefore = hydratedBefore.find((c) => c.id === euCluster.id)!;
+  assert.equal(euHydratedBefore.onlineCount, 1);
+  assert.equal(euHydratedBefore.offlineCount, 1);
+
+  const fleetAllOnline = fleet.map((n) => ({ ...n, status: "online" as const }));
+  const hydratedAfter = hydrateClustersWithLiveNodes(
+    mergedEn,
+    new Map(fleetAllOnline.map((n) => [n.id, n])),
+  );
+  const euHydratedAfter = hydratedAfter.find((c) => c.id === euCluster.id)!;
+  assert.equal(euHydratedAfter.onlineCount, 2);
+  assert.equal(euHydratedAfter.offlineCount, 0);
+
+  // Large merge (>=3 regions) formats as "<First> + N regions" (en-US) / "<First> + N 区域" (zh-CN)
+  const merged3En = mergeScreenSpaceClusters(baseClustersEn, 140, "en-US");
+  const multi3En = merged3En.find((c) => c.nodeIds.length >= 3);
+  assert.ok(multi3En);
+  assert.match(multi3En.label, /\+\s+\d+\s+regions$/);
+
+  const { clusters: baseClustersZh } = buildTopologyClusters(fleet, mercatorProject, "zh-CN");
+  const merged3Zh = mergeScreenSpaceClusters(baseClustersZh, 140, "zh-CN");
+  const multi3Zh = merged3Zh.find((c) => c.nodeIds.length >= 3);
+  assert.ok(multi3Zh);
+  assert.match(multi3Zh.label, /\+\s+\d+\s+区域$/);
+
+  // Same-country merge preserves countryCode
+  const usClusters: TopologyCluster[] = [
+    { id: "US-LA-0", code: "US-LA", label: "Los Angeles", countryCode: "US", lat: 34.05, lon: -118.24, x: 200, y: 200, precise: true, nodeIds: ["u1"] },
+    { id: "US-SJC-1", code: "US-SJC", label: "San Jose", countryCode: "US", lat: 37.33, lon: -121.88, x: 210, y: 205, precise: true, nodeIds: ["u2"] },
+  ];
+  const mergedUs = mergeScreenSpaceClusters(usClusters, 30, "en-US");
+  assert.equal(mergedUs.length, 1);
+  assert.equal(mergedUs[0].countryCode, "US");
+  assert.equal(mergedUs[0].label, "Los Angeles + San Jose");
+
+  // Zooming in (scale = 5 -> minSep ~ 8.67 SVG units) splits Frankfurt & London apart again
+  const minSepZoomed = 26 / (5 * 0.6);
+  const splitClusters = mergeScreenSpaceClusters(baseClustersEn, minSepZoomed, "en-US");
+  assert.equal(splitClusters.length, 6, "All 6 cities should split apart when zoomed in");
 });

@@ -54,6 +54,28 @@ test("WorldMapCard coalesces pointermove with rAF, avoids getBoundingClientRect 
   assert.match(src, /onMouseEnter=\{cancelHoverClose\}/);
   assert.match(src, /onMouseLeave=\{\(\) => scheduleHoverClose\(hoveredCluster\.id\)\}/);
   assert.match(src, /document\.addEventListener\("keydown", onDocumentKeyDown\)/);
+
+  // Decoupled from live 2s telemetry via useNodesMeta + leaf useNodeById CPU readout
+  assert.match(src, /\buseNodesMeta\s*\(/);
+  assert.match(src, /\buseNodeById\s*\(/);
+  assert.doesNotMatch(src, /\buseNodes\s*\(/);
+
+  // Screen-space clustering for WCAG 2.2 SC 2.5.8 Target Size Minimum
+  assert.match(
+    src,
+    /const\s+minSeparationSvg\s*=\s*Math\.max\(\s*26\s*\/\s*Math\.max\(0\.1,\s*transform\.scale\s*\*\s*svgFitScale\),\s*2\s*\*\s*hitTargetRadius\s*\*\s*invMarkerScale,?\s*\)/,
+    "WorldMapCard must compute minSeparationSvg from transform.scale and svgFitScale (never tx/ty)",
+  );
+  assert.match(
+    src,
+    /const\s+displayTopologyClusters\s*=\s*useMemo\(\s*\(\)\s*=>\s*mergeScreenSpaceClusters\(topologyClusters,\s*minSeparationSvg,\s*locale\),\s*\[topologyClusters,\s*minSeparationSvg,\s*locale\],?\s*\)/,
+    "WorldMapCard must memoize displayTopologyClusters on [topologyClusters, minSeparationSvg, locale]",
+  );
+  assert.match(
+    src,
+    /\$\{topologyClusters\.length\}\s+regions/,
+    "WorldMapCard header region badge must stay bound to topologyClusters.length",
+  );
 });
 
 test("AreaChart deduplicates & rAF-coalesces cursor updates, pre-resolves threshold color, lazily memoizes data table, and provides accessible tooltip/close button", () => {

@@ -53,7 +53,7 @@ function Progress({
       value={safeVal}
       max={100}
       className={cn(
-        "relative h-2 w-full overflow-hidden rounded-full bg-surface-container",
+        "relative h-2 w-full overflow-hidden rounded-full border border-progress-track-border bg-progress-track",
         className
       )}
       {...props}

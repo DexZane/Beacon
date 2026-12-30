@@ -168,7 +168,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             placeholder={t("public.filter.searchPlaceholder")}
             containerClassName="flex-1 sm:w-64 sm:flex-none"
             iconClassName="left-3"
-            className="h-9 w-full rounded-full border-border bg-card/80 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
+            className="h-9 w-full rounded-full bg-card/80 text-xs text-foreground placeholder:text-muted-foreground sm:h-8"
           />
         </div>
       </div>
@@ -300,8 +300,9 @@ export const PublicFilterBar = memo(function PublicFilterBar({
           >
             <SelectTrigger
               size="sm"
+              width="auto"
               aria-label={t("public.filter.sortAria")}
-              className="h-8 w-auto min-w-[116px] shrink-0 gap-1 rounded-full border-border bg-card px-2.5 text-xs"
+              className="min-h-8 min-w-[116px] shrink-0 gap-1 rounded-full bg-card px-2.5 text-xs"
             >
               <ArrowDownWideNarrow className="size-3.5 shrink-0 text-muted-foreground" />
               <SelectValue />
@@ -327,7 +328,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
           containerClassName="min-w-[140px] flex-1 sm:w-60 sm:flex-none"
           iconClassName="left-3 text-text-muted"
           clearButtonClassName="text-text-muted"
-          className="h-9 rounded-full border-transparent bg-[var(--md-sys-color-surface-container-high)]/70 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
+          className="h-9 rounded-full bg-[var(--md-sys-color-surface-container-high)]/70 text-xs shadow-none focus:border-primary/40 focus:bg-card sm:h-8"
         />
       </div>
     </div>

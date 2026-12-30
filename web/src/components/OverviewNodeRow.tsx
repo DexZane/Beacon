@@ -79,7 +79,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         isMapHighlighted ? "bg-primary/8" : "hover:bg-surface/70"
       }`}
     >
-      <TableCell className="max-w-[210px] py-2.5 pl-4">
+      <TableCell className="min-w-[14rem] max-w-[24rem] py-2.5 pl-4">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -96,7 +96,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               aria-hidden="true"
             />
             <RegionFlag region={n.region} size="sm" />
-            <span className="truncate" lang={getInlineLang(n.name, documentLang)}>
+            <span className="break-words" lang={getInlineLang(n.name, documentLang)}>
               {n.name}
             </span>
           </button>

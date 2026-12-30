@@ -2165,7 +2165,7 @@ async function verifyReflowAndTargetSizes(browser) {
 }
 
 async function verifyTextZoomAndSpacing(browser) {
-  const ZOOM_ROUTES = ["/", "/admin", "/admin/fleet", "/admin/alerting", "/admin/system"];
+  const ZOOM_ROUTES = ["/", "/admin", "/admin/fleet", "/admin/alerting", "/admin/system", "/admin/security"];
   const THEMES = [
     { id: "material", label: "Material 3" },
     { id: "apple", label: "Apple Liquid Glass" },
@@ -2283,9 +2283,156 @@ async function verifyTextZoomAndSpacing(browser) {
             }
           }
 
+          if (route === "/admin/system") {
+            const digestCheck = await page.evaluate(() => {
+              const ids = ["digest-schedule", "digest-weekday", "digest-hour"];
+              const items = ids
+                .map((id) => document.getElementById(id))
+                .filter((el) => el && el.getBoundingClientRect().width > 0);
+              const boxes = items.map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  id: el.id,
+                  left: r.left,
+                  right: r.right,
+                  top: r.top,
+                  bottom: r.bottom,
+                  clientWidth: el.clientWidth,
+                  scrollWidth: el.scrollWidth,
+                };
+              });
+              const overlaps = [];
+              for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                  const a = boxes[i];
+                  const b = boxes[j];
+                  const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                  const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                  if (horizOverlap > 1 && vertOverlap > 1) {
+                    overlaps.push({ a: a.id, b: b.id, horizOverlap, vertOverlap });
+                  }
+                }
+              }
+              const clipped = boxes.filter((b) => b.scrollWidth > b.clientWidth + 1);
+              return { count: boxes.length, overlaps, clipped };
+            });
+            if (digestCheck.count < 2) {
+              throw new Error(
+                `[e2e-a11y] 200% zoom /admin/system (${theme.label}): expected digest selects to be visible, found ${digestCheck.count}`,
+              );
+            }
+            if (digestCheck.overlaps.length > 0 || digestCheck.clipped.length > 0) {
+              throw new Error(
+                `[e2e-a11y] 200% zoom /admin/system (${theme.label}) digest controls overlap/clip: ${JSON.stringify(digestCheck)}`,
+              );
+            }
+          }
+
+          if (route === "/admin/security") {
+            const securityCheck = await page.evaluate(() => {
+              const curr = document.getElementById("security-current-password");
+              const next = document.getElementById("security-new-password");
+              const submitBtn = Array.from(document.querySelectorAll('button[type="submit"]')).find((btn) =>
+                (btn.textContent || "").includes("更新管理员密码"),
+              );
+              const controls = [curr, next, submitBtn].filter(Boolean);
+              const boxes = controls.map((el) => {
+                const r = el.getBoundingClientRect();
+                return {
+                  label: el.id || (el.textContent || "").trim(),
+                  left: r.left,
+                  right: r.right,
+                  top: r.top,
+                  bottom: r.bottom,
+                  clientWidth: el.clientWidth,
+                  scrollWidth: el.scrollWidth,
+                };
+              });
+              const overlaps = [];
+              for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                  const a = boxes[i];
+                  const b = boxes[j];
+                  const horizOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                  const vertOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                  if (horizOverlap > 1 && vertOverlap > 1) {
+                    overlaps.push({ a: a.label, b: b.label, horizOverlap, vertOverlap });
+                  }
+                }
+              }
+              const submitClipped = submitBtn
+                ? submitBtn.scrollWidth > submitBtn.clientWidth + 1
+                : true;
+              return {
+                found: controls.length,
+                overlaps,
+                submitClipped,
+                submitMetrics: submitBtn
+                  ? { clientWidth: submitBtn.clientWidth, scrollWidth: submitBtn.scrollWidth }
+                  : null,
+              };
+            });
+            if (securityCheck.found < 3 || securityCheck.overlaps.length > 0 || securityCheck.submitClipped) {
+              throw new Error(
+                `[e2e-a11y] 200% zoom /admin/security (${theme.label}) password form overlap/clip: ${JSON.stringify(securityCheck)}`,
+              );
+            }
+          }
+
+          if (route === "/admin") {
+            const overviewCheck = await page.evaluate(() => {
+              const clippedHeadings = [];
+              const kpiCards = Array.from(document.querySelectorAll('[data-slot="card-content"]')).slice(0, 4);
+              for (const card of kpiCards) {
+                const headerRow = card.firstElementChild;
+                if (!headerRow) continue;
+                const headingSpans = Array.from(headerRow.querySelectorAll("span"));
+                for (const span of headingSpans) {
+                  const text = (span.textContent || "").trim();
+                  if (!text) continue;
+                  if (span.scrollWidth > span.clientWidth + 1) {
+                    clippedHeadings.push({
+                      text,
+                      clientWidth: span.clientWidth,
+                      scrollWidth: span.scrollWidth,
+                    });
+                  }
+                }
+              }
+              const clippedNodes = [];
+              const nodeButtons = Array.from(document.querySelectorAll("table tbody tr td:first-child button"));
+              for (const btn of nodeButtons) {
+                const nameSpan = btn.querySelector("span:last-child");
+                if (!nameSpan) continue;
+                if (nameSpan.scrollWidth > nameSpan.clientWidth + 1) {
+                  clippedNodes.push({
+                    text: (nameSpan.textContent || "").trim(),
+                    clientWidth: nameSpan.clientWidth,
+                    scrollWidth: nameSpan.scrollWidth,
+                  });
+                }
+              }
+              return {
+                kpiCardCount: kpiCards.length,
+                nodeCount: nodeButtons.length,
+                clippedHeadings,
+                clippedNodes,
+              };
+            });
+            if (overviewCheck.kpiCardCount < 4 || overviewCheck.clippedHeadings.length > 0 || overviewCheck.clippedNodes.length > 0) {
+              throw new Error(
+                `[e2e-a11y] 200% zoom /admin (${theme.label}) KPI/node clipping: ${JSON.stringify(overviewCheck)}`,
+              );
+            }
+          }
+
           if (CAPTURE_SCREENSHOTS) {
             if (route === "/admin") {
               await page.screenshot({ path: `/tmp/a11y-zoom200-admin-${theme.id}.png`, fullPage: false });
+            } else if (route === "/admin/system") {
+              await page.screenshot({ path: `/tmp/a11y-zoom200-system-${theme.id}.png`, fullPage: false });
+            } else if (route === "/admin/security") {
+              await page.screenshot({ path: `/tmp/a11y-zoom200-security-${theme.id}.png`, fullPage: false });
             } else if (route === "/") {
               await page.screenshot({ path: `/tmp/a11y-zoom200-public-${theme.id}.png`, fullPage: false });
             }
@@ -2338,7 +2485,7 @@ async function verifyTextZoomAndSpacing(browser) {
         }
 
         console.log(
-          `[e2e-a11y] PASS 200% text zoom & SC 1.4.12 text spacing (${theme.label}): 5/5 routes scrollWidth<=1280, 5/5 topbar controls in-viewport, tabs unclipped (alerting=${alertTabCount}, system=${sysTabCount}, drawer=${drawerTabCount})`,
+          `[e2e-a11y] PASS 200% text zoom & SC 1.4.12 text spacing (${theme.label}): 6/6 routes scrollWidth<=1280, zero overlap/clipping on /admin, /admin/system, /admin/security, 5/5 topbar controls in-viewport, tabs unclipped (alerting=${alertTabCount}, system=${sysTabCount}, drawer=${drawerTabCount})`,
         );
       } finally {
         await ctx.close();
@@ -3418,6 +3565,90 @@ async function verifyContrastUptimeBarsAndChartSwatches(browser) {
   }
 }
 
+async function verifyDropdownMenuDialogFocusRestore(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await ctx.newPage();
+
+    // 1. Header PaletteSwitcher dropdown -> ThemeStudioModal -> Escape returns focus to trigger on cold & cached opens
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const paletteTrigger = page.locator('header button[aria-label*="配色方案"]').first();
+    await paletteTrigger.waitFor({ state: "visible", timeout: 10000 });
+    const triggerId = await paletteTrigger.getAttribute("id");
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await paletteTrigger.focus();
+      await paletteTrigger.click();
+      const studioItem = page.locator('[role="menuitem"]').filter({ hasText: /主题工作台|Theme Studio/ }).first();
+      await studioItem.waitFor({ state: "visible", timeout: 5000 });
+      await studioItem.focus();
+      await page.keyboard.press("Enter");
+
+      const dialog = page.locator('[role="dialog"]').first();
+      await dialog.waitFor({ state: "visible", timeout: 10000 });
+      await page.waitForTimeout(150);
+
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden", timeout: 5000 });
+      await page.waitForTimeout(150);
+
+      const activeInfo = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName || "",
+        id: document.activeElement?.id || "",
+        ariaLabel: document.activeElement?.getAttribute("aria-label") || "",
+      }));
+      if (activeInfo.tag === "BODY" || (triggerId && activeInfo.id !== triggerId)) {
+        throw new Error(
+          `[e2e-a11y] PaletteSwitcher -> ThemeStudioModal attempt #${attempt} dropped focus: expected trigger id="${triggerId}", got ${JSON.stringify(activeInfo)}`,
+        );
+      }
+    }
+
+    // 2. FleetNodeRow action dropdown -> NodeEditModal -> Escape returns focus to row menu trigger on cold & cached opens
+    await page.goto(`${BASE_URL}/admin/fleet`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const rowMenuTrigger = page.locator('table tbody tr button[aria-haspopup="menu"]').first();
+    if ((await rowMenuTrigger.count()) > 0 && (await rowMenuTrigger.isVisible())) {
+      const rowTriggerId = await rowMenuTrigger.getAttribute("id");
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await rowMenuTrigger.focus();
+        await rowMenuTrigger.click();
+        const editItem = page.locator('[role="menuitem"]').filter({ hasText: /编辑|Edit/ }).first();
+        await editItem.waitFor({ state: "visible", timeout: 5000 });
+        await editItem.focus();
+        await page.keyboard.press("Enter");
+
+        const dialog = page.locator('[role="dialog"]').first();
+        await dialog.waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForTimeout(150);
+
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        await page.waitForTimeout(150);
+
+        const activeInfo = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName || "",
+          id: document.activeElement?.id || "",
+        }));
+        if (activeInfo.tag === "BODY" || (rowTriggerId && activeInfo.id !== rowTriggerId)) {
+          throw new Error(
+            `[e2e-a11y] FleetNodeRow -> NodeEditModal attempt #${attempt} dropped focus: expected trigger id="${rowTriggerId}", got ${JSON.stringify(activeInfo)}`,
+          );
+        }
+      }
+    }
+
+    console.log(
+      "[e2e-a11y] PASS dropdown-menu -> dialog focus restoration (cold & cached opens on PaletteSwitcher and FleetNodeRow)",
+    );
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -3497,6 +3728,7 @@ async function main() {
     await verifyMobileMoreDrawerAccessibility(browser);
     await verifyTotpPasteAndSpinnerAccessibility(browser);
     await verifyContrastUptimeBarsAndChartSwatches(browser);
+    await verifyDropdownMenuDialogFocusRestore(browser);
   } finally {
     await browser.close();
   }

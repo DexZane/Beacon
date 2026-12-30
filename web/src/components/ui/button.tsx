@@ -6,7 +6,7 @@ import { M3RippleLayer, useM3Ripple } from "@/components/ui/m3-ripple"
 import type { AccessibleLabelProps } from "@/components/ui/form-field"
 
 const buttonVariants = cva(
-  "relative isolate inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-200 active:scale-[0.98] ease-[var(--md-sys-motion-easing-standard)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "relative isolate inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-200 active:scale-[0.98] ease-[var(--md-sys-motion-easing-standard)] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -25,14 +25,14 @@ const buttonVariants = cva(
         chip: "border border-border bg-surface text-muted-foreground hover:border-primary/50 hover:text-primary",
       },
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:px-3",
-        xs: "h-6 gap-1 rounded-full px-2.5 text-xs has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1.5 rounded-full px-3.5 has-[>svg]:px-3",
-        lg: "h-10 rounded-full px-6 has-[>svg]:px-4",
-        icon: "size-9 rounded-full",
-        "icon-xs": "size-6 rounded-full [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8 rounded-full",
-        "icon-lg": "size-10 rounded-full",
+        default: "min-h-9 px-4 py-2 whitespace-normal text-center leading-tight has-[>svg]:px-3",
+        xs: "min-h-6 gap-1 rounded-full px-2.5 py-1 text-xs whitespace-normal text-center leading-tight has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-3",
+        sm: "min-h-8 gap-1.5 rounded-full px-3.5 py-1.5 whitespace-normal text-center leading-tight has-[>svg]:px-3",
+        lg: "min-h-10 rounded-full px-6 py-2 whitespace-normal text-center leading-tight has-[>svg]:px-4",
+        icon: "size-9 rounded-full whitespace-nowrap",
+        "icon-xs": "size-6 rounded-full whitespace-nowrap [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-8 rounded-full whitespace-nowrap",
+        "icon-lg": "size-10 rounded-full whitespace-nowrap",
       },
     },
     defaultVariants: {

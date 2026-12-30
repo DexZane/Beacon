@@ -427,8 +427,8 @@ export function changeAdminPassword(
   });
 }
 
-export function fetchNodes(): Promise<NodeItem[]> {
-  return apiFetch<NodeItem[]>("/api/v1/nodes");
+export function fetchNodes(signal?: AbortSignal): Promise<NodeItem[]> {
+  return apiFetch<NodeItem[]>("/api/v1/nodes", signal ? { signal } : undefined);
 }
 
 export function deleteNode(nodeId: string): Promise<{ deleted: string }> {
@@ -1022,8 +1022,11 @@ export function testAlertChannel(id: string): Promise<{ status: string }> {
   });
 }
 
-export function fetchAlertEvents(limit = 50): Promise<AlertEvent[]> {
-  return apiFetch<AlertEvent[]>(`/api/v1/alerts/events?limit=${limit}`);
+export function fetchAlertEvents(limit = 50, signal?: AbortSignal): Promise<AlertEvent[]> {
+  return apiFetch<AlertEvent[]>(
+    `/api/v1/alerts/events?limit=${limit}`,
+    signal ? { signal } : undefined,
+  );
 }
 
 export function resolveAlertEvent(id: string): Promise<{ id: string; status: string }> {
@@ -1198,27 +1201,77 @@ export function revokeApiToken(id: string): Promise<{ revoked: string }> {
   });
 }
 
+export const STREAM_BACKOFF_BASE_MS = 2500;
+export const STREAM_BACKOFF_MAX_MS = 30000;
+
+export function computeStreamBackoffDelay(
+  attempt: number,
+  random: () => number = Math.random,
+): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  const ceiling = Math.min(
+    STREAM_BACKOFF_MAX_MS,
+    STREAM_BACKOFF_BASE_MS * Math.pow(2, safeAttempt),
+  );
+  const r = Math.min(1, Math.max(0, random()));
+  return Math.round(r * ceiling);
+}
+
+export interface ConnectStreamOptions {
+  random?: () => number;
+}
+
 export function connectStream(
   onMessage: (msg: WsStreamMessage) => void,
   onStatus?: (connected: boolean) => void,
+  options?: ConnectStreamOptions,
 ): () => void {
+  const random = options?.random ?? Math.random;
   let closed = false;
   let ws: WebSocket | null = null;
   let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let wsFailures = 0;
+  let backoffAttempt = 0;
+
+  const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleReconnect = (nextFn: () => void) => {
+    clearRetryTimer();
+    if (closed || isOffline()) return;
+    const delay = computeStreamBackoffDelay(backoffAttempt, random);
+    backoffAttempt += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!closed && !isOffline()) {
+        nextFn();
+      }
+    }, delay);
+  };
 
   const openSSE = () => {
-    if (closed) return;
+    if (closed || isOffline()) return;
     if (typeof EventSource === "undefined") {
-      retryTimer = setTimeout(openWS, 3000);
+      scheduleReconnect(openWS);
       return;
     }
-    es = new EventSource("/api/v1/stream", { withCredentials: true });
-    es.onopen = () => {
+    const currentEs = new EventSource("/api/v1/stream", { withCredentials: true });
+    es = currentEs;
+    currentEs.onopen = () => {
+      if (es !== currentEs || closed) return;
+      wsFailures = 0;
+      backoffAttempt = 0;
       onStatus?.(true);
     };
     const handleSnapshot = (ev: MessageEvent) => {
+      if (es !== currentEs || closed) return;
       try {
         const msg = JSON.parse(String(ev.data)) as WsStreamMessage;
         onMessage(msg);
@@ -1226,31 +1279,36 @@ export function connectStream(
         // ignore malformed frames
       }
     };
-    es.addEventListener("snapshot", handleSnapshot);
-    es.onmessage = handleSnapshot;
-    es.onerror = () => {
-      onStatus?.(false);
-      es?.close();
+    currentEs.addEventListener("snapshot", handleSnapshot);
+    currentEs.onmessage = handleSnapshot;
+    currentEs.onerror = () => {
+      if (es !== currentEs) return;
       es = null;
+      currentEs.close();
+      onStatus?.(false);
       if (!closed) {
-        retryTimer = setTimeout(openWS, 3500);
+        scheduleReconnect(openWS);
       }
     };
   };
 
   const openWS = () => {
-    if (closed) return;
+    if (closed || isOffline()) return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${window.location.host}/ws/stream`;
     let opened = false;
-    ws = new WebSocket(url);
+    const currentWs = new WebSocket(url);
+    ws = currentWs;
 
-    ws.onopen = () => {
+    currentWs.onopen = () => {
+      if (ws !== currentWs || closed) return;
       opened = true;
       wsFailures = 0;
+      backoffAttempt = 0;
       onStatus?.(true);
     };
-    ws.onmessage = (ev) => {
+    currentWs.onmessage = (ev) => {
+      if (ws !== currentWs || closed) return;
       try {
         const msg = JSON.parse(String(ev.data)) as WsStreamMessage;
         onMessage(msg);
@@ -1258,7 +1316,9 @@ export function connectStream(
         // ignore malformed frames
       }
     };
-    ws.onclose = () => {
+    currentWs.onclose = () => {
+      if (ws !== currentWs) return;
+      ws = null;
       onStatus?.(false);
       if (closed) return;
       if (!opened) {
@@ -1266,22 +1326,72 @@ export function connectStream(
       }
       if (wsFailures >= 2) {
         wsFailures = 0;
-        openSSE();
+        scheduleReconnect(openSSE);
       } else {
-        retryTimer = setTimeout(openWS, 2500);
+        scheduleReconnect(openWS);
       }
     };
-    ws.onerror = () => {
-      ws?.close();
+    currentWs.onerror = () => {
+      if (ws !== currentWs) return;
+      currentWs.close();
     };
   };
 
-  openWS();
+  const handleOffline = () => {
+    if (closed) return;
+    clearRetryTimer();
+    if (ws) {
+      const activeWs = ws;
+      ws = null;
+      activeWs.close();
+      onStatus?.(false);
+    }
+    if (es) {
+      const activeEs = es;
+      es = null;
+      activeEs.close();
+      onStatus?.(false);
+    }
+  };
+
+  const handleOnline = () => {
+    if (closed || isOffline()) return;
+    clearRetryTimer();
+    if (!ws && !es) {
+      backoffAttempt = 0;
+      wsFailures = 0;
+      openWS();
+    }
+  };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+  }
+
+  if (isOffline()) {
+    onStatus?.(false);
+  } else {
+    openWS();
+  }
 
   return () => {
     closed = true;
-    if (retryTimer) clearTimeout(retryTimer);
-    ws?.close();
-    es?.close();
+    clearRetryTimer();
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    }
+    if (ws) {
+      const activeWs = ws;
+      ws = null;
+      activeWs.close();
+    }
+    if (es) {
+      const activeEs = es;
+      es = null;
+      activeEs.close();
+    }
+    onStatus?.(false);
   };
 }

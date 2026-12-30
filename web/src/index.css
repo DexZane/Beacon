@@ -500,16 +500,16 @@ html[data-palette="rainbow"] {
   --md-sys-color-on-error: #ffffff;
   --on-error: #ffffff;
   --metric-cpu: #c01246;
-  --metric-ram: #9a4700;
+  --metric-ram: #7e22ce;
   --metric-disk: #006e50;
   --metric-traffic: #b81466;
   --metric-conns: #7c3aed;
   --metric-net-in: #00649e;
   --metric-net-out: #6d28d9;
-  --metric-cpu-gradient: linear-gradient(90deg, #d41468 0%, #c2410c 55%, #a16207 100%);
-  --metric-ram-gradient: linear-gradient(90deg, #b45309 0%, #9a5b00 55%, #047857 100%);
-  --metric-disk-gradient: linear-gradient(90deg, #047857 0%, #0e7490 60%, #1d4ed8 100%);
-  --metric-traffic-gradient: linear-gradient(90deg, #d41468 0%, #b45309 22%, #9a5b00 42%, #047857 62%, #0369a1 82%, #7c3aed 100%);
+  --metric-cpu-gradient: linear-gradient(90deg, #ff4d2e 0%, #ff2e93 52%, #e024b5 100%);
+  --metric-ram-gradient: linear-gradient(90deg, #a855f7 0%, #6366f1 52%, #1d84ff 100%);
+  --metric-disk-gradient: linear-gradient(90deg, #3b82f6 0%, #0095e0 48%, #00a676 100%);
+  --metric-traffic-gradient: linear-gradient(90deg, #ff4d2e 0%, #ff2e93 22%, #a855f7 46%, #3b82f6 68%, #0095e0 84%, #00a676 100%);
   --chart-1: #ff2e63;
   --chart-2: #b85a00;
   --chart-3: #008060;
@@ -520,7 +520,7 @@ html[data-palette="rainbow"] {
   --chart-8: #0e7490;
   --uptime-nodata-border: #75689e;
   --uptime-nodata-fill: transparent;
-  --progress-track: #f1eeff;
+  --progress-track: #ffffff;
   --progress-track-border: #75689e;
   --spatial-bg-a: #f4f2ff;
   --spatial-bg-b: #ffeef8;
@@ -1756,6 +1756,10 @@ html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant=
 
 html[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="ram"]:not(.bg-error):not(.bg-warning) {
   background: var(--metric-ram-gradient);
+  box-shadow: 0 0 10px rgba(139, 92, 246, 0.48);
+}
+
+html.dark[data-palette="rainbow"]:root [data-slot="progress-indicator"][data-variant="ram"]:not(.bg-error):not(.bg-warning) {
   box-shadow: 0 0 10px rgba(255, 190, 11, 0.5);
 }
 

@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -148,6 +149,10 @@ export function ActiveSessionsCard() {
   const [sessions, setSessions] = useState<AdminSessionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<{
+    session: AdminSessionItem;
+    clientLabel: string;
+  } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -178,13 +183,21 @@ export function ActiveSessionsCard() {
     }
   };
 
+  const handleConfirmRevoke = async () => {
+    if (!pendingRevoke) return;
+    const targetId = pendingRevoke.session.id;
+    setPendingRevoke(null);
+    await handleRevoke(targetId);
+  };
+
   return (
+    <>
     <Card className="apple-card border-0 py-5">
       <CardContent className="space-y-4 px-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <Laptop className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">活跃登录会话 ({sessions.length})</h2>
+            <h3 className="text-sm font-semibold">活跃登录会话 ({sessions.length})</h3>
           </div>
           <Button
             type="button"
@@ -249,7 +262,7 @@ export function ActiveSessionsCard() {
                       size="xs"
                       variant="outline"
                       disabled={revokingId === sess.id}
-                      onClick={() => void handleRevoke(sess.id)}
+                      onClick={() => setPendingRevoke({ session: sess, clientLabel: client.label })}
                       className="text-error hover:bg-error/10 hover:text-error"
                     >
                       <Trash2 className="size-3" />
@@ -263,5 +276,22 @@ export function ActiveSessionsCard() {
         )}
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      open={Boolean(pendingRevoke)}
+      onOpenChange={(open) => {
+        if (!open) setPendingRevoke(null);
+      }}
+      title="确认吊销活跃登录会话"
+      description={
+        pendingRevoke
+          ? `吊销会话「${pendingRevoke.clientLabel}」（IP：${pendingRevoke.session.ip || "本机/未知 IP"}）后，该设备将被立即强制登出并断开实时连接，且此操作不可撤销。`
+          : ""
+      }
+      confirmLabel="确认吊销"
+      destructive
+      onConfirm={handleConfirmRevoke}
+    />
+    </>
   );
 }

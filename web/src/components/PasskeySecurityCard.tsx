@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Fingerprint, KeyRound, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,6 +16,7 @@ export function PasskeySecurityCard() {
   const [loading, setLoading] = useState(true);
   const [registering, setRegistering] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PasskeyItem | null>(null);
   const [deviceName, setDeviceName] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
   const supported = isWebAuthnSupported();
@@ -76,13 +78,21 @@ export function PasskeySecurityCard() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setPendingDelete(null);
+    await handleDelete(target.id, target.name);
+  };
+
   return (
+    <>
     <Card className="apple-card border-0 py-5">
       <CardContent className="space-y-4 px-5">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <Fingerprint className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">Passkey 无密码通行密钥 ({items.length})</h2>
+            <h3 className="text-sm font-semibold">Passkey 无密码通行密钥 ({items.length})</h3>
           </div>
           <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             WEBAUTHN
@@ -170,7 +180,7 @@ export function PasskeySecurityCard() {
                   size="xs"
                   variant="outline"
                   disabled={deletingId === pk.id}
-                  onClick={() => void handleDelete(pk.id, pk.name)}
+                  onClick={() => setPendingDelete(pk)}
                   className="text-error hover:bg-error/10 hover:text-error"
                 >
                   <Trash2 className="size-3" />
@@ -182,5 +192,22 @@ export function PasskeySecurityCard() {
         )}
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      onOpenChange={(open) => {
+        if (!open) setPendingDelete(null);
+      }}
+      title={pendingDelete ? `确认移除 Passkey「${pendingDelete.name}」` : "确认移除 Passkey"}
+      description={
+        pendingDelete
+          ? `移除 Passkey「${pendingDelete.name}」后将无法再使用该设备免密登录，此操作为永久删除且不可撤销。`
+          : ""
+      }
+      confirmLabel="确认移除"
+      destructive
+      onConfirm={handleConfirmDelete}
+    />
+    </>
   );
 }

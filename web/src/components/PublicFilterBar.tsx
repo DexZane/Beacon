@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from "react";
 import { ArrowDownWideNarrow, Check, Grid3x3, LayoutGrid, Link2, List } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { getInlineLang } from "@/components/ui/lang-region";
 import { SearchInput } from "@/components/ui/search-input";

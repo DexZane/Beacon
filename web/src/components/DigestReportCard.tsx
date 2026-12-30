@@ -100,7 +100,7 @@ export function DigestReportCard({ site, onPatchSite }: DigestReportCardProps) {
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <CalendarClock className="size-4 text-primary" />
-            <h2 className="text-base font-bold">定期巡检摘要推送（周报 / 月报）</h2>
+            <h3 className="text-base font-bold">定期巡检摘要推送（周报 / 月报）</h3>
           </div>
           <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             DIGEST_REPORT

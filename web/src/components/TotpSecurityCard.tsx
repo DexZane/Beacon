@@ -164,7 +164,7 @@ export function TotpSecurityCard() {
             ) : (
               <ShieldAlert className="size-4 text-warning" />
             )}
-            <h2 className="text-sm font-semibold">两步验证 (TOTP 2FA)</h2>
+            <h3 className="text-sm font-semibold">两步验证 (TOTP 2FA)</h3>
             <Badge
               variant="secondary"
               className={`rounded-sm text-xs ${

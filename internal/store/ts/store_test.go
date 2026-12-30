@@ -2918,6 +2918,135 @@ func TestMetricTablesBoundsCombinedQueryPlan(t *testing.T) {
 	}
 }
 
+func TestEnqueueProbesBatchesAndOverflowBounds(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "ts.db"))
+	if err != nil {
+		t.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	// 1. Empty batch is a no-op.
+	st.EnqueueProbes(nil)
+	st.EnqueueProbes([]ProbeRow{})
+	st.mu.Lock()
+	if len(st.pBuf) != 0 || st.pBufMinTS != 0 || st.pBufMaxTS != 0 {
+		st.mu.Unlock()
+		t.Fatalf("expected empty buffer after empty EnqueueProbes")
+	}
+	st.mu.Unlock()
+
+	// 2. Normal append sets exact pBufMinTS / pBufMaxTS and works with snapshotProbeBuf.
+	baseTS := int64(1_700_000_000)
+	st.EnqueueProbes([]ProbeRow{
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 20, LatencyMs: 10},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 10, LatencyMs: 20},
+		{NodeID: "n1", TaskID: "t1", TS: baseTS + 30, LatencyMs: 30},
+	})
+	st.mu.Lock()
+	if len(st.pBuf) != 3 || st.pBufMinTS != baseTS+10 || st.pBufMaxTS != baseTS+30 {
+		st.mu.Unlock()
+		t.Fatalf("unexpected normal batch bounds: len=%d min=%d max=%d", len(st.pBuf), st.pBufMinTS, st.pBufMaxTS)
+	}
+	st.mu.Unlock()
+
+	if snap := st.snapshotProbeBuf("n1", "t1", nil, nil, baseTS, baseTS+5); len(snap) != 0 {
+		t.Fatalf("expected O(1) skip before minTS, got %d rows", len(snap))
+	}
+	if snap := st.snapshotProbeBuf("n1", "t1", nil, nil, baseTS+10, baseTS+25); len(snap) != 2 {
+		t.Fatalf("expected 2 rows in [10,25], got %d", len(snap))
+	}
+
+	// 3. Partial overflow trimming preserves maxBufferPoints and keeps snapshotProbeBuf safe.
+	fill := make([]ProbeRow, maxBufferPoints-2)
+	for i := range fill {
+		fill[i] = ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + 100 + int64(i), LatencyMs: 5}
+	}
+	st.EnqueueProbes(fill)
+	st.mu.Lock()
+	if len(st.pBuf) != maxBufferPoints {
+		st.mu.Unlock()
+		t.Fatalf("expected pBuf len=%d after partial overflow, got %d", maxBufferPoints, len(st.pBuf))
+	}
+	// First element (baseTS+20) was trimmed; second element (baseTS+10) is now at index 0.
+	if st.pBuf[0].TS != baseTS+10 {
+		st.mu.Unlock()
+		t.Fatalf("expected first retained row TS=%d, got %d", baseTS+10, st.pBuf[0].TS)
+	}
+	if st.pBufMinTS > baseTS+10 || st.pBufMaxTS < baseTS+100+int64(len(fill)-1) {
+		st.mu.Unlock()
+		t.Fatalf("bounds not covering retained rows: min=%d max=%d", st.pBufMinTS, st.pBufMaxTS)
+	}
+	st.mu.Unlock()
+
+	// 4. Batch >= maxBufferPoints retains only the tail and sets exact bounds from retained tail.
+	big := make([]ProbeRow, maxBufferPoints+25)
+	for i := range big {
+		big[i] = ProbeRow{NodeID: "n2", TaskID: "t2", TS: baseTS + 1_000_000 + int64(i), LatencyMs: 7}
+	}
+	st.EnqueueProbes(big)
+	st.mu.Lock()
+	wantMin := baseTS + 1_000_000 + 25
+	wantMax := baseTS + 1_000_000 + int64(maxBufferPoints+24)
+	if len(st.pBuf) != maxBufferPoints || st.pBufMinTS != wantMin || st.pBufMaxTS != wantMax {
+		st.mu.Unlock()
+		t.Fatalf("unexpected >=maxBufferPoints bounds: len=%d min=%d (want %d) max=%d (want %d)",
+			len(st.pBuf), st.pBufMinTS, wantMin, st.pBufMaxTS, wantMax)
+	}
+	st.mu.Unlock()
+
+	// snapshotProbeBuf must skip old timestamps and find retained tail timestamps.
+	if snap := st.snapshotProbeBuf("n2", "t2", nil, nil, baseTS, wantMin-1); len(snap) != 0 {
+		t.Fatalf("expected 0 rows before retained tail minTS, got %d", len(snap))
+	}
+	if snap := st.snapshotProbeBuf("n2", "t2", nil, nil, wantMax-4, wantMax); len(snap) != 5 {
+		t.Fatalf("expected 5 rows at tail of retained buffer, got %d", len(snap))
+	}
+}
+
+func BenchmarkStoreEnqueueProbeSingle(b *testing.B) {
+	st, err := Open(filepath.Join(b.TempDir(), "ts.db"))
+	if err != nil {
+		b.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	rows := make([]ProbeRow, 256)
+	baseTS := int64(1_700_000_000)
+	for i := range rows {
+		rows[i] = ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + int64(i), LatencyMs: 12.3}
+	}
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			for _, r := range rows {
+				st.EnqueueProbe(r)
+			}
+		}
+	})
+}
+
+func BenchmarkStoreEnqueueProbesBatch(b *testing.B) {
+	st, err := Open(filepath.Join(b.TempDir(), "ts.db"))
+	if err != nil {
+		b.Fatalf("open ts.db: %v", err)
+	}
+	defer st.Close()
+
+	rows := make([]ProbeRow, 256)
+	baseTS := int64(1_700_000_000)
+	for i := range rows {
+		rows[i] = ProbeRow{NodeID: "n1", TaskID: "t1", TS: baseTS + int64(i), LatencyMs: 12.3}
+	}
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			st.EnqueueProbes(rows)
+		}
+	})
+}
+
 
 
 

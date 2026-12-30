@@ -979,3 +979,90 @@ func TestHubBroadcastAlertRedactsPublicStream(t *testing.T) {
 	}
 }
 
+func TestHubHandleTelemetryBatchedProbesValidationAndCertDays(t *testing.T) {
+	h, cs, tsStore := newTestHub(t)
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "n-probes", Group: "prod"}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	now := time.Now().Unix()
+	certDays := 42
+	h.HandleTelemetry(n1.ID, protocol.TelemetryReport{
+		Type: "telemetry.report",
+		Live: protocol.LiveSnapshot{CPU: 10.0},
+		ProbeResults: []protocol.AgentProbeResult{
+			{TaskID: "probe-cf-icmp", TS: now - 1, LatencyMs: 11.5, CertDaysLeft: &certDays},
+			{TaskID: "probe-cf-icmp", TS: 0, LatencyMs: 18.5},                   // TS=0 defaults to now
+			{TaskID: "unknown-task", TS: now, LatencyMs: 5.0},                   // filtered out
+			{TaskID: "probe-cf-icmp", TS: now - 999999, LatencyMs: 9.0},         // too old, filtered out
+			{TaskID: "probe-cf-icmp", TS: now + 999999, LatencyMs: 9.0},         // too far future, filtered out
+		},
+	})
+
+	if err := tsStore.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	pts, avgMs, lossPct, err := tsStore.QueryProbes(n1.ID, "probe-cf-icmp", now-60, now+60)
+	if err != nil {
+		t.Fatalf("QueryProbes: %v", err)
+	}
+	if len(pts) != 2 || avgMs != 15.0 || lossPct != 0 {
+		t.Fatalf("expected 2 valid probe points with avg=15.0 loss=0, got len=%d avg=%v loss=%v", len(pts), avgMs, lossPct)
+	}
+
+	h.mu.RLock()
+	gotCert, ok := h.certDays[ts.NodeTaskKey{NodeID: n1.ID, TaskID: "probe-cf-icmp"}]
+	h.mu.RUnlock()
+	if !ok || gotCert != certDays {
+		t.Fatalf("expected certDays=%d, got ok=%v val=%d", certDays, ok, gotCert)
+	}
+}
+
+func BenchmarkHubHandleTelemetryBatchedProbes(b *testing.B) {
+	dir := b.TempDir()
+	cs, err := core.Open(filepath.Join(dir, "core.db"))
+	if err != nil {
+		b.Fatalf("open core.db: %v", err)
+	}
+	defer cs.Close()
+	tsStore, err := ts.Open(filepath.Join(dir, "ts.db"))
+	if err != nil {
+		b.Fatalf("open ts.db: %v", err)
+	}
+	defer tsStore.Close()
+
+	h := New(cs, tsStore)
+	defer h.Close()
+
+	n1, _, err := cs.EnrollNode(protocol.AgentHello{Name: "n-bench", Group: "prod"}, "127.0.0.1")
+	if err != nil {
+		b.Fatalf("EnrollNode: %v", err)
+	}
+	h.InvalidateNodesCache()
+
+	now := time.Now().Unix()
+	probes := make([]protocol.AgentProbeResult, 256)
+	for i := range probes {
+		probes[i] = protocol.AgentProbeResult{
+			TaskID:    "probe-cf-icmp",
+			TS:        now,
+			LatencyMs: 12.5,
+		}
+	}
+	rep := protocol.TelemetryReport{
+		Type:         "telemetry.report",
+		Live:         protocol.LiveSnapshot{CPU: 25.0, RAMUsed: 1024},
+		ProbeResults: probes,
+	}
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			h.HandleTelemetry(n1.ID, rep)
+		}
+	})
+}
+

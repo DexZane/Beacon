@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -222,4 +223,275 @@ func TestMMDBReaderAndLookupIPGeo(t *testing.T) {
 	if miss.CountryCode != "" || miss.HasCoords() {
 		t.Fatalf("expected miss for 8.8.8.8, got %+v", miss)
 	}
+}
+
+func buildPaddedSyntheticCityMMDB(minSize int) []byte {
+	base := buildSyntheticCityMMDB()
+	idx := bytes.LastIndex(base, mmdbMetadataMarker)
+	if idx < 0 || len(base) >= minSize {
+		return base
+	}
+	pad := minSize - len(base)
+	out := make([]byte, 0, minSize)
+	out = append(out, base[:idx]...)
+	out = append(out, make([]byte, pad)...)
+	out = append(out, base[idx:]...)
+	return out
+}
+
+func TestMMDBConcurrentReadersDoNotStallDuringReload(t *testing.T) {
+	const fileSize = 64 << 20 // 64 MiB
+	raw1 := buildPaddedSyntheticCityMMDB(fileSize)
+	raw2 := buildPaddedSyntheticCityMMDB(fileSize + 4096)
+
+	tmpPath := filepath.Join(t.TempDir(), "GeoLite2-City.mmdb")
+	if err := os.WriteFile(tmpPath, raw1, 0o644); err != nil {
+		t.Fatalf("write initial mmdb: %v", err)
+	}
+
+	m := &managedMMDB{}
+	r0, fi0, err := loadMMDBFile(tmpPath)
+	if err != nil {
+		t.Fatalf("loadMMDBFile: %v", err)
+	}
+	m.path = tmpPath
+	m.reader = r0
+	m.modTime = fi0.ModTime()
+	m.fileSize = fi0.Size()
+	m.lastChecked = time.Now().Add(-time.Minute)
+
+	// Write a new file with different size/mtime so hot-reload triggers.
+	if err := os.WriteFile(tmpPath, raw2, 0o644); err != nil {
+		t.Fatalf("write updated mmdb: %v", err)
+	}
+
+	// Deterministically prove concurrent readers do not block while reload holds reloadMu:
+	// pause loadFile mid-reload until all 8 reader goroutines complete 100 getReader() calls each.
+	// If m.mu.Lock() were held across loadFile, readers would stall/deadlock here.
+	const (
+		numReaders    = 8
+		readsPerActor = 100
+	)
+	var (
+		wg            sync.WaitGroup
+		inReload      = make(chan struct{})
+		releaseReload = make(chan struct{})
+		reloadDone    = make(chan struct{})
+		readersReady  sync.WaitGroup
+		inReloadOnce  sync.Once
+	)
+	m.loadFile = func(p string) (*mmdbReader, os.FileInfo, error) {
+		inReloadOnce.Do(func() { close(inReload) })
+		<-releaseReload
+		return loadMMDBFile(p)
+	}
+
+	// Trigger reload in one goroutine.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if r := m.getReader(); r == nil {
+			t.Errorf("reload getReader returned nil")
+		}
+		close(reloadDone)
+	}()
+
+	<-inReload
+	readersReady.Add(numReaders)
+	for i := 0; i < numReaders; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer readersReady.Done()
+			for j := 0; j < readsPerActor; j++ {
+				if r := m.getReader(); r != r0 {
+					t.Errorf("expected existing immutable reader during in-flight reload, got %p (want %p)", r, r0)
+					return
+				}
+			}
+		}()
+	}
+
+	readersDone := make(chan struct{})
+	go func() {
+		readersReady.Wait()
+		close(readersDone)
+	}()
+
+	select {
+	case <-readersDone:
+		// All 8 readers completed while reload was still paused inside loadFile!
+	case <-time.After(5 * time.Second):
+		close(releaseReload)
+		t.Fatalf("concurrent readers stalled while reload was in flight")
+	}
+
+	close(releaseReload)
+	<-reloadDone
+	wg.Wait()
+
+	// After reload completes, the new 64 MiB reader must be active.
+	m.mu.RLock()
+	swapped := m.reader != r0 && m.fileSize == int64(len(raw2))
+	m.mu.RUnlock()
+	if !swapped {
+		t.Fatalf("expected reader to be swapped to updated 64 MiB MMDB")
+	}
+}
+
+func TestMMDBHotReloadErrorPreservesReaderAndConfigureRace(t *testing.T) {
+	raw := buildSyntheticCityMMDB()
+	tmpPath := filepath.Join(t.TempDir(), "GeoLite2-City.mmdb")
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		t.Fatalf("write mmdb: %v", err)
+	}
+
+	if err := ConfigureGeoIPMMDB(tmpPath); err != nil {
+		t.Fatalf("ConfigureGeoIPMMDB: %v", err)
+	}
+	defer func() { _ = ConfigureGeoIPMMDB("") }()
+
+	origReader := defaultMMDB.getReader()
+	if origReader == nil {
+		t.Fatalf("expected initial reader")
+	}
+
+	// 1. Corrupt file during hot-reload: must preserve existing reader and advance lastChecked.
+	if err := os.WriteFile(tmpPath, []byte("not-a-valid-mmdb"), 0o644); err != nil {
+		t.Fatalf("corrupt mmdb: %v", err)
+	}
+	defaultMMDB.mu.Lock()
+	defaultMMDB.lastChecked = time.Now().Add(-time.Minute)
+	defaultMMDB.mu.Unlock()
+
+	got := defaultMMDB.getReader()
+	if got != origReader {
+		t.Fatalf("expected existing reader to be preserved on corrupt hot-reload")
+	}
+	defaultMMDB.mu.RLock()
+	checkedRecent := time.Since(defaultMMDB.lastChecked) < 5*time.Second
+	defaultMMDB.mu.RUnlock()
+	if !checkedRecent {
+		t.Fatalf("expected lastChecked to advance after failed hot-reload")
+	}
+
+	// 2. Missing file during hot-reload: must also preserve existing reader.
+	if err := os.Remove(tmpPath); err != nil {
+		t.Fatalf("remove mmdb: %v", err)
+	}
+	defaultMMDB.mu.Lock()
+	defaultMMDB.lastChecked = time.Now().Add(-time.Minute)
+	defaultMMDB.mu.Unlock()
+
+	if got := defaultMMDB.getReader(); got != origReader {
+		t.Fatalf("expected existing reader to be preserved on missing hot-reload")
+	}
+
+	// 3. ConfigureGeoIPMMDB with invalid path must clear fields and return error.
+	if err := ConfigureGeoIPMMDB(tmpPath); err == nil {
+		t.Fatalf("expected error from ConfigureGeoIPMMDB on missing path")
+	}
+	defaultMMDB.mu.RLock()
+	cleared := defaultMMDB.reader == nil && defaultMMDB.modTime.IsZero() && defaultMMDB.fileSize == 0
+	defaultMMDB.mu.RUnlock()
+	if !cleared {
+		t.Fatalf("expected ConfigureGeoIPMMDB error to clear reader/modTime/fileSize")
+	}
+
+	// 4. Race test: concurrent getReader, ConfigureGeoIPMMDB(valid), ConfigureGeoIPMMDB(""), and corrupt file.
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		t.Fatalf("rewrite valid mmdb: %v", err)
+	}
+	if err := ConfigureGeoIPMMDB(tmpPath); err != nil {
+		t.Fatalf("ConfigureGeoIPMMDB valid: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = lookupIPFromMMDB(net.ParseIP("1.1.1.1"))
+				}
+			}
+		}()
+	}
+
+	for i := 0; i < 20; i++ {
+		_ = ConfigureGeoIPMMDB(tmpPath)
+		_ = ConfigureGeoIPMMDB("")
+		_ = ConfigureGeoIPMMDB(tmpPath + ".missing")
+		_ = ConfigureGeoIPMMDB(tmpPath)
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func BenchmarkMMDBGetReaderSteadyState(b *testing.B) {
+	raw := buildSyntheticCityMMDB()
+	tmpPath := filepath.Join(b.TempDir(), "GeoLite2-City.mmdb")
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		b.Fatalf("write mmdb: %v", err)
+	}
+	r, fi, err := loadMMDBFile(tmpPath)
+	if err != nil {
+		b.Fatalf("loadMMDBFile: %v", err)
+	}
+	m := &managedMMDB{
+		path:        tmpPath,
+		reader:      r,
+		modTime:     fi.ModTime(),
+		fileSize:    fi.Size(),
+		lastChecked: time.Now(),
+	}
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if m.getReader() == nil {
+				b.Fatal("nil reader")
+			}
+		}
+	})
+}
+
+func BenchmarkMMDBGetReaderDuringReload(b *testing.B) {
+	raw := buildPaddedSyntheticCityMMDB(16 << 20) // 16 MiB
+	tmpPath := filepath.Join(b.TempDir(), "GeoLite2-City.mmdb")
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		b.Fatalf("write mmdb: %v", err)
+	}
+	r, fi, err := loadMMDBFile(tmpPath)
+	if err != nil {
+		b.Fatalf("loadMMDBFile: %v", err)
+	}
+	m := &managedMMDB{
+		path:        tmpPath,
+		reader:      r,
+		modTime:     fi.ModTime(),
+		fileSize:    fi.Size(),
+		lastChecked: time.Now(),
+	}
+
+	// Simulate an active reload holding reloadMu while readers call getReader() past the 30s interval.
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	m.mu.Lock()
+	m.lastChecked = time.Now().Add(-time.Minute)
+	m.mu.Unlock()
+
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if m.getReader() == nil {
+				b.Fatal("nil reader")
+			}
+		}
+	})
 }

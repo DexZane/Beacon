@@ -390,53 +390,72 @@ func extractGeoFromMMDBRecord(rec map[string]any) GeoInfo {
 	return res
 }
 
+const mmdbCheckInterval = 30 * time.Second
+
 // Global managed MMDB handle with automatic mtime hot-reload.
 type managedMMDB struct {
+	reloadMu    sync.Mutex // serializes reload checks & ConfigureGeoIPMMDB; lock order: reloadMu before mu
 	mu          sync.RWMutex
 	path        string
 	modTime     time.Time
 	fileSize    int64
 	reader      *mmdbReader
 	lastChecked time.Time
+	loadFile    func(string) (*mmdbReader, os.FileInfo, error) // optional override for tests
 }
 
 var defaultMMDB = &managedMMDB{}
+
+func loadMMDBFile(path string) (*mmdbReader, os.FileInfo, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	reader, err := openMMDBBytes(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return reader, fi, nil
+}
 
 // ConfigureGeoIPMMDB sets the local MaxMind GeoLite2-City (.mmdb) path and eagerly loads it.
 // Pass an empty string to disable local MMDB lookup.
 func ConfigureGeoIPMMDB(path string) error {
 	clean := strings.TrimSpace(path)
-	defaultMMDB.mu.Lock()
-	defer defaultMMDB.mu.Unlock()
+	defaultMMDB.reloadMu.Lock()
+	defer defaultMMDB.reloadMu.Unlock()
 
-	defaultMMDB.path = clean
-	defaultMMDB.reader = nil
-	defaultMMDB.modTime = time.Time{}
-	defaultMMDB.fileSize = 0
-	defaultMMDB.lastChecked = time.Now()
 	if clean == "" {
+		defaultMMDB.mu.Lock()
+		defaultMMDB.path = ""
+		defaultMMDB.reader = nil
+		defaultMMDB.modTime = time.Time{}
+		defaultMMDB.fileSize = 0
+		defaultMMDB.lastChecked = time.Now()
+		defaultMMDB.mu.Unlock()
 		return nil
 	}
-	return defaultMMDB.reloadLocked(clean)
-}
 
-func (m *managedMMDB) reloadLocked(path string) error {
-	fi, err := os.Stat(path)
+	reader, fi, err := loadMMDBFile(clean)
+	now := time.Now()
+	defaultMMDB.mu.Lock()
+	defaultMMDB.path = clean
+	defaultMMDB.lastChecked = now
 	if err != nil {
+		defaultMMDB.reader = nil
+		defaultMMDB.modTime = time.Time{}
+		defaultMMDB.fileSize = 0
+		defaultMMDB.mu.Unlock()
 		return err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	reader, err := openMMDBBytes(data)
-	if err != nil {
-		return err
-	}
-	m.reader = reader
-	m.modTime = fi.ModTime()
-	m.fileSize = fi.Size()
-	m.lastChecked = time.Now()
+	defaultMMDB.reader = reader
+	defaultMMDB.modTime = fi.ModTime()
+	defaultMMDB.fileSize = fi.Size()
+	defaultMMDB.mu.Unlock()
 	return nil
 }
 
@@ -453,31 +472,84 @@ func (m *managedMMDB) getReader() *mmdbReader {
 		return nil
 	}
 	reader := m.reader
-	needCheck := reader == nil || now.Sub(m.lastChecked) > 30*time.Second
+	needCheck := reader == nil || now.Sub(m.lastChecked) > mmdbCheckInterval
 	m.mu.RUnlock()
 
 	if !needCheck {
 		return reader
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.path == "" {
-		m.path = strings.TrimSpace(os.Getenv("BEACON_GEOIP_MMDB"))
+	if reader != nil {
+		if !m.reloadMu.TryLock() {
+			return reader
+		}
+	} else {
+		m.reloadMu.Lock()
 	}
-	if m.path == "" {
+	defer m.reloadMu.Unlock()
+
+	now = time.Now()
+	m.mu.RLock()
+	path = m.path
+	fromEnv := false
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv("BEACON_GEOIP_MMDB"))
+		fromEnv = path != ""
+	}
+	curReader := m.reader
+	curModTime := m.modTime
+	curFileSize := m.fileSize
+	curLastChecked := m.lastChecked
+	m.mu.RUnlock()
+
+	if path == "" {
 		return nil
 	}
-	m.lastChecked = now
-	fi, err := os.Stat(m.path)
+	if curReader != nil && now.Sub(curLastChecked) <= mmdbCheckInterval {
+		return curReader
+	}
+
+	fi, err := os.Stat(path)
 	if err != nil {
-		return m.reader
+		m.mu.Lock()
+		if fromEnv && m.path == "" {
+			m.path = path
+		}
+		m.lastChecked = now
+		res := m.reader
+		m.mu.Unlock()
+		return res
 	}
-	if m.reader != nil && fi.ModTime().Equal(m.modTime) && fi.Size() == m.fileSize {
-		return m.reader
+	if curReader != nil && fi.ModTime().Equal(curModTime) && fi.Size() == curFileSize {
+		m.mu.Lock()
+		if fromEnv && m.path == "" {
+			m.path = path
+		}
+		m.lastChecked = now
+		res := m.reader
+		m.mu.Unlock()
+		return res
 	}
-	_ = m.reloadLocked(m.path)
-	return m.reader
+
+	loader := m.loadFile
+	if loader == nil {
+		loader = loadMMDBFile
+	}
+	newReader, newFi, err := loader(path)
+	checkedAt := time.Now()
+	m.mu.Lock()
+	if fromEnv && m.path == "" {
+		m.path = path
+	}
+	m.lastChecked = checkedAt
+	if err == nil {
+		m.reader = newReader
+		m.modTime = newFi.ModTime()
+		m.fileSize = newFi.Size()
+	}
+	res := m.reader
+	m.mu.Unlock()
+	return res
 }
 
 func lookupIPFromMMDB(ip net.IP) GeoInfo {

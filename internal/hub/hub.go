@@ -1164,6 +1164,7 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 	minTS := now - probeMaxPastAgeSec
 	maxTS := now + probeMaxFutureSkewSec
 	validProbes := make([]protocol.AgentProbeResult, 0, len(rawProbes))
+	probeRows := make([]ts.ProbeRow, 0, len(rawProbes))
 	var hasCertUpdates bool
 	for _, pr := range rawProbes {
 		if _, ok := allowedTasks[pr.TaskID]; !ok {
@@ -1181,12 +1182,15 @@ func (h *Hub) HandleTelemetry(nodeID string, rep protocol.TelemetryReport) {
 		if pr.CertDaysLeft != nil {
 			hasCertUpdates = true
 		}
-		h.ts.EnqueueProbe(ts.ProbeRow{
+		probeRows = append(probeRows, ts.ProbeRow{
 			NodeID:    nodeID,
 			TaskID:    pr.TaskID,
 			TS:        tsVal,
 			LatencyMs: pr.LatencyMs,
 		})
+	}
+	if len(probeRows) > 0 {
+		h.ts.EnqueueProbes(probeRows)
 	}
 	if len(validProbes) > 0 && h.probeStats != nil {
 		h.probeStats.AddTelemetry(nodeID, validProbes, now)

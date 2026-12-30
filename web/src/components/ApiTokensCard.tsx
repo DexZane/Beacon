@@ -151,7 +151,7 @@ export function ApiTokensCard() {
           <div className="flex items-center justify-between border-b border-border pb-3">
             <div className="flex items-center gap-2">
               <Key className="size-4 text-primary" />
-              <h2 className="text-sm font-semibold">只读 API Tokens</h2>
+              <h3 className="text-sm font-semibold">只读 API Tokens</h3>
             </div>
             <span className="text-xs text-muted-foreground">用于外部只读接入 Bearer 鉴权</span>
           </div>

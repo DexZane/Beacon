@@ -1,9 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { LangRegion } from "@/components/ui/lang-region";
 import { MAIN_CONTENT_ID, PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Toaster } from "@/components/ui/sonner";
+import { Toaster, toast } from "@/components/ui/sonner";
 import {
   batchPatchNodes,
   deleteNode,
@@ -44,6 +43,7 @@ import {
 import {
   COLOR_PALETTES,
   COLOR_PALETTE_STORAGE_KEY,
+  getColorPaletteLabels,
   getColorPaletteMeta,
   hasSavedColorPalette,
   isValidColorPalette,
@@ -294,7 +294,11 @@ export default function App() {
     livePaused || (surface === "console" && domain === "overview" && timeWindow !== "Live");
 
   const cp = useControlPlane(pauseSnapshot, surface);
-  const { locale, t } = useI18n();
+  const { locale, documentLang, t, tForLocale } = useI18n();
+  const tToast = useCallback(
+    (key: string) => tForLocale(documentLang, key),
+    [documentLang, tForLocale],
+  );
 
   const livePausedRef = useRef(livePaused);
   livePausedRef.current = livePaused;
@@ -479,41 +483,42 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const formatDesignPrefLabel = (pref: DesignPreference) =>
+    pref === "auto"
+      ? tToast("toast.designAuto").replace("{browser}", browserInfo.label)
+      : pref === "apple"
+        ? "LiquidGlass"
+        : tToast("toast.designMaterial");
+
   const cycleDesignPref = () => {
     setDesignPref((cur) => {
       const next: DesignPreference =
         cur === "auto" ? "material" : cur === "material" ? "apple" : "auto";
-      const label =
-        next === "auto"
-          ? `自动跟随浏览器 (${browserInfo.label})`
-          : next === "apple"
-            ? "LiquidGlass"
-            : "Material Design 3 (Chrome/Edge 风格)";
-      toast.success(`已切换设计风格：${label}`);
+      toast.success(
+        tToast("toast.designStyleSwitched").replace("{label}", formatDesignPrefLabel(next)),
+      );
       return next;
     });
   };
 
   const handleSelectDesignPref = (next: DesignPreference) => {
     setDesignPref(next);
-    const label =
-      next === "auto"
-        ? `自动跟随浏览器 (${browserInfo.label})`
-        : next === "apple"
-          ? "LiquidGlass"
-          : "Material Design 3 (Chrome/Edge 风格)";
-    toast.success(`已切换设计风格：${label}`);
+    toast.success(
+      tToast("toast.designStyleSwitched").replace("{label}", formatDesignPrefLabel(next)),
+    );
   };
 
   const handleSelectColorPalette = (next: ColorPaletteId) => {
     paletteUserOverrideRef.current = true;
     setColorPalette(next);
-    toast.success(`已切换配色方案：${getColorPaletteMeta(next).name}`);
+    const paletteName = getColorPaletteLabels(getColorPaletteMeta(next), documentLang).name;
+    toast.success(tToast("toast.paletteSwitched").replace("{name}", paletteName));
   };
 
   const handleSelectFontFamily = (next: FontFamilyId) => {
     setFontFamily(next);
-    toast.success(`已切换字体：${next === "allo" ? "Allo Variable" : "Times New Roman"}`);
+    const fontName = next === "allo" ? "Allo Variable" : "Times New Roman";
+    toast.success(tToast("toast.fontSwitched").replace("{name}", fontName));
   };
 
   const handleChangeFontRoundness = (next: number) => {
@@ -524,9 +529,10 @@ export default function App() {
     try {
       const updated = await patchSettings({ default_palette: next });
       cp.setSite(updated);
-      toast.success(`访客默认配色已设为「${getColorPaletteMeta(next).name}」`);
+      const paletteName = getColorPaletteLabels(getColorPaletteMeta(next), documentLang).name;
+      toast.success(tToast("toast.defaultPaletteSaved").replace("{name}", paletteName));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存全站默认配色失败");
+      toast.error(err instanceof Error ? err.message : tToast("toast.defaultPaletteFailed"));
     }
   };
 
@@ -585,23 +591,24 @@ export default function App() {
       );
       if (target) {
         toast.success(
-          nextMuted > 0
-            ? `已为 ${target.name} 开启 2 小时静默`
-            : `已取消 ${target.name} 维护静默`,
+          (nextMuted > 0 ? tToast("toast.nodeMuted") : tToast("toast.nodeUnmuted")).replace(
+            "{name}",
+            target.name,
+          ),
         );
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "操作失败");
+      toast.error(err instanceof Error ? err.message : tToast("toast.actionFailed"));
     }
-  }, [cp.setNodes]);
+  }, [cp.setNodes, tToast]);
 
   const handleSaveNode = async (nodeId: string, patch: NodePatch) => {
     try {
       const updated = await putNode(nodeId, patch);
       cp.setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
-      toast.success(`已保存节点「${updated.name}」自定义配置`);
+      toast.success(tToast("toast.nodeSaved").replace("{name}", updated.name));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存节点配置失败");
+      toast.error(err instanceof Error ? err.message : tToast("toast.nodeSaveFailed"));
       throw err;
     }
   };
@@ -614,9 +621,13 @@ export default function App() {
     try {
       const updated = await patchNode(node.id, { expired_at: nextExpired });
       cp.setNodes((prev) => prev.map((n) => (n.id === node.id ? updated : n)));
-      toast.success(`已为「${node.name}」续期 ${cycleDays} 天`);
+      toast.success(
+        tToast("toast.nodeRenewed")
+          .replace("{name}", node.name)
+          .replace("{days}", String(cycleDays)),
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "续期更新失败");
+      toast.error(err instanceof Error ? err.message : tToast("toast.nodeRenewFailed"));
     }
   };
 
@@ -678,7 +689,7 @@ export default function App() {
 
     if (updatedMap.size > 0) {
       cp.setNodes((prev) => prev.map((n) => updatedMap.get(n.id) ?? n));
-      toast.success(`已成功导入 ${updated} 台节点资产配置`);
+      toast.success(tToast("toast.assetsImported").replace("{count}", String(updated)));
     }
     return { updated, skipped };
   };
@@ -689,11 +700,11 @@ export default function App() {
       await deleteNode(nodeId);
       cp.setNodes((prev) => prev.filter((n) => n.id !== nodeId));
       setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
-      toast.success(`已移除节点「${target?.name ?? nodeId}」`);
+      toast.success(tToast("toast.nodeRemoved").replace("{name}", target?.name ?? nodeId));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "移除节点失败");
+      toast.error(err instanceof Error ? err.message : tToast("toast.nodeRemoveFailed"));
     }
-  }, [cp.setNodes]);
+  }, [cp.setNodes, tToast]);
 
   const handleOpenCompare = useCallback((initialIds?: string[]) => {
     setCompareInitialIds(initialIds);
@@ -711,7 +722,7 @@ export default function App() {
     cp.setChannels([]);
     cp.setAudits([]);
     void cp.loadCoreData().catch(() => {});
-    toast.info("已退出登录并清除会话 Cookie");
+    toast.info(tToast("toast.logoutDone"));
   };
 
   const content = (() => {
@@ -979,7 +990,7 @@ export default function App() {
   const toggleDetailDocked = () => {
     setDetailDocked((prev) => {
       const next = !prev;
-      toast.success(next ? "已切换为右侧分栏停靠模式" : "已切换为浮层抽屉模式");
+      toast.success(next ? tToast("toast.detailDocked") : tToast("toast.detailFloating"));
       return next;
     });
   };

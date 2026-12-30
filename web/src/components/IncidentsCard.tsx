@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Megaphone, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +44,7 @@ export function IncidentsCard() {
   const [submitting, setSubmitting] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<IncidentItem | null>(null);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const submitErrorId = "incident-create-server-error";
@@ -114,7 +116,15 @@ export function IncidentsCard() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    const targetId = pendingDelete.id;
+    setPendingDelete(null);
+    await handleDelete(targetId);
+  };
+
   return (
+    <>
     <Card className="apple-card border-0 py-0">
       <CardHeader className="flex-row items-center justify-between border-b border-border px-5 py-3.5">
         <CardTitle className="flex items-center gap-2 text-sm font-semibold">
@@ -270,7 +280,7 @@ export function IncidentsCard() {
                       variant="ghost"
                       title="删除状态事件"
                       aria-label={`删除状态事件 ${item.title}`}
-                      onClick={() => void handleDelete(item.id)}
+                      onClick={() => setPendingDelete(item)}
                       className="text-muted-foreground hover:text-error"
                     >
                       <Trash2 className="size-3.5" />
@@ -283,5 +293,22 @@ export function IncidentsCard() {
         )}
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      open={Boolean(pendingDelete)}
+      onOpenChange={(open) => {
+        if (!open) setPendingDelete(null);
+      }}
+      title="确认删除状态事件"
+      description={
+        pendingDelete
+          ? `永久删除状态事件「${pendingDelete.title}」后，该公开状态页记录将立即消失且不可恢复。`
+          : ""
+      }
+      confirmLabel="确认删除"
+      destructive
+      onConfirm={handleConfirmDelete}
+    />
+    </>
   );
 }

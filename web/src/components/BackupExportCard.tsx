@@ -358,7 +358,7 @@ export function BackupExportCard({
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <DatabaseBackup className="size-4 text-primary" />
-            <h2 className="text-base font-bold">数据备份、定时快照与资产导入导出</h2>
+            <h3 className="text-base font-bold">数据备份、定时快照与资产导入导出</h3>
           </div>
           <Badge variant="outline" className="bg-surface font-mono-num text-xs text-muted-foreground">
             BACKUP_OPS

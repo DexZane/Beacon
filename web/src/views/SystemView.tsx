@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -419,6 +420,7 @@ export function SystemView({
                       onClick={() => void handleCheckUpdate()}
                     >
                       <RefreshCw
+                        aria-hidden="true"
                         className={`size-3.5 ${
                           checkingUpdate ||
                           upgradePhase === "downloading" ||
@@ -439,64 +441,111 @@ export function SystemView({
                     </Button>
                   </div>
 
-                  {latestRelease && (() => {
-                    const hasUpdate = isAgentOutdated(appVer, latestRelease.version);
-                    const serverUpgradeCmd = `sh install.sh server --version ${latestRelease.version}`;
+                  {(() => {
+                    const hasUpdate = latestRelease
+                      ? isAgentOutdated(appVer, latestRelease.version)
+                      : false;
+                    const serverUpgradeCmd = latestRelease
+                      ? `sh install.sh server --version ${latestRelease.version}`
+                      : "";
+
                     return (
                       <div
-                        className={`space-y-2.5 rounded-md border p-3.5 text-xs ${
-                          hasUpdate
-                            ? "border-primary/35 bg-primary/5"
-                            : "border-success/30 bg-success/5"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge
-                              variant="secondary"
-                              className={`rounded-sm font-mono-num text-xs ${
+                        className={
+                          latestRelease
+                            ? `space-y-2.5 rounded-md border p-3.5 text-xs ${
                                 hasUpdate
-                                  ? "bg-primary/15 text-primary"
-                                  : "bg-success/15 text-success"
-                              }`}
-                            >
-                              {hasUpdate ? `发现新版本 ${latestRelease.version}` : "已是最新版本"}
-                            </Badge>
-                            {latestRelease.published_at && (
-                              <span className="font-mono-num text-muted-foreground">
-                                发布于 {new Date(latestRelease.published_at).toLocaleString("zh-CN")}
-                              </span>
-                            )}
-                          </div>
-                          {latestRelease.html_url && (
+                                  ? "border-primary/35 bg-primary/5"
+                                  : "border-success/30 bg-success/5"
+                              }`
+                            : "sr-only"
+                        }
+                      >
+                        <div
+                          className={
+                            latestRelease
+                              ? "flex flex-wrap items-start justify-between gap-2"
+                              : undefined
+                          }
+                        >
+                          <Alert
+                            role="status"
+                            className={
+                              latestRelease
+                                ? "block min-w-0 flex-1 border-0 bg-transparent p-0 text-xs"
+                                : "sr-only"
+                            }
+                          >
+                            <AlertDescription className="block space-y-2 text-xs text-foreground">
+                              {latestRelease && (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Badge
+                                      variant="secondary"
+                                      className={`rounded-sm font-mono-num text-xs ${
+                                        hasUpdate
+                                          ? "bg-primary/15 text-primary"
+                                          : "bg-success/15 text-success"
+                                      }`}
+                                    >
+                                      {hasUpdate
+                                        ? `发现新版本 ${latestRelease.version}`
+                                        : "已是最新版本"}
+                                    </Badge>
+                                    {latestRelease.published_at && (
+                                      <span className="font-mono-num text-muted-foreground">
+                                        发布于{" "}
+                                        {new Date(latestRelease.published_at).toLocaleString(
+                                          "zh-CN",
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {hasUpdate && upgradePhase === "downloading" && (
+                                    <div className="flex items-center gap-2 text-foreground">
+                                      <RefreshCw
+                                        aria-hidden="true"
+                                        className="size-3.5 animate-spin text-primary"
+                                      />
+                                      <span>正在自动下载并校验最新版二进制文件…</span>
+                                    </div>
+                                  )}
+                                  {hasUpdate && upgradePhase === "restarting" && (
+                                    <div className="flex items-center gap-2 text-foreground">
+                                      <RefreshCw
+                                        aria-hidden="true"
+                                        className="size-3.5 animate-spin text-success"
+                                      />
+                                      <span>新版已安装，服务端正在重启，即将自动刷新页面…</span>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </AlertDescription>
+                          </Alert>
+                          {latestRelease?.html_url && (
                             <a
                               href={latestRelease.html_url}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-primary hover:underline"
+                              className="inline-flex shrink-0 items-center gap-1 text-primary hover:underline"
                             >
                               <span>Release 详情</span>
-                              <ExternalLink className="size-3" />
+                              <ExternalLink aria-hidden="true" className="size-3" />
                             </a>
                           )}
                         </div>
-                        {hasUpdate && upgradePhase === "downloading" && (
-                          <div className="flex items-center gap-2 text-foreground">
-                            <RefreshCw className="size-3.5 animate-spin text-primary" />
-                            <span>正在自动下载并校验最新版二进制文件…</span>
-                          </div>
-                        )}
-                        {hasUpdate && upgradePhase === "restarting" && (
-                          <div className="flex items-center gap-2 text-foreground">
-                            <RefreshCw className="size-3.5 animate-spin text-success" />
-                            <span>新版已安装，服务端正在重启，即将自动刷新页面…</span>
-                          </div>
-                        )}
-                        {hasUpdate && upgradePhase === "error" && (
+                        {latestRelease && hasUpdate && upgradePhase === "error" && (
                           <div className="space-y-1.5">
-                            <div className="text-error">
-                              自动升级失败：{upgradeError || "未知错误"}。可在控制面服务器手动执行：
-                            </div>
+                            <Alert
+                              variant="destructive"
+                              role="alert"
+                              className="block border-0 bg-transparent p-0 text-xs text-error"
+                            >
+                              <AlertDescription className="block text-xs text-error">
+                                自动升级失败：{upgradeError || "未知错误"}。可在控制面服务器手动执行：
+                              </AlertDescription>
+                            </Alert>
                             <div className="flex items-center gap-2 rounded border border-border bg-card px-2.5 py-1.5">
                               <code className="min-w-0 flex-1 overflow-x-auto font-mono-num text-xs">
                                 {serverUpgradeCmd}
@@ -518,9 +567,9 @@ export function SystemView({
                                 }}
                               >
                                 {copiedUpgradeCmd ? (
-                                  <Check className="size-3.5 text-success" />
+                                  <Check aria-hidden="true" className="size-3.5 text-success" />
                                 ) : (
-                                  <Copy className="size-3.5" />
+                                  <Copy aria-hidden="true" className="size-3.5" />
                                 )}
                                 <span>{copiedUpgradeCmd ? "已复制" : "复制"}</span>
                               </Button>

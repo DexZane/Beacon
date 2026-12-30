@@ -379,6 +379,33 @@ const DICT: Record<Locale, Record<string, string>> = {
     "toast.copied": "已复制到剪贴板",
     "toast.copyFailed": "复制失败",
     "toast.reloaded": "数据已刷新",
+    "toast.designStyleSwitched": "已切换设计风格：{label}",
+    "toast.designAuto": "自动跟随浏览器 ({browser})",
+    "toast.designMaterial": "Material Design 3 (Chrome/Edge 风格)",
+    "toast.paletteSwitched": "已切换配色方案：{name}",
+    "toast.fontSwitched": "已切换字体：{name}",
+    "toast.defaultPaletteSaved": "访客默认配色已设为「{name}」",
+    "toast.defaultPaletteFailed": "保存全站默认配色失败",
+    "toast.nodeMuted": "已为 {name} 开启 2 小时静默",
+    "toast.nodeUnmuted": "已取消 {name} 维护静默",
+    "toast.nodeSaved": "已保存节点「{name}」自定义配置",
+    "toast.nodeSaveFailed": "保存节点配置失败",
+    "toast.nodeRenewed": "已为「{name}」续期 {days} 天",
+    "toast.nodeRenewFailed": "续期更新失败",
+    "toast.assetsImported": "已成功导入 {count} 台节点资产配置",
+    "toast.nodeRemoved": "已移除节点「{name}」",
+    "toast.nodeRemoveFailed": "移除节点失败",
+    "toast.logoutDone": "已退出登录并清除会话 Cookie",
+    "toast.detailDocked": "已切换为右侧分栏停靠模式",
+    "toast.detailFloating": "已切换为浮层抽屉模式",
+    "errorBoundary.compactTitle": "组件渲染异常",
+    "errorBoundary.compactTitleWithLabel": "{label} 渲染异常",
+    "errorBoundary.compactRetry": "重试渲染",
+    "errorBoundary.pageTitle": "页面渲染遇到异常",
+    "errorBoundary.pageTitleWithLabel": "{label} 遇到渲染错误",
+    "errorBoundary.pageDescription": "已隔离本次前端异常以防止整页白屏。您可以点击重试，或刷新页面恢复。",
+    "errorBoundary.retry": "尝试恢复",
+    "errorBoundary.reload": "刷新页面",
   },
   "en-US": {
     "common.close": "Close",
@@ -746,6 +773,33 @@ const DICT: Record<Locale, Record<string, string>> = {
     "toast.copied": "Copied to clipboard",
     "toast.copyFailed": "Failed to copy",
     "toast.reloaded": "Data refreshed",
+    "toast.designStyleSwitched": "Switched design style: {label}",
+    "toast.designAuto": "Auto ({browser})",
+    "toast.designMaterial": "Material Design 3 (Chrome/Edge style)",
+    "toast.paletteSwitched": "Switched color palette: {name}",
+    "toast.fontSwitched": "Switched font: {name}",
+    "toast.defaultPaletteSaved": "Default visitor palette set to \"{name}\"",
+    "toast.defaultPaletteFailed": "Failed to save site default palette",
+    "toast.nodeMuted": "Muted alerts for {name} for 2 hours",
+    "toast.nodeUnmuted": "Unmuted maintenance alerts for {name}",
+    "toast.nodeSaved": "Saved custom settings for node \"{name}\"",
+    "toast.nodeSaveFailed": "Failed to save node settings",
+    "toast.nodeRenewed": "Renewed \"{name}\" for {days} days",
+    "toast.nodeRenewFailed": "Failed to renew node",
+    "toast.assetsImported": "Imported asset settings for {count} nodes",
+    "toast.nodeRemoved": "Removed node \"{name}\"",
+    "toast.nodeRemoveFailed": "Failed to remove node",
+    "toast.logoutDone": "Signed out and cleared session cookie",
+    "toast.detailDocked": "Switched to docked side panel mode",
+    "toast.detailFloating": "Switched to floating drawer mode",
+    "errorBoundary.compactTitle": "Component failed to render",
+    "errorBoundary.compactTitleWithLabel": "{label} failed to render",
+    "errorBoundary.compactRetry": "Retry render",
+    "errorBoundary.pageTitle": "Page encountered a render error",
+    "errorBoundary.pageTitleWithLabel": "{label} encountered a render error",
+    "errorBoundary.pageDescription": "This frontend error was isolated to prevent a blank page. You can retry or reload the page to recover.",
+    "errorBoundary.retry": "Try to recover",
+    "errorBoundary.reload": "Reload page",
   },
 };
 
@@ -753,7 +807,8 @@ export function translateForLocale(targetLocale: Locale, key: string, fallback?:
   return DICT[targetLocale][key] ?? DICT["zh-CN"][key] ?? fallback ?? key;
 }
 
-interface I18nContextValue {
+export interface I18nContextValue {
+  hasProvider: boolean;
   locale: Locale;
   documentLang: Locale;
   setLocale: (l: Locale) => void;
@@ -763,7 +818,8 @@ interface I18nContextValue {
   tForLocale: (targetLocale: Locale, key: string, fallback?: string) => string;
 }
 
-const I18nContext = createContext<I18nContextValue>({
+export const I18nContext = createContext<I18nContextValue>({
+  hasProvider: false,
   locale: "zh-CN",
   documentLang: "zh-CN",
   setLocale: () => {},
@@ -813,6 +869,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   return (
     <I18nContext.Provider
       value={{
+        hasProvider: true,
         locale,
         documentLang,
         setLocale,

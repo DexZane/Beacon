@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -129,6 +130,7 @@ export function BrandStyleCard({
   const [assets, setAssets] = useState<BrandingAssetItem[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
   const [deletingAsset, setDeletingAsset] = useState<string | null>(null);
+  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<BrandingAssetItem | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = useRef<UploadTarget>("bg_url");
 
@@ -159,6 +161,13 @@ export function BrandStyleCard({
     } finally {
       setDeletingAsset(null);
     }
+  };
+
+  const handleConfirmDeleteAsset = async () => {
+    if (!pendingDeleteAsset) return;
+    const filename = pendingDeleteAsset.filename;
+    setPendingDeleteAsset(null);
+    await handleDeleteAsset(filename);
   };
 
   useEffect(() => {
@@ -343,6 +352,7 @@ export function BrandStyleCard({
   };
 
   return (
+    <>
     <Card className="apple-card border-0 py-5">
       <CardContent className="space-y-5 px-5">
         <input
@@ -357,7 +367,7 @@ export function BrandStyleCard({
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2">
             <Palette className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">品牌定制、背景与虚拟角色</h2>
+            <h3 className="text-sm font-semibold">品牌定制、背景与虚拟角色</h3>
           </div>
           <span className="text-xs text-muted-foreground">仅应用于公开状态页</span>
         </div>
@@ -983,7 +993,7 @@ export function BrandStyleCard({
                     size="xs"
                     variant="ghost"
                     disabled={deletingAsset === asset.filename}
-                    onClick={() => void handleDeleteAsset(asset.filename)}
+                    onClick={() => setPendingDeleteAsset(asset)}
                     className="h-7 px-2 text-error hover:bg-error/10 hover:text-error"
                     aria-label={`删除 ${asset.filename}`}
                   >
@@ -996,5 +1006,22 @@ export function BrandStyleCard({
         </div>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      open={Boolean(pendingDeleteAsset)}
+      onOpenChange={(open) => {
+        if (!open) setPendingDeleteAsset(null);
+      }}
+      title="确认删除品牌素材"
+      description={
+        pendingDeleteAsset
+          ? `永久删除素材文件「${pendingDeleteAsset.filename}」后不可恢复，所有引用该文件的背景、Logo 或角色配置都将失效。`
+          : ""
+      }
+      confirmLabel="确认删除"
+      destructive
+      onConfirm={handleConfirmDeleteAsset}
+    />
+    </>
   );
 }

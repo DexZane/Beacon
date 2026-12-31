@@ -4,15 +4,44 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "radix-ui"
-import type { AccessibleLabelProps } from "@/components/ui/form-field"
+
+type SelectTriggerAccessibleProps =
+  | {
+      id: string
+      "aria-label"?: never
+      "aria-labelledby"?: string
+      prefix?: React.ReactNode
+      accessibleContext?: string
+    }
+  | {
+      id?: string
+      "aria-label"?: never
+      "aria-labelledby": string
+      prefix?: React.ReactNode
+      accessibleContext?: string
+    }
+  | {
+      id?: string
+      "aria-label"?: never
+      "aria-labelledby"?: string
+      prefix: React.ReactNode
+      accessibleContext?: string
+    }
+  | {
+      id?: string
+      "aria-label"?: never
+      "aria-labelledby"?: string
+      prefix?: React.ReactNode
+      accessibleContext: string
+    }
 
 type SelectTriggerProps = Omit<
   React.ComponentProps<typeof SelectPrimitive.Trigger>,
-  "id" | "aria-label" | "aria-labelledby"
+  "id" | "aria-label" | "aria-labelledby" | "prefix"
 > & {
   size?: "sm" | "default"
   width?: "full" | "auto"
-} & AccessibleLabelProps
+} & SelectTriggerAccessibleProps
 
 function Select({
   ...props
@@ -36,26 +65,65 @@ function SelectTrigger({
   className,
   size = "default",
   width = "full",
+  prefix,
+  accessibleContext,
+  "aria-labelledby": ariaLabelledByProp,
   children,
   ...props
 }: SelectTriggerProps) {
+  const uid = React.useId()
+  const hasPrefix = prefix !== undefined && prefix !== null && prefix !== false
+  const hasContext = Boolean(accessibleContext && accessibleContext.trim().length > 0)
+  const useBuiltInLabel = hasPrefix || hasContext
+
+  const prefixId = hasPrefix ? `${uid}-prefix` : undefined
+  const valueId = useBuiltInLabel ? `${uid}-value` : undefined
+  const contextId = hasContext ? `${uid}-context` : undefined
+
+  const computedAriaLabelledBy = useBuiltInLabel
+    ? [ariaLabelledByProp, prefixId, valueId, contextId]
+        .filter((part): part is string => Boolean(part && part.trim().length > 0))
+        .join(" ")
+    : ariaLabelledByProp
+
   return (
-    <SelectPrimitive.Trigger
-      data-slot="select-trigger"
-      data-size={size}
-      data-width={width}
-      className={cn(
-        "flex max-w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[placeholder]:text-muted-foreground data-[size=default]:min-h-9 data-[size=sm]:min-h-8 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
-        width === "auto" ? "w-fit" : "w-full",
-        className
+    <>
+      <SelectPrimitive.Trigger
+        data-slot="select-trigger"
+        data-size={size}
+        data-width={width}
+        aria-labelledby={computedAriaLabelledBy}
+        className={cn(
+          "flex max-w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[placeholder]:text-muted-foreground data-[size=default]:min-h-9 data-[size=sm]:min-h-8 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+          width === "auto" ? "w-fit" : "w-full",
+          className
+        )}
+        {...props}
+      >
+        {useBuiltInLabel ? (
+          <>
+            {hasPrefix && (
+              <span id={prefixId} className="text-muted-foreground">
+                {prefix}
+              </span>
+            )}
+            <span id={valueId} className="inline-flex min-w-0 items-center gap-1.5">
+              {children}
+            </span>
+          </>
+        ) : (
+          children
+        )}
+        <SelectPrimitive.Icon asChild>
+          <ChevronDownIcon className="size-4 opacity-50" />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      {hasContext && (
+        <span id={contextId} className="sr-only">
+          {accessibleContext}
+        </span>
       )}
-      {...props}
-    >
-      {children}
-      <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className="size-4 opacity-50" />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
+    </>
   )
 }
 

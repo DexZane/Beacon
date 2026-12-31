@@ -392,7 +392,7 @@ const NodeHistoryChartPanel = memo(function NodeHistoryChartPanel({
                     {bwPctAt !== null ? ` · 带宽占比 ${bwPctAt}%` : ""}
                   </span>
                 </div>
-                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full border border-progress-track-border bg-progress-track">
                   <div
                     className="h-full transition-[width] duration-150"
                     style={{
@@ -438,7 +438,7 @@ const NodeHistoryChartPanel = memo(function NodeHistoryChartPanel({
                     总连接 {totalConns}
                   </span>
                 </div>
-                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full border border-progress-track-border bg-progress-track">
                   <div
                     className="h-full transition-[width] duration-150"
                     style={{
@@ -482,7 +482,7 @@ const NodeHistoryChartPanel = memo(function NodeHistoryChartPanel({
                           : ""}
                   </span>
                 </div>
-                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full border border-progress-track-border bg-progress-track">
                   <div
                     className="h-full rounded-full transition-[width] duration-150"
                     style={{
@@ -720,7 +720,7 @@ const NodeRealtimeTelemetryPanel = memo(function NodeRealtimeTelemetryPanel({
                 ? undefined
                 : `已用 ${formatBytes(node.quota_used)}，无限制`
             }
-            className="h-2 bg-surface-container"
+            className="h-2"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num text-xs">
             <div>

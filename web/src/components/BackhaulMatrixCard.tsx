@@ -238,7 +238,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                       className="flex min-h-6 min-w-6 max-w-full items-center gap-1.5 text-left font-semibold text-foreground hover:text-primary"
                     >
                       <RegionFlag region={item.region} size="xs" />
-                      <span className="truncate">{item.node_name}</span>
+                      <span className="whitespace-normal break-words">{item.node_name}</span>
                       <span className="shrink-0 font-normal text-muted-foreground">
                         ({item.group})
                       </span>
@@ -326,7 +326,7 @@ export function BackhaulMatrixCard({ active, onSelectNode }: BackhaulMatrixCardP
                           className="flex min-h-6 min-w-6 items-center gap-2 text-left font-semibold text-foreground transition-colors hover:text-primary"
                         >
                           <RegionFlag region={item.region} size="xs" />
-                          <span className="truncate">{item.node_name}</span>
+                          <span className="whitespace-normal break-words">{item.node_name}</span>
                           <Badge
                             variant="outline"
                             className="rounded-sm px-1.5 py-0 text-[10px] font-normal text-muted-foreground"

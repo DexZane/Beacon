@@ -194,7 +194,7 @@ export function AuditLogPanel({
             className="h-8 bg-card text-xs shadow-none"
           />
           <Select value={auditActionFilter} onValueChange={setAuditActionFilter}>
-            <SelectTrigger aria-label="按审计动作筛选" size="sm" className="w-full bg-card text-xs shadow-none">
+            <SelectTrigger accessibleContext="按审计动作筛选" size="sm" className="w-full bg-card text-xs shadow-none">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -86,7 +86,7 @@ export const FleetMobileNodeCard = memo(function FleetMobileNodeCard({
           >
             <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
               <RegionFlag region={n.region} size="sm" />
-              <span className="truncate">{n.name}</span>
+              <span className="whitespace-normal break-words">{n.name}</span>
               <AgentVersionBadge
                 agentVersion={n.agent_version}
                 serverVersion={serverVersion}
@@ -199,7 +199,7 @@ export const FleetMobileNodeCard = memo(function FleetMobileNodeCard({
             value={Math.min(100, n.live.cpu)}
             variant="cpu"
             aria-label={`${n.name} CPU`}
-            className="h-1.5 bg-surface-container"
+            className="h-1.5"
           />
           <div className="flex items-center justify-between text-[11px]">
             <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -212,7 +212,7 @@ export const FleetMobileNodeCard = memo(function FleetMobileNodeCard({
             value={Math.min(100, ramPct)}
             variant="ram"
             aria-label={`${n.name} 内存`}
-            className="h-1.5 bg-surface-container"
+            className="h-1.5"
           />
         </div>
         <div className="flex flex-col justify-between text-right">

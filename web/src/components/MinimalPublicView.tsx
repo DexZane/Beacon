@@ -375,7 +375,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                     <Network className="size-3.5 shrink-0" />
                     <span>{t("public.monthlyTraffic")}</span>
                   </span>
-                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                  <span className="min-w-0 whitespace-normal break-words text-sm font-medium text-foreground">
                     {formatBytes(periodUsed)} / {t("public.unlimited")}
                   </span>
                 </div>
@@ -388,7 +388,7 @@ const MinimalPublicNodeCard = memo(function MinimalPublicNodeCard({
                         {t("public.quota")} ({trafficTypeLabel(n.traffic_limit_type, locale)})
                       </span>
                     </span>
-                    <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+                    <span className="min-w-0 whitespace-normal break-words text-xs font-semibold text-foreground">
                       {formatBytes(n.quota_used)} / {formatBytes(n.traffic_limit)} ({n.quota_pct.toFixed(0)}%)
                     </span>
                   </div>
@@ -1113,7 +1113,7 @@ const MinimalPublicStatusSummaryBar = memo(function MinimalPublicStatusSummaryBa
         </div>
         {description && (
           <span
-            className="truncate text-xs text-muted-foreground"
+            className="whitespace-normal break-words text-xs text-muted-foreground"
             lang={getInlineLang(description, documentLang)}
           >
             {description}
@@ -1444,8 +1444,8 @@ export function MinimalPublicView({
         <div
           className={
             isApple
-              ? "apple-glass flex h-14 items-center justify-between gap-1.5 rounded-full border border-white/65 px-3 dark:border-white/15 sm:gap-4 sm:px-5"
-              : "mx-auto flex h-14 max-w-7xl items-center justify-between gap-1.5 px-3 sm:gap-4 sm:px-6"
+              ? "apple-glass flex min-h-14 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-[28px] border border-white/65 px-3 py-2 dark:border-white/15 sm:gap-x-4 sm:px-5"
+              : "mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2 sm:gap-x-4 sm:px-6"
           }
         >
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
@@ -1460,7 +1460,7 @@ export function MinimalPublicView({
                 <BeaconLogo className="h-4 w-4" />
               </div>
             )}
-            <h1 className="truncate text-sm font-semibold text-foreground">
+            <h1 className="whitespace-normal break-words text-sm font-semibold text-foreground">
               {site.site_name || "Beacon Service Status"}
             </h1>
             <span

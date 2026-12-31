@@ -102,7 +102,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left outline-none transition-colors hover:text-primary focus-visible:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               <RegionFlag region={n.region} size="sm" />
-              <span className="truncate">{n.name}</span>
+              <span className="whitespace-normal break-words">{n.name}</span>
               <ExternalLink className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
             </button>
             <AgentVersionBadge
@@ -204,10 +204,10 @@ export const FleetNodeRow = memo(function FleetNodeRow({
                 : "离线"}
         </Badge>
       </TableCell>
-      <TableCell className="w-[156px] min-w-[156px]">
-        <div className="w-36 space-y-1 font-mono-num text-xs tabular-nums">
+      <TableCell className="min-w-[9.75rem]">
+        <div className="min-w-[9rem] space-y-1 font-mono-num text-xs tabular-nums">
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-metric-cpu">
+            <span className="inline-flex min-w-[2.5rem] shrink-0 items-center gap-1 text-metric-cpu">
               <Cpu className="size-3 shrink-0" />
               <span>CPU</span>
             </span>
@@ -215,12 +215,12 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               value={Math.min(100, n.live.cpu)}
               variant="cpu"
               aria-label={`${n.name} CPU`}
-              className="h-1.5 flex-1 bg-surface-container"
+              className="h-1.5 flex-1"
             />
-            <span className="w-8 text-right">{Math.round(n.live.cpu)}%</span>
+            <span className="min-w-[2rem] shrink-0 text-right">{Math.round(n.live.cpu)}%</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex w-10 shrink-0 items-center gap-1 text-metric-ram">
+            <span className="inline-flex min-w-[2.5rem] shrink-0 items-center gap-1 text-metric-ram">
               <MemoryStick className="size-3 shrink-0" />
               <span>MEM</span>
             </span>
@@ -228,21 +228,21 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               value={Math.min(100, ramPct)}
               variant="ram"
               aria-label={`${n.name} 内存`}
-              className="h-1.5 flex-1 bg-surface-container"
+              className="h-1.5 flex-1"
             />
-            <span className="w-8 text-right">{Math.round(ramPct)}%</span>
+            <span className="min-w-[2rem] shrink-0 text-right">{Math.round(ramPct)}%</span>
           </div>
         </div>
       </TableCell>
-      <TableCell className="w-[128px] min-w-[128px] max-w-[128px] text-right font-mono-num text-xs">
-        <div className="ml-auto flex w-[112px] flex-col gap-0.5 tabular-nums">
+      <TableCell className="min-w-[8rem] text-right font-mono-num text-xs">
+        <div className="ml-auto flex min-w-[7rem] flex-col gap-0.5 tabular-nums">
           <div className="flex items-center justify-between gap-1.5 text-metric-net-out">
             <ArrowUp className="size-3 shrink-0 opacity-90" />
-            <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
+            <span className="whitespace-normal break-words text-right">{formatBytes(n.live.net_out_bps, true)}</span>
           </div>
           <div className="flex items-center justify-between gap-1.5 text-metric-net-in">
             <ArrowDown className="size-3 shrink-0 opacity-90" />
-            <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
+            <span className="whitespace-normal break-words text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
           {(() => {
             const bwPct = n.status !== "offline" ? computeBandwidthPct(n.live.net_in_bps, n.live.net_out_bps, n.bandwidth_mbps) : null;
@@ -262,7 +262,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
               return (
                 <div
-                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-metric-conns"
+                  className="flex flex-wrap items-center justify-end gap-1 whitespace-normal break-words text-right text-[10px] text-metric-conns"
                   title="活跃连接数 (TCP ESTABLISHED / UDP 活跃会话)"
                 >
                   <span>
@@ -282,7 +282,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
             })()}
         </div>
       </TableCell>
-      <TableCell className="w-[164px] min-w-[164px] font-mono-num text-xs tabular-nums">
+      <TableCell className="min-w-[10.25rem] font-mono-num text-xs tabular-nums">
         {unlimited ? (
           <div className="space-y-0.5">
             <div className="text-foreground">{formatBytes(periodUsed)}</div>
@@ -292,7 +292,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-muted-foreground">
+            <div className="flex flex-wrap justify-between gap-x-1 text-muted-foreground">
               <span className="text-foreground">{formatBytes(n.quota_used)}</span>
               <span>{formatBytes(n.traffic_limit)}</span>
             </div>
@@ -300,7 +300,7 @@ export const FleetNodeRow = memo(function FleetNodeRow({
               value={Math.min(100, n.quota_pct)}
               variant="traffic"
               aria-label={`${n.name} 流量配额`}
-              className="h-1.5 bg-surface-container"
+              className="h-1.5"
             />
             <div className="text-muted-foreground">
               {trafficTypeLabel(n.traffic_limit_type)} · {n.traffic_reset_day}日重置

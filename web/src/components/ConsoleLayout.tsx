@@ -208,8 +208,8 @@ function SidebarContent({
     <>
       {/* Fixed h-14 header in both expanded & collapsed modes to prevent nav jump */}
       <div
-        className={`flex h-14 shrink-0 items-center border-b ${dividerClass} ${
-          compact ? "justify-center px-2" : "justify-between px-3"
+        className={`flex min-h-14 shrink-0 items-center border-b py-1.5 ${dividerClass} ${
+          compact ? "justify-center px-2" : "justify-between gap-2 px-3"
         }`}
       >
         {!compact ? (
@@ -222,7 +222,7 @@ function SidebarContent({
               <BeaconLogo className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-foreground">
+              <div className="whitespace-normal break-words text-sm font-semibold text-foreground">
                 {siteName || "Beacon"}
               </div>
             </div>
@@ -352,7 +352,7 @@ function SidebarContent({
                             : "text-muted-foreground group-hover:text-foreground"
                         }`}
                       />
-                      {!compact && <span className="truncate">{itemLabel}</span>}
+                      {!compact && <span className="whitespace-normal break-words text-left">{itemLabel}</span>}
                     </span>
 
                     {compact && isFiringAlert && (
@@ -724,8 +724,8 @@ export function ConsoleLayout({
             : "sticky top-0 h-dvh border-r border-border bg-[var(--md-sys-color-surface-container)]"
         } ${
           effectiveDesktopCollapsed
-            ? "w-16 max-w-[min(4rem,10vw)]"
-            : "w-56 max-w-[min(14rem,22vw)]"
+            ? "w-16"
+            : "w-56"
         }`}
       >
         <SidebarContent
@@ -827,7 +827,7 @@ export function ConsoleLayout({
                   }`}
                 />
                 <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage className="truncate font-semibold text-foreground">
+                  <BreadcrumbPage className="whitespace-normal break-words font-semibold text-foreground">
                     {t(currentNav.labelKey)}
                   </BreadcrumbPage>
                 </BreadcrumbItem>
@@ -857,15 +857,15 @@ export function ConsoleLayout({
                 type="button"
                 onClick={onOpenCommandPalette}
                 title={`${t("topbar.searchAria")} (⌘K)`}
-                className={`hidden min-h-8 h-auto min-w-0 max-w-full shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
+                className={`hidden min-h-8 h-auto min-w-0 max-w-full shrink items-center justify-between gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-card hover:text-foreground ${
                   hasRightPanel
-                    ? "w-[min(11rem,24vw)] 2xl:inline-flex"
-                    : "w-[min(11rem,24vw)] lg:inline-flex xl:w-[min(15rem,28vw)]"
+                    ? "2xl:inline-flex"
+                    : "lg:inline-flex"
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Search className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{t("topbar.search")}</span>
+                  <span className="whitespace-normal break-words">{t("topbar.search")}</span>
                 </span>
                 <kbd className="shrink-0 rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono-num text-[11px] text-muted-foreground">
                   ⌘K

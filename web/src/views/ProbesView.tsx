@@ -403,7 +403,7 @@ export function ProbesView({
                       <span
                         className={`size-1.5 shrink-0 rounded-full ${p.enabled ? "bg-success" : "bg-muted-foreground"}`}
                       />
-                      <span className={`truncate text-sm font-semibold ${isSelected ? "text-primary" : "text-foreground"}`}>
+                      <span className={`whitespace-normal break-words text-sm font-semibold ${isSelected ? "text-primary" : "text-foreground"}`}>
                         {p.name}
                       </span>
                     </div>
@@ -593,7 +593,7 @@ export function ProbesView({
                             onClick={() => onSelectNode(row.node_id)}
                             className="inline-flex min-h-6 min-w-6 max-w-full items-center rounded-sm text-left font-medium text-foreground transition-colors hover:text-primary"
                           >
-                            <span className="truncate">
+                            <span className="whitespace-normal break-words">
                               {row.node_name}
                               {matchedNode?.region ? ` (${matchedNode.region})` : ""}
                             </span>

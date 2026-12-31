@@ -1876,6 +1876,39 @@ async function verifyOverlayFocusAndTabsAccessibility(browser) {
   }
 }
 
+async function collectHorizontalClippedElements(page) {
+  return page.evaluate(() => {
+    const SKIP_TAGS = new Set(["SVG", "PATH", "CANVAS", "INPUT", "TEXTAREA", "SELECT", "CODE", "PRE", "SCRIPT", "STYLE"]);
+    const results = [];
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, p, span, a, button, td, th, li, div");
+    for (const el of candidates) {
+      if (SKIP_TAGS.has(el.tagName)) continue;
+      if (el.closest("svg, pre, code, [role='progressbar'], [data-slot='progress'], .sr-only")) continue;
+      if (el.classList.contains("sr-only")) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+      if (style.overflowX !== "hidden" && style.overflowX !== "clip") continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      // Only flag elements that directly own visible text or have no block-level scrollable children
+      const hasDirectText = Array.from(el.childNodes).some(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent || "").trim().length > 0,
+      );
+      if (!hasDirectText) continue;
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
+        results.push({
+          tag: el.tagName.toLowerCase(),
+          text: (el.textContent || "").trim().slice(0, 60),
+          clientWidth: el.clientWidth,
+          scrollWidth: el.scrollWidth,
+          className: typeof el.className === "string" ? el.className.slice(0, 80) : "",
+        });
+      }
+    }
+    return results;
+  });
+}
+
 async function verifyReflowAndTargetSizes(browser) {
   const AUDITED_ROUTES = [
     "/",
@@ -1988,6 +2021,13 @@ async function verifyReflowAndTargetSizes(browser) {
         if (metrics.undersized.length > 0) {
           throw new Error(
             `[e2e-a11y] Sub-24px interactive targets on ${route} at 320x640: ${JSON.stringify(metrics.undersized)}`,
+          );
+        }
+
+        const clipped = await collectHorizontalClippedElements(page);
+        if (clipped.length > 0) {
+          throw new Error(
+            `[e2e-a11y] Horizontal text clipping on ${route} at 320x640: ${JSON.stringify(clipped.slice(0, 8))}`,
           );
         }
 
@@ -2165,7 +2205,17 @@ async function verifyReflowAndTargetSizes(browser) {
 }
 
 async function verifyTextZoomAndSpacing(browser) {
-  const ZOOM_ROUTES = ["/", "/admin", "/admin/fleet", "/admin/alerting", "/admin/system", "/admin/security"];
+  const ZOOM_ROUTES = [
+    "/",
+    "/admin",
+    "/admin/fleet",
+    "/admin/alerting",
+    "/admin/system",
+    "/admin/security",
+    "/admin/probes",
+    "/admin/enroll",
+    "/admin/audit",
+  ];
   const THEMES = [
     { id: "material", label: "Material 3" },
     { id: "apple", label: "Apple Liquid Glass" },
@@ -2247,6 +2297,13 @@ async function verifyTextZoomAndSpacing(browser) {
           if (metrics.scrollWidth > 1280 || metrics.scrollWidth > metrics.clientWidth) {
             throw new Error(
               `[e2e-a11y] 200% text zoom overflow on ${route} (${theme.label}): scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}, fontSize=${metrics.fontSize}`,
+            );
+          }
+
+          const clippedAtZoom = await collectHorizontalClippedElements(page);
+          if (clippedAtZoom.length > 0) {
+            throw new Error(
+              `[e2e-a11y] 200% text zoom horizontal clipping on ${route} (${theme.label}): ${JSON.stringify(clippedAtZoom.slice(0, 8))}`,
             );
           }
 
@@ -2457,6 +2514,19 @@ async function verifyTextZoomAndSpacing(browser) {
         const alertTabCount = await assertTabsNotClipped(page, null, `/admin/alerting (${theme.label})`);
         if (CAPTURE_SCREENSHOTS) {
           await page.screenshot({ path: `/tmp/a11y-spacing-alerting-${theme.id}.png`, fullPage: false });
+        }
+
+        for (const spacingRoute of ZOOM_ROUTES) {
+          await page.goto(`${BASE_URL}${spacingRoute}`, { waitUntil: "domcontentloaded" });
+          await waitForAdminReady(page);
+          await page.addStyleTag({ content: TEXT_SPACING_CSS });
+          await page.waitForTimeout(150);
+          const clippedSpacing = await collectHorizontalClippedElements(page);
+          if (clippedSpacing.length > 0) {
+            throw new Error(
+              `[e2e-a11y] SC 1.4.12 text spacing horizontal clipping on ${spacingRoute} (${theme.label}): ${JSON.stringify(clippedSpacing.slice(0, 8))}`,
+            );
+          }
         }
 
         await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
@@ -3649,6 +3719,241 @@ async function verifyDropdownMenuDialogFocusRestore(browser) {
   }
 }
 
+async function verifyBecaMascotAccessibility(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => {
+    window.localStorage.setItem("beacon.mascot.collapsed", "0");
+  });
+  try {
+    const page = await ctx.newPage();
+    // Close WS stream and mock a firing alert so attention-node pills render deterministically
+    await page.routeWebSocket("**/ws/stream*", (ws) => ws.close());
+    await page.route("**/api/v1/public/bootstrap*", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json?.data?.site) {
+        json.data.site.mascot_enabled = true;
+      }
+      const firstNode = json?.data?.nodes?.[0];
+      if (firstNode) {
+        json.data.alert_events = [
+          {
+            id: "a11y-mascot-firing",
+            rule_id: "a11y-rule-cpu",
+            rule_name: "CPU 高负载",
+            node_id: firstNode.id,
+            node_name: firstNode.name,
+            status: "firing",
+            value: 95,
+            threshold: 90,
+            message: "CPU 95% >= 90%",
+            started_at: Math.floor(Date.now() / 1000) - 60,
+            resolved_at: 0,
+          },
+        ];
+      }
+      await route.fulfill({
+        status: response.status(),
+        headers: response.headers(),
+        contentType: "application/json",
+        body: JSON.stringify(json),
+      });
+    });
+
+    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const aside = page.locator("aside[aria-label]").last();
+    await aside.waitFor({ state: "visible", timeout: 10000 });
+
+    const mascotTrigger = aside.locator("button[aria-expanded]").first();
+    await mascotTrigger.waitFor({ state: "visible", timeout: 5000 });
+
+    const initialControls = await mascotTrigger.getAttribute("aria-controls");
+    if (initialControls !== null) {
+      throw new Error(`[e2e-a11y] BecaMascot trigger should omit aria-controls when closed, got ${initialControls}`);
+    }
+
+    const collapseBtn = aside.locator('button[aria-label*="收起"], button[aria-label*="Collapse"]').first();
+    const collapseExpandedAttr = await collapseBtn.getAttribute("aria-expanded");
+    if (collapseExpandedAttr !== null) {
+      throw new Error(`[e2e-a11y] BecaMascot collapse button should not have aria-expanded, got ${collapseExpandedAttr}`);
+    }
+
+    // Open bubble and verify aria-controls + pill target height >= 24px
+    await mascotTrigger.click();
+    const bubbleControlsId = await mascotTrigger.getAttribute("aria-controls");
+    if (!bubbleControlsId) {
+      throw new Error("[e2e-a11y] BecaMascot trigger missing aria-controls when bubble is open");
+    }
+    const bubble = page.locator(`[id="${bubbleControlsId}"]`);
+    await bubble.waitFor({ state: "visible", timeout: 3000 });
+
+    const pillHeights = await bubble.evaluate((el) => {
+      const pills = Array.from(el.querySelectorAll("button")).filter(
+        (b) => !(b.getAttribute("aria-label") || "").includes("关闭") && !(b.getAttribute("aria-label") || "").includes("Close"),
+      );
+      return pills.map((p) => ({
+        text: (p.textContent || "").trim(),
+        height: Number(p.getBoundingClientRect().height.toFixed(2)),
+      }));
+    });
+    if (pillHeights.length === 0) {
+      throw new Error("[e2e-a11y] BecaMascot expected at least 1 attention-node pill button");
+    }
+    const undersizedPills = pillHeights.filter((p) => p.height < 23.5);
+    if (undersizedPills.length > 0) {
+      throw new Error(`[e2e-a11y] BecaMascot attention-node pills below 24px height: ${JSON.stringify(undersizedPills)}`);
+    }
+
+    // Escape closes bubble and restores focus to mascot trigger
+    await page.keyboard.press("Escape");
+    await bubble.waitFor({ state: "hidden", timeout: 3000 });
+    const afterEscapeFocus = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName || "",
+      expanded: document.activeElement?.getAttribute("aria-expanded"),
+    }));
+    if (afterEscapeFocus.tag === "BODY" || afterEscapeFocus.expanded !== "false") {
+      throw new Error(`[e2e-a11y] BecaMascot Escape did not restore focus to trigger: ${JSON.stringify(afterEscapeFocus)}`);
+    }
+
+    // Re-open and close via close button -> focus restores to mascot trigger
+    await mascotTrigger.click();
+    await bubble.waitFor({ state: "visible", timeout: 3000 });
+    const closeBtn = bubble.locator('button[aria-label="关闭气泡"], button[aria-label="Close bubble"]').first();
+    await closeBtn.click();
+    await bubble.waitFor({ state: "hidden", timeout: 3000 });
+    const afterCloseFocus = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName || "",
+      expanded: document.activeElement?.getAttribute("aria-expanded"),
+    }));
+    if (afterCloseFocus.tag === "BODY" || afterCloseFocus.expanded !== "false") {
+      throw new Error(`[e2e-a11y] BecaMascot close button did not restore focus to trigger: ${JSON.stringify(afterCloseFocus)}`);
+    }
+
+    // Collapse -> focus moves to expand button (which has no aria-expanded)
+    await collapseBtn.click({ force: true });
+    await page.waitForTimeout(100);
+    const afterCollapseFocus = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName || "",
+      title: document.activeElement?.getAttribute("title") || "",
+      expanded: document.activeElement?.getAttribute("aria-expanded"),
+    }));
+    if (afterCollapseFocus.tag !== "BUTTON" || afterCollapseFocus.expanded !== null) {
+      throw new Error(`[e2e-a11y] BecaMascot collapse did not move focus to expand button cleanly: ${JSON.stringify(afterCollapseFocus)}`);
+    }
+
+    // Expand -> focus restores to mascot trigger
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(100);
+    const afterExpandFocus = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName || "",
+      expanded: document.activeElement?.getAttribute("aria-expanded"),
+    }));
+    if (afterExpandFocus.tag !== "BUTTON" || afterExpandFocus.expanded !== "false") {
+      throw new Error(`[e2e-a11y] BecaMascot expand did not restore focus to mascot trigger: ${JSON.stringify(afterExpandFocus)}`);
+    }
+
+    console.log(
+      `[e2e-a11y] PASS BecaMascot keyboard focus restoration, Escape close, ARIA controls, and >=24px pill height (${JSON.stringify(pillHeights)})`,
+    );
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function verifyBackupSnapshotsAccessibility(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await ctx.newPage();
+    const mockSnapshots = [
+      { name: "beacon-2026-12-30-0300.json", size: 24576, created_at: Math.floor(Date.now() / 1000) - 86400 },
+      { name: "beacon-2026-12-31-0300.json", size: 26112, created_at: Math.floor(Date.now() / 1000) - 3600 },
+    ];
+    await page.route("**/api/v1/system/backups", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, data: mockSnapshots }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(`${BASE_URL}/admin/system`, { waitUntil: "domcontentloaded" });
+    await waitForAdminReady(page);
+
+    const backupTab = page.getByRole("tab", { name: /备份|迁移/ }).first();
+    await backupTab.waitFor({ state: "visible", timeout: 5000 });
+    await backupTab.click();
+
+    const snapshotList = page.locator('ul[aria-labelledby="backup-saved-snapshots-heading"]');
+    await snapshotList.waitFor({ state: "visible", timeout: 5000 });
+
+    const check = await snapshotList.evaluate((ul) => {
+      const headingId = ul.getAttribute("aria-labelledby");
+      const headingEl = headingId ? document.getElementById(headingId) : null;
+      const items = Array.from(ul.querySelectorAll(":scope > li"));
+      const rows = items.map((li) => {
+        const btn = li.querySelector("button");
+        const link = li.querySelector("a");
+        return {
+          btnText: (btn?.textContent || "").trim(),
+          btnAriaLabel: btn?.getAttribute("aria-label") || null,
+          btnHeight: btn ? Number(btn.getBoundingClientRect().height.toFixed(1)) : 0,
+          linkText: (link?.textContent || "").trim(),
+          linkAriaLabel: link?.getAttribute("aria-label") || null,
+          linkHeight: link ? Number(link.getBoundingClientRect().height.toFixed(1)) : 0,
+        };
+      });
+      return {
+        headingText: (headingEl?.textContent || "").trim(),
+        rowCount: items.length,
+        rows,
+      };
+    });
+
+    if (check.rowCount !== 2 || !check.headingText.includes("2")) {
+      throw new Error(`[e2e-a11y] BackupExportCard expected 2 semantic <li> rows, got: ${JSON.stringify(check)}`);
+    }
+    const seenLabels = new Set();
+    for (let i = 0; i < mockSnapshots.length; i++) {
+      const snap = mockSnapshots[i];
+      const row = check.rows[i];
+      if (!row.btnAriaLabel || !row.btnAriaLabel.includes(row.btnText) || !row.btnAriaLabel.includes(snap.name)) {
+        throw new Error(`[e2e-a11y] BackupExportCard restore button aria-label invalid: ${JSON.stringify(row)}`);
+      }
+      if (!row.linkAriaLabel || !row.linkAriaLabel.includes(row.linkText) || !row.linkAriaLabel.includes(snap.name)) {
+        throw new Error(`[e2e-a11y] BackupExportCard download link aria-label invalid: ${JSON.stringify(row)}`);
+      }
+      if (row.btnHeight < 23.5 || row.linkHeight < 23.5) {
+        throw new Error(`[e2e-a11y] BackupExportCard snapshot controls below 24px height: ${JSON.stringify(row)}`);
+      }
+      if (seenLabels.has(row.btnAriaLabel) || seenLabels.has(row.linkAriaLabel)) {
+        throw new Error(`[e2e-a11y] BackupExportCard duplicate aria-label across snapshot rows: ${JSON.stringify(check.rows)}`);
+      }
+      seenLabels.add(row.btnAriaLabel);
+      seenLabels.add(row.linkAriaLabel);
+    }
+
+    const axeResults = await new AxeBuilder({ page })
+      .include('ul[aria-labelledby="backup-saved-snapshots-heading"]')
+      .withRules(["button-name", "link-name", "label-content-name-mismatch"])
+      .analyze();
+    if (axeResults.violations.length > 0) {
+      throw new Error(
+        `[e2e-a11y] BackupExportCard snapshot list axe violations: ${JSON.stringify(axeResults.violations.map((v) => v.id))}`,
+      );
+    }
+
+    console.log("[e2e-a11y] PASS BackupExportCard semantic <ul>/<li> list, unique snapshot-scoped aria-labels, >=24px target height, and 0 axe violations");
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function main() {
   const executablePath = resolveChromePath();
   const browser = await chromium.launch({
@@ -3729,6 +4034,8 @@ async function main() {
     await verifyTotpPasteAndSpinnerAccessibility(browser);
     await verifyContrastUptimeBarsAndChartSwatches(browser);
     await verifyDropdownMenuDialogFocusRestore(browser);
+    await verifyBecaMascotAccessibility(browser);
+    await verifyBackupSnapshotsAccessibility(browser);
   } finally {
     await browser.close();
   }

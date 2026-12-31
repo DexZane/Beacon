@@ -1078,7 +1078,7 @@ export const WorldMapCard = memo(function WorldMapCard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <Globe2 className="size-4 shrink-0 text-primary" />
-            <h2 className="truncate text-sm font-semibold text-foreground">
+            <h2 className="whitespace-normal break-words text-sm font-semibold text-foreground">
               {t("map.cardTitle")}
             </h2>
             <Badge

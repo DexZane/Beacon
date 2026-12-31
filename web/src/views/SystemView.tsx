@@ -331,7 +331,7 @@ export function SystemView({
                         }
                       >
                         <SelectTrigger
-                          aria-label="公开页公告类型"
+                          accessibleContext="公开页公告类型"
                           className="w-full bg-surface/60 sm:w-32"
                         >
                           <SelectValue />

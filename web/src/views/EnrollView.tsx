@@ -186,7 +186,7 @@ export function EnrollView({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-4">
               <FormSelectField
                 label="目标分组 (--group)"
                 labelClassName="text-foreground"
@@ -344,8 +344,8 @@ export function EnrollView({
                       className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface/50 px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-foreground">{p.name}</div>
-                        <div className="truncate font-mono-num text-[11px] text-muted-foreground">
+                        <div className="whitespace-normal break-words font-medium text-foreground">{p.name}</div>
+                        <div className="whitespace-normal break-words font-mono-num text-[11px] text-muted-foreground">
                           {p.target} · 每 {p.interval_sec}s
                         </div>
                       </div>

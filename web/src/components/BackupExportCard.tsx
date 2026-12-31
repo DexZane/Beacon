@@ -523,12 +523,18 @@ export function BackupExportCard({
 
           {snapshots.length > 0 && (
             <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
-              <div className="text-xs font-medium text-muted-foreground">
+              <div
+                id="backup-saved-snapshots-heading"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 服务端已保存快照 ({snapshots.length})
               </div>
-              <div className="max-h-44 space-y-1 overflow-y-auto">
+              <ul
+                aria-labelledby="backup-saved-snapshots-heading"
+                className="max-h-44 space-y-1 overflow-y-auto"
+              >
                 {snapshots.map((snap) => (
-                  <div
+                  <li
                     key={snap.name}
                     className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-card px-2.5 py-1.5 font-mono-num text-xs"
                   >
@@ -543,20 +549,26 @@ export function BackupExportCard({
                         type="button"
                         disabled={Boolean(restoringSnap)}
                         onClick={() => setConfirmSnapName(snap.name)}
-                        className="text-warning hover:underline disabled:opacity-50"
+                        aria-label={
+                          restoringSnap === snap.name
+                            ? `恢复中... ${snap.name}`
+                            : `校验并恢复快照 ${snap.name}`
+                        }
+                        className="inline-flex min-h-6 items-center text-warning hover:underline disabled:opacity-50"
                       >
                         {restoringSnap === snap.name ? "恢复中..." : "校验并恢复"}
                       </button>
                       <a
                         href={`/api/v1/system/backups/${encodeURIComponent(snap.name)}`}
-                        className="text-primary hover:underline"
+                        aria-label={`下载快照 ${snap.name}`}
+                        className="inline-flex min-h-6 items-center text-primary hover:underline"
                       >
                         下载
                       </a>
                     </div>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           )}
         </div>

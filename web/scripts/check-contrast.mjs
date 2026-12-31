@@ -208,6 +208,22 @@ const themes = [
     name: 'rainbow-dark (html.dark[data-palette="rainbow"])',
     tokens: { ...swissDark, ...blocks.get('html.dark[data-palette="rainbow"]') },
   },
+  {
+    name: 'apple+rainbow-light (html[data-palette="rainbow"][data-design="apple"])',
+    tokens: {
+      ...swissLight,
+      ...blocks.get('html[data-palette="rainbow"]'),
+      ...blocks.get('html[data-design="apple"]'),
+    },
+  },
+  {
+    name: 'apple+rainbow-dark (html.dark[data-palette="rainbow"][data-design="apple"])',
+    tokens: {
+      ...swissDark,
+      ...blocks.get('html.dark[data-palette="rainbow"]'),
+      ...blocks.get('html.dark[data-design="apple"]'),
+    },
+  },
 ];
 
 // Normal text pairs checked across all themes: WCAG 2.2 SC 1.4.3 (>= 4.5:1)
@@ -312,6 +328,9 @@ const themeExtraTextPairs = {
     ["--warning", "--surface-container"],
     ["--error", "--surface-container"],
   ],
+  'rainbow-dark (html.dark[data-palette="rainbow"])': [
+    ["--text-muted", "--surface-container"],
+  ],
   'apple-light (html[data-design="apple"])': [
     ["--text-muted", "--surface-container"],
     ["--success", "--surface-container"],
@@ -319,6 +338,15 @@ const themeExtraTextPairs = {
     ["--error", "--surface-container"],
   ],
   'apple-dark (html.dark[data-design="apple"])': [
+    ["--text-muted", "--surface-container"],
+  ],
+  'apple+rainbow-light (html[data-palette="rainbow"][data-design="apple"])': [
+    ["--text-muted", "--surface-container"],
+    ["--success", "--surface-container"],
+    ["--warning", "--surface-container"],
+    ["--error", "--surface-container"],
+  ],
+  'apple+rainbow-dark (html.dark[data-palette="rainbow"][data-design="apple"])': [
     ["--text-muted", "--surface-container"],
   ],
 };
@@ -649,6 +677,38 @@ for (const theme of themes) {
       }
     }
   }
+
+  // Verify solid meter fill tokens meet >= 3.0:1 against --progress-track across all themes
+  const solidMeterFillTokens = [
+    "--metric-net-in",
+    "--metric-net-out",
+    "--metric-conns",
+    "--primary",
+    "--success",
+  ];
+  if (!trackParsed) {
+    failures.push(`[${theme.name}] Unable to parse --progress-track (${trackRaw}) for solid meter fills`);
+  } else {
+    const effectiveTrack =
+      trackParsed.a < 1 ? compositeOver(trackParsed, baseBg) : trackParsed;
+    for (const fillToken of solidMeterFillTokens) {
+      const fillRaw = resolveToken(theme.tokens, fillToken);
+      const fillParsed = parseColor(fillRaw);
+      if (!fillParsed) {
+        failures.push(`[${theme.name}] Unable to parse solid meter fill ${fillToken} (${fillRaw})`);
+        continue;
+      }
+      const effectiveFill =
+        fillParsed.a < 1 ? compositeOver(fillParsed, effectiveTrack) : fillParsed;
+      const ratio = contrastRatio(effectiveFill, effectiveTrack);
+      totalChecks++;
+      if (ratio < UI_MIN_RATIO) {
+        failures.push(
+          `[${theme.name}] meter-fill FAIL: ${fillToken} (${fillRaw} -> ${formatRgb(effectiveFill)}) on --progress-track (${formatRgb(effectiveTrack)}) = ${ratio.toFixed(2)}:1 (required >= ${UI_MIN_RATIO.toFixed(1)}:1)`,
+        );
+      }
+    }
+  }
 }
 
 // Forbid opacity-reduced text-muted-foreground/<opacity> modifiers across web/src/
@@ -675,6 +735,35 @@ const ERROR_BG_CLASS_RE = /(?<![\w-])(?:bg-error|bg-destructive)(?![\w/-])/;
 const TEXT_WHITE_CLASS_RE = /(?<![\w-])text-white(?![\w/-])/;
 const CONTROL_BORDER_OVERRIDE_TAG_RE = /<(SearchInput|SelectTrigger)\b[^>]*>/g;
 const FORBIDDEN_CONTROL_BORDER_RE = /(?<![:\w-])border-(?:transparent|border)(?![\w/-])/;
+const PROGRESS_OPEN_TAG_START_RE = /<Progress\b/g;
+const FORBIDDEN_PROGRESS_TRACK_BG_RE =
+  /(?<![:\w-])bg-(?:surface-container|surface-dim|surface|muted|card|background|popover|accent|secondary)(?![\w/-])/;
+
+function extractOpeningTag(content, tagStart) {
+  let braceDepth = 0;
+  let quote = null;
+  for (let i = tagStart + 1; i < content.length; i++) {
+    const ch = content[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < content.length) {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "{") {
+      braceDepth++;
+    } else if (ch === "}" && braceDepth > 0) {
+      braceDepth--;
+    } else if (ch === ">" && braceDepth === 0 && content[i - 1] !== "=") {
+      return content.slice(tagStart, i + 1);
+    }
+  }
+  return content.slice(tagStart, Math.min(content.length, tagStart + 600));
+}
 const CLASS_LIST_RE =
   /className\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*`([^`]*)`\s*\})|`([^`]*)`|(?:^|[^\w])"([^"\r\n]*)"|(?:^|[^\w])'([^'\r\n]*)'/gm;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".css", ".html"]);
@@ -792,6 +881,17 @@ for (const filePath of sourceFiles) {
           const lineNum = content.slice(0, tagMatch.index).split(/\r?\n/).length;
           failures.push(
             `[control-border] FAIL: ${relPath}:${lineNum} overrides <${componentName}> border with "${badBorder[0]}" (inherit border-input for WCAG 2.2 SC 1.4.11 >= 3:1 contrast)`,
+          );
+        }
+      }
+      totalChecks++;
+      for (const progMatch of content.matchAll(PROGRESS_OPEN_TAG_START_RE)) {
+        const tagText = extractOpeningTag(content, progMatch.index);
+        const badTrackBg = tagText.match(FORBIDDEN_PROGRESS_TRACK_BG_RE);
+        if (badTrackBg) {
+          const lineNum = content.slice(0, progMatch.index).split(/\r?\n/).length;
+          failures.push(
+            `[progress-track] FAIL: ${relPath}:${lineNum} overrides <Progress> track background with "${badTrackBg[0]}" (inherit bg-progress-track for WCAG 2.2 SC 1.4.11 >= 3:1 contrast)`,
           );
         }
       }

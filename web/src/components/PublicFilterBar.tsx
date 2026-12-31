@@ -301,7 +301,7 @@ export const PublicFilterBar = memo(function PublicFilterBar({
             <SelectTrigger
               size="sm"
               width="auto"
-              aria-label={t("public.filter.sortAria")}
+              accessibleContext={t("public.filter.sortAria")}
               className="min-h-8 min-w-[116px] shrink-0 gap-1 rounded-full bg-card px-2.5 text-xs"
             >
               <ArrowDownWideNarrow className="size-3.5 shrink-0 text-muted-foreground" />

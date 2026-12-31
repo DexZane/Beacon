@@ -145,8 +145,8 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         </div>
       </TableCell>
 
-      <TableCell className="w-[74px] py-2.5 font-mono-num text-xs tabular-nums">
-        <div className="w-14 space-y-1">
+      <TableCell className="min-w-[4.75rem] py-2.5 font-mono-num text-xs tabular-nums">
+        <div className="min-w-[3.5rem] space-y-1">
           <div>{ramPct.toFixed(1)}%</div>
           <Progress
             value={ramPct}
@@ -157,15 +157,15 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         </div>
       </TableCell>
 
-      <TableCell className="w-[108px] whitespace-nowrap py-2.5 text-right font-mono-num text-xs">
-        <div className="ml-auto flex w-[92px] flex-col gap-0.5 tabular-nums">
+      <TableCell className="min-w-[6.75rem] py-2.5 text-right font-mono-num text-xs">
+        <div className="ml-auto flex min-w-[5.75rem] flex-col gap-0.5 tabular-nums">
           <div className="flex items-center justify-between gap-1 text-foreground">
             <ArrowDown className="size-3 shrink-0 text-metric-net-in" />
-            <span className="truncate text-right">{formatBytes(n.live.net_in_bps, true)}</span>
+            <span className="whitespace-normal break-words text-right">{formatBytes(n.live.net_in_bps, true)}</span>
           </div>
           <div className="flex items-center justify-between gap-1 text-muted-foreground">
             <ArrowUp className="size-3 shrink-0 text-metric-net-out" />
-            <span className="truncate text-right">{formatBytes(n.live.net_out_bps, true)}</span>
+            <span className="whitespace-normal break-words text-right">{formatBytes(n.live.net_out_bps, true)}</span>
           </div>
           {n.status !== "offline" &&
             (n.live.net_conns != null ||
@@ -176,7 +176,7 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
               const ctPct = ctMax > 0 ? Math.round((ctUsed / ctMax) * 100) : 0;
               return (
                 <div
-                  className="flex items-center justify-end gap-1 truncate text-right text-[10px] text-metric-conns"
+                  className="flex flex-wrap items-center justify-end gap-1 whitespace-normal break-words text-right text-[10px] text-metric-conns"
                   title={
                     isEn
                       ? "Active connections (TCP ESTABLISHED / UDP active)"
@@ -205,19 +205,19 @@ export const OverviewNodeRow = memo(function OverviewNodeRow({
         </div>
       </TableCell>
 
-      <TableCell className="w-[138px] py-2.5 pr-4 font-mono-num text-xs tabular-nums">
+      <TableCell className="min-w-[8.75rem] py-2.5 pr-4 font-mono-num text-xs tabular-nums">
         {unlimited ? (
-          <div className="whitespace-nowrap">
+          <div className="whitespace-normal break-words">
             <div className="text-foreground">{formatBytes(periodUsed)}</div>
             <div className="text-[11px] text-muted-foreground">
               {isEn ? "Unlimited" : "不限配额"}
             </div>
           </div>
         ) : (
-          <div className="w-[122px] space-y-1 whitespace-nowrap">
-            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+          <div className="min-w-[7.75rem] space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[11px]">
               <span
-                className="truncate text-foreground"
+                className="whitespace-normal break-words text-foreground"
                 title={`${formatBytes(n.quota_used)} / ${formatBytes(n.traffic_limit)} (${trafficTypeLabel(n.traffic_limit_type, locale)})`}
               >
                 {formatBytes(n.quota_used)}

@@ -73,7 +73,7 @@ export const OverviewMobileNodeCard = memo(function OverviewMobileNodeCard({
         >
           <RegionFlag region={n.region} size="sm" />
           <span
-            className="truncate text-sm font-medium text-foreground"
+            className="whitespace-normal break-words text-sm font-medium text-foreground"
             lang={getInlineLang(n.name, documentLang)}
           >
             {n.name}

@@ -173,7 +173,7 @@ export function NodeConnsCard({
                 <Progress
                   value={conntrackPct ?? 0}
                   aria-label="Conntrack 使用率"
-                  className="mt-1.5 h-1.5 bg-surface-container"
+                  className="mt-1.5 h-1.5"
                 />
               </>
             ) : (
@@ -195,7 +195,7 @@ export function NodeConnsCard({
 
         {stats && stats.tcp_total > 0 && (
           <div className="space-y-2">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-container">
+            <div className="flex h-2 w-full overflow-hidden rounded-full border border-progress-track-border bg-progress-track">
               {TCP_STATES.map((st) => {
                 const count = stats[st.key] ?? 0;
                 if (count <= 0) return null;

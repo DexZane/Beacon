@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, ChevronDown, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getInlineLang } from "@/components/ui/lang-region";
@@ -58,6 +58,34 @@ export const BecaMascot = memo(function BecaMascot({
   const [imgError, setImgError] = useState(false);
   const [idleReady, setIdleReady] = useState(false);
   const lastAlertSigRef = useRef<string>("");
+  const bubbleId = useId();
+  const mascotTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const expandButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<"trigger" | "expand" | null>(null);
+
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    pendingFocusRef.current = null;
+    if (target === "expand" && collapsed) {
+      expandButtonRef.current?.focus();
+    } else if (target === "trigger" && !collapsed) {
+      mascotTriggerRef.current?.focus();
+    }
+  }, [collapsed, bubbleOpen]);
+
+  useEffect(() => {
+    if (!bubbleOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        pendingFocusRef.current = "trigger";
+        setBubbleOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [bubbleOpen]);
 
   // 延后至浏览器空闲时再挂载吉祥物媒体，避免抢占首屏关键路径带宽与主线程
   useEffect(() => {
@@ -230,6 +258,7 @@ export const BecaMascot = memo(function BecaMascot({
   }[mood];
 
   const toggleCollapse = (next: boolean) => {
+    pendingFocusRef.current = next ? "expand" : "trigger";
     setCollapsed(next);
     if (next) setBubbleOpen(false);
     try {
@@ -246,8 +275,8 @@ export const BecaMascot = memo(function BecaMascot({
         className="fixed bottom-[12px] right-[12px] z-30 pb-[env(safe-area-inset-bottom)]"
       >
         <button
+          ref={expandButtonRef}
           type="button"
-          aria-expanded={false}
           onClick={() => toggleCollapse(false)}
           className="apple-glass inline-flex min-h-[24px] min-w-[24px] items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-foreground shadow-md transition-transform hover:scale-105"
           title={isEn ? `Expand ${mascotName}` : `展开 ${mascotName}`}
@@ -271,7 +300,10 @@ export const BecaMascot = memo(function BecaMascot({
       className="pointer-events-none fixed bottom-[12px] right-[12px] z-30 flex flex-col items-end gap-2 pb-[env(safe-area-inset-bottom)] sm:bottom-[20px] sm:right-[20px]"
     >
       {bubbleOpen && (
-        <div className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg">
+        <div
+          id={bubbleId}
+          className="pointer-events-auto apple-glass animate-beacon-enter w-68 rounded-2xl border border-border p-3 text-xs shadow-lg"
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-foreground">
               <span className={`size-2 rounded-full ${moodMeta.dotClass}`} />
@@ -284,7 +316,10 @@ export const BecaMascot = memo(function BecaMascot({
               type="button"
               variant="ghost"
               size="icon-xs"
-              onClick={() => setBubbleOpen(false)}
+              onClick={() => {
+                pendingFocusRef.current = "trigger";
+                setBubbleOpen(false);
+              }}
               className="text-muted-foreground hover:bg-surface hover:text-foreground"
               aria-label={isEn ? "Close bubble" : "关闭气泡"}
             >
@@ -316,7 +351,7 @@ export const BecaMascot = memo(function BecaMascot({
                     setBubbleOpen(false);
                     onSelectNode(n.id);
                   }}
-                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-card/80 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                  className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border border-border bg-card/80 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary"
                 >
                   <span
                     className={`size-1.5 shrink-0 rounded-full ${
@@ -337,7 +372,6 @@ export const BecaMascot = memo(function BecaMascot({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-expanded={true}
           onClick={() => toggleCollapse(true)}
           title={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
           aria-label={isEn ? `Collapse ${mascotName}` : `收起 ${mascotName}`}
@@ -346,8 +380,10 @@ export const BecaMascot = memo(function BecaMascot({
           <ChevronDown className="size-3" />
         </Button>
         <button
+          ref={mascotTriggerRef}
           type="button"
           aria-expanded={bubbleOpen}
+          aria-controls={bubbleOpen ? bubbleId : undefined}
           onClick={() => setBubbleOpen((v) => !v)}
           title={
             isEn

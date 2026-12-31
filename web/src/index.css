@@ -453,7 +453,7 @@ html.dark[data-palette="rainbow"] {
   --surface-container: #262e5c;
   --muted-fg: #b4bfe0;
   --text-secondary: #b4bfe0;
-  --text-muted: #8895bf;
+  --text-muted: #8e9bc6;
   --border: rgba(168, 85, 247, 0.28);
   --border-subtle: rgba(168, 85, 247, 0.16);
   --border-strong: rgba(0, 210, 255, 0.48);
@@ -594,7 +594,7 @@ html[data-design="apple"] {
   --chart-8: #475569;
   --uptime-nodata-border: #6c7385;
   --uptime-nodata-fill: transparent;
-  --progress-track: #eaeef7;
+  --progress-track: #ffffff;
   --progress-track-border: #6c7385;
   --apple-mesh-1: rgba(30, 58, 138, 0.14);
   --apple-mesh-2: rgba(126, 34, 206, 0.12);

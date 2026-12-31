@@ -700,9 +700,9 @@ const OverviewRecentAlertsCard = memo(function OverviewRecentAlertsCard({
                         }`}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
-                            className="truncate text-xs font-semibold text-foreground"
+                            className="whitespace-normal break-words text-xs font-semibold text-foreground"
                             lang={getInlineLang(ev.rule_name, documentLang)}
                           >
                             {ev.rule_name}
@@ -724,7 +724,7 @@ const OverviewRecentAlertsCard = memo(function OverviewRecentAlertsCard({
                                 : "已恢复"}
                           </Badge>
                         </div>
-                        <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                        <div className="mt-0.5 whitespace-normal break-words text-xs text-muted-foreground">
                           <span lang={getInlineLang(ev.node_name, documentLang)}>
                             {ev.node_name}
                           </span>

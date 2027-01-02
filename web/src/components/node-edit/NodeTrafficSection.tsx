@@ -8,18 +8,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { TrafficUnitToggle } from "@/components/ui/traffic-unit-toggle";
+import { useI18n } from "../../i18n";
 import type { TrafficLimitType } from "../../types/contract";
-import { formatBandwidth } from "../../utils/format";
+import { formatBandwidth, formatBytes } from "../../utils/format";
+import { trafficValueToBytes, type TrafficUnit } from "../../utils/trafficUnit";
 
 interface NodeTrafficSectionProps {
-  quotaGb: string;
-  onQuotaGbChange: (v: string) => void;
+  quotaValue: string;
+  onQuotaValueChange: (v: string) => void;
+  quotaUnit: TrafficUnit;
+  onQuotaUnitChange: (unit: TrafficUnit) => void;
   limitType: TrafficLimitType;
   onLimitTypeChange: (v: TrafficLimitType) => void;
-  inUsedMb: string;
-  onInUsedMbChange: (v: string) => void;
-  outUsedMb: string;
-  onOutUsedMbChange: (v: string) => void;
+  inUsedValue: string;
+  onInUsedValueChange: (v: string) => void;
+  inUsedUnit: TrafficUnit;
+  onInUsedUnitChange: (unit: TrafficUnit) => void;
+  outUsedValue: string;
+  onOutUsedValueChange: (v: string) => void;
+  outUsedUnit: TrafficUnit;
+  onOutUsedUnitChange: (unit: TrafficUnit) => void;
   resetDay: string;
   onResetDayChange: (v: string) => void;
   bandwidthMbps: string;
@@ -28,39 +37,50 @@ interface NodeTrafficSectionProps {
 }
 
 export function NodeTrafficSection({
-  quotaGb,
-  onQuotaGbChange,
+  quotaValue,
+  onQuotaValueChange,
+  quotaUnit,
+  onQuotaUnitChange,
   limitType,
   onLimitTypeChange,
-  inUsedMb,
-  onInUsedMbChange,
-  outUsedMb,
-  onOutUsedMbChange,
+  inUsedValue,
+  onInUsedValueChange,
+  inUsedUnit,
+  onInUsedUnitChange,
+  outUsedValue,
+  onOutUsedValueChange,
+  outUsedUnit,
+  onOutUsedUnitChange,
   resetDay,
   onResetDayChange,
   bandwidthMbps,
   onBandwidthMbpsChange,
   onResetUsage,
 }: NodeTrafficSectionProps) {
-  const inV = Math.max(0, Number(inUsedMb) || 0);
-  const outV = Math.max(0, Number(outUsedMb) || 0);
-  const eff =
+  const { locale, t } = useI18n();
+  const inBytes = trafficValueToBytes(inUsedValue, inUsedUnit);
+  const outBytes = trafficValueToBytes(outUsedValue, outUsedUnit);
+  const totalBytes = inBytes + outBytes;
+  const effBytes =
     limitType === "up"
-      ? outV
+      ? outBytes
       : limitType === "down"
-        ? inV
+        ? inBytes
         : limitType === "max"
-          ? Math.max(inV, outV)
+          ? Math.max(inBytes, outBytes)
           : limitType === "min"
-            ? Math.min(inV, outV)
-            : inV + outV;
+            ? Math.min(inBytes, outBytes)
+            : totalBytes;
 
   return (
-    <section className="space-y-3 border-t border-border-subtle pt-4">
+    <section
+      lang={locale !== "zh-CN" ? locale : undefined}
+      className="space-y-3 border-t border-border-subtle pt-4"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
           <Network className="size-3.5 text-primary" />
-          <span>总流量配额与分向校准</span>
+          <span>{t("nodeEdit.traffic.sectionTitle")}</span>
         </div>
         <Button
           type="button"
@@ -69,23 +89,35 @@ export function NodeTrafficSection({
           onClick={onResetUsage}
           className="h-6 px-2 text-xs text-muted-foreground hover:text-primary"
         >
-          归零重算
+          {t("nodeEdit.traffic.resetUsage")}
         </Button>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="space-y-1">
-          <span className="text-muted-foreground">月流量总额 (GB, 0=不限)</span>
-          <Input
-            type="number"
-            min="0"
-            step="any"
-            value={quotaGb}
-            onChange={(e) => onQuotaGbChange(e.target.value)}
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </label>
         <div className="space-y-1">
-          <label htmlFor="node-traffic-limit-type" className="block text-muted-foreground">计费方式（单向/双向）</label>
+          <label htmlFor="node-traffic-quota" className="block text-muted-foreground">
+            {t("nodeEdit.traffic.monthlyQuota").replace("{unit}", quotaUnit)}
+          </label>
+          <div className="flex items-center gap-1.5">
+            <Input
+              id="node-traffic-quota"
+              type="number"
+              min="0"
+              step="any"
+              value={quotaValue}
+              onChange={(e) => onQuotaValueChange(e.target.value)}
+              className="h-8 min-w-0 flex-1 bg-surface/60 font-mono-num text-xs"
+            />
+            <TrafficUnitToggle
+              value={quotaUnit}
+              onValueChange={onQuotaUnitChange}
+              ariaLabel={t("nodeEdit.traffic.quotaUnitAria")}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="node-traffic-limit-type" className="block text-muted-foreground">
+            {t("nodeEdit.traffic.limitType")}
+          </label>
           <Select
             value={limitType}
             onValueChange={(v) => onLimitTypeChange(v as TrafficLimitType)}
@@ -94,39 +126,62 @@ export function NodeTrafficSection({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="sum">双向累计 (入站 + 出站)</SelectItem>
-              <SelectItem value="up">单向仅出站 (仅上行)</SelectItem>
-              <SelectItem value="down">单向仅入站 (仅下行)</SelectItem>
-              <SelectItem value="max">单向取大 max(入站,出站)</SelectItem>
-              <SelectItem value="min">单向取小 min(入站,出站)</SelectItem>
+              <SelectItem value="sum">{t("nodeEdit.traffic.limitType.sum")}</SelectItem>
+              <SelectItem value="up">{t("nodeEdit.traffic.limitType.up")}</SelectItem>
+              <SelectItem value="down">{t("nodeEdit.traffic.limitType.down")}</SelectItem>
+              <SelectItem value="max">{t("nodeEdit.traffic.limitType.max")}</SelectItem>
+              <SelectItem value="min">{t("nodeEdit.traffic.limitType.min")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">已用入站校准 (MB, ↓ 下行)</span>
+        <div className="space-y-1">
+          <label htmlFor="node-traffic-in-used" className="block text-muted-foreground">
+            {t("nodeEdit.traffic.inUsed").replace("{unit}", inUsedUnit)}
+          </label>
+          <div className="flex items-center gap-1.5">
+            <Input
+              id="node-traffic-in-used"
+              type="number"
+              min="0"
+              step="any"
+              value={inUsedValue}
+              onChange={(e) => onInUsedValueChange(e.target.value)}
+              className="h-8 min-w-0 flex-1 bg-surface/60 font-mono-num text-xs"
+            />
+            <TrafficUnitToggle
+              value={inUsedUnit}
+              onValueChange={onInUsedUnitChange}
+              ariaLabel={t("nodeEdit.traffic.inUsedUnitAria")}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="node-traffic-out-used" className="block text-muted-foreground">
+            {t("nodeEdit.traffic.outUsed").replace("{unit}", outUsedUnit)}
+          </label>
+          <div className="flex items-center gap-1.5">
+            <Input
+              id="node-traffic-out-used"
+              type="number"
+              min="0"
+              step="any"
+              value={outUsedValue}
+              onChange={(e) => onOutUsedValueChange(e.target.value)}
+              className="h-8 min-w-0 flex-1 bg-surface/60 font-mono-num text-xs"
+            />
+            <TrafficUnitToggle
+              value={outUsedUnit}
+              onValueChange={onOutUsedUnitChange}
+              ariaLabel={t("nodeEdit.traffic.outUsedUnitAria")}
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="node-traffic-reset-day" className="block text-muted-foreground">
+            {t("nodeEdit.traffic.resetDay")}
+          </label>
           <Input
-            type="number"
-            min="0"
-            step="any"
-            value={inUsedMb}
-            onChange={(e) => onInUsedMbChange(e.target.value)}
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">已用出站校准 (MB, ↑ 上行)</span>
-          <Input
-            type="number"
-            min="0"
-            step="any"
-            value={outUsedMb}
-            onChange={(e) => onOutUsedMbChange(e.target.value)}
-            className="h-8 bg-surface/60 font-mono-num text-xs"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-muted-foreground">每月重置日 (1-31)</span>
-          <Input
+            id="node-traffic-reset-day"
             type="number"
             min="1"
             max="31"
@@ -134,19 +189,18 @@ export function NodeTrafficSection({
             onChange={(e) => onResetDayChange(e.target.value)}
             className="h-8 bg-surface/60 font-mono-num text-xs"
           />
-        </label>
+        </div>
         <div className="flex items-end pb-1.5 font-mono-num text-xs text-muted-foreground">
           <span>
-            合计 {Math.round((inV + outV) * 100) / 100} MB · 计费口径{" "}
-            <strong className="text-foreground">
-              {Math.round(eff * 100) / 100} MB
-            </strong>
+            {t("nodeEdit.traffic.summaryTotal")} {formatBytes(totalBytes)} ·{" "}
+            {t("nodeEdit.traffic.summaryEffective")}{" "}
+            <strong className="text-foreground">{formatBytes(effBytes)}</strong>
           </span>
         </div>
         <div className="space-y-1 sm:col-span-2">
           <div className="flex items-center justify-between">
             <label htmlFor="node-traffic-bandwidth" className="text-muted-foreground">
-              端口带宽 (Mbps, 0=不限)
+              {t("nodeEdit.traffic.bandwidth")}
             </label>
             {formatBandwidth(Number(bandwidthMbps)) && (
               <span className="font-mono-num text-[11px] text-primary">

@@ -41,6 +41,11 @@ import {
 } from "@/components/ui/table";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
 import {
+  convertTrafficValue,
+  parseTrafficDraftToBytes,
+  type TrafficUnit,
+} from "../utils/trafficUnit";
+import {
   getTelemetryNodes,
   useMutedNodeCount,
   useNodeById,
@@ -409,7 +414,8 @@ export function FleetView({
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [batchGroupDraft, setBatchGroupDraft] = useState("");
   const [batchTagsDraft, setBatchTagsDraft] = useState("");
-  const [batchQuotaGbDraft, setBatchQuotaGbDraft] = useState("");
+  const [batchQuotaDraft, setBatchQuotaDraft] = useState("");
+  const [batchQuotaUnit, setBatchQuotaUnit] = useState<TrafficUnit>("GB");
   const [batchResetDayDraft, setBatchResetDayDraft] = useState("");
   const [batchResetDayError, setBatchResetDayError] = useState<string | null>(null);
   const [batchFormError, setBatchFormError] = useState<string | null>(null);
@@ -621,12 +627,10 @@ export function FleetView({
         .filter(Boolean);
       changed = true;
     }
-    if (batchQuotaGbDraft.trim() !== "") {
-      const gb = Number(batchQuotaGbDraft.trim());
-      if (!Number.isNaN(gb) && gb >= 0) {
-        patch.traffic_limit = Math.round(gb * 1024 * 1024 * 1024);
-        changed = true;
-      }
+    const quotaBytes = parseTrafficDraftToBytes(batchQuotaDraft, batchQuotaUnit);
+    if (quotaBytes !== null) {
+      patch.traffic_limit = quotaBytes;
+      changed = true;
     }
     if (batchResetDayDraft.trim() !== "") {
       const rd = Math.trunc(Number(batchResetDayDraft.trim()));
@@ -651,7 +655,7 @@ export function FleetView({
     const { changed } = buildBatchMetaPatch();
     if (!changed) {
       setBatchResetDayError(null);
-      setBatchFormError("请至少输入分组、标签、月流量配额(GB)或流量重置日其中一项");
+      setBatchFormError("请至少输入分组、标签、月流量配额或流量重置日其中一项");
       return;
     }
     setBatchResetDayError(null);
@@ -669,7 +673,7 @@ export function FleetView({
       setCheckedIds([]);
       setBatchGroupDraft("");
       setBatchTagsDraft("");
-      setBatchQuotaGbDraft("");
+      setBatchQuotaDraft("");
       setBatchResetDayDraft("");
       setBatchResetDayError(null);
       setBatchFormError(null);
@@ -895,7 +899,8 @@ export function FleetView({
         checkedCount={checkedIds.length}
         batchGroupDraft={batchGroupDraft}
         batchTagsDraft={batchTagsDraft}
-        batchQuotaGbDraft={batchQuotaGbDraft}
+        batchQuotaDraft={batchQuotaDraft}
+        batchQuotaUnit={batchQuotaUnit}
         batchResetDayDraft={batchResetDayDraft}
         batchResetDayError={batchResetDayError}
         batchFormError={batchFormError}
@@ -907,9 +912,13 @@ export function FleetView({
           setBatchTagsDraft(v);
           if (batchFormError) setBatchFormError(null);
         }}
-        onQuotaGbChange={(v) => {
-          setBatchQuotaGbDraft(v);
+        onQuotaChange={(v) => {
+          setBatchQuotaDraft(v);
           if (batchFormError) setBatchFormError(null);
+        }}
+        onQuotaUnitChange={(nextUnit) => {
+          setBatchQuotaDraft((prev) => convertTrafficValue(prev, batchQuotaUnit, nextUnit));
+          setBatchQuotaUnit(nextUnit);
         }}
         onResetDayChange={(v) => {
           setBatchResetDayDraft(v);

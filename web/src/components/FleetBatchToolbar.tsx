@@ -16,18 +16,23 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { TrafficUnitToggle } from "@/components/ui/traffic-unit-toggle";
+import { useI18n } from "../i18n";
+import type { TrafficUnit } from "../utils/trafficUnit";
 
 interface FleetBatchToolbarProps {
   checkedCount: number;
   batchGroupDraft: string;
   batchTagsDraft: string;
-  batchQuotaGbDraft: string;
+  batchQuotaDraft: string;
+  batchQuotaUnit: TrafficUnit;
   batchResetDayDraft: string;
   batchResetDayError?: string | null;
   batchFormError?: string | null;
   onGroupChange: (v: string) => void;
   onTagsChange: (v: string) => void;
-  onQuotaGbChange: (v: string) => void;
+  onQuotaChange: (v: string) => void;
+  onQuotaUnitChange: (unit: TrafficUnit) => void;
   onResetDayChange: (v: string) => void;
   onCompare: () => void;
   onOpenBatchOps: () => void;
@@ -41,13 +46,15 @@ export function FleetBatchToolbar({
   checkedCount,
   batchGroupDraft,
   batchTagsDraft,
-  batchQuotaGbDraft,
+  batchQuotaDraft,
+  batchQuotaUnit,
   batchResetDayDraft,
   batchResetDayError,
   batchFormError,
   onGroupChange,
   onTagsChange,
-  onQuotaGbChange,
+  onQuotaChange,
+  onQuotaUnitChange,
   onResetDayChange,
   onCompare,
   onOpenBatchOps,
@@ -57,6 +64,7 @@ export function FleetBatchToolbar({
   onRequestApply,
 }: FleetBatchToolbarProps) {
   usePageShellScrollChrome({ bottomToolbar: checkedCount > 0 });
+  const { t } = useI18n();
   const resetDayErrorId = useId();
   const formErrorId = useId();
   const groupInputRef = useRef<HTMLInputElement | null>(null);
@@ -67,7 +75,7 @@ export function FleetBatchToolbar({
   const hasDraft = Boolean(
     batchGroupDraft.trim() ||
       batchTagsDraft.trim() ||
-      batchQuotaGbDraft.trim() ||
+      batchQuotaDraft.trim() ||
       batchResetDayDraft.trim(),
   );
 
@@ -192,32 +200,40 @@ export function FleetBatchToolbar({
                   placeholder="覆盖标签 (逗号分隔)"
                   className="h-8 bg-surface/60 text-xs"
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-center gap-1.5">
                   <Input
-                    aria-label="批量设置月度流量限额 GB"
+                    type="number"
+                    min="0"
+                    step="any"
+                    aria-label={t("fleet.batch.quotaAria").replace("{unit}", batchQuotaUnit)}
                     aria-invalid={batchFormError ? true : undefined}
                     aria-describedby={batchFormError ? formErrorId : undefined}
-                    value={batchQuotaGbDraft}
-                    onChange={(e) => onQuotaGbChange(e.target.value)}
-                    placeholder="月限额 GB (0=不限)"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                    value={batchQuotaDraft}
+                    onChange={(e) => onQuotaChange(e.target.value)}
+                    placeholder={t("fleet.batch.quotaPlaceholder").replace("{unit}", batchQuotaUnit)}
+                    className="h-8 min-w-0 flex-1 bg-surface/60 font-mono-num text-xs"
                   />
-                  <Input
-                    ref={resetDayInputRef}
-                    aria-label="批量设置流量重置日"
-                    aria-invalid={
-                      batchResetDayError || batchFormError ? true : undefined
-                    }
-                    aria-describedby={resetDayDescribedBy}
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={batchResetDayDraft}
-                    onChange={(e) => onResetDayChange(e.target.value)}
-                    placeholder="重置日 (1-31)"
-                    className="h-8 bg-surface/60 font-mono-num text-xs"
+                  <TrafficUnitToggle
+                    value={batchQuotaUnit}
+                    onValueChange={onQuotaUnitChange}
+                    ariaLabel={t("fleet.batch.quotaUnitAria")}
                   />
                 </div>
+                <Input
+                  ref={resetDayInputRef}
+                  aria-label="批量设置流量重置日"
+                  aria-invalid={
+                    batchResetDayError || batchFormError ? true : undefined
+                  }
+                  aria-describedby={resetDayDescribedBy}
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={batchResetDayDraft}
+                  onChange={(e) => onResetDayChange(e.target.value)}
+                  placeholder="重置日 (1-31)"
+                  className="h-8 bg-surface/60 font-mono-num text-xs"
+                />
                 {batchResetDayError && (
                   <p
                     id={resetDayErrorId}

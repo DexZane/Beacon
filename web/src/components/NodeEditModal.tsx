@@ -21,6 +21,12 @@ import {
   type NodeMetaItem,
 } from "../stores/telemetryStore";
 import type { NodeItem, NodePatch, TrafficLimitType } from "../types/contract";
+import {
+  convertTrafficValue,
+  selectInitialTrafficUnit,
+  trafficValueToBytes,
+  type TrafficUnit,
+} from "../utils/trafficUnit";
 import { NodeBasicSection, PRESET_REGION_CODES } from "./node-edit/NodeBasicSection";
 import { NodeBillingSection } from "./node-edit/NodeBillingSection";
 import { NodeGroupTagsSection } from "./node-edit/NodeGroupTagsSection";
@@ -36,9 +42,6 @@ interface NodeEditModalProps {
   onSave: (nodeId: string, patch: NodePatch) => Promise<void>;
   onMigrated?: () => Promise<void>;
 }
-
-const MB_BYTES = 1024 * 1024;
-const GB_BYTES = 1024 * 1024 * 1024;
 
 function unixToDateInput(ts?: number): string {
   if (!ts || ts <= 0) return "";
@@ -92,9 +95,12 @@ export function NodeEditModal({
   const [tags, setTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState("");
 
-  const [quotaGb, setQuotaGb] = useState("0");
-  const [inUsedMb, setInUsedMb] = useState("0");
-  const [outUsedMb, setOutUsedMb] = useState("0");
+  const [quotaValue, setQuotaValue] = useState("0");
+  const [quotaUnit, setQuotaUnit] = useState<TrafficUnit>("GB");
+  const [inUsedValue, setInUsedValue] = useState("0");
+  const [inUsedUnit, setInUsedUnit] = useState<TrafficUnit>("MB");
+  const [outUsedValue, setOutUsedValue] = useState("0");
+  const [outUsedUnit, setOutUsedUnit] = useState<TrafficUnit>("MB");
   const [inUsedDirty, setInUsedDirty] = useState(false);
   const [outUsedDirty, setOutUsedDirty] = useState(false);
   const [limitType, setLimitType] = useState<TrafficLimitType>("sum");
@@ -140,17 +146,19 @@ export function NodeEditModal({
     setTags(node.tags ?? []);
     setCustomTagInput("");
 
-    setQuotaGb(
-      node.traffic_limit > 0
-        ? String(Math.round((node.traffic_limit / GB_BYTES) * 100) / 100)
-        : "0",
-    );
+    const initialQuota = selectInitialTrafficUnit(node.traffic_limit, "GB");
+    setQuotaValue(initialQuota.value);
+    setQuotaUnit(initialQuota.unit);
     const usageSource =
       nodeProp !== undefined ? nodeProp : getTelemetryNodeById(node.id);
     const pin = usageSource?.period_in ?? 0;
     const pout = usageSource?.period_out ?? 0;
-    setInUsedMb(pin > 0 ? String(Math.round((pin / MB_BYTES) * 100) / 100) : "0");
-    setOutUsedMb(pout > 0 ? String(Math.round((pout / MB_BYTES) * 100) / 100) : "0");
+    const initialInUsed = selectInitialTrafficUnit(pin, "MB");
+    const initialOutUsed = selectInitialTrafficUnit(pout, "MB");
+    setInUsedValue(initialInUsed.value);
+    setInUsedUnit(initialInUsed.unit);
+    setOutUsedValue(initialOutUsed.value);
+    setOutUsedUnit(initialOutUsed.unit);
     setInUsedDirty(false);
     setOutUsedDirty(false);
     setLimitType(node.traffic_limit_type || "sum");
@@ -284,7 +292,6 @@ export function NodeEditModal({
 
     setSaving(true);
     try {
-      const gbVal = Math.max(0, Number(quotaGb) || 0);
       const priceVal = Math.max(0, Number(price) || 0);
       const resetVal = Math.min(31, Math.max(1, Math.round(Number(resetDay) || 1)));
       const sortVal = Math.round(Number(sortOrder) || 0);
@@ -302,15 +309,15 @@ export function NodeEditModal({
         sort_order: sortVal,
         group: group.trim() || "default",
         tags,
-        traffic_limit: Math.round(gbVal * GB_BYTES),
+        traffic_limit: trafficValueToBytes(quotaValue, quotaUnit),
         traffic_limit_type: limitType,
         traffic_reset_day: resetVal,
         bandwidth_mbps: bwVal,
         ...(inUsedDirty
-          ? { traffic_in_used: Math.round(Math.max(0, Number(inUsedMb) || 0) * MB_BYTES) }
+          ? { traffic_in_used: trafficValueToBytes(inUsedValue, inUsedUnit) }
           : {}),
         ...(outUsedDirty
-          ? { traffic_out_used: Math.round(Math.max(0, Number(outUsedMb) || 0) * MB_BYTES) }
+          ? { traffic_out_used: trafficValueToBytes(outUsedValue, outUsedUnit) }
           : {}),
         price: priceVal,
         currency,
@@ -408,27 +415,42 @@ export function NodeEditModal({
             />
 
             <NodeTrafficSection
-              quotaGb={quotaGb}
-              onQuotaGbChange={setQuotaGb}
+              quotaValue={quotaValue}
+              onQuotaValueChange={setQuotaValue}
+              quotaUnit={quotaUnit}
+              onQuotaUnitChange={(nextUnit) => {
+                setQuotaValue((prev) => convertTrafficValue(prev, quotaUnit, nextUnit));
+                setQuotaUnit(nextUnit);
+              }}
               limitType={limitType}
               onLimitTypeChange={setLimitType}
-              inUsedMb={inUsedMb}
-              onInUsedMbChange={(v) => {
-                setInUsedMb(v);
+              inUsedValue={inUsedValue}
+              onInUsedValueChange={(v) => {
+                setInUsedValue(v);
                 setInUsedDirty(true);
               }}
-              outUsedMb={outUsedMb}
-              onOutUsedMbChange={(v) => {
-                setOutUsedMb(v);
+              inUsedUnit={inUsedUnit}
+              onInUsedUnitChange={(nextUnit) => {
+                setInUsedValue((prev) => convertTrafficValue(prev, inUsedUnit, nextUnit));
+                setInUsedUnit(nextUnit);
+              }}
+              outUsedValue={outUsedValue}
+              onOutUsedValueChange={(v) => {
+                setOutUsedValue(v);
                 setOutUsedDirty(true);
+              }}
+              outUsedUnit={outUsedUnit}
+              onOutUsedUnitChange={(nextUnit) => {
+                setOutUsedValue((prev) => convertTrafficValue(prev, outUsedUnit, nextUnit));
+                setOutUsedUnit(nextUnit);
               }}
               resetDay={resetDay}
               onResetDayChange={setResetDay}
               bandwidthMbps={bandwidthMbps}
               onBandwidthMbpsChange={setBandwidthMbps}
               onResetUsage={() => {
-                setInUsedMb("0");
-                setOutUsedMb("0");
+                setInUsedValue("0");
+                setOutUsedValue("0");
                 setInUsedDirty(true);
                 setOutUsedDirty(true);
               }}

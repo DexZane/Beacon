@@ -40,6 +40,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MEDIA_QUERY_MD, useMediaQuery } from "../hooks/useMediaQuery";
+import { useI18n } from "../i18n";
 import {
   convertTrafficValue,
   parseTrafficDraftToBytes,
@@ -375,6 +376,7 @@ export function FleetView({
   onEditNode,
   onOpenCompare,
 }: FleetViewProps) {
+  const { t } = useI18n();
   const storeNodesMeta = useNodesMeta();
   const mutedNodeCount = useMutedNodeCount();
   const nodesMeta: readonly NodeMetaItem[] = nodesProp ?? storeNodesMeta;
@@ -655,7 +657,7 @@ export function FleetView({
     const { changed } = buildBatchMetaPatch();
     if (!changed) {
       setBatchResetDayError(null);
-      setBatchFormError("请至少输入分组、标签、月流量配额或流量重置日其中一项");
+      setBatchFormError(t("fleet.batch.emptyError"));
       return;
     }
     setBatchResetDayError(null);

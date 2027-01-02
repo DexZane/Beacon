@@ -132,6 +132,7 @@ test("NodeEditModal, NodeTrafficSection, FleetBatchToolbar, and i18n wire MB/GB 
   const modalSrc = readSrc("components/NodeEditModal.tsx");
   const sectionSrc = readSrc("components/node-edit/NodeTrafficSection.tsx");
   const batchSrc = readSrc("components/FleetBatchToolbar.tsx");
+  const fleetViewSrc = readSrc("views/FleetView.tsx");
   const i18nSrc = readSrc("i18n/index.tsx");
 
   // NodeEditModal initializes via selectInitialTrafficUnit and saves via trafficValueToBytes
@@ -157,8 +158,9 @@ test("NodeEditModal, NodeTrafficSection, FleetBatchToolbar, and i18n wire MB/GB 
   assert.match(sectionSrc, /formatBytes\(totalBytes\)/);
   assert.match(sectionSrc, /formatBytes\(effBytes\)/);
 
-  // FleetBatchToolbar also renders TrafficUnitToggle
+  // FleetBatchToolbar renders TrafficUnitToggle and FleetView uses i18n key for empty batch error
   assert.match(batchSrc, /<TrafficUnitToggle\b/);
+  assert.match(fleetViewSrc, /t\("fleet\.batch\.emptyError"\)/);
 
   // Both zh-CN and en-US locales define the new keys
   for (const key of [
@@ -171,6 +173,7 @@ test("NodeEditModal, NodeTrafficSection, FleetBatchToolbar, and i18n wire MB/GB 
     "fleet.batch.quotaAria",
     "fleet.batch.quotaPlaceholder",
     "fleet.batch.quotaUnitAria",
+    "fleet.batch.emptyError",
   ]) {
     const count = (i18nSrc.match(new RegExp(`"${key.replace(/\./g, "\\.")}"`, "g")) ?? []).length;
     assert.equal(count, 2, `i18n key "${key}" must exist in both zh-CN and en-US dictionaries`);
